@@ -896,7 +896,7 @@ export default function XrapperPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="text-center">Project Name</TableHead>
+                <TableHead className="pl-7">Project Name</TableHead>
                 <TableHead className="text-center">Analytics Tool</TableHead>
                 <TableHead className="text-center">Platform</TableHead>
                 <TableHead className="text-center">Industry</TableHead>

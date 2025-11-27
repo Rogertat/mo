@@ -5,13 +5,20 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye } from "lucide-react"
+import { Input } from "@/components/ui/input"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye, Filter, ArrowDownWideNarrow } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuTrigger,
+  DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
+  DropdownMenuSub,
+  DropdownMenuSubTrigger,
+  DropdownMenuSubContent,
 } from "@/components/ui/dropdown-menu"
 import {
   AlertDialog,
@@ -50,9 +57,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   // const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
   // const [loadingSummary, setLoadingSummary] = useState(true)
   const [platformFilter, setPlatformFilter] = useState<string>("all")
+  const [analyticsToolFilter, setAnalyticsToolFilter] = useState<string>("")
   const [statusFilter, setStatusFilter] = useState<string>("all-status")
   const [actionNeededFilter, setActionNeededFilter] = useState<boolean>(false)
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
+  const [sortOrder, setSortOrder] = useState<"newest" | "oldest" | "">("")
+  const [searchTerm, setSearchTerm] = useState<string>("")
   const [cancellingAudit, setCancellingAudit] = useState<string | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
   const [projectToCancel, setProjectToCancel] = useState<unknown | null>(null)
@@ -111,10 +121,27 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         return false
       }
       
+      // Search filter
+      if (searchTerm) {
+        const searchLower = searchTerm.toLowerCase()
+        const projectName = (project.title || project.project_name || '').toLowerCase()
+        const analyticsTool = (project.project_analytics_tool || '').toLowerCase()
+        const platform = (project.project_platform || '').toLowerCase()
+        if (!projectName.includes(searchLower) && 
+            !analyticsTool.includes(searchLower) && 
+            !platform.includes(searchLower)) {
+          return false
+        }
+      }
+      
       // Platform filter
       const platformMatch = platformFilter === "all" || 
         (platformFilter === "web" && (project.project_platform === "Web" || !project.project_platform)) ||
         (platformFilter === "mobile" && project.project_platform === "Mobile")
+      
+      // Analytics Tool filter
+      const analyticsToolMatch = !analyticsToolFilter || 
+        (project.project_analytics_tool === analyticsToolFilter)
       
       // Status filter
       const projectStatus = project.latest_status || 'Yet to start'
@@ -125,7 +152,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           project.latest_health_score !== undefined && 
           project.latest_health_score !== null && 
           project.latest_health_score < 60
-        return platformMatch && actionNeededMatch
+        return platformMatch && analyticsToolMatch && actionNeededMatch
       }
       
       const statusMatch = statusFilter === "all-status" ||
@@ -135,28 +162,41 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         (statusFilter === "cancelled" && projectStatus === "Cancelled") ||
         (statusFilter === "failed" && projectStatus === "Failed")
       
-      return platformMatch && statusMatch
+      return platformMatch && analyticsToolMatch && statusMatch
     })
 
-    if (healthSort === "none") return filtered
-
-    const getHealthScore = (p: any) => {
-      const hasAuditData = p.latest_status && p.latest_status !== 'Yet to start'
-      if (!hasAuditData) return -1 // ensure non-audited sink to bottom
-      const score = Number(p.latest_health_score ?? p.xdr_status ?? -1)
-      return Number.isFinite(score) ? score : -1
+    // Apply general sort order (by created date) if health sort is not active
+    if (healthSort === "none" && sortOrder) {
+      const sorted = [...filtered].sort((a, b) => {
+        const dateA = (a as any).created_date ? new Date((a as any).created_date).getTime() : 0
+        const dateB = (b as any).created_date ? new Date((b as any).created_date).getTime() : 0
+        return sortOrder === "newest" ? dateB - dateA : dateA - dateB
+      })
+      return sorted
     }
 
-    const sorted = [...filtered].sort((a, b) => {
-      const sa = getHealthScore(a)
-      const sb = getHealthScore(b)
-      if (sa === -1 && sb === -1) return 0
-      if (sa === -1) return 1 // a to bottom
-      if (sb === -1) return -1 // b to bottom
-      return healthSort === 'asc' ? sa - sb : sb - sa
-    })
+    // Apply health score sorting
+    if (healthSort !== "none") {
+      const getHealthScore = (p: any) => {
+        const hasAuditData = p.latest_status && p.latest_status !== 'Yet to start'
+        if (!hasAuditData) return -1 // ensure non-audited sink to bottom
+        const score = Number(p.latest_health_score ?? p.xdr_status ?? -1)
+        return Number.isFinite(score) ? score : -1
+      }
 
-    return sorted
+      const sorted = [...filtered].sort((a, b) => {
+        const sa = getHealthScore(a)
+        const sb = getHealthScore(b)
+        if (sa === -1 && sb === -1) return 0
+        if (sa === -1) return 1 // a to bottom
+        if (sb === -1) return -1 // b to bottom
+        return healthSort === 'asc' ? sa - sb : sb - sa
+      })
+
+      return sorted
+    }
+
+    return filtered
   }
 
   // Get paginated projects
@@ -167,10 +207,30 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return filtered.slice(startIndex, endIndex)
   }
 
+  // Extract unique analytics tools for filter
+  const uniqueAnalyticsTools = Array.from(new Set(
+    projects
+      .map((p: any) => p.project_analytics_tool)
+      .filter((tool): tool is string => Boolean(tool))
+  ))
+
   // Reset to first page when filters change
   useEffect(() => {
     setCurrentPage(1)
-  }, [platformFilter, statusFilter, actionNeededFilter, healthSort])
+  }, [platformFilter, analyticsToolFilter, statusFilter, actionNeededFilter, healthSort, sortOrder, searchTerm])
+  
+  // Reset health sort when general sort is applied and vice versa
+  useEffect(() => {
+    if (sortOrder && healthSort !== "none") {
+      setHealthSort("none")
+    }
+  }, [sortOrder])
+  
+  useEffect(() => {
+    if (healthSort !== "none" && sortOrder) {
+      setSortOrder("")
+    }
+  }, [healthSort])
 
   // Check if any audit is currently in progress
   const hasInProgressAudit = (): boolean => {
@@ -653,21 +713,26 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   return (
-    <div className="p-8">
+    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       {/* Header */}
-      <div className="mb-8">
-        <h1 className="text-3xl font-bold text-gray-900 mb-2">Analytics Audit Dashboard</h1>
-        <p className="text-gray-600">
-          Comprehensive Analytics presence detection and validation. Analyze, validate, and optimize your Analytics implementation across your website.
-        </p>
+      <div className="flex items-center justify-between space-y-2">
+        <div>
+          <div className="flex items-center space-x-2">
+            <h2 className="text-xl md:text-2xl font-bold tracking-tight">
+              Analytics Audit Dashboard
+            </h2>
+          </div>
+          <div className="flex items-center space-x-2 mt-1">
+            <p className="text-sm text-muted-foreground">
+              Comprehensive Analytics presence detection and validation. Analyze, validate, and optimize your Analytics implementation across your website.
+            </p>
+          </div>
+        </div>
       </div>
-
-          {/* Main dashboard content */}
-          <div className="space-y-6">
 
       {/* Summary Stats */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <Card 
+                <Card 
           className={`cursor-pointer transition-all hover:shadow-md ${
             statusFilter === 'completed' && !actionNeededFilter ? 'ring-2 ring-green-500' : ''
           }`}
@@ -681,17 +746,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             }
           }}
         >
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-green-100 rounded-lg">
-                <CheckCircle className="h-6 w-6 text-green-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600">Completed</p>
-                <p className="text-2xl font-bold text-gray-900">
-                  {projects.filter((project: any) => project.latest_status === 'Completed').length}
-                </p>
-              </div>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">
+              Completed
+            </CardTitle>
+            <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold">
+              {projects.filter((project: any) => project.latest_status === 'Completed').length}
             </div>
           </CardContent>
         </Card>
@@ -710,17 +773,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             }
           }}
         >
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-gray-100 rounded-lg">
-                <Clock className="h-6 w-6 text-gray-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600">Yet to start</p>
-                <p className="text-2xl font-bold text-gray-900">
-                  {projects.filter((project: any) => project.latest_status === 'Yet to start').length}
-                </p>
-              </div>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">
+              Yet to start
+            </CardTitle>
+            <Clock className="h-7 w-7 text-[rgba(41,44,137,1)]" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold">
+              {projects.filter((project: any) => project.latest_status === 'Yet to start').length}
             </div>
           </CardContent>
         </Card>
@@ -739,17 +800,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             }
           }}
         >
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-orange-100 rounded-lg">
-                <XCircle className="h-6 w-6 text-orange-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600">Cancelled</p>
-                <p className="text-2xl font-bold text-gray-900">
-                  {projects.filter((project: any) => project.latest_status === 'Cancelled').length}
-                </p>
-              </div>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">
+              Cancelled
+            </CardTitle>
+            <XCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold">
+              {projects.filter((project: any) => project.latest_status === 'Cancelled').length}
             </div>
           </CardContent>
         </Card>
@@ -764,20 +823,18 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             setStatusFilter('all-status')
           }}
         >
-          <CardContent className="pt-6">
-            <div className="flex items-center gap-4">
-              <div className="p-3 bg-red-100 rounded-lg">
-                <AlertTriangle className="h-6 w-6 text-red-600" />
-              </div>
-              <div>
-                <p className="text-sm text-gray-600">Action needed</p>
-                <p className="text-2xl font-bold text-gray-900">
-                  {projects.filter((project: any) => 
-                    project.latest_status === 'Completed' && 
-                    project.latest_health_score < 60
-                  ).length}
-                </p>
-              </div>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">
+              Action needed
+            </CardTitle>
+            <AlertTriangle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold">
+              {projects.filter((project: any) => 
+                project.latest_status === 'Completed' && 
+                project.latest_health_score < 60
+              ).length}
             </div>
           </CardContent>
         </Card>
@@ -879,62 +936,135 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       </div> */}
 
       {/* Projects Table */}
-      <Card>
-        <CardHeader>
-          <div className="flex items-center justify-between">
-            <div className="space-y-1">
-              <CardTitle>Projects Audit Results</CardTitle>
-              <CardDescription>Detailed audit results for all your websites</CardDescription>
-            </div>
-            <div className="flex gap-2">
-              <Select value={platformFilter} onValueChange={setPlatformFilter}>
-                <SelectTrigger className="w-[180px]">
-                  <SelectValue placeholder="Filter by Platform" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Platforms</SelectItem>
-                  <SelectItem value="web">Web</SelectItem>
-                  <SelectItem value="mobile">Mobile</SelectItem>
-                </SelectContent>
-              </Select>
-              <Select 
-                value={(() => {
-                  if (actionNeededFilter) return 'action-needed'
-                  return statusFilter
-                })()}
-                onValueChange={(value) => {
-                  if (value === 'action-needed') {
-                    setActionNeededFilter(true)
-                    setStatusFilter('all-status')
-                  } else {
-                    setActionNeededFilter(false)
-                    setStatusFilter(value)
-                  }
-                }}
-              >
-                <SelectTrigger className="w-[180px]">
-                  <SelectValue placeholder="Filter by Status" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all-status">All Status</SelectItem>
-                  <SelectItem value="completed">Completed</SelectItem>
-                  <SelectItem value="yet-to-start">Yet to start</SelectItem>
-                  <SelectItem value="cancelled">Cancelled</SelectItem>
-                  <SelectItem value="action-needed">Action needed</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+      <div className="space-y-4 border border-gray-200 rounded-md p-4">
+        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
+          <div className="space-y-1">
+            <h3 className="text-lg font-semibold tracking-tight">
+              Projects Audit Results
+            </h3>
+            
           </div>
-        </CardHeader>
-        <CardContent>
-          <div className="border border-gray-200 rounded-md overflow-hidden">
-            <Table>
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <div className="relative flex-1">
+              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+              <Input
+                type="search"
+                placeholder="Search projects..."
+                className="w-full rounded-lg bg-background pl-8"
+                value={searchTerm}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+            </div>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="shrink-0">
+                  <Filter className="h-4 w-4" />
+                  <span className="sr-only">Filter projects</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-[200px]">
+                <DropdownMenuLabel>Filter by</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Platform</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={platformFilter} onValueChange={setPlatformFilter}>
+                      <DropdownMenuRadioItem value="all">All</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="web">Web</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="mobile">Mobile</DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Analytics Tool</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup value={analyticsToolFilter} onValueChange={setAnalyticsToolFilter}>
+                      <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
+                      {uniqueAnalyticsTools.map((tool) => (
+                        <DropdownMenuRadioItem key={tool} value={tool}>
+                          {tool}
+                        </DropdownMenuRadioItem>
+                      ))}
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+                <DropdownMenuSeparator />
+
+                <DropdownMenuSub>
+                  <DropdownMenuSubTrigger>Status</DropdownMenuSubTrigger>
+                  <DropdownMenuSubContent>
+                    <DropdownMenuRadioGroup 
+                      value={(() => {
+                        if (actionNeededFilter) return 'action-needed'
+                        return statusFilter
+                      })()}
+                      onValueChange={(value) => {
+                        if (value === 'action-needed') {
+                          setActionNeededFilter(true)
+                          setStatusFilter('all-status')
+                        } else {
+                          setActionNeededFilter(false)
+                          setStatusFilter(value)
+                        }
+                      }}
+                    >
+                      <DropdownMenuRadioItem value="all-status">All</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="completed">Completed</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="yet-to-start">Yet to start</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="cancelled">Cancelled</DropdownMenuRadioItem>
+                      <DropdownMenuRadioItem value="action-needed">Action needed</DropdownMenuRadioItem>
+                    </DropdownMenuRadioGroup>
+                  </DropdownMenuSubContent>
+                </DropdownMenuSub>
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" className="shrink-0">
+                  <ArrowDownWideNarrow className="h-4 w-4" />
+                  <span className="sr-only">Sort projects</span>
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-[180px]">
+                <DropdownMenuLabel>Sort by</DropdownMenuLabel>
+                <DropdownMenuSeparator />
+                <DropdownMenuRadioGroup
+                  value={healthSort !== 'none' ? `health-${healthSort}` : sortOrder || ''}
+                  onValueChange={(value) => {
+                    if (value === 'newest' || value === 'oldest') {
+                      setSortOrder(value)
+                    } else if (value.startsWith('health-')) {
+                      const healthValue = value.replace('health-', '') as "asc" | "desc"
+                      setHealthSort(healthValue)
+                    } else {
+                      setSortOrder('')
+                      setHealthSort('none')
+                    }
+                  }}
+                >
+                  <DropdownMenuRadioItem value="">None</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="newest">Newest First</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="oldest">Oldest First</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="health-asc">Health Score: Low to High</DropdownMenuRadioItem>
+                  <DropdownMenuRadioItem value="health-desc">Health Score: High to Low</DropdownMenuRadioItem>
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+        <div className="rounded-md border border-gray-200">
+          <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[200px] text-center">Website / Project Name</TableHead>
+                <TableHead className="w-[200px] text-center">Project Name</TableHead>
                 <TableHead className="whitespace-nowrap text-center">Analytics Tool</TableHead>
                 <TableHead className="whitespace-nowrap text-center">Platform</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Audit Date</TableHead>
+                <TableHead className="whitespace-nowrap text-center">Created On</TableHead>
               <TableHead className="text-center">
                 <button
                   type="button"
@@ -991,8 +1121,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               })()}
             </TableBody>
           </Table>
-          </div>
-        </CardContent>
+        </div>
+        {/* Pagination Controls */}
         {(() => {
           const filteredProjects = getFilteredProjects()
           const totalPages = Math.ceil(filteredProjects.length / pageSize) || 1
@@ -1000,23 +1130,20 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           if (filteredProjects.length === 0) return null
           
           return (
-            <div className="px-6 py-4 border-t">
-              <ProjectPagination
-                currentPage={currentPage}
-                totalPages={totalPages}
-                totalCount={filteredProjects.length}
-                pageSize={pageSize}
-                onPageChange={setCurrentPage}
-                onPageSizeChange={(newSize) => {
-                  setPageSize(newSize)
-                  setCurrentPage(1)
-                }}
-              />
-            </div>
+            <ProjectPagination
+              currentPage={currentPage}
+              totalPages={totalPages}
+              totalCount={filteredProjects.length}
+              pageSize={pageSize}
+              onPageChange={setCurrentPage}
+              onPageSizeChange={(newSize) => {
+                setPageSize(newSize)
+                setCurrentPage(1)
+              }}
+            />
           )
         })()}
-      </Card>
-          </div>
+      </div>
       
       {/* Cancel Confirmation Dialog */}
       <AlertDialog open={showCancelDialog} onOpenChange={setShowCancelDialog}>

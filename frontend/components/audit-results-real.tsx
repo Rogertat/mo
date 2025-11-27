@@ -1294,46 +1294,74 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           <CardContent className="p-6">
             <div className="flex items-center justify-between mb-1">
               <h2 className="text-xl font-bold text-gray-900">Analytical Issues by Category</h2>
-              {overallScore !== null && overallScore > 50 && overallScore <= 90 && (
+              {overallScore !== null && overallScore <= 90 && (
                 <div className="relative overflow-hidden rounded-md animate-button-bounce">
-                  <Button 
-                    size="sm"
-                    className="relative h-7 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
-                    onClick={() => {
-                      // Extract categories with FAIL/WARN issues
-                      const categoriesWithIssues = categoryGroups
-                        .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
-                        .map(group => group.category);
+                  {overallScore > 50 && overallScore <= 90 ? (
+                    <Button 
+                      size="default"
+                      className="relative h-10 px-8 text-sm bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
+                      onClick={() => {
+                        // Extract categories with FAIL/WARN issues
+                        const categoriesWithIssues = categoryGroups
+                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
+                          .map(group => group.category);
 
-                      if (categoriesWithIssues.length === 0) {
-                        console.warn('No categories with issues found');
-                        return;
-                      }
+                        if (categoriesWithIssues.length === 0) {
+                          console.warn('No categories with issues found');
+                          return;
+                        }
 
-                      // Build URL with query params - include audit context for AuthGuard
-                      const params = new URLSearchParams({
-                        autoSelect: 'true',
-                        auditCategories: categoriesWithIssues.join(',')
-                      });
+                        // Build URL with query params - include audit context for AuthGuard
+                        const params = new URLSearchParams({
+                          autoSelect: 'true',
+                          auditCategories: categoriesWithIssues.join(',')
+                        });
 
-                      // Add audit context (auditSessionId and/or auditId) to allow access via AuthGuard
-                      if (auditSessionId) {
-                        params.append('auditSessionId', auditSessionId);
-                      }
-                      if (auditId) {
-                        params.append('auditId', auditId.toString());
-                      }
+                        // Add audit context (auditSessionId and/or auditId) to allow access via AuthGuard
+                        if (auditSessionId) {
+                          params.append('auditSessionId', auditSessionId);
+                        }
+                        if (auditId) {
+                          params.append('auditId', auditId.toString());
+                        }
 
-                      // Open in new tab based on projectId availability
-                      if (projectId) {
-                        window.open(`/xdr/goals/${projectId}?${params.toString()}`, '_blank', 'noopener,noreferrer');
-                      } else {
-                        window.open(`/xdr?${params.toString()}`, '_blank', 'noopener,noreferrer');
-                      }
-                    }}
-                  >
-                    Fix Now
-                  </Button>
+                        // Open in new tab based on projectId availability
+                        if (projectId) {
+                          window.open(`/xdr/goals/${projectId}?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                        } else {
+                          window.open(`/xdr?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                        }
+                      }}
+                    >
+                      Fix Now
+                    </Button>
+                  ) : overallScore <= 50 ? (
+                    <Button 
+                      size="default"
+                      className="relative h-10 px-8 text-sm bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
+                      onClick={() => {
+                        // Build URL with audit context params for AuthGuard bypass
+                        // Get audit params from props first, then fallback to URL params
+                        const params = new URLSearchParams();
+                        
+                        // Try props first, then fallback to URL params
+                        const sessionId = auditSessionId || searchParams.get('auditSessionId');
+                        const id = auditId?.toString() || searchParams.get('auditId');
+                        
+                        if (sessionId) {
+                          params.append('auditSessionId', sessionId);
+                        }
+                        if (id) {
+                          params.append('auditId', id);
+                        }
+                        
+                        const queryString = params.toString();
+                        router.push(`/xdr${queryString ? `?${queryString}` : ''}`);
+                      }}
+                    >
+                      Design Now
+                    </Button>
+                  ) : null}
                   <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none"></div>
                 </div>
               )}
@@ -1400,38 +1428,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <CardHeader className="pb-3 pt-3">
               <div className="flex items-center justify-between">
                 <CardTitle className="text-base">Recommendations</CardTitle>
-                <div className="flex items-center gap-2">
-                  {overallScore !== null && overallScore <= 50 && (
-                    <>
-                      <span className="text-xs text-gray-600">For new implementation</span>
-                      <Button 
-                        size="sm"
-                        className="h-7 px-2 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white"
-                        onClick={() => {
-                          // Build URL with audit context params for AuthGuard bypass
-                          // Get audit params from props first, then fallback to URL params
-                          const params = new URLSearchParams();
-                          
-                          // Try props first, then fallback to URL params
-                          const sessionId = auditSessionId || searchParams.get('auditSessionId');
-                          const id = auditId?.toString() || searchParams.get('auditId');
-                          
-                          if (sessionId) {
-                            params.append('auditSessionId', sessionId);
-                          }
-                          if (id) {
-                            params.append('auditId', id);
-                          }
-                          
-                          const queryString = params.toString();
-                          router.push(`/xdr${queryString ? `?${queryString}` : ''}`);
-                        }}
-                      >
-                        Design Now
-                      </Button>
-                    </>
-                  )}
-                </div>
               </div>
             </CardHeader>
             <CardContent className="flex-1 overflow-hidden">

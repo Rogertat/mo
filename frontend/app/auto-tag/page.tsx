@@ -487,7 +487,7 @@ export default function AutoTagPage() {
       <div className="space-y-4 border border-gray-200 rounded-md p-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">
+            <h3 className="text-lg font-semibold tracking-tight">
               Projects
             </h3>
           </div>

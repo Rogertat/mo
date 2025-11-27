@@ -449,7 +449,7 @@ const fetchDashboardData = async () => {
                 <TableHead className="text-center">Analytics Tool</TableHead>
                 <TableHead className="text-center">Platform</TableHead>
                 <TableHead className="text-center">Industry</TableHead>
-                <TableHead className="text-center">Stage</TableHead>
+                {/* <TableHead className="text-center">Stage</TableHead> */}
                 <TableHead className="text-center">Status</TableHead>
                 <TableHead className="text-center">Actions</TableHead>
               </TableRow>
@@ -462,9 +462,9 @@ const fetchDashboardData = async () => {
                   <TableCell className="text-center">{project.platform}</TableCell>
                   <TableCell className="text-center">{project.industry}</TableCell>
                   <TableCell className="text-center">
-                    <Badge className={getStageColor(project.stage)}>{project.stage}</Badge>
+                    {/* <Badge className={getStageColor(project.stage)}>{project.stage}</Badge>
                   </TableCell>
-                  <TableCell className="text-center">
+                  <TableCell className="text-center"> */}
                     <Badge className={getStatusColor(getGoalStatus(project.xdrStatus))}>
                       {getGoalStatus(project.xdrStatus)}
                     </Badge>
