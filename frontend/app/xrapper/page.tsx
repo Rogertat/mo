@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download } from "lucide-react"
-import { useEffect, useState, useMemo } from "react"
+import { useEffect, useState, useMemo, useCallback } from "react"
 import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXrapperValidatedProjectsCount } from "@/app/actions"
 import {
   Dialog,
@@ -83,7 +83,7 @@ const getStageColor = (stage: ProjectStage) => {
     case "Complete":
       return "bg-green-100 text-green-800"
     case "Deploy":
-      return "bg-blue-100 text-blue-800"
+      return "bg-teal-100 text-teal-800"
     case "Validate":
       return "bg-purple-100 text-purple-800"
     case "Design":
@@ -110,6 +110,7 @@ export default function XrapperPage() {
 
   // State for validated projects count
   const [validatedProjectsCount, setValidatedProjectsCount] = useState<number>(0)
+  const [validationInitiatedCount, setValidationInitiatedCount] = useState<number>(0)
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress()
 
@@ -222,28 +223,29 @@ export default function XrapperPage() {
     setProjects(xrapperEligibleProjects);
   };
 
+  const fetchValidationCounts = useCallback(async () => {
+    const counts = await getXrapperValidatedProjectsCount();
+    setValidationInitiatedCount(counts.validation_initiated_count ?? 0);
+    setValidatedProjectsCount(counts.validated_projects_count ?? 0);
+  }, []);
+
   // Helper function to handle broadcast messages
-  const handleBroadcastMessage = (event: MessageEvent) => {
+  const handleBroadcastMessage = useCallback((event: MessageEvent) => {
     console.log('📡 Xrapper dashboard received broadcast:', event.data);
     if (event.data.type === 'PROJECT_STATUS_UPDATED') {
       console.log('🔄 Refreshing Xrapper dashboard due to status update...');
       refreshProjectsData();
-      // Also refresh validated projects count
-      getXrapperValidatedProjectsCount().then(setValidatedProjectsCount);
+      // Also refresh validation metrics
+      fetchValidationCounts();
     }
-  };
+  }, [fetchValidationCounts]);
 
   useEffect(() => {
     fetchAndProcessProjects();
     setCurrentMainStep("xrapper");
     setCurrentSubStep("run-xrapper");
-    // Fetch validated projects count
-    const fetchValidatedCount = async () => {
-      const count = await getXrapperValidatedProjectsCount();
-      setValidatedProjectsCount(count);
-    };
-    fetchValidatedCount();
-  }, []);
+    fetchValidationCounts();
+  }, [fetchValidationCounts, setCurrentMainStep, setCurrentSubStep]);
 
   // Separate effect for testing Python connection when validationApi is ready
   useEffect(() => {
@@ -275,7 +277,7 @@ export default function XrapperPage() {
     return () => {
       channel.close();
     };
-  }, []);
+  }, [handleBroadcastMessage]);
 
   // Cleanup refresh interval on unmount
   useEffect(() => {
@@ -463,6 +465,17 @@ export default function XrapperPage() {
 
       {/* Stats Summary */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
+            <CardTitle className="text-sm font-medium">Validation Initiated</CardTitle>
+            <Play className="h-7 w-7 text-[rgba(41,44,137,1)]" />
+          </CardHeader>
+          <CardContent>
+            <div className="text-xl font-bold">
+              {validationInitiatedCount}
+            </div>
+          </CardContent>
+        </Card>
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Projects Validated</CardTitle>

@@ -12,7 +12,6 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import {
-  Tag,
   CheckCircle,
   AlertTriangle,
   Upload,
@@ -20,6 +19,7 @@ import {
   Search,
   Filter,
   ArrowDownWideNarrow,
+  Play,
 } from "lucide-react";
 import {
   Dialog,
@@ -86,7 +86,7 @@ const getStageColor = (stage: ProjectStage) => {
     case "Complete":
       return "bg-green-100 text-green-800";
     case "Deploy":
-      return "bg-blue-100 text-blue-800";
+      return "bg-teal-100 text-teal-800";
     case "Validate":
       return "bg-purple-100 text-purple-800";
     case "Design":
@@ -451,9 +451,9 @@ export default function AutoTagPage() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">
-              Auto Tags Initia  ted
+              Deploys Initiated
             </CardTitle>
-            <Tag className="h-7 w-7 text-[rgba(41,44,137,1)]" />
+            <Play className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
             <div className="text-xl font-bold">{autotagStats.auto_tags_initiated}</div>
@@ -725,3 +725,4 @@ export default function AutoTagPage() {
   );
 }
 // Test
+

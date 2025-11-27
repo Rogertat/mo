@@ -260,8 +260,8 @@ export class ProjectsApi {
     return response;
   }
 
-  static async getXrapperValidatedProjectsCount(): Promise<{ validated_projects_count: number }> {
-    const response = await ApiClient.get<{ validated_projects_count: number }>(
+  static async getXrapperValidatedProjectsCount(): Promise<{ validated_projects_count: number; validation_initiated_count: number }> {
+    const response = await ApiClient.get<{ validated_projects_count: number; validation_initiated_count: number }>(
       '/dashboard/xrapper/validated-projects'
     );
     return response;

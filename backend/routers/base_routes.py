@@ -1407,7 +1407,32 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
         # Import the join function from sqlmodel
         from sqlmodel import select, join
         
-        # Base query for joining tables
+        # Count projects whose XDR workflow is complete (treated as auto tag initiated)
+        initiated_query = (
+            select(ProjectDB.id)
+            .where(
+                ProjectDB.is_active == True,
+                ProjectDB.xdr_status == 100,
+            )
+            .distinct()
+        )
+        initiated_projects = db.exec(initiated_query).all()
+        auto_tags_initiated = len(set(initiated_projects))
+
+        # Count successful integrations: active projects with tagxpert_status = 100
+        successful_integrations_query = (
+            select(ProjectDB.id)
+            .where(
+                ProjectDB.is_active == True,
+                ProjectDB.xdr_status == 100,
+                ProjectDB.tagxpert_status == 100,
+            )
+            .distinct()
+        )
+        successful_integrations_projects = db.exec(successful_integrations_query).all()
+        successful_integrations = len(set(successful_integrations_projects))
+
+        # Base query for integration errors (still using autotag_configure table)
         base_query = select(AutotagConfigureDB.project_id, AutotagConfigureDB.auto_tag_status).distinct() \
             .join(ProjectCompleteDetailsDB, AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id) \
             .join(ProjectDB, AutotagConfigureDB.project_id == ProjectDB.id) \
@@ -1419,31 +1444,18 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
         # Execute the base query to get all distinct project configurations
         all_configurations = db.exec(base_query).all()
         
-        # Count by status
-        auto_tags_initiated = 0
-        successful_integrations = 0
-        integration_errors = 0
-        
-        # Track unique projects for each category to avoid duplicates
-        configured_projects = set()
-        completed_projects = set()
+        # Track unique projects for integration errors
         failed_projects = set()
         
         for config in all_configurations:
             project_id = config.project_id
             status = config.auto_tag_status
             
-            if status == "configured":
-                configured_projects.add(project_id)
-            elif status == "completed":
-                completed_projects.add(project_id)
-            elif status == "failed":
+            if status == "failed":
                 failed_projects.add(project_id)
         
-        # Count unique projects for each category
-        auto_tags_initiated = len(configured_projects)
-        successful_integrations = len(configured_projects.union(completed_projects))  # Projects that are either configured OR completed
-        integration_errors = len(configured_projects.union(failed_projects))  # Projects that are either configured OR failed
+        # Count integration errors
+        integration_errors = len(failed_projects)  # Projects that failed configuration
         
         return {
             "auto_tags_initiated": auto_tags_initiated,
@@ -1469,17 +1481,33 @@ def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
     """
     try:
         from sqlmodel import select
-        query = select(AutotagConfigureDB.project_id).distinct() \
-            .join(ProjectCompleteDetailsDB, AutotagConfigureDB.project_id == ProjectCompleteDetailsDB.project_id) \
-            .join(ProjectDB, AutotagConfigureDB.project_id == ProjectDB.id) \
+        validation_initiated_query = (
+            select(ProjectDB.id)
             .where(
-                AutotagConfigureDB.auto_tag_status == "completed",
-                ProjectCompleteDetailsDB.is_active == True,
-                ProjectDB.is_active == True
+                ProjectDB.is_active == True,
+                ProjectDB.xdr_status == 100,
+                ProjectDB.tagxpert_status == 100,
             )
-        result = db.exec(query).all()
-        validated_projects_count = len(result)
-        return {"validated_projects_count": validated_projects_count}
+            .distinct()
+        )
+        validation_initiated_projects = db.exec(validation_initiated_query).all()
+        validation_initiated_count = len(set(validation_initiated_projects))
+
+        validated_query = (
+            select(ProjectDB.id)
+            .where(
+                ProjectDB.is_active == True,
+                ProjectDB.validate_status == 100,
+            )
+            .distinct()
+        )
+        validated_projects = db.exec(validated_query).all()
+        validated_projects_count = len(set(validated_projects))
+
+        return {
+            "validation_initiated_count": validation_initiated_count,
+            "validated_projects_count": validated_projects_count,
+        }
     except Exception as e:
         logger.error(f"Error getting xrapper validated projects count: {str(e)}")
         raise HTTPException(

@@ -190,7 +190,7 @@ const getStageColor = (stage: ProjectStage) => {
     case "Complete":
       return "bg-green-100 text-green-800";
     case "Deploy":
-      return "bg-blue-100 text-blue-800";
+      return "bg-teal-100 text-teal-800";
     case "Validate":
       return "bg-purple-100 text-purple-800";
     case "Design":
@@ -295,9 +295,9 @@ export default function Dashboard() {
   // Non-critical: Defer validated projects count (can load after initial render)
   useEffect(() => {
     const fetchValidatedCount = async () => {
-      const count = await getXrapperValidatedProjectsCount();
-      setValidatedCount(count);
-      console.log("Validated Projects Count:", count);
+      const { validated_projects_count } = await getXrapperValidatedProjectsCount();
+      setValidatedCount(validated_projects_count ?? 0);
+      console.log("Validated Projects Count:", validated_projects_count);
     };
     // Defer to idle to avoid blocking main thread
     deferToIdle(fetchValidatedCount);
@@ -306,11 +306,10 @@ export default function Dashboard() {
   // Non-critical: Defer deploy count (can load after initial render)
   useEffect(() => {
     const fetchDeployCount = async () => {
-      // For now, use autotag stats to get deploy count
       try {
         const stats = await getAutotagStats();
-        setDeployCount(stats.auto_tags_initiated || 0);
-        console.log("Deploy Count:", stats.auto_tags_initiated);
+        setDeployCount(stats.successful_integrations || 0);
+        console.log("Deploy Count:", stats.successful_integrations);
       } catch (error) {
         console.error("Error fetching deploy count:", error);
         setDeployCount(0);
@@ -1055,7 +1054,7 @@ export default function Dashboard() {
       {/* Bento Grid Layout */}
       <div className="grid grid-cols-12 gap-6">
         {/* Combined Container: Project Setup */}
-        <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative">
+        <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative transition-all duration-200 hover:shadow-lg hover:-translate-y-1">
             {/* Project Setup Container - Dynamic */}
             <div className="px-6 pb-6 pt-6">
               {/* Step 1: Domain URL Input - Always visible */}
@@ -1124,7 +1123,7 @@ export default function Dashboard() {
 
         {/* Stats Section - Metrics Cards */}
         {dashboardCounts.total_projects > 0 && (
-          <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative">
+          <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative transition-all duration-200 hover:shadow-lg hover:-translate-y-1">
             <div className="px-4 pt-4 pb-4">
               <div className="mb-6">
                 <h2 className="text-2xl font-semibold mb-2">Project Overview</h2>
@@ -1143,8 +1142,8 @@ export default function Dashboard() {
                   </div>
                 </div>
                 <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                  <div className="rounded-full bg-green-100 p-2 flex-shrink-0">
-                    <TrendingUp className="h-6 w-6 text-green-600" />
+                  <div className="rounded-full bg-orange-100 p-2 flex-shrink-0">
+                    <TrendingUp className="h-6 w-6 text-orange-600" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-muted-foreground">Goals Tracked</p>
@@ -1152,8 +1151,8 @@ export default function Dashboard() {
                   </div>
                 </div>
                 <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                  <div className="rounded-full bg-orange-100 p-2 flex-shrink-0">
-                    <Upload className="h-6 w-6 text-orange-600" />
+                  <div className="rounded-full bg-teal-100 p-2 flex-shrink-0">
+                    <Upload className="h-6 w-6 text-teal-600" />
                   </div>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-muted-foreground">Deploy</p>

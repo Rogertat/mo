@@ -46,7 +46,7 @@ const getStageColor = (stage: string) => {
     case "Complete":
       return "bg-green-100 text-green-800";
     case "Deploy":
-      return "bg-blue-100 text-blue-800";
+      return "bg-teal-100 text-teal-800";
     case "Validate":
       return "bg-purple-100 text-purple-800";
     case "Design":

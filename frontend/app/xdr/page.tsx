@@ -4,7 +4,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import { FolderOpen, Target, BarChart3, Plus, Search, Filter, ArrowDownWideNarrow } from "lucide-react"
+import { Target, BarChart3, Plus, Search, Filter, ArrowDownWideNarrow, Play, CheckCircle } from "lucide-react"
 import Link from "next/link"
 import { useEffect, useState, useMemo } from "react" // Added useEffect and useState
 import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXdrDashboardCounts } from "@/app/actions" // Import getProjects and Project type
@@ -63,7 +63,7 @@ const getStageColor = (stage: ProjectStage) => {
     case "Complete":
       return "bg-green-100 text-green-800"
     case "Deploy":
-      return "bg-blue-100 text-blue-800"
+      return "bg-teal-100 text-teal-800"
     case "Validate":
       return "bg-purple-100 text-purple-800"
     case "Design":
@@ -292,8 +292,8 @@ const fetchDashboardData = async () => {
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Projects Created</CardTitle>
-            <FolderOpen className="w-7 h-7 text-[rgba(41,44,137,1)]" />
+            <CardTitle className="text-sm font-medium">Projects Initiated</CardTitle>
+            <Play className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
             <div className="text-xl font-bold">{dashboardCounts.total_projects}</div>
@@ -302,13 +302,13 @@ const fetchDashboardData = async () => {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">Goals Defined</CardTitle>
-            <Target className="w-7 h-7 text-[rgba(41,44,137,1)]" />
+            <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
             <div className="text-xl font-bold">{dashboardCounts.total_goals_mapped}</div>
           </CardContent>
         </Card>
-        <Card>
+        {/* <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">KPIs Mapped</CardTitle>
             <BarChart3 className="h-7 w-7 text-[rgba(41,44,137,1)]" />
@@ -316,7 +316,7 @@ const fetchDashboardData = async () => {
           <CardContent>
             <div className="text-xl font-bold">{dashboardCounts.total_kpis_mapped}</div>
           </CardContent>
-        </Card>
+        </Card> */}
       </div>
 
       {/* Projects List */}

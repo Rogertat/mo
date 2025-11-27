@@ -879,11 +879,13 @@ export async function updateProjectStatus(projectId: number, statusUpdate: { xdr
 
 export async function getXrapperValidatedProjectsCount() {
   try {
-    const response = await ProjectsApi.getXrapperValidatedProjectsCount();
-    return response.validated_projects_count;
+    return await ProjectsApi.getXrapperValidatedProjectsCount();
   } catch (error) {
     console.error('Error fetching xrapper validated projects count:', error);
-    return 0;
+    return {
+      validated_projects_count: 0,
+      validation_initiated_count: 0,
+    };
   }
 }
 
