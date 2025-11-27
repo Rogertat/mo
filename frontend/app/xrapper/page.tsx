@@ -185,7 +185,7 @@ export default function XrapperPage() {
   // Helper function to filter eligible projects for Xrapper
   const filterEligibleProjects = (fetchedProjects: Project[]) => {
     return fetchedProjects.filter(project => {
-      const isEligible = project.stage === "Deploy" || project.stage === "Complete";
+      const isEligible = project.stage === "Validate" || project.stage === "Complete";
       console.log(`Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`);
       return isEligible;
     });

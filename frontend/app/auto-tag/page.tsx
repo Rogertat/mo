@@ -98,7 +98,7 @@ const getStageColor = (stage: ProjectStage) => {
 
 const filterEligibleProjects = (projects: Project[]) => {
   return projects.filter((project) => {
-    const isEligible = project.stage === "Deploy" || project.stage === "Complete";
+    const isEligible = project.stage !== "Design";
     console.log(
       `Project ${project.id} (${project.name}): stage=${project.stage}, eligible=${isEligible}`
     );

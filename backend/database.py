@@ -3,6 +3,7 @@ import warnings
 from sqlmodel import SQLModel, create_engine, Session
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError, DisconnectionError
+from fastapi import HTTPException
 import time
 import traceback
 import urllib.parse
@@ -211,6 +212,7 @@ def get_db() -> Generator[Session, None, None]:
     """
     FastAPI dependency for database sessions.
     Ensures proper cleanup even on exceptions.
+    Handles connection loss gracefully during commit operations.
     """
     session = None
     try:
@@ -218,17 +220,44 @@ def get_db() -> Generator[Session, None, None]:
         logger.debug("🔗 Database session created")
         yield session
         # Only commit if no exception occurred
-        session.commit()
-        logger.debug(" Database session committed")
+        try:
+            session.commit()
+            logger.debug("✅ Database session committed")
+        except (OperationalError, DisconnectionError) as commit_error:
+            # Connection lost during commit - handle gracefully
+            logger.warning(f"⚠️ Connection lost during commit: {commit_error}")
+            try:
+                session.rollback()
+                logger.debug("🔄 Rollback attempted after connection loss")
+            except Exception as rollback_error:
+                # Connection is completely lost, can't rollback
+                logger.warning(f"⚠️ Could not rollback - connection already lost: {rollback_error}")
+            # Convert to HTTPException for proper API error response
+            raise HTTPException(
+                status_code=503,
+                detail="Database connection lost during operation. Please retry your request."
+            )
+    except HTTPException:
+        # Re-raise HTTP exceptions (like the one we just created)
+        raise
     except Exception as e:
+        # Handle other exceptions during session usage
         if session:
-            session.rollback()
-            logger.error(f"🔄 Database session rolled back due to error: {str(e)}")
+            try:
+                session.rollback()
+                logger.error(f"🔄 Database session rolled back due to error: {str(e)}")
+            except Exception as rollback_error:
+                # Connection lost, can't rollback
+                logger.warning(f"⚠️ Could not rollback - connection lost: {rollback_error}")
         raise
     finally:
         if session:
-            session.close()
-            logger.debug("🔒 Database session closed")
+            try:
+                session.close()
+                logger.debug("🔒 Database session closed")
+            except Exception as close_error:
+                # Even if close fails, log and continue
+                logger.warning(f"⚠️ Error closing session: {close_error}")
 
 def get_db_session():
     """Get a new database session context manager for background tasks."""
