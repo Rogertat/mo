@@ -55,9 +55,9 @@ class AdvancedAnalyticsAuditEngine:
         
         try:
             # Check for cancellation before starting
-            audit_logger.info(f"🔍 Checking cancellation status for session: {audit_session_id}")
+            audit_logger.info(f"Checking cancellation status for session: {audit_session_id}")
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info("🛑 Audit cancelled before browser initialization")
+                audit_logger.info("Audit cancelled before browser initialization")
                 return self._create_cancelled_result(url)
             
             # Initialize browser
@@ -65,7 +65,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after browser initialization
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info("🛑 Audit cancelled after browser initialization")
+                audit_logger.info("Audit cancelled after browser initialization")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -74,7 +74,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after Adobe Analytics detection
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info("🛑 Audit cancelled after Adobe Analytics detection")
+                audit_logger.info("Audit cancelled after Adobe Analytics detection")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -83,7 +83,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after CTA analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info("🛑 Audit cancelled after CTA tracking analysis")
+                audit_logger.info("Audit cancelled after CTA tracking analysis")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -92,7 +92,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after form analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info("🛑 Audit cancelled after form tracking analysis")
+                audit_logger.info("Audit cancelled after form tracking analysis")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -101,7 +101,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after scroll depth analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                audit_logger.info("🛑 Audit cancelled after scroll depth analysis")
+                audit_logger.info("Audit cancelled after scroll depth analysis")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
@@ -114,12 +114,12 @@ class AdvancedAnalyticsAuditEngine:
                 normalized_base = base_url.replace('https://', '').replace('http://', '').rstrip('/')
                 
                 if normalized_current == normalized_base:
-                    audit_logger.info("🔍 Running 404 error page tagging analysis (base URL only)...")
+                    audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
                     page404_results = await self._run_404_tracking_analysis(base_url)
                 
                 # Check for cancellation after 404 tracking analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
-                    audit_logger.info("🛑 Audit cancelled after 404 tracking analysis")
+                    audit_logger.info("Audit cancelled after 404 tracking analysis")
                     await self._cleanup_browser()
                     return self._create_cancelled_result(url)
             
@@ -401,7 +401,7 @@ class AdvancedAnalyticsAuditEngine:
         try:
             # Check for cancellation before navigation
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("🛑 Audit cancelled before page navigation")
+                self.audit_logger.info("Audit cancelled before page navigation")
                 return self._create_cancelled_result(url)
             
             # Navigate to the page
@@ -411,7 +411,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after navigation
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("🛑 Audit cancelled after page navigation")
+                self.audit_logger.info("Audit cancelled after page navigation")
                 return self._create_cancelled_result(url)
             
             # Wait for network to settle
@@ -424,14 +424,14 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after network settles
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("🛑 Audit cancelled after network settled")
+                self.audit_logger.info("Audit cancelled after network settled")
                 return self._create_cancelled_result(url)
             
             await asyncio.sleep(3)
             
             # Check for cancellation after sleep
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("🛑 Audit cancelled after sleep")
+                self.audit_logger.info("Audit cancelled after sleep")
                 return self._create_cancelled_result(url)
             
             # Try to accept cookies silently
@@ -471,7 +471,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after first scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("🛑 Audit cancelled during user interactions")
+                self.audit_logger.info("Audit cancelled during user interactions")
                 return self._create_cancelled_result(url)
             
             await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
@@ -479,7 +479,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after second scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("🛑 Audit cancelled during user interactions")
+                self.audit_logger.info("Audit cancelled during user interactions")
                 return self._create_cancelled_result(url)
             
             await self.page.evaluate("window.scrollTo(0, 0)")
@@ -487,7 +487,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for cancellation after third scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
-                self.audit_logger.info("🛑 Audit cancelled during user interactions")
+                self.audit_logger.info("Audit cancelled during user interactions")
                 return self._create_cancelled_result(url)
             
             try:
@@ -654,44 +654,46 @@ class AdvancedAnalyticsAuditEngine:
         Map scenario to PRD category for weighted scoring
         
         Categories:
-        - Analytics Code Validation (1.5×): Core tracking components
-        - Multiple Report Suite (1.3×): Report suite configuration
-        - Form Tracking (1.2×): Form interaction tracking
-        - Button Click Tracking (1.2×): Button/CTA click tracking
-        - Scroll Depth Tracking (1.0×): Scroll depth tracking
-        - Technical Recommendation (1.3×): Technical issues and recommendations
+        - Tag Presence Audit (1.5×): Core library presence checks
+        - Library Validation (1.4×): Version and configuration validation
+        - Interaction Tracking Audit (1.2×): Button/CTA click tracking
+        - Form & Engagement Tracking Audit (1.2×): Form and scroll tracking
+        - Error Detection (1.3×): 404 and error page tracking
+        - Tracking Stability Audit (1.1×): JS errors and beacon failures (empty for now)
+        - Tag Firing Behavior (1.3×): Duplicate events and multiple report suites
         """
         id_lower = scenario_id.lower()
         title_lower = scenario_title.lower()
         
-        # Analytics Code Validation (1.5×)
-        if id_lower in ['adobe_analytics_beacons', 'adobe_analytics_js', 
-                        'adobe_launch', 'adobe_dtm', 'rsid_detection', 
-                        'pagename_detection', 'multiple_server_calls']:
-            return 'Analytics Code Validation'
+        # Tag Presence Audit (1.5×)
+        if id_lower in ['adobe_analytics_beacons', 'adobe_analytics_js', 'adobe_launch']:
+            return 'Tag Presence Audit'
         
-        # Multiple Report Suite (1.3×)
-        if id_lower == 'multiple_report_suite':
-            return 'Multiple Report Suite'
+        # Library Validation (1.4×)
+        if id_lower in ['adobe_dtm', 'rsid_detection', 'pagename_detection']:
+            return 'Library Validation'
         
-        # Form Tracking (1.2×)
-        if id_lower.startswith('form_tracking_'):
-            return 'Form Tracking'
-        
-        # Button Click Tracking (1.2×)
+        # Interaction Tracking Audit (1.2×)
         if id_lower == 'button_click_tracking':
-            return 'Button Click Tracking'
+            return 'Interaction Tracking Audit'
         
-        # Scroll Depth Tracking (1.0×)
-        if id_lower == 'scroll_depth_tracking':
-            return 'Scroll Depth Tracking'
+        # Form & Engagement Tracking Audit (1.2×)
+        if id_lower.startswith('form_tracking_') or id_lower == 'scroll_depth_tracking':
+            return 'Form & Engagement Tracking Audit'
         
-        # Technical Recommendation (1.3×)
+        # Error Detection (1.3×)
         if id_lower == '404_tracking' or id_lower == 'page404_error_tagging' or '404' in title_lower or 'error page' in title_lower:
-            return 'Technical Recommendation'
+            return 'Error Detection'
         
-        # Default fallback to Analytics Code Validation
-        return 'Analytics Code Validation'
+        # Tracking Stability Audit (1.1×) - Empty for now, but in scoring
+        # No scenarios map here yet
+        
+        # Tag Firing Behavior (1.3×)
+        if id_lower in ['multiple_server_calls', 'multiple_report_suite']:
+            return 'Tag Firing Behavior'
+        
+        # Default fallback
+        return 'Tag Presence Audit'
     
     def _calculate_weighted_score(self, scenario_results: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
@@ -710,12 +712,13 @@ class AdvancedAnalyticsAuditEngine:
         """
         # Category weights from PRD
         CATEGORY_WEIGHTS = {
-            'Analytics Code Validation': 1.5,
-            'Multiple Report Suite': 1.3,
-            'Form Tracking': 1.2,
-            'Button Click Tracking': 1.2,
-            'Scroll Depth Tracking': 1.0,
-            'Technical Recommendation': 1.3
+            'Tag Presence Audit': 1.5,
+            'Library Validation': 1.4,
+            'Interaction Tracking Audit': 1.2,
+            'Form & Engagement Tracking Audit': 1.2,
+            'Error Detection': 1.3,
+            'Tracking Stability Audit': 1.1,
+            'Tag Firing Behavior': 1.3
         }
         
         # Status to points mapping
@@ -1198,7 +1201,7 @@ class AdvancedAnalyticsAuditEngine:
         """Cleanup browser resources with event loop check"""
         # Check if there's a running event loop before attempting cleanup
         if not _has_running_event_loop():
-            logger.warning("⚠️ No running event loop - skipping async browser cleanup")
+            logger.warning("No running event loop - skipping async browser cleanup")
             return
         
         try:

@@ -17,6 +17,8 @@ import {
   Tag,
   ChevronUp,
   ChevronDown,
+  Settings,
+  AlertTriangle,
 } from "lucide-react"
 import {
   DropdownMenu,
@@ -117,14 +119,15 @@ interface AuditResultsProps {
   readonly projectId?: number
 }
 
-// Issue categories mapping (reduced to requested six cards)
+// Issue categories mapping (7 categories)
 const issueCategories = [
-  { name: "Analytical code presence", count: 0, icon: Code2, color: "bg-blue-100 text-blue-600" },
-  { name: "404 Error Tagging", count: 0, icon: AlertCircle, color: "bg-red-100 text-red-600" },
-  { name: "Multiple Report Suite", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
-  { name: "Button Click Tracking", count: 0, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
-  { name: "Scroll Depth", count: 0, icon: ScrollText, color: "bg-purple-100 text-purple-600" },
-  { name: "Form Tracking", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
+  { name: "Tag Presence Audit", count: 0, icon: Code2, color: "bg-blue-100 text-blue-600" },
+  { name: "Library Validation", count: 0, icon: Settings, color: "bg-cyan-100 text-cyan-600" },
+  { name: "Interaction Tracking Audit", count: 0, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
+  { name: "Form & Engagement Tracking Audit", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
+  { name: "Error Detection", count: 0, icon: AlertCircle, color: "bg-red-100 text-red-600" },
+  { name: "Tracking Stability Audit", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-600" },
+  { name: "Tag Firing Behavior", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
 ]
 
 // Removed mock datasets; pagewise view is disabled until per-page data is available
@@ -143,6 +146,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [visibleUrlCount, setVisibleUrlCount] = useState(10) // Initial items to show
   const [isLoadingMore, setIsLoadingMore] = useState(false)
   const loadMoreTriggerRef = React.useRef<HTMLDivElement>(null)
+  const downloadButtonRef = React.useRef<HTMLButtonElement>(null)
+  const [dropdownWidth, setDropdownWidth] = useState<number | undefined>(undefined)
 
   // Helper: Find matching benefit for a recommendation
   const findMatchingBenefit = (recLower: string, benefitMap: Record<string, string>, seenBenefits: Set<string>): string | null => {
@@ -664,7 +669,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const title = scenarioTitle.toLowerCase();
     const id = (scenarioId || '').toLowerCase();
     
-    // Button Click Tracking - Check FIRST to catch CTA tracking scenarios
+    // Interaction Tracking Audit - Check FIRST to catch CTA tracking scenarios
     if (
       title.includes('button click') || 
       title.includes('click tracking') ||
@@ -676,54 +681,62 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       (title.includes('button') && (title.includes('success') || title.includes('failure') || title.includes('tracking'))) ||
       (title.includes('link') && title.includes('tracking'))
     ) {
-      return 'Button Click Tracking';
+      return 'Interaction Tracking Audit';
     }
 
-    // 404 Error Tagging
+    // Error Detection
     if (title.includes('404') || title.includes('error page') || id.includes('404') || title.includes('error page tagging')) {
-      return '404 Error Tagging';
+      return 'Error Detection';
     }
 
-    // Multiple Report Suite (aggregate any RSID/report suite checks)
-    if (title.includes('report suite') || title.includes('rsid') || id.includes('rsid') || id.includes('report_suite') || title.includes('multiple report')) {
-      return 'Multiple Report Suite';
-    }
-
-    // Scroll Depth
-    if (title.includes('scroll') || id.includes('scroll') || title.includes('scroll depth')) {
-      return 'Scroll Depth';
-    }
-    
-    // Form Tracking (aggregate all form-related)
+    // Form & Engagement Tracking Audit
     if (
       title.includes('form') || id.includes('form') ||
       title.includes('form load') || id.includes('form_load') ||
       title.includes('form error') || id.includes('form_error') ||
       title.includes('form drop') || title.includes('abandon') || id.includes('form_drop') ||
       title.includes('form complete') || id.includes('form_complete') ||
-      title.includes('form interaction') || id.includes('form_interaction')
+      title.includes('form interaction') || id.includes('form_interaction') ||
+      title.includes('scroll') || id.includes('scroll') || title.includes('scroll depth')
     ) {
-      return 'Form Tracking';
+      return 'Form & Engagement Tracking Audit';
     }
-    
-    // Analytical code presence (formerly: Default analytics code presence in all pages)
-    // This should be checked LAST as it's the default fallback
+
+    // Tag Firing Behavior
+    if (
+      title.includes('multiple server') || id.includes('multiple_server') ||
+      title.includes('multiple report suite') || id.includes('multiple_report_suite') ||
+      (title.includes('report suite') && title.includes('multiple'))
+    ) {
+      return 'Tag Firing Behavior';
+    }
+
+    // Library Validation
+    if (
+      title.includes('dtm') || id.includes('dtm') ||
+      title.includes('rsid') || id.includes('rsid') ||
+      title.includes('pagename') || title.includes('page name') || id.includes('pagename')
+    ) {
+      return 'Library Validation';
+    }
+
+    // Tag Presence Audit
     if (
       title.includes('analytics code') ||
       title.includes('appmeasurement') ||
       title.includes('launch') ||
-      title.includes('dtm') ||
-      title.includes('tag manager') ||
-      id.includes('analytics') ||
-      title.includes('default analytics') ||
-      title.includes('page name') || title.includes('pagename') || title.includes('page reporting') ||
-      title.includes('spa') || title.includes('single page') || title.includes('virtual pageview')
+      title.includes('beacon') ||
+      title.includes('javascript') ||
+      id.includes('analytics')
     ) {
-      return 'Analytical code presence';
+      return 'Tag Presence Audit';
     }
 
+    // Tracking Stability Audit - Empty for now, but in mapping
+    // Reserved for future JS error detection scenarios
+
     // Default bucket
-    return 'Analytical code presence';
+    return 'Tag Presence Audit';
   };
 
   // NEW: Build category groups with iterations and groupStatus
@@ -763,17 +776,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       }, 'PASS');
 
       const displayTitle =
-        category === 'Button Click Tracking'
-          ? 'Button Click Analytics not tracked properly'
-          : category === 'Form Tracking'
-            ? 'Form Analytics not tracked properly'
-            : category === 'Scroll Depth'
-              ? 'Scroll Depth tracking not configured properly'
-              : category === '404 Error Tagging'
-                ? '404 Error page tagging not configured properly'
-                : category === 'Multiple Report Suite'
-                  ? 'Multiple report suite configuration issues'
-                  : 'Analytics issues detected';
+        category === 'Interaction Tracking Audit'
+          ? 'Interaction tracking not configured properly'
+          : category === 'Form & Engagement Tracking Audit'
+            ? 'Form and engagement tracking not configured properly'
+            : category === 'Error Detection'
+              ? 'Error page tagging not configured properly'
+              : category === 'Tag Firing Behavior'
+                ? 'Tag firing behavior issues detected'
+                : category === 'Library Validation'
+                  ? 'Library validation issues detected'
+                  : category === 'Tag Presence Audit'
+                    ? 'Tag presence issues detected'
+                    : category === 'Tracking Stability Audit'
+                      ? 'Tracking stability issues detected'
+                      : 'Analytics issues detected';
 
       return {
         category,
@@ -877,16 +894,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
     // Helper: Get display title for category
     const getDisplayTitle = (category: string): string => {
-      if (category === 'Button Click Tracking') {
-        return 'Button Click Analytics not tracked properly';
-      } else if (category === 'Form Tracking') {
-        return 'Form Analytics not tracked properly';
-      } else if (category === 'Scroll Depth') {
-        return 'Scroll Depth tracking not configured properly';
-      } else if (category === '404 Error Tagging') {
-        return '404 Error page tagging not configured properly';
-      } else if (category === 'Multiple Report Suite') {
-        return 'Multiple report suite configuration issues';
+      if (category === 'Interaction Tracking Audit') {
+        return 'Interaction tracking not configured properly';
+      } else if (category === 'Form & Engagement Tracking Audit') {
+        return 'Form and engagement tracking not configured properly';
+      } else if (category === 'Error Detection') {
+        return 'Error page tagging not configured properly';
+      } else if (category === 'Tag Firing Behavior') {
+        return 'Tag firing behavior issues detected';
+      } else if (category === 'Library Validation') {
+        return 'Library validation issues detected';
+      } else if (category === 'Tag Presence Audit') {
+        return 'Tag presence issues detected';
+      } else if (category === 'Tracking Stability Audit') {
+        return 'Tracking stability issues detected';
       } else {
         return 'Analytics issues detected';
       }
@@ -910,7 +931,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         if (!byCat[cat]) byCat[cat] = { iterations: [] };
 
         const urlForScenario = normalizeUrl(((s as any).source_url || url));
-        const isTargetCategory = cat === 'Button Click Tracking' || cat === 'Scroll Depth';
+        const isTargetCategory = cat === 'Interaction Tracking Audit' || cat === 'Form & Engagement Tracking Audit';
         const detailsText = (s.details || '').toString();
         const looksAggregated = detailsText.includes('Aggregated ') && detailsText.includes('• Interaction:');
 
@@ -1002,6 +1023,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     setVisibleUrlCount(10); // Reset to initial count when data changes
   }, [urlGroups.length]);
 
+  // Match dropdown width to button width
+  useEffect(() => {
+    if (downloadButtonRef.current) {
+      const width = downloadButtonRef.current.offsetWidth;
+      setDropdownWidth(width);
+    }
+  }, []);
+
   // Intersection Observer for lazy loading Issue List
   useEffect(() => {
     if (!loadMoreTriggerRef.current || visibleUrlCount >= urlGroups.length) return;
@@ -1040,13 +1069,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
   // Category normalization to group synonymous names
   const CATEGORY_ALIASES: Record<string, string> = {
-    'scroll depth': 'Scroll Depth',
-    'scroll tracking': 'Scroll Depth',
-    'page interaction': 'Scroll Depth', // if backend uses this for scroll
-    'button tracking': 'Button Click Tracking',
-    'button click tracking': 'Button Click Tracking',
-    'analytical code presence': 'Analytical code presence',
-    'analytics code presence': 'Analytical code presence',
+    // New category names
+    'tag presence audit': 'Tag Presence Audit',
+    'library validation': 'Library Validation',
+    'interaction tracking audit': 'Interaction Tracking Audit',
+    'form & engagement tracking audit': 'Form & Engagement Tracking Audit',
+    'error detection': 'Error Detection',
+    'tracking stability audit': 'Tracking Stability Audit',
+    'tag firing behavior': 'Tag Firing Behavior',
+    // Legacy category names (for backward compatibility)
+    'scroll depth': 'Form & Engagement Tracking Audit',
+    'scroll tracking': 'Form & Engagement Tracking Audit',
+    'button tracking': 'Interaction Tracking Audit',
+    'button click tracking': 'Interaction Tracking Audit',
+    'analytical code presence': 'Tag Presence Audit',
+    'analytics code presence': 'Tag Presence Audit',
+    '404 error tagging': 'Error Detection',
+    'multiple report suite': 'Tag Firing Behavior',
+    'form tracking': 'Form & Engagement Tracking Audit',
   };
 
   const normalizeCategoryName = (name?: string): string => {
@@ -1197,94 +1237,73 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   }
 
   return (
-    <div className="p-8">
+    <div className="px-8 pt-4 pb-8">
       {/* Header */}
-      <div className="mb-8">
-        <Button variant="ghost" onClick={onBack} className="mb-4">
+      <div className="mb-6">
+        <Button variant="ghost" onClick={onBack} className="mb-3">
           <ArrowLeft className="mr-2 h-4 w-4" />
               Back to Dashboard
             </Button>
         <div className="flex items-center justify-between">
             <div>
             <h1 className="mb-2 text-3xl font-bold text-gray-900">Audit Results</h1>
-            <p className="text-sm text-gray-600">Complete analysis of your website's analytics implementation</p>
+            <p className="text-sm text-gray-600 mb-0">Complete analysis of your website's analytics implementation</p>
             </div>
-          <div className="flex gap-3">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button className="bg-green-600 hover:bg-green-700">
-              <FileDown className="mr-2 h-4 w-4" />
-              Download Report
-                  <ChevronDown className="ml-2 h-4 w-4" />
-            </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onClick={() => handleDownloadReport('csv')}>
-                  <FileDown className="mr-2 h-4 w-4" />
-                  Download as CSV
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => handleDownloadReport('xlsx')}>
-                  <FileDown className="mr-2 h-4 w-4" />
-                  Download as Excel (XLSX)
-                </DropdownMenuItem>
-                <DropdownMenuItem onClick={() => handleDownloadReport('pdf')}>
-                  <FileDown className="mr-2 h-4 w-4" />
-                  Download as PDF
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
         </div>
       </div>
 
       {/* Row 1: Analytic score (left) and Analytical Issues by Category (right) - Same Height */}
-      <div className="mb-8 grid gap-4 lg:grid-cols-[280px_1fr]">
+      <div className="mb-4 grid gap-4 lg:grid-cols-[280px_1fr]">
         {/* Left: Analytic score */}
         <Card className="h-full">
-          <CardContent className="p-4">
-            <div className="flex flex-col items-center">
-              <h2 className="mb-4 text-lg font-bold text-gray-900">Analytic score</h2>
+          <CardContent className="p-6 h-full flex flex-col">
+            <div className="mb-3">
+              <h2 className="text-xl font-bold text-gray-900 text-center">Analytic score</h2>
+            </div>
+            
+            <div className="flex-1 flex items-center justify-center">
+              <div className="flex flex-col items-center">
+                <div className="relative mb-4">
+                  <svg width="260" height="130" viewBox="0 0 240 120" className="overflow-visible">
+                    {/* Background arc */}
+                    <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
 
-              <div className="relative mb-4">
-                <svg width="240" height="120" viewBox="0 0 240 120" className="overflow-visible">
-                  {/* Background arc */}
-                  <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
+                    {/* Active score arc with PRD-based color coding */}
+                    {overallScore !== null && (
+                      <path
+                        d={getArcPath(0, scoreAngle)}
+                        fill="none"
+                        stroke={
+                          overallScore >= 90 ? "#22c55e" :  // Excellent - Green
+                          overallScore >= 75 ? "#84cc16" :  // Good - Light Green
+                          overallScore >= 60 ? "#eab308" :  // Fair - Yellow
+                          overallScore >= 40 ? "#f97316" :  // Poor - Orange
+                          "#ef4444"                         // Critical - Red
+                        }
+                        strokeWidth="20"
+                        strokeLinecap="round"
+                      />
+                    )}
 
-                  {/* Active score arc with PRD-based color coding */}
-                  {overallScore !== null && (
-                    <path
-                      d={getArcPath(0, scoreAngle)}
-                      fill="none"
-                      stroke={
-                        overallScore >= 90 ? "#22c55e" :  // Excellent - Green
-                        overallScore >= 75 ? "#84cc16" :  // Good - Light Green
-                        overallScore >= 60 ? "#eab308" :  // Fair - Yellow
-                        overallScore >= 40 ? "#f97316" :  // Poor - Orange
-                        "#ef4444"                         // Critical - Red
-                      }
-                      strokeWidth="20"
-                      strokeLinecap="round"
-                    />
-                  )}
+                    {/* Score text */}
+                    <text x="120" y="82" textAnchor="middle" className="text-3xl font-bold" fill="#1f2937">
+                      {overallScore !== null ? overallScore : '--'}
+                    </text>
+                    <text x="120" y="100" textAnchor="middle" className="text-xs" fill="#6b7280">
+                      {overallScore !== null ? 'out of 100' : ''}
+                    </text>
+                  </svg>
+                </div>
 
-                  {/* Score text */}
-                  <text x="120" y="82" textAnchor="middle" className="text-3xl font-bold" fill="#1f2937">
-                    {overallScore !== null ? overallScore : '--'}
-                  </text>
-                  <text x="120" y="100" textAnchor="middle" className="text-xs" fill="#6b7280">
-                    {overallScore !== null ? 'out of 100' : ''}
-                  </text>
-                </svg>
+                <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
+                
+                {/* PRD-based status description */}
+                {scoreStatus.description && (
+                  <p className="mb-0 text-center text-xs text-gray-600 px-2">
+                    {scoreStatus.description}
+                  </p>
+                )}
               </div>
-
-              <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
-              
-              {/* PRD-based status description */}
-              {scoreStatus.description && (
-                <p className="mb-0 text-center text-xs text-gray-600 px-2">
-                  {scoreStatus.description}
-                </p>
-              )}
             </div>
           </CardContent>
         </Card>
@@ -1371,9 +1390,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               {dynamicIssueCategories.map((category) => {
                 const Icon = category.icon
                 return (
-                  <Card key={category.name} className="cursor-pointer transition-shadow hover:shadow-md">
-                    <CardContent className="p-6">
-                      <div className="flex items-center justify-between">
+                  <Card key={category.name} className="cursor-pointer transition-shadow hover:shadow-md h-[75px]">
+                    <CardContent className="px-6 py-2 h-full flex items-center">
+                      <div className="flex items-center justify-between w-full">
                         <div className="flex items-center gap-3">
                           <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${category.color}`}>
                             <Icon className="h-5 w-5" />
@@ -1399,7 +1418,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       {/* Row 2: Audit Summary, Recommendations, and Benefits - Fixed Height */}
       {/* Summary matches Health Score (280px), Recommendations and Benefits together match Issues section width (1fr) */}
       {/* Each of Recommendations and Benefits matches the width of one issue card above */}
-      <div className="mb-8 grid gap-4 lg:grid-cols-[280px_1fr]">
+      <div className="mb-4 grid gap-4 lg:grid-cols-[280px_1fr]">
         {/* Left: Audit Summary - matches Health Score width */}
         <Card className="h-[200px]">
           <CardHeader className="pb-3">
@@ -1431,7 +1450,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               </div>
             </CardHeader>
             <CardContent className="flex-1 overflow-hidden">
-              <div className="h-full overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thin-blue">
+              <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                 {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
                   auditData!.recommendations.map((rec, idx) => (
                     <div key={`recommendation-${idx}-${rec.substring(0, 30)}`} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
@@ -1452,7 +1471,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <CardTitle className="text-base">Benefits</CardTitle>
             </CardHeader>
             <CardContent className="flex-1 overflow-hidden">
-              <div className="h-full overflow-y-auto space-y-2 pr-2 scrollbar-thin scrollbar-thin-green">
+              <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                 {computedBenefits.length > 0 ? (
                   computedBenefits.map((benefit: string, idx: number) => (
                     <div key={`benefit-${idx}-${benefit.substring(0, 20)}`} className="flex gap-3 rounded-lg border border-green-200 bg-green-50 p-2.5">
@@ -1474,9 +1493,38 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <CardHeader>
           <div className="flex items-center justify-between">
             <CardTitle className="text-lg">Issue List</CardTitle>
-            <Button variant="outline" size="sm" onClick={toggleAllUrls}>
-              {areAllExpanded ? "Collapse All" : "Expand All"}
-            </Button>
+            <div className="flex items-center gap-2">
+              <Button variant="outline" size="sm" onClick={toggleAllUrls}>
+                {areAllExpanded ? "Collapse All" : "Expand All"}
+              </Button>
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button ref={downloadButtonRef} size="sm" className="bg-green-600 hover:bg-green-700">
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download Report
+                    <ChevronDown className="ml-2 h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent 
+                  align="end" 
+                  style={dropdownWidth ? { width: `${dropdownWidth}px` } : undefined}
+                  className="min-w-[var(--radix-dropdown-menu-trigger-width)]"
+                >
+                  <DropdownMenuItem onClick={() => handleDownloadReport('csv')}>
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download as CSV
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => handleDownloadReport('xlsx')}>
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download as Excel
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => handleDownloadReport('pdf')}>
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download as PDF
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
+            </div>
           </div>
         </CardHeader>
         <CardContent className="space-y-4">

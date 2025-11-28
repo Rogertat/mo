@@ -596,7 +596,7 @@ export default function EnvironmentDetailsPage() {
                               </DropdownMenuItem>
                               <DropdownMenuItem onClick={() => handleDownloadReport(env, 'xlsx')}>
                                 <FileDown className="mr-2 h-4 w-4" />
-                                Download as Excel (XLSX)
+                                Download as Excel
                               </DropdownMenuItem>
                               <DropdownMenuItem onClick={() => handleDownloadReport(env, 'pdf')}>
                                 <FileDown className="mr-2 h-4 w-4" />

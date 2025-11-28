@@ -240,7 +240,10 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                   <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">
                       <p className="text-sm text-gray-700 leading-relaxed">
-                        Analyze your current analytics setup to detect missing tags, payload issues, and event gaps for a reliable tracking foundation.
+                        If you're not sure what KPIs you need, choose this.
+                      </p>
+                      <p className="text-sm text-gray-700 leading-relaxed">
+                        AutoAnalytics will analyze your site and recommend the right tracking goals.
                       </p>
                     </div>
                     <Button
@@ -262,7 +265,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                   <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">
                       <p className="text-sm text-gray-700 leading-relaxed">
-                        Begin by selecting the KPIs you want to measure. AutoAnalytics will build your measurement framework based on your goals.
+                      If you already know your business goals, choose this to manually define your KPIs.
                       </p>
                     </div>
                     <Button

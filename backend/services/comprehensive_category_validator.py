@@ -86,7 +86,7 @@ class ComprehensiveAuditService:
             # Discover URLs if multi-URL audit
             urls_to_process = [url]  # Start with the single URL
             if audit_depth != "single":
-                audit_logger.info(f"🔍 Multi-URL audit requested (depth: {audit_depth}, limit: {url_limit})")
+                audit_logger.info(f"Multi-URL audit requested (depth: {audit_depth}, limit: {url_limit})")
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
                     "progress_percentage": 0,
@@ -97,14 +97,14 @@ class ComprehensiveAuditService:
                 try:
                     # Ensure URL has protocol for crawling
                     crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
-                    audit_logger.info(f"🌐 Crawling {crawl_url} to discover URLs...")
+                    audit_logger.info(f"Crawling {crawl_url} to discover URLs...")
                     discovered_urls = await crawl_page(crawl_url)
-                    audit_logger.info(f" Discovered {len(discovered_urls)} URLs")
+                    audit_logger.info(f"Discovered {len(discovered_urls)} URLs")
                     
                     # Limit to the requested depth
                     if len(discovered_urls) > url_limit:
                         urls_to_process = discovered_urls[:url_limit]
-                        audit_logger.info(f"📊 Limited to {url_limit} URLs as per audit depth")
+                        audit_logger.info(f"Limited to {url_limit} URLs as per audit depth")
                     else:
                         urls_to_process = discovered_urls
                     
@@ -112,7 +112,7 @@ class ComprehensiveAuditService:
                     if url not in urls_to_process:
                         urls_to_process.insert(0, url)
                     
-                    audit_logger.info(f"🎯 Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
+                    audit_logger.info(f"Will process {len(urls_to_process)} URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     
                     # Update progress
                     await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -123,7 +123,7 @@ class ComprehensiveAuditService:
                         "total_urls": len(urls_to_process)
                     })
                 except Exception as crawl_error:
-                    audit_logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
+                    audit_logger.error(f"URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
                     urls_to_process = [url]  # Fall back to single URL
             
             # Send initial WebSocket status update
@@ -150,7 +150,7 @@ class ComprehensiveAuditService:
                     batch_end = min(batch_start + self.MAX_CONCURRENT_AUDITS, total_urls)
                     batch_urls = urls_to_process[batch_start:batch_end]
                     
-                    audit_logger.info(f"🚀 Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
+                    audit_logger.info(f"Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
                     
                     # Create tasks for this batch
                     tasks = [
@@ -175,7 +175,7 @@ class ComprehensiveAuditService:
                         
                         if isinstance(result, Exception):
                             # Handle unexpected exceptions
-                            error_msg = f"❌ Unexpected error processing URL {batch_start + i + 1}/{total_urls} ({target_url}): {str(result)}"
+                            error_msg = f"Unexpected error processing URL {batch_start + i + 1}/{total_urls} ({target_url}): {str(result)}"
                             audit_logger.error(error_msg)
                             failed_urls.append({
                                 'url': target_url,
@@ -217,7 +217,7 @@ class ComprehensiveAuditService:
                     audit_logger.info(f" Completed batch: {len(batch_urls)} URLs processed")
                 
                 # Aggregate results from all URLs
-                audit_logger.info(f"📊 Aggregating results from {total_urls} URL(s)")
+                audit_logger.info(f"Aggregating results from {total_urls} URL(s)")
                 audit_data = self._aggregate_multi_url_results(
                     all_scenario_results, all_technical_details, total_urls, audit_session_id, failed_urls
                 )
@@ -389,14 +389,14 @@ class ComprehensiveAuditService:
             })
             
             # Final summary logging
-            audit_logger.info("🎉 Audit completed successfully!")
-            audit_logger.info("📈 Final Results Summary:")
-            audit_logger.info(f"   🔍 URL processed: {url}")
-            audit_logger.info(f"   📊 Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
-            audit_logger.info(f"   🏥 Health score: {audit_data.get('health_score', 0)}%")
-            audit_logger.info(f"    Passed scenarios: {audit_data.get('passed_scenarios', 0)}")
-            audit_logger.info(f"   ❌ Failed scenarios: {audit_data.get('failed_scenarios', 0)}")
-            audit_logger.info(f"   ⚠️ Warning scenarios: {audit_data.get('warning_scenarios', 0)}")
+            audit_logger.info("Audit completed successfully!")
+            audit_logger.info("Final Results Summary:")
+            audit_logger.info(f"   URL processed: {url}")
+            audit_logger.info(f"   Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
+            audit_logger.info(f"   Health score: {audit_data.get('health_score', 0)}%")
+            audit_logger.info(f"   Passed scenarios: {audit_data.get('passed_scenarios', 0)}")
+            audit_logger.info(f"   Failed scenarios: {audit_data.get('failed_scenarios', 0)}")
+            audit_logger.info(f"   Warning scenarios: {audit_data.get('warning_scenarios', 0)}")
             
             return audit_data
             
@@ -418,7 +418,7 @@ class ComprehensiveAuditService:
         """
         Process a single URL through the audit engine
         """
-        audit_logger.info(f"🔍 Starting analysis for URL {url_index}/{total_urls}: {url}")
+        audit_logger.info(f"Starting analysis for URL {url_index}/{total_urls}: {url}")
         
         # Initialize real-time monitoring
         from .real_time_audit_monitor import get_audit_monitor
@@ -444,31 +444,31 @@ class ComprehensiveAuditService:
         
         # Use advanced analytics audit engine for actual website analysis
         try:
-            audit_logger.info(f"🚀 Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
             from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
             advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
-            audit_logger.info(" Advanced analytics audit engine initialized successfully")
-            audit_logger.info(f"🎯 Processing URL {url_index}/{total_urls}: {url}")
+            audit_logger.info("Advanced analytics audit engine initialized successfully")
+            audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
             
             audit_data = await advanced_engine.run_comprehensive_audit(url, audit_logger)
             
-            audit_logger.info(f" Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
-            audit_logger.info(f"📊 Results for URL {url_index}/{total_urls}:")
-            audit_logger.info(f"   🆔 Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
-            audit_logger.info(f"   📋 Scenario results count: {len(audit_data.get('scenario_results', []))}")
-            audit_logger.info(f"   🏥 Health score: {audit_data.get('health_score', 0)}%")
-            audit_logger.info(f"   📊 Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
+            audit_logger.info(f"Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Results for URL {url_index}/{total_urls}:")
+            audit_logger.info(f"   Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
+            audit_logger.info(f"   Scenario results count: {len(audit_data.get('scenario_results', []))}")
+            audit_logger.info(f"   Health score: {audit_data.get('health_score', 0)}%")
+            audit_logger.info(f"   Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
             
             # Send WebSocket updates during audit
             for scenario in audit_data.get('scenario_results', []):
                 await websocket_manager.send_scenario_update(audit_session_id, scenario)
             
-            audit_logger.info(f"🎉 Successfully completed analysis for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Successfully completed analysis for URL {url_index}/{total_urls}")
             return audit_data
             
         except Exception as e:
-            audit_logger.error(f"❌ Advanced analytics audit engine failed for URL {url_index}/{total_urls}: {e}")
-            audit_logger.info(f"🔄 Falling back to mock Adobe Analytics data for URL {url_index}/{total_urls}")
+            audit_logger.error(f"Advanced analytics audit engine failed for URL {url_index}/{total_urls}: {e}")
+            audit_logger.info(f"Falling back to mock Adobe Analytics data for URL {url_index}/{total_urls}")
             
             # Send WebSocket error update
             await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -482,7 +482,7 @@ class ComprehensiveAuditService:
             
             # Use mock data for Adobe Analytics
             audit_data = self._get_comprehensive_audit_data(url)
-            audit_logger.info(f"📊 Mock data generated for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Mock data generated for URL {url_index}/{total_urls}")
             return audit_data
     
     async def _process_url_batch(
@@ -509,7 +509,7 @@ class ComprehensiveAuditService:
             Dict containing either success results or error information
         """
         try:
-            audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {url}")
+                audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
             
             # Create a fresh database session for this parallel task
             with DatabaseSessionManager() as audit_db:
@@ -534,7 +534,7 @@ class ComprehensiveAuditService:
                 }
                 
         except Exception as e:
-            error_msg = f"❌ Failed to process URL {url_index}/{total_urls} ({url}): {str(e)}"
+            error_msg = f"Failed to process URL {url_index}/{total_urls} ({url}): {str(e)}"
             audit_logger.error(error_msg)
             logger.error(f"URL processing error: {str(e)}")
             

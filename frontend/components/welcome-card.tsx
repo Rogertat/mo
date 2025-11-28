@@ -46,14 +46,14 @@ export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedC
       iconColor: 'text-green-600' 
     },
     { 
-      label: 'Deploy', 
+      label: 'Deploys Initiated', 
       value: deployCount ?? 0, 
       icon: Upload, 
       bgColor: 'bg-teal-100', 
       iconColor: 'text-teal-600' 
     },
     { 
-      label: 'Validate', 
+      label: 'Validates Performed', 
       value: validatedCount ?? 0, 
       icon: CheckCircle, 
       bgColor: 'bg-purple-100', 

@@ -562,7 +562,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             disabled={isDisabled}
           >
             <FileDown className="mr-2 h-4 w-4" />
-            Download as Excel (XLSX)
+            Download as Excel
           </DropdownMenuItem>
           <DropdownMenuItem 
             onClick={() => handleDownloadProjectReport(project, 'pdf')}

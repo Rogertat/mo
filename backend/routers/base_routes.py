@@ -2068,7 +2068,7 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
         # Check for cancellation before starting
         from services.comprehensive_audit_service import ComprehensiveAuditService
         if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
-            logger.info(f"🛑 Background audit cancelled before starting: {audit_session_id}")
+            logger.info(f"Background audit cancelled before starting: {audit_session_id}")
             return
         
         # Use proper database session management for background task
@@ -2076,21 +2076,21 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
         
         # Log audit depth for debugging
         audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
-        logger.info(f"🚀 Starting background audit with depth: '{audit_depth_value}' (type: {type(audit_depth_value)})")
-        logger.info(f"📊 Multi-URL audit: {'Yes' if audit_depth_value != 'single' else 'No (single page)'}")
-        logger.info(f"📋 Full request audit_depth field: '{request.audit_depth}'")
+        logger.info(f"Starting background audit with depth: '{audit_depth_value}' (type: {type(audit_depth_value)})")
+        logger.info(f"Multi-URL audit: {'Yes' if audit_depth_value != 'single' else 'No (single page)'}")
+        logger.info(f"Full request audit_depth field: '{request.audit_depth}'")
         
         with get_db_session() as background_db:
             # Check for cancellation before creating service
             if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
-                logger.info(f"🛑 Background audit cancelled before service creation: {audit_session_id}")
+                logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
                 return
             
             # 🚨 SIMPLIFIED: Let ComprehensiveAuditService handle everything
             service = ComprehensiveAuditService(background_db)
             # Ensure audit_depth is passed correctly - use the value we logged
             passed_depth = audit_depth_value if audit_depth_value else "single"
-            logger.info(f"🔍 Passing audit_depth to service: '{passed_depth}'")
+            logger.info(f"Passing audit_depth to service: '{passed_depth}'")
             result = await service.create_comprehensive_audit(
                 project_id=request.project_id,
                 url=request.url,

@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Import icons individually for better tree-shaking
-import { Tag, Target, Trash2, CheckCircle, Activity, TrendingUp, Upload, Plus } from "lucide-react";
+import { Tag, Target, Trash2, CheckCircle, Plus } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -1125,50 +1125,11 @@ export default function Dashboard() {
         {dashboardCounts.total_projects > 0 && (
           <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative transition-all duration-200 hover:shadow-lg hover:-translate-y-1">
             <div className="px-4 pt-4 pb-4">
-              <div className="mb-6">
-                <h2 className="text-2xl font-semibold mb-2">Project Overview</h2>
-                <p className="text-sm text-muted-foreground">
-                  Manage and monitor all your analytics projects with complete visibility.
-                </p>
-              </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">
-                <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                  <div className="rounded-full bg-blue-100 p-2 flex-shrink-0">
-                    <Activity className="h-6 w-6 text-blue-600" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-muted-foreground">Active Projects</p>
-                    <h3 className="text-2xl font-bold">{dashboardCounts.total_projects}</h3>
-                  </div>
-                </div>
-                <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                  <div className="rounded-full bg-orange-100 p-2 flex-shrink-0">
-                    <TrendingUp className="h-6 w-6 text-orange-600" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-muted-foreground">Goals Tracked</p>
-                    <h3 className="text-2xl font-bold">{dashboardCounts.total_goals}</h3>
-                  </div>
-                </div>
-                <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                  <div className="rounded-full bg-teal-100 p-2 flex-shrink-0">
-                    <Upload className="h-6 w-6 text-teal-600" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-muted-foreground">Deploy</p>
-                    <h3 className="text-2xl font-bold">{deployCount}</h3>
-                  </div>
-                </div>
-                <div className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm">
-                  <div className="rounded-full bg-purple-100 p-2 flex-shrink-0">
-                    <CheckCircle className="h-6 w-6 text-purple-600" />
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium text-muted-foreground">Validate</p>
-                    <h3 className="text-2xl font-bold">{validatedCount}</h3>
-                  </div>
-                </div>
-              </div>
+              <WelcomeCard 
+                dashboardCounts={dashboardCounts}
+                deployCount={deployCount}
+                validatedCount={validatedCount}
+              />
             </div>
           </div>
         )}
@@ -1276,7 +1237,7 @@ export default function Dashboard() {
               </div>
               <div className="flex-1">
                 <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 2: Deploy
+                  Step 2: Deploys Initiated
                 </h3>
                 <p className="text-sm text-muted-foreground mb-2">
                   Configure and generate tags automatically. <br />
@@ -1294,7 +1255,7 @@ export default function Dashboard() {
               </div>
               <div className="flex-1">
                 <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 3: Validate
+                  Step 3: Validates Performed
                 </h3>
                 <p className="text-sm text-muted-foreground mb-2">
                   Validate your implementation with automated tag checks. <br />

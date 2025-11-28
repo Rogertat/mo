@@ -668,7 +668,7 @@ async def run_parallel_analysis(url: str, proxies: List[Dict], audit_session_id:
     if audit_session_id:
         from .comprehensive_audit_service import ComprehensiveAuditService
         if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
-            print(f"🛑 CTA analysis cancelled before starting: {audit_session_id}")
+            print(f"CTA analysis cancelled before starting: {audit_session_id}")
             return []
     
     # Create work queue with iterations 0-9

@@ -35,7 +35,7 @@ def _has_running_event_loop() -> bool:
 async def _safe_cleanup_browser_resources(context=None, browser=None, playwright=None):
     """Safely clean up browser resources with event loop check"""
     if not _has_running_event_loop():
-        logger.warning("⚠️ No running event loop - skipping async browser cleanup")
+        logger.warning("No running event loop - skipping async browser cleanup")
         return
     
     try:
@@ -46,7 +46,7 @@ async def _safe_cleanup_browser_resources(context=None, browser=None, playwright
         if playwright:
             await playwright.stop()
     except Exception as e:
-        logger.error(f"⚠️ Error during browser cleanup: {e}")
+        logger.error(f"Error during browser cleanup: {e}")
 
 class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
@@ -202,17 +202,17 @@ class ComprehensiveAuditService:
         
         # Check for cancellation before starting
         if self.is_audit_cancelled(audit_session_id):
-            audit_logger.info(f"🛑 Comprehensive audit cancelled before starting: {audit_session_id}")
+            audit_logger.info(f"Comprehensive audit cancelled before starting: {audit_session_id}")
             return self._create_cancelled_result(url)
         
         try:
             # Normalize audit_depth to ensure consistent string comparison
             audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
-            audit_logger.info(f"🔍 Audit depth received: '{audit_depth}'")
+            audit_logger.info(f"Audit depth received: '{audit_depth}'")
             
             # Get the URL limit based on audit depth
             url_limit = self._convert_audit_depth_to_limit(audit_depth_normalized)
-            audit_logger.info(f"📊 URL limit calculated: {url_limit} (for depth: '{audit_depth_normalized}')")
+            audit_logger.info(f"URL limit calculated: {url_limit} (for depth: '{audit_depth_normalized}')")
             
             # Normalize the base URL first to ensure consistent deduplication
             normalized_base_url = self._normalize_url(url)
@@ -220,7 +220,7 @@ class ComprehensiveAuditService:
             # Discover URLs if multi-URL audit
             urls_to_process = [normalized_base_url]  # Start with normalized base URL
             if audit_depth_normalized != "single":
-                audit_logger.info(f"🔍 Multi-URL audit mode enabled (depth: '{audit_depth_normalized}', limit: {url_limit})")
+                audit_logger.info(f"Multi-URL audit mode enabled (depth: '{audit_depth_normalized}', limit: {url_limit})")
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
                     "progress_percentage": 0,
@@ -231,9 +231,9 @@ class ComprehensiveAuditService:
                 try:
                     # Ensure URL has protocol for crawling
                     crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
-                    audit_logger.info(f"🌐 Crawling {crawl_url} to discover URLs...")
+                    audit_logger.info(f"Crawling {crawl_url} to discover URLs...")
                     discovered_urls = await crawl_page(crawl_url)
-                    audit_logger.info(f" Discovered {len(discovered_urls)} URLs")
+                    audit_logger.info(f"Discovered {len(discovered_urls)} URLs")
                     
                     # Normalize all discovered URLs for deduplication
                     normalized_discovered = [self._normalize_url(u) for u in discovered_urls]
@@ -247,14 +247,14 @@ class ComprehensiveAuditService:
                     # Limit to the requested depth
                     if len(urls_to_process) > url_limit:
                         urls_to_process = urls_to_process[:url_limit]
-                        audit_logger.info(f"📊 Limited to {url_limit} URLs as per audit depth")
+                        audit_logger.info(f"Limited to {url_limit} URLs as per audit depth")
                     
                     # Log deduplication results
                     duplicates_removed = len(candidate_list) - len(urls_to_process)
                     if duplicates_removed > 0:
-                        audit_logger.info(f"🔧 Deduplication: Removed {duplicates_removed} duplicate URL(s)")
+                        audit_logger.info(f"Deduplication: Removed {duplicates_removed} duplicate URL(s)")
                     
-                    audit_logger.info(f"🎯 Will process {len(urls_to_process)} unique URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
+                    audit_logger.info(f"Will process {len(urls_to_process)} unique URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     
                     # Update progress - still 0% since no URLs completed yet
                     await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -266,11 +266,11 @@ class ComprehensiveAuditService:
                         "completed_urls": 0
                     })
                 except Exception as crawl_error:
-                    audit_logger.error(f"❌ URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
+                    audit_logger.error(f"URL crawling failed: {str(crawl_error)}. Proceeding with single URL.")
                     urls_to_process = [normalized_base_url]  # Fall back to normalized single URL
             else:
-                audit_logger.info(f"✅ Single page audit mode - will process only the provided URL: {normalized_base_url}")
-                audit_logger.info("📊 Single page mode confirmed - no URL crawling will occur")
+                audit_logger.info(f"Single page audit mode - will process only the provided URL: {normalized_base_url}")
+                audit_logger.info("Single page mode confirmed - no URL crawling will occur")
             
             # Send initial WebSocket status update
             await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -290,8 +290,8 @@ class ComprehensiveAuditService:
                 all_technical_details = []
                 failed_urls = []
                 
-                # 🎯 OPTIMIZATION: Launch ONE shared browser for all URLs
-                audit_logger.info("🚀 Launching single shared browser for all URLs...")
+                # OPTIMIZATION: Launch ONE shared browser for all URLs
+                audit_logger.info("Launching single shared browser for all URLs...")
                 shared_browser = None
                 shared_context = None
                 shared_playwright = None
@@ -312,14 +312,14 @@ class ComprehensiveAuditService:
                         user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
                         viewport={'width': 1920, 'height': 1080}
                     )
-                    audit_logger.info("✅ Shared browser launched successfully")
+                    audit_logger.info("Shared browser launched successfully")
                     
                     # Create semaphore to limit concurrent pages (3-5 max)
                     semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
-                    audit_logger.info(f"📊 Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages")
+                    audit_logger.info(f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages")
                 
                 except Exception as browser_error:
-                    audit_logger.error(f"❌ Failed to launch shared browser: {browser_error}")
+                    audit_logger.error(f"Failed to launch shared browser: {browser_error}")
                     # Fallback to old behavior (individual browsers)
                     shared_browser = None
                     shared_context = None
@@ -332,7 +332,7 @@ class ComprehensiveAuditService:
                 for batch_start in range(0, total_urls, self.MAX_CONCURRENT_AUDITS):
                     # Check for cancellation before processing each batch
                     if self.is_audit_cancelled(audit_session_id):
-                        audit_logger.info(f"🛑 Audit cancelled by user. Stopping at batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}")
+                        audit_logger.info(f"Audit cancelled by user. Stopping at batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}")
                         # Validate progress calculation for cancellation
                         if total_urls > 0 and len(completed_urls) >= 0 and len(completed_urls) <= total_urls:
                             progress = int((len(completed_urls) / total_urls) * 100)
@@ -359,7 +359,7 @@ class ComprehensiveAuditService:
                     batch_end = min(batch_start + self.MAX_CONCURRENT_AUDITS, total_urls)
                     batch_urls = urls_to_process[batch_start:batch_end]
                     
-                    audit_logger.info(f"🚀 Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
+                    audit_logger.info(f"Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
                     
                     # Create tasks for this batch - pass shared browser and semaphore
                     tasks = [
@@ -388,7 +388,7 @@ class ComprehensiveAuditService:
                         
                         if isinstance(result, Exception):
                             # Handle unexpected exceptions
-                            error_msg = f"❌ Unexpected error processing URL {url_index}/{total_urls} ({target_url}): {str(result)}"
+                            error_msg = f"Unexpected error processing URL {url_index}/{total_urls} ({target_url}): {str(result)}"
                             audit_logger.error(error_msg)
                             failed_urls.append({
                                 'url': target_url,
@@ -441,7 +441,7 @@ class ComprehensiveAuditService:
                             "completed_urls": completed_count
                         })
                     
-                    audit_logger.info(f" Completed batch: {len(batch_urls)} URLs processed")
+                    audit_logger.info(f"Completed batch: {len(batch_urls)} URLs processed")
                 
                 # Compose flat single-URL-like result across all URLs (no grouping) for ALL depths
                 total_scenarios_calc = len(all_scenario_results)
@@ -564,7 +564,7 @@ class ComprehensiveAuditService:
                     "scenario_results": all_scenario_results
                 }
                 
-                audit_logger.info(f" All analysis complete")
+                audit_logger.info(f"All analysis complete")
                 audit_logger.info(f"Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
                 audit_logger.info(f"Total scenario results: {len(audit_data.get('scenario_results', []))}")
                 
@@ -592,9 +592,9 @@ class ComprehensiveAuditService:
                         pass
                 raise
             finally:
-                # 🎯 OPTIMIZATION: Clean up shared browser after all URLs processed
+                # OPTIMIZATION: Clean up shared browser after all URLs processed
                 if shared_browser and shared_context:
-                    audit_logger.info("🧹 Cleaning up shared browser...")
+                    audit_logger.info("Cleaning up shared browser...")
                     try:
                         # Use safe cleanup that checks for running event loop
                         await _safe_cleanup_browser_resources(
@@ -602,13 +602,13 @@ class ComprehensiveAuditService:
                             browser=shared_browser,
                             playwright=shared_playwright
                         )
-                        audit_logger.info("✅ Shared browser cleaned up successfully")
+                        audit_logger.info("Shared browser cleaned up successfully")
                     except Exception as cleanup_error:
-                        audit_logger.error(f"⚠️ Error during shared browser cleanup: {cleanup_error}")
+                        audit_logger.error(f"Error during shared browser cleanup: {cleanup_error}")
             
             # Check if audit was cancelled before saving - if so, skip all database updates
             if self.is_audit_cancelled(audit_session_id):
-                audit_logger.info("🛑 Audit was cancelled - skipping database save to preserve CANCELLED status")
+                audit_logger.info("Audit was cancelled - skipping database save to preserve CANCELLED status")
                 # Return early without saving anything
                 return audit_data
             
@@ -633,7 +633,7 @@ class ComprehensiveAuditService:
                 
                 # CRITICAL: If audit is already CANCELLED, don't overwrite anything
                 if audit and audit.overall_status == "CANCELLED":
-                    audit_logger.info("🛑 Audit is CANCELLED - preserving status and not overwriting any data")
+                    audit_logger.info("Audit is CANCELLED - preserving status and not overwriting any data")
                     return audit
                 
                 if audit:
@@ -787,14 +787,14 @@ class ComprehensiveAuditService:
             })
             
             # Final summary logging
-            audit_logger.info("🎉 Audit completed successfully!")
-            audit_logger.info(f"📈 Final Results Summary:")
-            audit_logger.info(f"   🔍 URL processed: {url}")
-            audit_logger.info(f"   📊 Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
-            audit_logger.info(f"   🏥 Health score: {audit_data.get('health_score', 0)}%")
-            audit_logger.info(f"    Passed scenarios: {audit_data.get('passed_scenarios', 0)}")
-            audit_logger.info(f"   ❌ Failed scenarios: {audit_data.get('failed_scenarios', 0)}")
-            audit_logger.info(f"   ⚠️ Warning scenarios: {audit_data.get('warning_scenarios', 0)}")
+            audit_logger.info("Audit completed successfully!")
+            audit_logger.info(f"Final Results Summary:")
+            audit_logger.info(f"   URL processed: {url}")
+            audit_logger.info(f"   Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
+            audit_logger.info(f"   Health score: {audit_data.get('health_score', 0)}%")
+            audit_logger.info(f"   Passed scenarios: {audit_data.get('passed_scenarios', 0)}")
+            audit_logger.info(f"   Failed scenarios: {audit_data.get('failed_scenarios', 0)}")
+            audit_logger.info(f"   Warning scenarios: {audit_data.get('warning_scenarios', 0)}")
             
             return audit_data
             
@@ -816,7 +816,7 @@ class ComprehensiveAuditService:
         """
         Process a single URL through the audit engine
         """
-        audit_logger.info(f"🔍 Starting analysis for URL {url_index}/{total_urls}: {url}")
+        audit_logger.info(f"Starting analysis for URL {url_index}/{total_urls}: {url}")
         
         # Initialize real-time monitoring
         from .real_time_audit_monitor import get_audit_monitor
@@ -843,20 +843,20 @@ class ComprehensiveAuditService:
         
         # Check for cancellation before starting advanced analytics engine
         if self.is_audit_cancelled(audit_session_id):
-            audit_logger.info(f"🛑 Single URL processing cancelled before advanced engine: {audit_session_id}")
+            audit_logger.info(f"Single URL processing cancelled before advanced engine: {audit_session_id}")
             return self._create_cancelled_result(url)
         
         # Use advanced analytics audit engine for actual website analysis
         try:
-            audit_logger.info(f"🚀 Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
             from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
             advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
-            audit_logger.info(" Advanced analytics audit engine initialized successfully")
-            audit_logger.info(f"🎯 Processing URL {url_index}/{total_urls}: {url}")
+            audit_logger.info("Advanced analytics audit engine initialized successfully")
+            audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
             
             # Check for cancellation before calling advanced engine
             if self.is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"🛑 Single URL processing cancelled before calling advanced engine: {audit_session_id}")
+                audit_logger.info(f"Single URL processing cancelled before calling advanced engine: {audit_session_id}")
                 return self._create_cancelled_result(url)
             
             # Get normalized base URL from the audit context
@@ -864,12 +864,12 @@ class ComprehensiveAuditService:
             normalized_base_url = self._normalize_url(url) if hasattr(self, '_normalize_url') else url
             audit_data = await advanced_engine.run_comprehensive_audit(url, audit_logger, audit_session_id=audit_session_id, base_url=normalized_base_url)
             
-            audit_logger.info(f" Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
-            audit_logger.info(f"📊 Results for URL {url_index}/{total_urls}:")
-            audit_logger.info(f"   🆔 Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
-            audit_logger.info(f"   📋 Scenario results count: {len(audit_data.get('scenario_results', []))}")
-            audit_logger.info(f"   🏥 Health score: {audit_data.get('health_score', 0)}%")
-            audit_logger.info(f"   📊 Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
+            audit_logger.info(f"Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Results for URL {url_index}/{total_urls}:")
+            audit_logger.info(f"   Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
+            audit_logger.info(f"   Scenario results count: {len(audit_data.get('scenario_results', []))}")
+            audit_logger.info(f"   Health score: {audit_data.get('health_score', 0)}%")
+            audit_logger.info(f"   Overall status: {audit_data.get('overall_status', 'UNKNOWN')}")
             
             # Send WebSocket updates during audit
             for scenario in audit_data.get('scenario_results', []):
@@ -886,12 +886,12 @@ class ComprehensiveAuditService:
                 "completed_urls": 1
             })
             
-            audit_logger.info(f"🎉 Successfully completed analysis for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Successfully completed analysis for URL {url_index}/{total_urls}")
             return audit_data
             
         except Exception as e:
-            audit_logger.error(f"❌ Advanced analytics audit engine failed for URL {url_index}/{total_urls}: {e}")
-            audit_logger.info(f"🔄 Falling back to mock Adobe Analytics data for URL {url_index}/{total_urls}")
+            audit_logger.error(f"Advanced analytics audit engine failed for URL {url_index}/{total_urls}: {e}")
+            audit_logger.info(f"Falling back to mock Adobe Analytics data for URL {url_index}/{total_urls}")
             
             # Send WebSocket error update - still count as completed URL (with error)
             await websocket_manager.send_audit_status_update(audit_session_id, {
@@ -906,7 +906,7 @@ class ComprehensiveAuditService:
             
             # Use mock data for Adobe Analytics
             audit_data = self._get_comprehensive_audit_data(url)
-            audit_logger.info(f"📊 Mock data generated for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Mock data generated for URL {url_index}/{total_urls}")
             return audit_data
     
     async def _process_url_batch(
@@ -948,7 +948,7 @@ class ComprehensiveAuditService:
             try:
                 # Check for cancellation before processing this URL
                 if self.is_audit_cancelled(audit_session_id):
-                    audit_logger.info(f"🛑 Audit cancelled. Skipping URL {url_index}/{total_urls}: {normalized_url}")
+                    audit_logger.info(f"Audit cancelled. Skipping URL {url_index}/{total_urls}: {normalized_url}")
                     return {
                         "success": False,
                         "url": normalized_url,
@@ -957,7 +957,7 @@ class ComprehensiveAuditService:
                         "cancelled": True
                     }
                 
-                audit_logger.info(f"🔍 Processing URL {url_index}/{total_urls}: {normalized_url}")
+                audit_logger.info(f"Processing URL {url_index}/{total_urls}: {normalized_url}")
                 
                 # Create a fresh database session for this parallel task
                 with DatabaseSessionManager() as audit_db:
@@ -971,7 +971,7 @@ class ComprehensiveAuditService:
                         normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url
                     )
                     
-                    audit_logger.info(f" Successfully completed URL {url_index}/{total_urls}")
+                    audit_logger.info(f"Successfully completed URL {url_index}/{total_urls}")
                     
                     # Add URL context to scenario results for per-URL aggregation (use normalized URL)
                     scenario_results = audit_data.get('scenario_results', [])
@@ -992,7 +992,7 @@ class ComprehensiveAuditService:
                     }
                     
             except Exception as e:
-                error_msg = f"❌ Failed to process URL {url_index}/{total_urls} ({normalized_url}): {str(e)}"
+                error_msg = f"Failed to process URL {url_index}/{total_urls} ({normalized_url}): {str(e)}"
                 audit_logger.error(error_msg)
                 logger.error(f"URL processing error: {str(e)}")
                 

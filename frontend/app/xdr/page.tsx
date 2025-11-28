@@ -277,14 +277,14 @@ const fetchDashboardData = async () => {
               <CreateProjectForm onSuccess={handleProjectCreated} />
             </DialogContent>
           </Dialog> */}
-          <TipCard
+          {/* <TipCard
             id="xdr-create-project"
             title="Didn't create a project earlier? You can still do it now."
             position="top-right"
             showDontShowAgain={true}
           >
             If you missed creating a project earlier, now's the time. Create your XDR project right here and move directly into defining your goals and KPIs.
-          </TipCard>
+          </TipCard> */}
         </div>
       </div>
 
