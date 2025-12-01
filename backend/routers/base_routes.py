@@ -27,9 +27,9 @@ from schemas import (
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from services.comprehensive_audit_service import ComprehensiveAuditService
 import json
-import os
 import traceback
 import logging
+import uuid
 from websocket_manager import websocket_manager
 from websocket_auth import get_websocket_auth_middleware
 
@@ -522,7 +522,7 @@ def get_industry_lookup(db: Session, projects: List[ProjectDB]) -> Dict[int, str
 
 def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None) -> Dict:
     """Format project as dictionary for API response"""
-    logger.debug(f"📋 Project {project.id} ({project.project_name}): XDR={project.xdr_status}, TagXpert={project.tagxpert_status}")
+    logger.debug(f"Project {project.id} ({project.project_name}): XDR={project.xdr_status}, TagXpert={project.tagxpert_status}")
     
     return {
         'id': project.id,
@@ -2021,9 +2021,8 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
     normalized_url = ensure_https_www(request.url)
 
     try:
-        print('-------------------------------------------------------------')
+        logger.info("=" * 60)
         # Generate session ID immediately
-        import uuid
         audit_session_id = f"audit_{uuid.uuid4()}"
         
         # Create audit record immediately in database
@@ -2104,7 +2103,6 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
             
     except Exception as e:
         logger.error(f"Background audit failed: {e}")
-        print(f"------------------------------------Background audit failed: {e}")
 
 
 # ============================================================================

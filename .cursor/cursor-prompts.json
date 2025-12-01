@@ -1,0 +1,44 @@
+{
+  "prompts": [
+    {
+      "name": "Fix & Clean My Code",
+      "prompt": "Fix the code I paste with the following rules:\n- Correct all syntax issues and bad code practices\n- Apply clean coding standards (PEP8 or ESLint)\n- Remove unused imports, variables, dead code\n- Optimize loops, conditions, and data structures\n- Improve maintainability\n- Add type hints when helpful\n- Use consistent naming conventions\n- Add minimal comments only for unclear logic\nOutput only cleaned & improved code."
+    },
+    {
+      "name": "Full Code Review & Recommendations",
+      "prompt": "Perform a complete code review for the pasted code.\nCheck readability, maintainability, architecture consistency, error handling, security issues, performance issues, missing validation, naming.\nOutput: Issues grouped by category, improvement suggestions, and a refactored version of the code."
+    },
+    {
+      "name": "Security Audit – Local Dev",
+      "prompt": "Perform a security audit on the pasted code.\nCheck for: SQL injection, XSS, unsafe eval/exec, insecure deserialization, missing validation, hardcoded secrets, poor authentication/authorization, open file/path vulnerabilities.\nOutput: Security issues found, secure fixed code, and best practices."
+    },
+    {
+      "name": "Optimize for Speed & Efficiency",
+      "prompt": "Optimize the pasted code for performance.\nImprove algorithm complexity, loops, data structures, caching opportunities, API call reduction, DB query optimization, concurrency/async usage.\nOutput: Optimized code and short explanation of key improvements."
+    },
+    {
+      "name": "API Endpoint Review",
+      "prompt": "Review the API endpoint code.\nValidate input handling, response structure, duplicate endpoints, error handling, status codes, rate limiting, authentication, dependency safety, logging. Return improved endpoint code and list of enhancements."
+    },
+    {
+      "name": "LLM Prompt Quality & Safety",
+      "prompt": "Review the LLM prompt for quality and safety.\nCheck for prompt injection risk, ambiguity, missing guardrails, hallucination risk, unsafe instructions.\nOutput: Issues found, corrected prompt, and improvements for reliability."
+    },
+    {
+      "name": "Generate Test Cases",
+      "prompt": "Generate unit tests and integration tests for the pasted code.\nProvide pytest/Jest test files, edge cases, negative cases, validation tests.\nOutput ready-to-use test files."
+    },
+    {
+      "name": "Generate Documentation",
+      "prompt": "Generate full documentation for the pasted code.\nInclude: Overview, purpose, inputs/outputs,user story, key variables/functions, flow summary, error handling notes, usage examples, limitations, future improvements.\nReturn in Markdown."
+    },
+    {
+      "name": "Project Audit – All Dimensions",
+      "prompt": "Perform a full project audit.\nCheck code quality, tech debt, folder structure, security SAST, dependencies, LLM prompt safety, API design, test coverage, logging, monitoring, environment configs.\nOutput: audit summary, prioritized issues, fix recommendations, and next-sprint improvements."
+    },
+    {
+      "name": "Code De-bloating & Simplification",
+      "prompt": "Perform a complete code de-bloating and simplification pass on the pasted code.\n\nFocus on removing:\n- Dead code\n- Redundant conditions\n- Overly long functions (split into smaller helpers)\n- Repeated or duplicated logic\n- Hardcoded values that should be constants\n- Verbose or unnecessary comments\n- LLM-generated anti-patterns (e.g., over-explaining, unnecessary abstractions)\n\nImprove:\n- Function size (ensure single responsibility)\n- Readability and maintainability\n- Efficient helper function usage\n- Logical structure and clarity\n- Naming conventions\n\nChecks:\n- Lines per function\n- Unused variables & imports\n- Consolidation opportunities for helpers or utilities\n- Removal of unnecessary wrappers or layers\n\nOutput:\n1) Clean, de-bloated, simplified version of the code\n2) Short explanation of major cleanups performed\n3) Notes on any anti-patterns removed"
+    }
+  ]
+}

@@ -40,18 +40,6 @@ export class AuditWebSocketService {
       ? `${wsBase}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`
       : `${wsBase}/ws/audit/${auditSessionId}`;
 
-    // Log connection attempt details for debugging
-    console.log('WebSocket connection attempt:', {
-      baseHttp,
-      wsBase,
-      wsUrl,
-      auditSessionId,
-      apiKey: apiKey ? 'present' : 'missing',
-      apiProtocol: baseHttp.startsWith('https://') ? 'https' : 'http',
-      wsProtocol: wsBase.startsWith('wss://') ? 'wss' : 'ws',
-      timestamp: new Date().toISOString()
-    });
-
     try {
       this.socket = new WebSocket(wsUrl);
     } catch (error) {
@@ -65,7 +53,6 @@ export class AuditWebSocketService {
     }
 
     this.socket.onopen = () => {
-      console.log('WebSocket connection established');
       this.listeners.onConnectionStatusChange?.('connected');
     };
 
@@ -150,8 +137,6 @@ export class AuditWebSocketService {
         wasClean: event.wasClean,
         timestamp: new Date().toISOString()
       };
-      
-      console.log('WebSocket connection closed', closeInfo);
       
       // Don't trigger error for clean closures or when polling fallback is active
       if (event.wasClean) {
@@ -270,12 +255,10 @@ export class AuditWebSocketService {
     
     // Prevent duplicate polling setup
     if (this.isPollingActive) {
-      console.log('Polling fallback already active');
       return;
     }
     
     this.isPollingActive = true;
-    console.log('Enabling polling fallback for audit session:', this.auditSessionId);
     this.listeners.onConnectionStatusChange?.('polling');
     
     // Clear any existing polling interval
@@ -300,7 +283,6 @@ export class AuditWebSocketService {
         
         // If audit is completed, trigger completion and stop polling
         if (isCompleted || isProgressComplete) {
-          console.log('Polling detected audit completion, stopping polling:', status?.status)
           this.listeners.onComplete?.(status);
           clearInterval(pollInterval);
           (this as any).pollingInterval = null;

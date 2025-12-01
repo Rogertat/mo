@@ -68,7 +68,7 @@ try:
     app.include_router(base_routes.router)
     logger.info("✅ Base routes (login, register) included successfully")
 except ImportError as e:
-    logger.warning(f"⚠️ Base routes not available: {e}. Login endpoint will not be available.")
+    logger.warning(f"Base routes not available: {e}. Login endpoint will not be available.")
 
 # Lifespan context manager to handle startup/shutdown gracefully
 @asynccontextmanager
@@ -76,7 +76,7 @@ async def lifespan(app: FastAPI):
     # Startup
     try:
         await file_manager.create_directories()
-        logger.info("🚀 Adobe AEP Integration Service Started with Enhanced Logging")
+        logger.info("Adobe AEP Integration Service Started with Enhanced Logging")
         yield
     except Exception as e:
         logger.error(f"❌ Error during startup: {str(e)}")
@@ -109,7 +109,7 @@ async def global_exception_handler(request: Request, exc: Exception):
 # HTTP exception handler for expected errors
 @app.exception_handler(HTTPException)
 async def http_exception_handler(request: Request, exc: HTTPException):
-    logger.warning(f"⚠️ HTTP exception: {exc.detail}")
+    logger.warning(f"HTTP exception: {exc.detail}")
     return JSONResponse(
         status_code=exc.status_code,
         content={
@@ -137,10 +137,10 @@ ADOBE_CONFIG = {
     "IMS_URL": "https://ims-na1.adobelogin.com/ims/token/v2",
     "REACTOR_BASE_URL": "https://reactor.adobe.io",
     "API_KEY": os.environ.get("ADOBE_API_KEY"),
-    "CLIENT_SECRET": "p8e-sszKPbMJBvPY1M3Hvknxg2hIr_E_z8Oq",
+    "CLIENT_SECRET": os.environ.get("ADOBE_CLIENT_SECRET", ""),
     "SCOPES": "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
-    "COMPANY_ID": "COb1810b6d6b6e44b396ec27f59817a292",
-    "IMS_ORG": "71A2F92C57DB73627F000101@AdobeOrg"
+    "COMPANY_ID": os.environ.get("ADOBE_COMPANY_ID", ""),
+    "IMS_ORG": os.environ.get("ADOBE_IMS_ORG", "")
 }
 
 # In-memory token storage
@@ -377,7 +377,7 @@ class AdobePropertyService:
     @staticmethod
     async def create_property(domain: str, platform: str = "web", custom_name: Optional[str] = None, company_id: Optional[str] = None) -> Dict[str, Any]:
         """Create a new property in Adobe AEP"""
-        logger.info(f"🏗️ Starting property creation for domain: {domain}, platform: {platform}")
+        logger.info(f"Starting property creation for domain: {domain}, platform: {platform}")
         
         access_token = await AdobeAuthService.get_access_token()
         
@@ -439,7 +439,7 @@ class AdobePropertyService:
             
             #  LOG CREATION FOR NEW PROPERTY
             logger.info("=" * 80)
-            logger.info("🎉 CREATE NEW PROPERTY - LOG CREATION SUCCESS")
+            logger.info("CREATE NEW PROPERTY - LOG CREATION SUCCESS")
             logger.info("=" * 80)
             logger.info(f" Property ID: {property_id}")
             logger.info(f"📝 Property Name: {property_name}")
@@ -448,7 +448,7 @@ class AdobePropertyService:
             logger.info(f"🎫 Property Token: {property_token}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏢 Company ID: {target_company_id}")
-            logger.info(f"🔗 Property URL: https://experience.adobe.com/#/@{ADOBE_CONFIG['IMS_ORG']}/launch/properties/{property_id}")
+            logger.info(f"Property URL: https://experience.adobe.com/#/@{ADOBE_CONFIG['IMS_ORG']}/launch/properties/{property_id}")
             logger.info("=" * 80)
             
             return response_data
@@ -541,7 +541,7 @@ class AdobeExtensionService:
             template = templates[extension_type]
             access_token = await AdobeAuthService.get_access_token()
             
-            logger.info(f"📋 Extension Details:")
+            logger.info("Extension Details:")
             logger.info(f"   - Name: {template.name}")
             logger.info(f"   - Package ID: {template.extension_package_id}")
             logger.info(f"   - Descriptor: {template.delegate_descriptor_id}")
@@ -624,16 +624,16 @@ class AdobeExtensionService:
         if extension_type == "adobe_client_data_layer":
             logger.info("=" * 80)
             logger.info("🔧 CREATE NEW EXTENSIONS - LOG CREATION SUCCESS")
-            logger.info("📊 Ext 2: Adobe DataLayer API Configuration - LOG CREATION FOR EXT 2 CONFIG")
+            logger.info("Ext 2: Adobe DataLayer API Configuration - LOG CREATION FOR EXT 2 CONFIG")
             logger.info("=" * 80)
             logger.info(f" Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info("🏷️ Extension Type: Adobe Client Data Layer")
+            logger.info("Extension Type: Adobe Client Data Layer")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info("⚙️ Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
+            logger.info("Configuration: Data Layer Name: adobeDataLayer, Inject Library: true")
             logger.info("=" * 80)
             
         elif extension_type == "common_analytics_plugins":
@@ -643,7 +643,7 @@ class AdobeExtensionService:
             logger.info("=" * 80)
             logger.info(f" Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info("🏷️ Extension Type: Common Analytics Plugins")
+            logger.info("Extension Type: Common Analytics Plugins")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
@@ -654,16 +654,16 @@ class AdobeExtensionService:
         elif extension_type == "adobe_analytics":
             logger.info("=" * 80)
             logger.info("🔧 CREATE NEW EXTENSIONS - LOG CREATION SUCCESS")
-            logger.info("📈 Ext 1: Adobe Analytics API Configuration - LOG CREATION FOR EXT 1 CONFIG")
+            logger.info("Ext 1: Adobe Analytics API Configuration - LOG CREATION FOR EXT 1 CONFIG")
             logger.info("=" * 80)
             logger.info(f" Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info("🏷️ Extension Type: Adobe Analytics")
+            logger.info("Extension Type: Adobe Analytics")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
             logger.info(f"🏠 Property ID: {property_id}")
-            logger.info("⚙️ Configuration: Library Type: managed, Report Suites: configured")
+            logger.info("Configuration: Library Type: managed, Report Suites: configured")
             logger.info("=" * 80)
             
         else:
@@ -673,7 +673,7 @@ class AdobeExtensionService:
             logger.info("=" * 80)
             logger.info(f" Extension ID: {extension_id}")
             logger.info(f"📝 Extension Name: {display_name}")
-            logger.info(f"🏷️ Extension Type: {extension_type}")
+            logger.info(f"Extension Type: {extension_type}")
             logger.info(f"📦 Package ID: {package_id}")
             logger.info(f"🔢 Version: {version}")
             logger.info(f"⏰ Created At: {created_at}")
@@ -684,17 +684,17 @@ class AdobeExtensionService:
     async def create_extensions_batch(property_id: str, extension_types: List[str]) -> List[ExtensionCreationResult]:
         """Create multiple extensions for a property sequentially with retry logic"""
         logger.info("=" * 80)
-        logger.info("🚀 STARTING BATCH EXTENSION CREATION")
+        logger.info("STARTING BATCH EXTENSION CREATION")
         logger.info("=" * 80)
         logger.info(f"🏠 Property ID: {property_id}")
         logger.info(f"🔧 Extensions to create: {', '.join(extension_types)}")
-        logger.info(f"📊 Total extensions: {len(extension_types)}")
+        logger.info(f"Total extensions: {len(extension_types)}")
         logger.info("=" * 80)
         
         results = []
         
         for i, extension_type in enumerate(extension_types, 1):
-            logger.info(f"🔄 Creating extension {i}/{len(extension_types)}: {extension_type}")
+            logger.info(f"Creating extension {i}/{len(extension_types)}: {extension_type}")
             result = await AdobeExtensionService.create_extension_with_retry(property_id, extension_type)
             results.append(result)
             
@@ -711,11 +711,11 @@ class AdobeExtensionService:
         failed = [r for r in results if not r.success]
         
         logger.info("=" * 80)
-        logger.info("📊 BATCH EXTENSION CREATION SUMMARY")
+        logger.info("BATCH EXTENSION CREATION SUMMARY")
         logger.info("=" * 80)
         logger.info(f" Successful: {len(successful)}")
         logger.info(f"❌ Failed: {len(failed)}")
-        logger.info(f"📈 Success Rate: {(len(successful)/len(extension_types)*100):.1f}%")
+        logger.info(f"Success Rate: {(len(successful)/len(extension_types)*100):.1f}%")
         
         if successful:
             logger.info(" Successfully created extensions:")
@@ -775,17 +775,17 @@ class AdobeWorkflowService:
         extension_results = []
         
         try:
-            logger.info("🚀" * 20)
-            logger.info("🚀 STARTING COMPLETE ADOBE AEP WORKFLOW")
-            logger.info("🚀" * 20)
+            logger.info("=" * 80)
+            logger.info("STARTING COMPLETE ADOBE AEP WORKFLOW")
+            logger.info("=" * 80)
             logger.info(f"🌐 Domain: {domain}")
             logger.info(f"📱 Platform: {platform}")
             logger.info(f"📝 Property Name: {property_name or 'Auto-generated'}")
             logger.info(f"🔧 Extensions: {', '.join(extension_types)}")
-            logger.info("🚀" * 20)
+            logger.info("=" * 80)
             
             # Step 1: Create the property
-            logger.info("📋 STEP 1: Creating Adobe Launch Property...")
+            logger.info("STEP 1: Creating Adobe Launch Property...")
             property_result = await AdobePropertyService.create_property(
                 domain=domain,
                 platform=platform,
@@ -800,7 +800,7 @@ class AdobeWorkflowService:
             
             # Step 2: Create extensions using the same property ID
             if extension_types:
-                logger.info("📋 STEP 2: Creating Extensions for Property...")
+                logger.info("STEP 2: Creating Extensions for Property...")
                 extension_results = await AdobeExtensionService.create_extensions_batch(
                     property_id, extension_types
                 )
@@ -840,14 +840,14 @@ class AdobeWorkflowService:
                     message += f" with {summary['extensions_successful']} of {summary['extensions_requested']} extensions"
             
             # Final success log
-            logger.info("🎉" * 20)
-            logger.info("🎉 ADOBE AEP WORKFLOW COMPLETED SUCCESSFULLY")
-            logger.info("🎉" * 20)
-            logger.info(f" Property ID: {property_id}")
-            logger.info(f" Extensions Created: {summary['extensions_successful']}/{summary['extensions_requested']}")
-            logger.info(f" Overall Success: {overall_success}")
-            logger.info(f"💬 Message: {message}")
-            logger.info("🎉" * 20)
+            logger.info("=" * 80)
+            logger.info("ADOBE AEP WORKFLOW COMPLETED SUCCESSFULLY")
+            logger.info("=" * 80)
+            logger.info(f"Property ID: {property_id}")
+            logger.info(f"Extensions Created: {summary['extensions_successful']}/{summary['extensions_requested']}")
+            logger.info(f"Overall Success: {overall_success}")
+            logger.info(f"Message: {message}")
+            logger.info("=" * 80)
             
             return {
                 "property": property_result,
@@ -860,11 +860,11 @@ class AdobeWorkflowService:
         except HTTPException:
             raise
         except Exception as e:
-            logger.error("💥" * 20)
-            logger.error("💥 ADOBE AEP WORKFLOW FAILED")
-            logger.error("💥" * 20)
-            logger.error(f"❌ Error: {str(e)}")
-            logger.error("💥" * 20)
+            logger.error("=" * 80)
+            logger.error("ADOBE AEP WORKFLOW FAILED")
+            logger.error("=" * 80)
+            logger.error(f"Error: {str(e)}")
+            logger.error("=" * 80)
             raise HTTPException(500, f"Property creation workflow failed: {str(e)}")
 
 # API Endpoints for Authentication
@@ -1365,6 +1365,6 @@ if __name__ == "__main__":
     # Get port from environment variable
     PORT = int(os.getenv('PORT', '8000'))
     
-    print(f"🚀 Starting Adobe AEP Integration Service on port {PORT}...")
+    logger.info(f"Starting Adobe AEP Integration Service on port {PORT}...")
     
     uvicorn.run(app, host="0.0.0.0", port=PORT)

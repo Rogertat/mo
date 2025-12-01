@@ -4,9 +4,8 @@ try:
     warnings.filterwarnings("ignore", message=".*schema_extra.*")
     warnings.filterwarnings("ignore", message=".*Valid config keys have changed.*")
     warnings.filterwarnings("ignore", category=UserWarning, module="pydantic")
-    print(" Applied Pydantic V2 compatibility warnings suppression")
 except Exception as e:
-    print(f"⚠️ Could not apply compatibility patch: {e}")
+    logger.warning(f"Could not apply compatibility patch: {e}")
 
 # Apply FastAPI KeyError $ref fix
 try:
@@ -21,7 +20,7 @@ try:
             return original_remap(field_mapping, definitions)
         except KeyError as e:
             if "$ref" in str(e):
-                print(f"⚠️ Handling missing $ref in schema: {e}")
+                logger.warning(f"Handling missing $ref in schema: {e}")
                 # Filter out problematic schemas
                 filtered_definitions = {}
                 for key, value in definitions.items():
@@ -37,12 +36,11 @@ try:
     
     # Apply the patch
     v2_compat._remap_definitions_and_field_mappings = patched_remap_definitions_and_field_mappings
-    print(" Applied FastAPI v2 compatibility patch for KeyError $ref")
     
 except ImportError:
-    print("⚠️ FastAPI v2 compatibility module not found")
+    pass  # FastAPI v2 compatibility module not found
 except Exception as e:
-    print(f"⚠️ Could not apply FastAPI patch: {e}")
+    logger.warning(f"Could not apply FastAPI patch: {e}")
 
 import logging
 
@@ -69,7 +67,6 @@ from typing import Dict, List, Optional
 # Set display for GUI applications (critical for server environment)
 if not os.getenv("DISPLAY"):
     os.environ["DISPLAY"] = ":99"
-    print("Display set to: %s" % os.environ['DISPLAY'])
 
 # CRITICAL: Windows compatibility fix MUST be applied BEFORE any other imports
 if platform.system() == "Windows":
@@ -77,19 +74,17 @@ if platform.system() == "Windows":
     if sys.version_info >= (3, 8):
         try:
             asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-            print("Windows event loop policy set successfully")
         except AttributeError:
-            print("Windows event loop policy not available, using default")
+            pass  # Windows event loop policy not available, using default
 
 # Set environment
 if not os.getenv("ENVIRONMENT"):
     os.environ["ENVIRONMENT"] = "development"
 
-from fastapi import FastAPI, Depends, BackgroundTasks, HTTPException
+from fastapi import FastAPI, BackgroundTasks, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
-from sqlmodel import Session
 from pydantic import BaseModel
 
 # Import database and routers with error handling
@@ -117,23 +112,15 @@ except ImportError:
 try:
     from admin import setup_admin
     admin_available = True
-    print("✅ SQLAdmin module imported successfully")
-    if 'logger' in globals():
-        logger.info("✅ SQLAdmin module imported successfully")
+    logger.info("SQLAdmin module imported successfully")
 except ImportError as e:
     admin_available = False
-    error_msg = f"⚠️ SQLAdmin not available: {e}. Install with: pip install sqladmin"
-    print(error_msg)
-    if 'logger' in globals():
-        logger.warning(error_msg)
+    error_msg = f"SQLAdmin not available: {e}. Install with: pip install sqladmin"
+    logger.warning(error_msg)
 except Exception as e:
     admin_available = False
-    error_msg = f"❌ Error importing SQLAdmin: {e}"
-    print(error_msg)
-    import traceback
-    traceback.print_exc()
-    if 'logger' in globals():
-        logger.error(error_msg)
+    error_msg = f"Error importing SQLAdmin: {e}"
+    logger.error(error_msg, exc_info=True)
 
 try:
     from models import *
@@ -146,12 +133,12 @@ except ImportError:
 try:
     from validation_endpoints import router as validation_router
     validation_available = True
-    print("XRapper Analytics Validation module imported successfully")
+    logger.info("XRapper Analytics Validation module imported successfully")
 except ImportError as e:
     validation_available = False
-    print("XRapper Analytics Validation import failed: %s" % e)
+    logger.warning(f"XRapper Analytics Validation import failed: {e}")
 
-# Server-specific configurationGuide customers across the banking funnel with AI that prompts discovery, surfaces the right options, and even supports application completion.
+# Server-specific configuration
 SERVER_IP = os.getenv('SERVER_IP')
 NOVNC_PORT = int(os.getenv('NOVNC_PORT', '6080'))
 VNC_PORT = int(os.getenv('VNC_PORT', '5900'))
@@ -188,7 +175,7 @@ def cleanup_processes():
         return  # Early return - no need to run cleanup commands on Windows
     
     # Linux cleanup - only run on Linux systems
-    print("🧹 Cleaning up noVNC processes...")
+    logger.info("Cleaning up noVNC processes...")
     
     cleanup_commands = [
         "pkill -f Xvfb",
@@ -210,11 +197,11 @@ def cleanup_processes():
             )
             # Only log successful executions
             if result.returncode == 0:
-                print(f" Executed: {cmd}")
+                logger.debug(f"Executed: {cmd}")
         except subprocess.TimeoutExpired:
-            print(f"⚠️ Timeout executing: {cmd}")
+            logger.warning(f"Timeout executing: {cmd}")
         except Exception as e:
-            print(f"❌ Failed to execute {cmd}: {e}")
+            logger.error(f"Failed to execute {cmd}: {e}")
     
     # Also terminate tracked processes
     for process in novnc_processes:
@@ -226,11 +213,11 @@ def cleanup_processes():
                 except subprocess.TimeoutExpired:
                     process.kill()
         except Exception as e:
-            print(f"❌ Error terminating process: {e}")
+            logger.error(f"Error terminating process: {e}")
     
     # Clear the process list
     novnc_processes.clear()
-    print("🧹 Cleanup completed")
+    logger.info("Cleanup completed")
 
 def find_novnc_path():
     """Find noVNC installation path on the server with caching to prevent excessive logging"""
@@ -278,7 +265,7 @@ def find_novnc_path():
         expanded_path = os.path.expanduser(path) if path.startswith("~") else path
         
         if os.path.exists(expanded_path):
-            logger.info("📁 Checking: %s" % expanded_path)
+            logger.debug(f"Checking: {expanded_path}")
             
             # Check for noVNC files
             vnc_html = os.path.join(expanded_path, "vnc.html")
@@ -291,17 +278,13 @@ def find_novnc_path():
                 os.path.exists(websockify) or 
                 os.path.exists(launch_sh)):
                 
-                logger.info(f" Found noVNC at: {expanded_path}")
+                logger.info(f"Found noVNC at: {expanded_path}")
                 _novnc_path_cache = expanded_path
                 _novnc_path_cache_time = current_time
                 return expanded_path
-            else:
-                logger.info(f"❌ No noVNC files found in {expanded_path}")
-        else:
-            logger.info(f"📁 Path doesn't exist: {expanded_path}")
     
     # Check if noVNC is running as a service
-    logger.info("🔍 Checking if noVNC is running as a service...")
+    logger.debug("Checking if noVNC is running as a service...")
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         sock.settimeout(3)
@@ -309,21 +292,21 @@ def find_novnc_path():
         sock.close()
         
         if result == 0:
-            logger.info(" noVNC web interface is accessible - running as system service")
+            logger.info("noVNC web interface is accessible - running as system service")
             _novnc_path_cache = "system_service"
             _novnc_path_cache_time = current_time
             return "system_service"
     except Exception as e:
-        logger.warning(f"⚠️ Service check failed: {e}")
+        logger.warning(f"Service check failed: {e}")
     
-    logger.error("❌ noVNC installation not found")
+    logger.error("noVNC installation not found")
     _novnc_path_cache = None
     _novnc_path_cache_time = current_time
     return None
 
-def execute_bash_commands():
+def execute_bash_commands() -> bool:
     """Execute platform-specific commands for noVNC setup"""
-    logger.info("⚡ Executing commands for noVNC setup...")
+    logger.info("Executing commands for noVNC setup...")
     
     # Get current directory for the script execution
     current_dir = os.getcwd()
@@ -370,32 +353,32 @@ def execute_bash_commands():
     # Wait for processes to terminate
     time.sleep(2)
 
-def setup_novnc():
+def setup_novnc() -> bool:
     """Enhanced noVNC setup using Linux commands (as requested)"""
     global novnc_processes, vnc_server_running
     
     if platform.system() == "Windows":
-        logger.warning("⚠️ noVNC setup skipped on Windows")
+        logger.warning("noVNC setup skipped on Windows")
         return False
     
     try:
-        logger.info(f"🔧 Setting up noVNC environment for server {SERVER_IP} using Linux commands...")
+        logger.info(f"Setting up noVNC environment for server {SERVER_IP} using Linux commands...")
         
         # Step 1: Clean up existing processes
-        logger.info("🛑 Cleaning up existing processes...")
+        logger.info("Cleaning up existing processes...")
         cleanup_processes()
         time.sleep(2)
         
         # Step 2: Execute the bash commands
-        logger.info("⚡ Executing Linux commands...")
+        logger.info("Executing Linux commands...")
         bash_success = execute_bash_commands()
         
         if not bash_success:
-            logger.error("❌ Bash command execution failed, trying Python approach...")
+            logger.error("Bash command execution failed, trying Python approach...")
             return setup_novnc_python_fallback()
         
         # Step 3: Verify the setup
-        logger.info("🔍 Verifying noVNC setup...")
+        logger.info("Verifying noVNC setup...")
         time.sleep(5)  # Give services time to start
         
         # Check if display is available
@@ -403,42 +386,42 @@ def setup_novnc():
             result = subprocess.run(["xdpyinfo", "-display", ":99"], 
                                   capture_output=True, timeout=10)
             if result.returncode == 0:
-                logger.info(" Virtual display :99 is available")
+                logger.info("Virtual display :99 is available")
             else:
-                logger.error("❌ Virtual display :99 is not responding")
+                logger.error("Virtual display :99 is not responding")
                 return False
         except Exception as e:
-            logger.warning(f"⚠️ Could not verify display: {e}")
+            logger.warning(f"Could not verify display: {e}")
         
         # Check VNC server
         vnc_accessible = check_port_accessible('localhost', VNC_PORT)
         if vnc_accessible:
-            logger.info(f" VNC server accessible on port {VNC_PORT}")
+            logger.info(f"VNC server accessible on port {VNC_PORT}")
             vnc_server_running = True
         else:
-            logger.error(f"❌ VNC server not accessible on port {VNC_PORT}")
+            logger.error(f"VNC server not accessible on port {VNC_PORT}")
         
         # Check noVNC web interface
         novnc_accessible = check_port_accessible('localhost', NOVNC_PORT)
         if novnc_accessible:
-            logger.info(f" noVNC web interface accessible on port {NOVNC_PORT}")
-            logger.info(f"🔗 Access via: {NOVNC_URL}")
+            logger.info(f"noVNC web interface accessible on port {NOVNC_PORT}")
+            logger.info(f"Access via: {NOVNC_URL}")
         else:
-            logger.error(f"❌ noVNC web interface not accessible on port {NOVNC_PORT}")
+            logger.error(f"noVNC web interface not accessible on port {NOVNC_PORT}")
         
         # Final status
         success = vnc_accessible  # At minimum, VNC should be accessible
         if success:
-            logger.info(" noVNC environment setup completed successfully!")
-            logger.info(f"🖥️ VNC Server: {SERVER_IP}:{VNC_PORT}")
-            logger.info(f"🖥️ noVNC Interface: {NOVNC_URL}")
+            logger.info("noVNC environment setup completed successfully!")
+            logger.info(f"VNC Server: {SERVER_IP}:{VNC_PORT}")
+            logger.info(f"noVNC Interface: {NOVNC_URL}")
         else:
-            logger.error("❌ noVNC environment setup failed")
+            logger.error("noVNC environment setup failed")
         
         return success
         
     except Exception as e:
-        logger.error(f"❌ Failed to setup noVNC: {str(e)}")
+        logger.error(f"Failed to setup noVNC: {str(e)}")
         return False
 
 def setup_novnc_python_fallback():
@@ -502,7 +485,7 @@ def setup_novnc_python_fallback():
         logger.error(f"❌ Python fallback failed: {e}")
         return False
 
-def check_port_accessible(host, port):
+def check_port_accessible(host: str, port: int) -> bool:
     """Check if a port is accessible"""
     try:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -513,7 +496,7 @@ def check_port_accessible(host, port):
     except Exception:
         return False
 
-def get_novnc_status():
+def get_novnc_status() -> Dict[str, Any]:
     """Get current status of noVNC environment"""
     active_processes = len([p for p in novnc_processes if p and p.poll() is None])
     
@@ -567,7 +550,7 @@ try:
             enhanced_analytics_test_with_validation_fix
         )
         enhanced_features_available = True
-        logger.info(" Enhanced Analytics service with validation fix imported successfully")
+        logger.info("Enhanced Analytics service with validation fix imported successfully")
     except ImportError:
         # Define enhanced request model for compatibility
         class EnhancedAnalyticsTestRequest(BaseModel):
@@ -581,7 +564,7 @@ try:
             enhanced_validation: bool = True
         
         enhanced_features_available = False
-        logger.info("💾 Analytics service imported successfully (enhanced features not available)")
+        logger.info("Analytics service imported successfully (enhanced features not available)")
     
     analytics_available = True
     
@@ -699,28 +682,16 @@ if validation_available:
     app.include_router(validation_router)
     logger.info(" XRapper Analytics Validation Router included successfully")
 
-# Include Celery Analytics Router only if explicitly enabled
-import os as _os
 # Celery integration removed - no longer needed
-# if _os.getenv("QUANTIX_ENABLE_CELERY", "0") in ("1", "true", "True"):
-#     try:
-#         from routers.celery_analytics_routes import router as celery_analytics_router
-#         app.include_router(celery_analytics_router)
-#         logger.info(" Celery Analytics Router included successfully (CELERY ENABLED)")
-#     except ImportError as e:
-#         logger.warning(f"⚠️ Celery Analytics Router not available: {e}")
-# else:
-#     logger.info("⏭️ Skipping Celery Analytics Router (CELERY DISABLED)")
-
-logger.info("⏭️ Celery integration removed - using direct async processing")
+logger.info("Celery integration removed - using direct async processing")
 
 # Include WebSocket routes for realtime audit tracking
 try:
     from routers.websocket_routes import router as websocket_router
     app.include_router(websocket_router)
-    logger.info(" WebSocket Router included successfully")
+    logger.info("WebSocket Router included successfully")
 except ImportError as e:
-    logger.warning(f"⚠️ WebSocket Router not available: {e}")
+    logger.warning(f"WebSocket Router not available: {e}")
 
 # Enhanced analytics test function for compatibility
 async def enhanced_analytics_test(request: EnhancedAnalyticsTestRequest, job_id: str):
@@ -974,7 +945,7 @@ if analytics_available:
         """🔄 Stream logs in real-time using Server-Sent Events (SSE)"""
         return await stream_job_logs(job_id)
 
-    logger.info(" Analytics endpoints with validation fix and debugging included successfully")
+    logger.info("Analytics endpoints with validation fix and debugging included successfully")
 
 # Enhanced noVNC Management Endpoints with Linux Commands
 if platform.system() != "Windows":
@@ -1069,17 +1040,17 @@ if platform.system() != "Windows":
             }
         }
 
-    logger.info(" Enhanced noVNC management endpoints with Linux commands included successfully")
+    logger.info("Enhanced noVNC management endpoints with Linux commands included successfully")
 
 # Try to mount Adobe AEP app
 try:
     from app import app as adobe_app
     app.mount("/adobe", adobe_app)
     adobe_status = "active"
-    logger.info(" Adobe AEP Integration mounted successfully")
+    logger.info("Adobe AEP Integration mounted successfully")
 except ImportError as e:
     adobe_status = "disabled"
-    logger.warning(f"⚠️ Adobe AEP Integration disabled: {str(e)}")
+    logger.warning(f"Adobe AEP Integration disabled: {str(e)}")
 
 # Set status variables
 analytics_status = "active" if analytics_available else "disabled"
@@ -1270,7 +1241,7 @@ if __name__ == "__main__":
     use_reload = platform.system() != "Windows" or os.getenv("FORCE_RELOAD", "").lower() == "true"
     
     if not use_reload and platform.system() == "Windows":
-        logger.info("ℹ️  Reload disabled on Windows for Playwright compatibility")
+        logger.info("Reload disabled on Windows for Playwright compatibility")
         
     try:
         uvicorn.run(
@@ -1280,9 +1251,9 @@ if __name__ == "__main__":
             log_level="debug",
         )
     except KeyboardInterrupt:
-        logger.info("\n🛑 Server stopped by user")
+        logger.info("\nServer stopped by user")
         cleanup_processes()
     except Exception as e:
-        logger.error( f"❌ Server failed to start: {e}")
+        logger.error(f"Server failed to start: {e}")
         cleanup_processes()
         sys.exit(1)
