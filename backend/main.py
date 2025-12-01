@@ -62,7 +62,7 @@ import time
 import uuid
 import json
 import socket
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Any
 
 # Set display for GUI applications (critical for server environment)
 if not os.getenv("DISPLAY"):
