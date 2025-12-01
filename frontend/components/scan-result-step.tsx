@@ -240,10 +240,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                   <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">
                       <p className="text-sm text-gray-700 leading-relaxed">
-                        If you're not sure what KPIs you need, choose this.
-                      </p>
-                      <p className="text-sm text-gray-700 leading-relaxed">
-                        AutoAnalytics will analyze your site and recommend the right tracking goals.
+                        If you're confident about the current implementation and want to use our algorithmically identified goals, choose this option to receive a full audit, including gap analysis, recommendations, and fixes.
                       </p>
                     </div>
                     <Button
@@ -265,7 +262,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
                   <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">
                       <p className="text-sm text-gray-700 leading-relaxed">
-                      If you already know your business goals, choose this to manually define your KPIs.
+                        If you prefer to manually capture business goals and KPIs and have the analytics implementation done through the system, choose this option.
                       </p>
                     </div>
                     <Button
