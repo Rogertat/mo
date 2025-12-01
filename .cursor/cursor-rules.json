@@ -1,0 +1,25 @@
+{
+    "rules": [
+      {
+        "name": "Global Code Quality Rules",
+        "description": "Always enforce production-quality clean code, security, and performance improvements.",
+        "match": ["*"],
+        "priority": "high",
+        "value": [
+          "Always fix syntax issues automatically.",
+          "Follow PEP8 (Python) or ESLint (JS/TS) standards for formatting.",
+          "Remove unused imports, unused variables, and dead code.",
+          "Optimize loops, conditions, and data structures.",
+          "Ensure meaningful, consistent naming conventions.",
+          "Add type hints when useful (Python/TS).",
+          "Comment only when logic is unclear.",
+          "Avoid hardcoded secrets or tokens.",
+          "Avoid insecure patterns (eval, exec, unsafe deserialization).",
+          "Validate and sanitize user inputs by default.",
+          "Improve readability and maintainability at all times.",
+          "Return clean, production-grade code unless otherwise requested."
+        ]
+      }
+    ]
+  }
+  

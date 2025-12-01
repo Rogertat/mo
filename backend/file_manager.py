@@ -41,7 +41,7 @@ class LogFileManager:
             logger.info(" All log directories ready")
             
         except Exception as e:
-            logger.error(f"❌ Failed to create directories: {str(e)}")
+            logger.error(f"Failed to create directories: {str(e)}")
             raise
     
     def get_response_file_path(self, endpoint_type: str, date: str = None) -> Path:
@@ -61,7 +61,7 @@ class LogFileManager:
     async def rotate_logs(self):
         """Rotate logs based on size and age"""
         try:
-            logger.info("🔄 Starting log rotation...")
+            logger.info("Starting log rotation...")
             
             # Rotate large files
             await self._rotate_large_files()
@@ -75,7 +75,7 @@ class LogFileManager:
             logger.info(" Log rotation completed")
             
         except Exception as e:
-            logger.error(f"❌ Log rotation failed: {str(e)}")
+            logger.error(f"Log rotation failed: {str(e)}")
     
     async def _rotate_large_files(self):
         """Rotate files that exceed size limit"""
@@ -92,10 +92,10 @@ class LogFileManager:
                         
                         # Move file
                         shutil.move(str(log_file), str(rotated_path))
-                        logger.info(f"🔄 Rotated large file: {log_file.name} -> {rotated_name}")
+                        logger.info(f"Rotated large file: {log_file.name} -> {rotated_name}")
                         
         except Exception as e:
-            logger.error(f"❌ Failed to rotate large files: {str(e)}")
+            logger.error(f"Failed to rotate large files: {str(e)}")
     
     async def _archive_old_logs(self):
         """Archive logs older than retention period"""
@@ -127,7 +127,7 @@ class LogFileManager:
                         continue
                         
         except Exception as e:
-            logger.error(f"❌ Failed to archive old logs: {str(e)}")
+            logger.error(f"Failed to archive old logs: {str(e)}")
     
     async def _cleanup_old_archives(self):
         """Remove archived logs older than extended retention"""
@@ -141,13 +141,13 @@ class LogFileManager:
                         
                         if dir_date < extended_cutoff:
                             shutil.rmtree(str(archive_dir))
-                            logger.info(f"🗑️ Removed old archive: {archive_dir.name}")
+                            logger.info(f"Removed old archive: {archive_dir.name}")
                             
                     except ValueError:
                         continue
                         
         except Exception as e:
-            logger.error(f"❌ Failed to cleanup old archives: {str(e)}")
+            logger.error(f"Failed to cleanup old archives: {str(e)}")
     
     async def get_storage_info(self) -> Dict[str, Any]:
         """Get information about log storage"""
@@ -190,7 +190,7 @@ class LogFileManager:
             return info
             
         except Exception as e:
-            logger.error(f"❌ Failed to get storage info: {str(e)}")
+            logger.error(f"Failed to get storage info: {str(e)}")
             return {"error": str(e)}
     
     async def _analyze_directory(self, dir_path: Path) -> Dict[str, Any]:
@@ -215,7 +215,7 @@ class LogFileManager:
             }
             
         except Exception as e:
-            logger.error(f"❌ Failed to analyze directory {dir_path}: {str(e)}")
+            logger.error(f"Failed to analyze directory {dir_path}: {str(e)}")
             return {"size_mb": 0, "file_count": 0, "subdirectories": []}
     
     async def export_logs(self, date_range: tuple = None, endpoint_types: List[str] = None) -> Path:
@@ -266,7 +266,7 @@ class LogFileManager:
             return Path(archive_path)
             
         except Exception as e:
-            logger.error(f"❌ Failed to export logs: {str(e)}")
+            logger.error(f"Failed to export logs: {str(e)}")
             raise
     
     async def cleanup_exports(self, max_age_days: int = 7):
@@ -287,7 +287,7 @@ class LogFileManager:
             logger.info(f"🧹 Cleaned up {cleaned_count} old export files")
             
         except Exception as e:
-            logger.error(f"❌ Failed to cleanup exports: {str(e)}")
+            logger.error(f"Failed to cleanup exports: {str(e)}")
     
     async def get_log_statistics(self) -> Dict[str, Any]:
         """Get detailed statistics about logs"""
@@ -345,7 +345,7 @@ class LogFileManager:
             return stats
             
         except Exception as e:
-            logger.error(f"❌ Failed to get log statistics: {str(e)}")
+            logger.error(f"Failed to get log statistics: {str(e)}")
             return {"error": str(e)}
     
     async def _analyze_date_logs(self, date_dir: Path) -> Dict[str, Any]:
@@ -370,7 +370,7 @@ class LogFileManager:
             return stats
             
         except Exception as e:
-            logger.error(f"❌ Failed to analyze date logs: {str(e)}")
+            logger.error(f"Failed to analyze date logs: {str(e)}")
             return {"total_requests": 0, "endpoint_counts": {}, "success_rates": {}, "response_times": []}
     
     async def _analyze_log_file(self, log_file: Path) -> Dict[str, Any]:
@@ -412,5 +412,5 @@ class LogFileManager:
             return stats
             
         except Exception as e:
-            logger.error(f"❌ Failed to analyze log file {log_file}: {str(e)}")
+            logger.error(f"Failed to analyze log file {log_file}: {str(e)}")
             return {"request_count": 0, "success_count": 0, "success_rate": 0, "response_times": []}
