@@ -17,7 +17,7 @@ const getBackendUrl = (): string => {
   }
   
   // Fallback to localhost with dynamic port
-  const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+  const port = process.env.NEXT_PUBLIC_API_PORT || process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
   return `http://localhost:${port}`;
 };
 

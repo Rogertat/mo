@@ -188,7 +188,7 @@ export function EnvironmentDebug() {
           <h4 className="font-semibold mb-2">🔍 Environment Comparison:</h4>
           <div className="text-sm space-y-1">
             <div><strong>Expected IP Environment:</strong></div>
-            <div>• Python API URL: http://localhost:8000</div>
+            <div>• Python API URL: {envInfo?.config?.pythonApiUrl || process.env.NEXT_PUBLIC_API_URL?.replace(/\/api$/, '') || 'http://localhost:8000'}</div>
             <div>• Environment: local</div>
             <div>• Failed Pages: 4</div>
             <div>• Headless: true</div>

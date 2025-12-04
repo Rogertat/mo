@@ -60,7 +60,15 @@ class PythonApiClient {
   private static getPythonApiUrl(): string {
     // Ensure we get fresh config on the client side
     const getDefaultUrl = (): string => {
-      const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+      // Check for explicit API URL first
+      if (process.env.NEXT_PUBLIC_API_URL) {
+        // If API URL is provided, extract base URL (remove /api suffix if present)
+        const baseUrl = process.env.NEXT_PUBLIC_API_URL.replace(/\/api$/, '');
+        return baseUrl;
+      }
+      
+      // Check for explicit port in environment variables
+      const port = process.env.NEXT_PUBLIC_API_PORT || process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
       return `http://localhost:${port}`;
     };
     

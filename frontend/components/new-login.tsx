@@ -42,12 +42,18 @@ const getApiUrl = (): string => {
   
   // Check environment variable first
   const envApiUrl = process.env.NEXT_PUBLIC_API_URL;
-  if (envApiUrl) return envApiUrl;
+  if (envApiUrl) {
+    // Ensure it ends with /api
+    return envApiUrl.endsWith('/api') ? envApiUrl : `${envApiUrl}/api`;
+  }
+  
+  // Fallback: construct from port if available
+  const port = process.env.NEXT_PUBLIC_API_PORT || process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
   
   // Auto-detect from hostname
   const hostname = window.location.hostname.toLowerCase();
   if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    return 'http://localhost:8000/api';
+    return `http://localhost:${port}/api`;
   } else if (hostname.includes('tagkpitest')) {
     return 'https://tagkpitest-api.xerago.com/api';
   } else if (hostname.includes('tagkpidev')) {

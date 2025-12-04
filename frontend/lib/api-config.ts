@@ -10,8 +10,15 @@ interface EnvironmentConfig {
 
 // Helper function to get default local port from environment or use 8000 as fallback
 const getDefaultLocalPort = (): string => {
+  // Check for explicit API URL first
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    // If API URL is provided, extract base URL (remove /api suffix if present)
+    const baseUrl = process.env.NEXT_PUBLIC_API_URL.replace(/\/api$/, '');
+    return baseUrl;
+  }
+  
   // Check for explicit port in environment variables
-  const port = process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+  const port = process.env.NEXT_PUBLIC_API_PORT || process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
   return `http://localhost:${port}`;
 };
 
