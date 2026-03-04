@@ -416,9 +416,35 @@ class AutotagService:
             result = response.json()
             return result.get("access_token")
     
+    async def get_property_by_name(self, access_token: str, credentials: AdobeCredentials,
+                                   property_name: str) -> Optional[Dict[str, Any]]:
+        """Fetch an existing Adobe Launch property by name (for 409 reuse)."""
+        url = f"{self.base_url}/companies/{credentials.company_id}/properties"
+        headers = {
+            "Accept": "application/vnd.api+json;revision=1",
+            "Content-Type": "application/vnd.api+json",
+            "Authorization": f"Bearer {access_token}",
+            "X-Api-Key": credentials.api_key,
+            "X-Gw-Ims-Org-Id": credentials.ims_org
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            # Try with filter first; fallback to listing all and finding by name
+            for use_filter in (True, False):
+                params = {"filter[name]": property_name} if use_filter else None
+                response = await client.get(url, params=params, headers=headers)
+                if response.status_code != 200:
+                    logger.warning(f"List properties returned {response.status_code}: {response.text}")
+                    continue
+                data = response.json()
+                items = data.get("data") or []
+                for item in items:
+                    if item.get("attributes", {}).get("name") == property_name:
+                        return {"data": item}
+            return None
+
     async def create_property(self, access_token: str, credentials: AdobeCredentials,
                             property_name: str, domain: str) -> Dict[str, Any]:
-        """Create Adobe Launch property"""
+        """Create Adobe Launch property, or return existing property if it already exists (409)."""
         url = f"{self.base_url}/companies/{credentials.company_id}/properties"
         
         # Clean the domain using utility method
@@ -459,7 +485,6 @@ class AutotagService:
                     error_detail = response.text
                     logger.error(f"Property creation failed with status {response.status_code}: {error_detail}")
                     
-                    # Provide more specific error messages
                     if response.status_code == 401:
                         raise HTTPException(status_code=401, detail="Authentication failed. Please check your credentials.")
                     elif response.status_code == 403:
@@ -467,6 +492,11 @@ class AutotagService:
                     elif response.status_code == 404:
                         raise HTTPException(status_code=404, detail=f"Company ID '{credentials.company_id}' not found.")
                     elif response.status_code == 409:
+                        # Property already exists: fetch and return it so deployment can continue
+                        existing = await self.get_property_by_name(access_token, credentials, property_name)
+                        if existing:
+                            logger.info(f" Using existing property: {existing.get('data', {}).get('id', 'unknown')}")
+                            return existing
                         raise HTTPException(status_code=409, detail=f"Property '{property_name}' already exists.")
                     else:
                         raise HTTPException(status_code=400, detail=f"Property creation failed: {error_detail}")
@@ -481,6 +511,8 @@ class AutotagService:
             except httpx.RequestError as e:
                 logger.error(f"Network error during property creation: {str(e)}")
                 raise HTTPException(status_code=500, detail=f"Network error: {str(e)}")
+            except HTTPException:
+                raise
             except Exception as e:
                 logger.error(f"Unexpected error during property creation: {str(e)}")
                 raise HTTPException(status_code=500, detail=f"Unexpected error: {str(e)}")
@@ -607,6 +639,25 @@ class AutotagService:
                 created_extensions.append(response.json())
         
         return created_extensions
+
+    async def list_property_extensions(self, access_token: str, credentials: AdobeCredentials,
+                                       property_id: str) -> List[Dict[str, Any]]:
+        """List all extensions installed on a property (for reusing when 'already installed')."""
+        url = f"{self.base_url}/properties/{property_id}/extensions"
+        headers = {
+            "Accept": "application/vnd.api+json;revision=1",
+            "Content-Type": "application/vnd.api+json",
+            "Authorization": f"Bearer {access_token}",
+            "X-Api-Key": credentials.api_key,
+            "X-Gw-Ims-Org-Id": credentials.ims_org
+        }
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            response = await client.get(url, headers=headers)
+            if response.status_code != 200:
+                logger.warning(f"List extensions returned {response.status_code}: {response.text}")
+                return []
+            data = response.json()
+            return data.get("data") or []
     
     async def get_core_extension(self, access_token: str, credentials: AdobeCredentials, 
                                 property_id: str) -> Dict[str, Any]:
@@ -1618,9 +1669,39 @@ async def execute_implementation(
         
         if found_client_data_layer_id:
             extension_ids['client-data-layer'] = found_client_data_layer_id
-        else:
+
+        # If any required extensions are still missing (e.g. property already had them - "can only add once per property"),
+        # fetch existing extensions from the property and fill extension_ids
+        required_extensions_check = ["adobe-analytics", "client-data-layer", "core", "common-analytics-plugins"]
+        missing = [ext for ext in required_extensions_check if not extension_ids.get(ext)]
+        name_to_canonical = {
+            "adobe-analytics": "adobe-analytics",
+            "Adobe Analytics": "adobe-analytics",
+            "client-data-layer": "client-data-layer",
+            "Adobe Client Data Layer": "client-data-layer",
+            "Client Data Layer": "client-data-layer",
+            "gcoe-adobe-client-data-layer": "client-data-layer",
+            "core": "core",
+            "Core": "core",
+            "common-analytics-plugins": "common-analytics-plugins",
+            "Common Analytics Plugins": "common-analytics-plugins",
+        }
+        if missing:
+            logger.info(f"🔧 Fetching existing extensions for property (missing: {missing})")
+            existing_list = await autotag_service.list_property_extensions(access_token, request.credentials, property_id)
+            for ext in existing_list:
+                ext_id = ext.get("id")
+                name = (ext.get("attributes") or {}).get("name") or ""
+                if not ext_id or not name:
+                    continue
+                extension_ids[name] = ext_id
+                canonical = name_to_canonical.get(name)
+                if canonical and not extension_ids.get(canonical):
+                    extension_ids[canonical] = ext_id
+            logger.info(f"🔧 Extension IDs after merging existing: {extension_ids}")
+
+        if not extension_ids.get('client-data-layer'):
             logger.error(f"Could not find ID for any of the client data layer extensions: {client_data_layer_names}")
-            # This will be caught by the final required_extensions check
 
         await update_step_status(db, config_id, implementation_id, 2, StepStatus.COMPLETED, {"extensions_created": len(extensions_result), "core_found": bool(core_extension), "extension_ids": extension_ids})
 

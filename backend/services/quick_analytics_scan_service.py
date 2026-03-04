@@ -6,13 +6,38 @@ Lightweight service for fast Adobe Analytics presence detection
 
 import asyncio
 import re
+import sys
 import time
+import platform
 import logging
 from datetime import datetime
 from typing import Dict, Any, Optional
 from playwright.async_api import async_playwright
 
 logger = logging.getLogger(__name__)
+
+
+def run_quick_scan_in_thread(scan_url: str, scan_session_id: Optional[str]) -> Dict[str, Any]:
+    """
+    Run the quick scan in a dedicated thread with its own event loop.
+    On Windows, uses ProactorEventLoop so Playwright's create_subprocess_exec works.
+    Call this from run_in_executor to avoid NotImplementedError on Windows.
+    """
+    if platform.system() == "Windows" and sys.version_info >= (3, 8):
+        policy = asyncio.WindowsProactorEventLoopPolicy()
+        loop = policy.new_event_loop()
+    else:
+        loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        scanner = QuickAnalyticsScanService()
+        return loop.run_until_complete(scanner.scan(scan_url, scan_session_id))
+    finally:
+        try:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except Exception:
+            pass
+        loop.close()
 
 
 class QuickAnalyticsScanService:
@@ -233,7 +258,17 @@ class QuickAnalyticsScanService:
     async def _initialize_browser(self):
         """Initialize Playwright browser"""
         logger.debug("Initializing browser...")
-        
+
+        # Windows: ensure ProactorEventLoop so Playwright's subprocess spawn works
+        if platform.system() == "Windows" and sys.version_info >= (3, 8):
+            try:
+                policy = asyncio.get_event_loop_policy()
+                if type(policy).__name__ != "WindowsProactorEventLoopPolicy":
+                    asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+                    logger.debug("Set WindowsProactorEventLoopPolicy for Playwright subprocess")
+            except Exception as e:
+                logger.warning("Could not set Windows event loop policy: %s", e)
+
         try:
             self.playwright = await async_playwright().start()
             self.browser = await self.playwright.chromium.launch(
