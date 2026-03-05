@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect, useCallback } from "react"
-import { useSearchParams, useRouter } from "next/navigation"
+import { useSearchParams, useNavigate } from "react-router-dom"
 import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
 import { AuditResults } from "@/components/audit-results-real"
@@ -11,8 +11,8 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import { AuditApiService } from "@/lib/audit-api"
 
 export default function AuditPage() {
-  const router = useRouter()
-  const searchParams = useSearchParams()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const isOpenedInNewTab = searchParams.get('fromNewTab') === 'true'
   const initialAuditId = searchParams.get('auditId')
   const initialAuditSessionId = searchParams.get('auditSessionId')
@@ -371,19 +371,23 @@ export default function AuditPage() {
         setCurrentAuditSessionId(result.audit_session_id)
       }
       
-      // Refresh projects list to show "In Progress" status
-      // The backend creates the audit record immediately with "RUNNING" status
-      // Refresh immediately and then again after a short delay to ensure we catch it
+      // Refresh projects list to show "In Progress" status.
+      // The backend creates the audit record immediately with "RUNNING" status.
       loadProjects()
       setTimeout(() => {
         loadProjects()
       }, 1000)
-      
-      // Open new tab with audit loading view
-      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
-      window.open(newTabUrl, '_blank')
-      
-      // Close dialog in current tab but don't switch view (stay on dashboard)
+
+      // Locally switch to loading view so users see progress immediately
+      setView("loading")
+
+      // Redirect in same tab to audit loading view (keeps URL in sync, avoids popup blockers)
+      const auditPageUrl =
+        `/audit?fromNewTab=true&projectId=${selectedProject.id}` +
+        `&auditId=${result.audit_id ?? ''}` +
+        `&auditSessionId=${result.audit_session_id ?? ''}` +
+        `&auditDepth=${encodeURIComponent(cleanDepth)}`
+      navigate(auditPageUrl)
     } catch (err) {
       console.error("Error running audit:", err)
       alert("Failed to start audit. Please try again.")
@@ -430,7 +434,7 @@ export default function AuditPage() {
     }
     
     // Normal behavior for same-tab navigation - redirect to audit dashboard
-    router.push('/audit')
+    navigate('/audit')
   }
 
   // Transition to results view when status polling detects completion

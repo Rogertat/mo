@@ -18,7 +18,7 @@ import {
   Edit,
   Loader2,
 } from "lucide-react";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 import { useState, useEffect, useMemo } from "react";
 import { Input } from "@/components/ui/input";
 import {
@@ -31,7 +31,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form";
-import { useParams, useSearchParams, useRouter } from "next/navigation";
+import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import {
   getProjectById,
   type Project,
@@ -1244,8 +1244,8 @@ export default function GoalDefinition() {
   const [isResetting, setIsResetting] = useState(false);
 
   const { toast } = useToast();
-  const router = useRouter();
-  const searchParams = useSearchParams();
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
 
   const [isGoalSaved, setIsGoalSaved] = useState(false); // NEW STATE
@@ -1289,9 +1289,9 @@ export default function GoalDefinition() {
         className: "border-green-200 bg-green-50 text-green-800",
       });
       // Remove the query param to prevent the message from showing again
-      router.replace(`/xdr/goals/${projectId}`, { scroll: false });
+      navigate(`/xdr/goals/${projectId}`, { replace: true });
     }
-  }, [searchParams, router, projectId, toast]);
+  }, [searchParams, navigate, projectId, toast]);
 
   // Fetch available events and eVars for dropdowns
   useEffect(() => {
@@ -2407,7 +2407,14 @@ export default function GoalDefinition() {
   };
 
   if (loadingProject)
-    return <div className="flex-1 p-8 overflow-x-hidden max-w-full">Loading project...</div>;
+    return (
+      <div className="flex-1 flex items-center justify-center p-8 overflow-x-hidden max-w-full">
+        <div className="text-center">
+          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-green-600 border-t-transparent" />
+          <p className="mt-4 text-sm text-gray-600">Loading project...</p>
+        </div>
+      </div>
+    );
   if (projectError)
     return <div className="flex-1 p-8 text-red-500 overflow-x-hidden max-w-full">{projectError}</div>;
   if (!project)
@@ -2419,7 +2426,7 @@ export default function GoalDefinition() {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center space-x-2">
-        <Link href="/xdr">
+        <Link to="/xdr">
           <Button variant="ghost" size="sm">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to Design

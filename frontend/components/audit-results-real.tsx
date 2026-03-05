@@ -27,7 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import React, { useState, useEffect } from "react"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { Progress } from "@/components/ui/progress"
 import { 
   AuditApiService, 
@@ -52,14 +52,13 @@ const getDefaultBaseUrl = (): string => {
     return API_CONFIG.PYTHON_API_URL || 'http://localhost:8000';
   } catch {
     // Check for explicit API URL first
-    if (process.env.NEXT_PUBLIC_API_URL) {
-      // If API URL is provided, extract base URL (remove /api suffix if present)
-      const baseUrl = process.env.NEXT_PUBLIC_API_URL.replace(/\/api$/, '');
+    if (import.meta.env.VITE_API_URL) {
+      const baseUrl = (import.meta.env.VITE_API_URL as string).replace(/\/api$/, '');
       return baseUrl;
     }
     
     // Fallback to port-based URL
-    const port = process.env.NEXT_PUBLIC_API_PORT || process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+    const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
     return `http://localhost:${port}`;
   }
 };
@@ -149,6 +148,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  // Debounced error used only for UI, to avoid brief flickers during transitions
+  const [displayError, setDisplayError] = useState<string | null>(null)
   
   // Lazy loading state for Issue List
   const [visibleUrlCount, setVisibleUrlCount] = useState(10) // Initial items to show
@@ -256,6 +257,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       setLoading(false)
     }
   }, [auditId, auditSessionId])
+
+  // Only surface errors to the user if they persist for a short time.
+  // This prevents brief, non-terminal states from flashing an error card.
+  useEffect(() => {
+    if (!error) {
+      setDisplayError(null)
+      return
+    }
+    const timer = setTimeout(() => {
+      setDisplayError(error)
+    }, 1500) // 1.5s debounce window
+    return () => clearTimeout(timer)
+  }, [error])
 
   // WebSocket connection for real-time updates
   useEffect(() => {
@@ -646,8 +660,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   }
 
 
-  const router = useRouter()
-  const searchParams = useSearchParams()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   // Preserve null/undefined for cancelled audits - don't default to 0
   // If health_score is null/undefined, it means there was no previous score (should show "--" equivalent)
   const overallScore = auditData?.health_score ?? null
@@ -1229,14 +1243,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     )
   }
 
-  if (error) {
+  if (displayError) {
     return (
       <div className="p-8">
         <div className="flex items-center justify-center py-12">
         <div className="text-center">
             <XCircle className="mx-auto h-12 w-12 text-red-600" />
             <p className="mt-4 text-sm font-semibold text-gray-900">Error Loading Results</p>
-            <p className="mt-2 text-sm text-gray-600">{error}</p>
+            <p className="mt-2 text-sm text-gray-600">{displayError}</p>
             <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
         </div>
         </div>
@@ -1352,11 +1366,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                           params.append('auditId', auditId.toString());
                         }
 
-                        // Open in new tab based on projectId availability
+                        // In-app redirect so React Router navigates to the correct page (avoids popup blockers)
+                        const queryString = params.toString();
                         if (projectId) {
-                          window.open(`/xdr/goals/${projectId}?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                          navigate(`/xdr/goals/${projectId}${queryString ? `?${queryString}` : ''}`);
                         } else {
-                          window.open(`/xdr?${params.toString()}`, '_blank', 'noopener,noreferrer');
+                          navigate(`/xdr${queryString ? `?${queryString}` : ''}`);
                         }
                       }}
                     >
@@ -1383,7 +1398,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         }
                         
                         const queryString = params.toString();
-                        router.push(`/xdr${queryString ? `?${queryString}` : ''}`);
+                        navigate(`/xdr${queryString ? `?${queryString}` : ''}`);
                       }}
                     >
                       Design Now

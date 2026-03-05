@@ -14,7 +14,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
 import { ArrowRight, Database, Settings } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui/use-toast";
 import { API_CONFIG } from "@/lib/api-config";
 import { TipCard } from '@/components/ui/tip-card'
@@ -84,7 +84,7 @@ export function AutoTagConfigureForm({
   projectId,
   onClose,
 }: AutoTagConfigureFormProps) {
-  const router = useRouter();
+  const navigate = useNavigate();
   const [step, setStep] = useState<number>(1);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [project, setProject] = useState<Project | null>(null);
@@ -328,7 +328,7 @@ export function AutoTagConfigureForm({
         variant: "default",
       });
 
-      router.push(`/auto-tag/process/${projectId}`);
+      navigate(`/auto-tag/process/${projectId}`);
     } catch (error) {
       console.error('❌ Session storage error:', error);
       toast({
@@ -604,7 +604,7 @@ export function AutoTagConfigureForm({
       });
       
       // Redirect to process page with implementation id
-      router.push(`/auto-tag/process/${projectId}?implementationId=${dynamicResult.implementation_id}`);
+      navigate(`/auto-tag/process/${projectId}?implementationId=${dynamicResult.implementation_id}`);
       
     } catch (error) {
       console.error('❌ Error processing configuration:', error);

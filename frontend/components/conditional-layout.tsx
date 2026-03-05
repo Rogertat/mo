@@ -1,13 +1,14 @@
 "use client"
 
 import React, { Suspense, useEffect, useState } from "react"
-import { usePathname } from "next/navigation"
+import { useLocation } from "react-router-dom"
 import { ChunkErrorHandler } from "@/components/chunk-error-handler"
 import { QueryProvider } from "@/components/query-provider"
 import { LayoutWrapper } from "@/components/layout-wrapper"
 import AuthGuard from "@/components/AuthGuard"
 import { Toaster } from "@/components/ui/toaster"
 import { TipsProvider } from "@/context/tips-context"
+import { ProgressProvider } from "@/context/progress-context"
 
 // Inline placeholder so server and client output identical JSX (no shared reference).
 const getPlaceholder = () => (
@@ -17,7 +18,7 @@ const getPlaceholder = () => (
 // Conditionally load heavy components only for non-login pages
 const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
   const [mounted, setMounted] = useState(false)
-  const pathname = usePathname()
+  const pathname = useLocation().pathname
 
   useEffect(() => {
     // Defer showing real tree until after hydration (next tick) to avoid mismatch with LoadableComponent/Suspense.
@@ -37,17 +38,19 @@ const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
     return <>{children}</>
   }
 
-  // Non-login: full component stack. TipsProvider wraps early so Dashboard/useTips work even if LayoutWrapper fails.
+  // Non-login: full component stack. ProgressProvider wraps routes that use useProgress (xdr/goals, auto-tag, xrapper).
   return (
     <Suspense fallback={getPlaceholder()}>
       <ChunkErrorHandler />
       <QueryProvider>
         <AuthGuard>
-          <TipsProvider>
-            <LayoutWrapper>
-              {children}
-            </LayoutWrapper>
-          </TipsProvider>
+          <ProgressProvider>
+            <TipsProvider>
+              <LayoutWrapper>
+                {children}
+              </LayoutWrapper>
+            </TipsProvider>
+          </ProgressProvider>
         </AuthGuard>
         <Toaster />
       </QueryProvider>

@@ -7,14 +7,13 @@ const getDefaultBaseUrl = (): string => {
     return API_CONFIG.PYTHON_API_URL || 'http://localhost:8000';
   } catch {
     // Check for explicit API URL first
-    if (process.env.NEXT_PUBLIC_API_URL) {
-      // If API URL is provided, extract base URL (remove /api suffix if present)
-      const baseUrl = process.env.NEXT_PUBLIC_API_URL.replace(/\/api$/, '');
+    if (import.meta.env.VITE_API_URL) {
+      const baseUrl = (import.meta.env.VITE_API_URL as string).replace(/\/api$/, '');
       return baseUrl;
     }
     
     // Fallback to port-based URL
-    const port = process.env.NEXT_PUBLIC_API_PORT || process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+    const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
     return `http://localhost:${port}`;
   }
 };

@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useRouter } from 'next/navigation';
+import { useNavigate } from 'react-router-dom';
 
 // Inline SVG icons to eliminate lucide-react bundle on login page
 // This significantly reduces initial bundle size and TBT
@@ -41,14 +41,14 @@ const getApiUrl = (): string => {
   if (typeof window === 'undefined') return '/api';
   
   // Check environment variable first
-  const envApiUrl = process.env.NEXT_PUBLIC_API_URL;
+  const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
   if (envApiUrl) {
     // Ensure it ends with /api
     return envApiUrl.endsWith('/api') ? envApiUrl : `${envApiUrl}/api`;
   }
   
   // Fallback: construct from port if available
-  const port = process.env.NEXT_PUBLIC_API_PORT || process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+  const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
   
   // Auto-detect from hostname
   const hostname = window.location.hostname.toLowerCase();
@@ -63,7 +63,7 @@ const getApiUrl = (): string => {
 };
 
 const NewLogin = () => {
-  const router = useRouter();
+  const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [formData, setFormData] = useState({
@@ -89,7 +89,7 @@ const NewLogin = () => {
     const checkAuth = () => {
       const authToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
       if (authToken) {
-        router.push('/');
+        navigate('/');
         return;
       }
 
@@ -98,7 +98,7 @@ const NewLogin = () => {
         const currentAuthToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
         if (currentAuthToken) {
           window.history.pushState(null, '', '/');
-          router.push('/');
+          navigate('/');
         }
       };
 
@@ -133,7 +133,7 @@ const NewLogin = () => {
     }
     
     return cleanup;
-  }, [router]);
+  }, [navigate]);
 
   // Memoize handlers to prevent unnecessary re-renders
   // Use functional updates to avoid dependency on loginError
@@ -206,7 +206,7 @@ const NewLogin = () => {
         replaceHistory('/');
         
         // Redirect to dashboard
-        router.push('/');
+        navigate('/');
       } else {
         const errorData = await response.json().catch(() => ({}));
         setLoginError(errorData.detail || 'Invalid email or password');
@@ -215,7 +215,7 @@ const NewLogin = () => {
       console.error('Login error:', error);
       setLoginError('Network error. Please try again.');
     }
-  }, [formData, replaceHistory, router, apiUrl]);
+  }, [formData, replaceHistory, navigate, apiUrl]);
 
   return (
     <div className="min-h-screen flex">

@@ -1,10 +1,10 @@
 "use client"
 
 import React from 'react';
-import { useRouter } from 'next/navigation';
+import { useNavigate } from 'react-router-dom';
 
 const Logout: React.FC = () => {
-  const router = useRouter();
+  const navigate = useNavigate();
 
   const handleLogout = () => {
     // Remove auth data from storage
@@ -13,7 +13,7 @@ const Logout: React.FC = () => {
     sessionStorage.removeItem('authToken');
     
     // Redirect to login page
-    router.push('/login');
+    navigate('/login');
   };
 
   return (

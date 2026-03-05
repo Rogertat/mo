@@ -1,35 +1,27 @@
 "use client"
 
 import { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useNavigate, useLocation } from 'react-router-dom';
 
 /**
  * Custom hook to prevent users from navigating back to login page after authentication
  * This hook should be used in components where back navigation should be restricted
  */
 export const usePreventBackNavigation = (redirectPath: string = '/') => {
-  const router = useRouter();
+  const navigate = useNavigate();
 
   useEffect(() => {
-    const handlePopState = (event: PopStateEvent) => {
-      // Check if user is authenticated
+    const handlePopState = () => {
       const authToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
-      
       if (authToken) {
-        // User is authenticated, prevent going back to login
         window.history.pushState(null, '', redirectPath);
-        router.push(redirectPath);
+        navigate(redirectPath);
       }
     };
 
-    // Add popstate listener
     window.addEventListener('popstate', handlePopState);
-
-    // Cleanup listener on unmount
-    return () => {
-      window.removeEventListener('popstate', handlePopState);
-    };
-  }, [router, redirectPath]);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [navigate, redirectPath]);
 };
 
 /**
