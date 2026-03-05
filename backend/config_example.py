@@ -1,11 +1,11 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2026-03-04T06:52:31.457510+00:00
+# Generated on: 2026-03-05T04:15:39.069019+00:00
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 1114,
-    "created_date": "2026-03-04T06:52:31.450Z",
-    "updated_date": "2026-03-04T06:52:31.450Z",
+    "project_id": 1122,
+    "created_date": "2026-03-05T04:15:39.060Z",
+    "updated_date": "2026-03-05T04:15:39.060Z",
     "project_title": "Citibank Project",
     "project_domain": "citibank.ae",
     "project_platform": "Web",
@@ -242,104 +242,6 @@ SAMPLE_XDR_CONFIG = {
                         ],
                         "kpi_category_id": 2,
                         "kpi_category_name": "Conversion"
-                    }
-                ]
-            },
-            {
-                "goal_id": 10,
-                "goal_name": "Increase user engagement with specific calls-to-action (CTAs) to drive conversions and revenue",
-                "kpi_categories": [
-                    {
-                        "kpis": [
-                            {
-                                "kpi_id": 13,
-                                "metrics": [
-                                    {
-                                        "events": [
-                                            {
-                                                "event_id": 34,
-                                                "event_name": "event20",
-                                                "event_scope": "Global",
-                                                "event_details": null,
-                                                "event_trigger_type": "Pageload",
-                                                "datalayer_event_name": "internalcampaignClick"
-                                            }
-                                        ],
-                                        "metric_id": 27,
-                                        "metric_name": "Internal Campaign Click"
-                                    }
-                                ],
-                                "kpi_name": "Click-Through Rate (CTR)",
-                                "dimensions": [
-                                    {
-                                        "evars": [
-                                            {
-                                                "evar_id": 30,
-                                                "evar_name": "eVar20",
-                                                "evar_details": null,
-                                                "data_layer_path": [
-                                                    "internalCampaign.category"
-                                                ]
-                                            }
-                                        ],
-                                        "properties": [],
-                                        "dimension_id": 17,
-                                        "dimension_name": "Internal Campaign Category",
-                                        "dimension_details": null
-                                    },
-                                    {
-                                        "evars": [
-                                            {
-                                                "evar_id": 31,
-                                                "evar_name": "eVar21",
-                                                "evar_details": null,
-                                                "data_layer_path": [
-                                                    "internalCampaign.title"
-                                                ]
-                                            }
-                                        ],
-                                        "properties": [],
-                                        "dimension_id": 18,
-                                        "dimension_name": "Internal Campaign Title",
-                                        "dimension_details": null
-                                    },
-                                    {
-                                        "evars": [
-                                            {
-                                                "evar_id": 32,
-                                                "evar_name": "eVar22",
-                                                "evar_details": null,
-                                                "data_layer_path": [
-                                                    "internalCampaign.ctatext"
-                                                ]
-                                            }
-                                        ],
-                                        "properties": [],
-                                        "dimension_id": 19,
-                                        "dimension_name": "Internal Campaign CTA Text",
-                                        "dimension_details": null
-                                    },
-                                    {
-                                        "evars": [
-                                            {
-                                                "evar_id": 33,
-                                                "evar_name": "eVar23",
-                                                "evar_details": null,
-                                                "data_layer_path": [
-                                                    "internalCampaign.slot"
-                                                ]
-                                            }
-                                        ],
-                                        "properties": [],
-                                        "dimension_id": 20,
-                                        "dimension_name": "Internal Campaign Slot",
-                                        "dimension_details": null
-                                    }
-                                ]
-                            }
-                        ],
-                        "kpi_category_id": 3,
-                        "kpi_category_name": "Traffic and Engagement"
                     }
                 ]
             },
