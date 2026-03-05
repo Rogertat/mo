@@ -12,6 +12,12 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  // Ensure server and client render the same initial output to avoid hydration mismatch
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     // Helper: Check if session is expired
@@ -140,9 +146,17 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
 
   // Optimize login page: Skip loading state to improve performance
   const isLoginPage = pathname === '/login';
-  
-  // Show loading or nothing while checking authentication
-  // Skip loading state on login page for better performance
+
+  // Before mount: render same placeholder on server and client to prevent hydration mismatch.
+  // After mount: show loading spinner or content based on auth state.
+  if (!mounted) {
+    // Single consistent placeholder (no spinner) so server HTML matches client initial render
+    return (
+      <div className="flex items-center justify-center min-h-screen" suppressHydrationWarning />
+    );
+  }
+
+  // Show loading while checking authentication (client-only, after mount)
   if (isAuthenticated === null && !isLoginPage) {
     return (
       <div className="flex items-center justify-center min-h-screen">
