@@ -1,7 +1,7 @@
 "use client"
 
 import React, { useState, useEffect } from 'react';
-import { useRouter } from 'next/navigation';
+import { useNavigate } from 'react-router-dom';
 import { z } from 'zod';
 
 const loginSchema = z.object({
@@ -11,7 +11,7 @@ const loginSchema = z.object({
 });
 
 const Login = () => {
-  const router = useRouter();
+  const navigate = useNavigate();
   const [showPassword, setShowPassword] = useState(false);
   const [loginError, setLoginError] = useState('');
   const [formData, setFormData] = useState({
@@ -25,9 +25,9 @@ const Login = () => {
   useEffect(() => {
     const authToken = localStorage.getItem('authToken');
     if (authToken) {
-      router.push('/dashboard');
+      navigate('/');
     }
-  }, [router]);
+  }, [navigate]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value, type, checked } = e.target;
@@ -82,7 +82,7 @@ const Login = () => {
         }
         
         // Redirect to dashboard
-        router.push('/');
+        navigate('/');
       } else if (formData.email === 'francis@xerago.com' && formData.password === 'Francis@123') {
         // Store auth in sessionStorage for security
         const sessionToken = `demo-token-${Date.now()}`;
@@ -110,7 +110,7 @@ const Login = () => {
         }
         
         // Redirect to dashboard
-        router.push('/');
+        navigate('/');
       } else {
         setLoginError('Invalid email or password');
       }

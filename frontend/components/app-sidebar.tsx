@@ -1,8 +1,7 @@
 "use client"
 
 import { FileText, Settings, Tag, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
-import Link from "next/link"
-import { usePathname } from "next/navigation"
+import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect, useMemo } from "react"
 
 import {
@@ -28,13 +27,13 @@ interface User {
 }
 
 export function AppSidebar() {
-  const pathname = usePathname()
+  const pathname = useLocation().pathname
   const { toggleSidebar, state, setOpen } = useSidebar()
   const [user, setUser] = useState<User | null>(null)
   
   // Get admin URL directly from environment variable with fallback
   const adminUrl = useMemo(() => {
-    return process.env.NEXT_PUBLIC_ADMIN_URL || getAdminUrl()
+    return getAdminUrl() || getAdminUrl()
   }, [])
   
   // Check if sidebar is collapsed
@@ -147,7 +146,7 @@ export function AppSidebar() {
               <Menu className="h-4 w-4" />
               <span className="sr-only">Toggle Sidebar</span>
             </Button>
-            <Link href="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity cursor-pointer">
+            <Link to="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity cursor-pointer">
               <img 
                 src="/tagkpi_logo.png" 
                 alt="TagKPI Logo" 
@@ -171,7 +170,7 @@ export function AppSidebar() {
                     className="data-[active=true]:text-green-600 hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
                   >
                     <Link 
-                      href={item.url} 
+                      to={item.url} 
                       onClick={() => handleNavItemClick(item)}
                     >
                       <item.icon className={`h-4 w-4 ${isMenuItemActive(item) ? 'text-green-600' : ''}`} />
@@ -197,7 +196,7 @@ export function AppSidebar() {
                   className="data-[active=true]:text-green-600 hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
                 >
                   <Link 
-                    href={settingsItem.url} 
+                    to={settingsItem.url} 
                     onClick={() => handleNavItemClick(settingsItem)}
                     target="_blank"
                     rel="noopener noreferrer"

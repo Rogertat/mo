@@ -21,8 +21,8 @@ const getDefaultUrls = () => {
   } catch {
     // Fallback if API_CONFIG not available
     // Check for explicit API URL first
-    if (process.env.NEXT_PUBLIC_API_URL) {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+    if (import.meta.env.VITE_API_URL) {
+      const apiUrl = import.meta.env.VITE_API_URL as string;
       const baseUrl = apiUrl.endsWith('/api') ? apiUrl : `${apiUrl}/api`;
       const pythonApiUrl = apiUrl.replace(/\/api$/, '');
       return {
@@ -32,7 +32,7 @@ const getDefaultUrls = () => {
     }
     
     // Fallback to port-based URL
-    const port = process.env.NEXT_PUBLIC_API_PORT || process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+    const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
     return {
       baseUrl: `http://localhost:${port}/api`,
       pythonApiUrl: `http://localhost:${port}`,

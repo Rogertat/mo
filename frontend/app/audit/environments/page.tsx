@@ -1,7 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useNavigate, useSearchParams } from "react-router-dom"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -41,8 +41,8 @@ interface EnvironmentRow {
 }
 
 export default function EnvironmentDetailsPage() {
-  const router = useRouter()
-  const searchParams = useSearchParams()
+  const navigate = useNavigate()
+  const [searchParams] = useSearchParams()
   const projectIdParam = searchParams.get('projectId')
   
   const [project, setProject] = useState<Project | null>(null)
@@ -278,11 +278,11 @@ export default function EnvironmentDetailsPage() {
       
       console.log('✅ Audit request sent with audit_depth:', cleanDepth)
 
-      // Open new tab with audit loading view (include depth in URL)
-      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
-      window.open(newTabUrl, '_blank')
+      // Redirect in same tab to audit loading view (avoids popup blockers)
+      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+      navigate(auditUrl)
 
-      // Reload data after starting audit
+      // Reload will happen when/if user returns to this page
       setTimeout(() => {
         loadEnvironmentsData()
       }, 2000)
@@ -308,9 +308,9 @@ export default function EnvironmentDetailsPage() {
         audit_depth: 'single'
       })
 
-      // Open new tab with audit loading view (custom URLs always use 'single' depth)
-      const newTabUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent('single')}`
-      window.open(newTabUrl, '_blank')
+      // Redirect in same tab to audit loading view (custom URLs always use 'single' depth)
+      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent('single')}`
+      navigate(auditUrl)
 
       // If multiple URLs, they will be queued/handled by the audit system
       // For now, we open the tab for the first URL
@@ -408,7 +408,7 @@ export default function EnvironmentDetailsPage() {
       <div className="p-8">
         <div className="flex items-center justify-center h-64 flex-col gap-4">
           <p className="text-gray-500">No project selected</p>
-          <Button onClick={() => router.push('/audit')} variant="outline">
+          <Button onClick={() => navigate('/audit')} variant="outline">
             <ArrowLeft className="h-4 w-4 mr-2" />
             Back to Audit Dashboard
           </Button>
@@ -425,7 +425,7 @@ export default function EnvironmentDetailsPage() {
           <Button
             variant="ghost"
             size="sm"
-            onClick={() => router.push('/audit')}
+            onClick={() => navigate('/audit')}
           >
             <ArrowLeft className="h-4 w-4 mr-2" />
             Back

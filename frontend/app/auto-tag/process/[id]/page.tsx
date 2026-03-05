@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "next/navigation";
+import { useParams, useSearchParams } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -27,7 +27,7 @@ import {
   pollImplementationStatus,
   PollImplementationResponse,
 } from "@/lib/api/autotag-api";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 import { Label } from "@/components/ui/label";
 import {
   Dialog,
@@ -67,7 +67,7 @@ interface Log {
 
 export default function AutoTagProcessPage() {
   const { id } = useParams();
-  const searchParams = useSearchParams();
+  const [searchParams] = useSearchParams();
   const implementationId = searchParams.get("implementationId");
 
   const projectId = useMemo(() => {
@@ -223,6 +223,10 @@ export default function AutoTagProcessPage() {
   useEffect(() => {
     if (!implementationId || isCompleted || error) return;
 
+    // Run an immediate check so the UI updates right away,
+    // then continue polling every 3 seconds.
+    void monitorImplementation();
+
     const pollInterval = setInterval(monitorImplementation, 3000);
     return () => clearInterval(pollInterval);
   }, [implementationId, isCompleted, error]);
@@ -339,7 +343,7 @@ export default function AutoTagProcessPage() {
             ensure the environment details are correctly configured.
           </p>
           <Button asChild variant="outline">
-            <Link href={`/auto-tag`}>
+            <Link to={`/auto-tag`}>
               <ArrowLeft className="mr-2 h-4 w-4" />
               Back to Deploy
             </Link>
@@ -423,20 +427,22 @@ export default function AutoTagProcessPage() {
                 Cloud Debugger extension.
               </p>
               <div className="flex gap-3">
-                <Link
+                <a
                   href="https://chrome.google.com/webstore/detail/adobe-experience-cloud-deb/ocdmogmohccmeicdhlhhgepeaijenapj"
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="text-blue-600 hover:underline text-sm font-medium"
                 >
                   • Chrome Extension
-                </Link>
-                <Link
+                </a>
+                <a
                   href="https://addons.mozilla.org/en-US/firefox/addon/adobe-experience-platform-dbg/"
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="text-blue-600 hover:underline text-sm font-medium"
                 >
                   • Firefox Extension
-                </Link>
+                </a>
               </div>
             </div>
           </CardContent>
@@ -446,7 +452,7 @@ export default function AutoTagProcessPage() {
         {/* Action Buttons */}
         <div className="flex gap-4">
           <Button asChild variant="outline">
-            <Link href={`/auto-tag`}>
+            <Link to={`/auto-tag`}>
               <ArrowLeft className="mr-2 h-4 w-4" />
               Back to Deploy
             </Link>
@@ -473,31 +479,36 @@ export default function AutoTagProcessPage() {
           </CardHeader>
           <CardContent>
             <div className="h-[500px] overflow-y-auto font-mono text-sm bg-gray-50 p-4 rounded-lg">
-              {logs.map((log, index) => {
-                // Extract nested ternary operation for log level styling
-                let logLevelColor;
-                if (log.level === "ERROR") {
-                  logLevelColor = "text-red-600";
-                } else if (log.level === "WARNING") {
-                  logLevelColor = "text-yellow-600";
-                } else if (log.level === "SUCCESS") {
-                  logLevelColor = "text-green-600";
-                } else {
-                  logLevelColor = "text-blue-600";
-                }
+              {logs.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                  Waiting for deployment logs...
+                </p>
+              ) : (
+                logs.map((log, index) => {
+                  let logLevelColor;
+                  if (log.level === "ERROR") {
+                    logLevelColor = "text-red-600";
+                  } else if (log.level === "WARNING") {
+                    logLevelColor = "text-yellow-600";
+                  } else if (log.level === "SUCCESS") {
+                    logLevelColor = "text-green-600";
+                  } else {
+                    logLevelColor = "text-blue-600";
+                  }
 
-                return (
-                  <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
-                    <span className="text-gray-500">
-                      [{new Date(log.timestamp).toLocaleTimeString()}]
-                    </span>{" "}
-                    <span className={`font-semibold ${logLevelColor}`}>
-                      {log.level}:
-                    </span>{" "}
-                    {log.message}
-                  </div>
-                );
-              })}
+                  return (
+                    <div key={`${log.timestamp}-${index}`} className="whitespace-pre-wrap">
+                      <span className="text-gray-500">
+                        [{new Date(log.timestamp).toLocaleTimeString()}]
+                      </span>{" "}
+                      <span className={`font-semibold ${logLevelColor}`}>
+                        {log.level}:
+                      </span>{" "}
+                      {log.message}
+                    </div>
+                  );
+                })
+              )}
             </div>
           </CardContent>
         </Card>
@@ -580,7 +591,7 @@ export default function AutoTagProcessPage() {
   return (
     <div className="container py-6 space-y-6">
       <div className="flex items-center gap-2">
-        <Link href="/auto-tag" className="hover:opacity-80">
+        <Link to="/auto-tag" className="hover:opacity-80">
           <ArrowLeft className="h-6 w-6" />
         </Link>
         <h1 className="text-2xl font-semibold">Deploy Process: {id}</h1>

@@ -420,12 +420,16 @@ class AutotagService:
                                    property_name: str) -> Optional[Dict[str, Any]]:
         """Fetch an existing Adobe Launch property by name (for 409 reuse)."""
         url = f"{self.base_url}/companies/{credentials.company_id}/properties"
+        # Normalize credentials to avoid whitespace issues in HTTP headers
+        api_key = (credentials.api_key or "").strip()
+        ims_org = (credentials.ims_org or "").strip()
+
         headers = {
             "Accept": "application/vnd.api+json;revision=1",
             "Content-Type": "application/vnd.api+json",
             "Authorization": f"Bearer {access_token}",
-            "X-Api-Key": credentials.api_key,
-            "X-Gw-Ims-Org-Id": credentials.ims_org
+            "X-Api-Key": api_key,
+            "X-Gw-Ims-Org-Id": ims_org,
         }
         async with httpx.AsyncClient(timeout=30.0) as client:
             # Try with filter first; fallback to listing all and finding by name
@@ -450,12 +454,15 @@ class AutotagService:
         # Clean the domain using utility method
         clean_domain = self.clean_domain(domain)
         
+        api_key = (credentials.api_key or "").strip()
+        ims_org = (credentials.ims_org or "").strip()
+
         headers = {
             "Accept": "application/vnd.api+json;revision=1",
             "Content-Type": "application/vnd.api+json",
             "Authorization": f"Bearer {access_token}",
-            "X-Api-Key": credentials.api_key,
-            "X-Gw-Ims-Org-Id": credentials.ims_org
+            "X-Api-Key": api_key,
+            "X-Gw-Ims-Org-Id": ims_org,
         }
         
         payload = {
@@ -472,8 +479,8 @@ class AutotagService:
         # Log the request details for debugging
         logger.info(f"Creating property: {property_name} for domain: {clean_domain} (original: {domain})")
         logger.info(f"Company ID: {credentials.company_id}")
-        logger.info(f"IMS Org: {credentials.ims_org}")
-        logger.info(f"API Key: {credentials.api_key[:10]}...")
+        logger.info(f"IMS Org: {ims_org}")
+        logger.info(f"API Key: {api_key[:10]}...")
         
         async with httpx.AsyncClient(timeout=60.0) as client:
             try:
@@ -524,12 +531,15 @@ class AutotagService:
         """Create required extensions"""
         url = f"{self.base_url}/properties/{property_id}/extensions"
         
+        api_key = (credentials.api_key or "").strip()
+        ims_org = (credentials.ims_org or "").strip()
+
         headers = {
             "Accept": "application/vnd.api+json;revision=1",
             "Content-Type": "application/vnd.api+json",
             "Authorization": f"Bearer {access_token}",
-            "X-Api-Key": credentials.api_key,
-            "X-Gw-Ims-Org-Id": credentials.ims_org
+            "X-Api-Key": api_key,
+            "X-Gw-Ims-Org-Id": ims_org,
         }
         
         # Validate that all report suites are provided by the user

@@ -9,7 +9,7 @@
  * Defer execution until the browser is idle
  * Falls back to setTimeout if requestIdleCallback is not available
  */
-export function deferToIdle(callback: () => void, timeout = 5000): void {
+export function deferToIdle(callback: () => void, timeout = 5000): void | (() => void) {
   if (typeof window === 'undefined') {
     // SSR: execute immediately
     callback();

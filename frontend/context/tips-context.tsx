@@ -22,6 +22,19 @@ interface TipsContextType {
   resetTips: () => void
 }
 
+const noop = () => {}
+const defaultTipsContext: TipsContextType = {
+  tipsEnabled: false,
+  dismissedTips: new Set(),
+  enableTips: noop,
+  disableTips: noop,
+  dismissTip: noop,
+  isTipVisible: () => false,
+  showTip: noop,
+  hideTip: noop,
+  resetTips: noop,
+}
+
 const TipsContext = createContext<TipsContextType | undefined>(undefined)
 
 // Session storage keys
@@ -146,10 +159,10 @@ export function TipsProvider({ children }: Readonly<{ children: ReactNode }>) {
   )
 }
 
-export function useTips() {
+export function useTips(): TipsContextType {
   const context = useContext(TipsContext)
   if (context === undefined) {
-    throw new Error("useTips must be used within a TipsProvider")
+    return defaultTipsContext
   }
   return context
 } 

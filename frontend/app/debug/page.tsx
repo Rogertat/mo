@@ -6,7 +6,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { API_CONFIG } from "@/lib/api-config";
-import EnvironmentDebug from '@/components/environment-debug';
+import { EnvironmentDebug } from '@/components/environment-debug';
 
 export default function DebugPage() {
   const [sessionData, setSessionData] = useState<Record<string, any>>({});
@@ -27,8 +27,8 @@ export default function DebugPage() {
         hostname: window.location.hostname,
         protocol: window.location.protocol,
         port: window.location.port,
-        nodeEnv: process.env.NODE_ENV,
-        nextPublicApiUrl: process.env.NEXT_PUBLIC_API_URL,
+        mode: import.meta.env.MODE,
+        viteApiUrl: import.meta.env.VITE_API_URL,
         isLocalhost: window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1',
         timestamp: new Date().toISOString()
       });
@@ -157,9 +157,9 @@ export default function DebugPage() {
             <h3 className="font-medium text-base mb-2">🌐 Environment Configuration</h3>
             <ul className="list-disc list-inside space-y-1 ml-4">
               <li><strong>Local:</strong> Copy <code className="bg-muted px-1 rounded">frontend/env.example</code> to <code className="bg-muted px-1 rounded">.env.local</code></li>
-              <li><strong>Development:</strong> Set <code className="bg-muted px-1 rounded">NEXT_PUBLIC_APP_ENVIRONMENT=development</code></li>
-              <li><strong>Test:</strong> Set <code className="bg-muted px-1 rounded">NEXT_PUBLIC_APP_ENVIRONMENT=test</code></li>
-              <li><strong>Production:</strong> Set <code className="bg-muted px-1 rounded">NEXT_PUBLIC_APP_ENVIRONMENT=production</code></li>
+              <li><strong>Development:</strong> Set <code className="bg-muted px-1 rounded">VITE_APP_ENVIRONMENT=development</code></li>
+              <li><strong>Test:</strong> Set <code className="bg-muted px-1 rounded">VITE_APP_ENVIRONMENT=test</code></li>
+              <li><strong>Production:</strong> Set <code className="bg-muted px-1 rounded">VITE_APP_ENVIRONMENT=production</code></li>
             </ul>
           </div>
           
@@ -253,7 +253,7 @@ export default function DebugPage() {
             </div>
             
             <div className="col-span-2">
-              <strong>NEXT_PUBLIC_API_URL:</strong>
+              <strong>VITE_API_URL:</strong>
               <code className="ml-2 px-2 py-1 bg-gray-100 rounded text-xs">
                 {debugInfo.nextPublicApiUrl || 'Not set'}
               </code>

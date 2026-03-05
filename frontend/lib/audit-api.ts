@@ -19,6 +19,7 @@ export interface AuditResponse {
 export interface AnalyticsPresenceAudit {
   id: number
   audit_session_id: string
+  project_id?: number
   url: string
   overall_status: string
   status?: string  // Technical status (RUNNING, FAILED, etc.)
