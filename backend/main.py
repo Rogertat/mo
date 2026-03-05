@@ -1,3 +1,19 @@
+import sys
+import platform
+import asyncio
+
+# CRITICAL: Windows - ProactorEventLoop required for asyncio subprocess (e.g. Playwright).
+# Must run before any other asyncio/import usage so Playwright's create_subprocess_exec works.
+if platform.system() == "Windows" and sys.version_info >= (3, 8):
+    try:
+        asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
+    except AttributeError:
+        pass
+
+import logging
+
+logger = logging.getLogger(__name__)
+
 # Apply Pydantic V2 compatibility patch
 try:
     import warnings
@@ -42,10 +58,6 @@ except ImportError:
 except Exception as e:
     logger.warning(f"Could not apply FastAPI patch: {e}")
 
-import logging
-
-logger = logging.getLogger(__name__)
-
 #!/usr/bin/env python3
 """
 Complete main.py with validation fix integration, comprehensive debugging, Linux command integration,
@@ -67,15 +79,6 @@ from typing import Dict, List, Optional, Any
 # Set display for GUI applications (critical for server environment)
 if not os.getenv("DISPLAY"):
     os.environ["DISPLAY"] = ":99"
-
-# CRITICAL: Windows compatibility fix MUST be applied BEFORE any other imports
-if platform.system() == "Windows":
-    import asyncio
-    if sys.version_info >= (3, 8):
-        try:
-            asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
-        except AttributeError:
-            pass  # Windows event loop policy not available, using default
 
 # Set environment
 if not os.getenv("ENVIRONMENT"):

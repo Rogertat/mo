@@ -634,7 +634,15 @@ class ComprehensiveAuditService:
                 # CRITICAL: If audit is already CANCELLED, don't overwrite anything
                 if audit and audit.overall_status == "CANCELLED":
                     audit_logger.info("Audit is CANCELLED - preserving status and not overwriting any data")
-                    return audit
+                    return {
+                        "audit_id": audit.id,
+                        "health_score": audit.health_score,
+                        "overall_status": audit.overall_status,
+                        "total_scenarios": audit.total_scenarios,
+                        "passed_scenarios": audit.passed_scenarios,
+                        "failed_scenarios": audit.failed_scenarios,
+                        "warning_scenarios": audit.warning_scenarios,
+                    }
                 
                 if audit:
                     # Update existing record - but preserve CANCELLED status if already set
@@ -736,10 +744,19 @@ class ComprehensiveAuditService:
                         audit.overall_status = "COMPLETED"
                     audit_db.commit()
                 
-                return audit
+                # Return plain dict so caller does not hold a detached ORM instance
+                return {
+                    "audit_id": audit.id,
+                    "health_score": audit.health_score,
+                    "overall_status": audit.overall_status,
+                    "total_scenarios": audit.total_scenarios,
+                    "passed_scenarios": audit.passed_scenarios,
+                    "failed_scenarios": audit.failed_scenarios,
+                    "warning_scenarios": audit.warning_scenarios,
+                }
             
-            # Execute database operations with retry logic
-            audit = self._execute_with_retry(_save_audit_data)
+            # Execute database operations with retry logic (returns dict, not ORM object)
+            audit_result = self._execute_with_retry(_save_audit_data)
             
             audit_logger.audit_complete(
                 health_score=audit_data.get("health_score", 0),
@@ -753,16 +770,7 @@ class ComprehensiveAuditService:
             def _complete_monitor(audit_db):
                 from .real_time_audit_monitor import get_audit_monitor
                 monitor = get_audit_monitor(audit_db)
-                
-                final_results = {
-                    "audit_id": audit.id,
-                    "health_score": audit.health_score,
-                    "overall_status": audit.overall_status,
-                    "total_scenarios": audit.total_scenarios,
-                    "passed_scenarios": audit.passed_scenarios,
-                    "failed_scenarios": audit.failed_scenarios,
-                    "warning_scenarios": audit.warning_scenarios
-                }
+                final_results = dict(audit_result)
                 monitor.complete_audit(audit_session_id, final_results)
                 return final_results
             

@@ -1,13 +1,13 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2025-11-25T10:13:54.414902+00:00
+# Generated on: 2026-03-05T04:15:39.069019+00:00
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 784,
-    "created_date": "2025-11-25T10:13:54.412Z",
-    "updated_date": "2025-11-25T10:13:54.412Z",
-    "project_title": "Icicibank Project",
-    "project_domain": "icicibank.com",
+    "project_id": 1122,
+    "created_date": "2026-03-05T04:15:39.060Z",
+    "updated_date": "2026-03-05T04:15:39.060Z",
+    "project_title": "Citibank Project",
+    "project_domain": "citibank.ae",
     "project_platform": "Web",
     "details": {
         "goals": [
@@ -244,10 +244,88 @@ SAMPLE_XDR_CONFIG = {
                         "kpi_category_name": "Conversion"
                     }
                 ]
+            },
+            {
+                "goal_id": 13,
+                "goal_name": "Ensure that users can efficiently find relavant information through the internal search function and better engagement with the bank's digital offerings",
+                "kpi_categories": [
+                    {
+                        "kpis": [
+                            {
+                                "kpi_id": 16,
+                                "metrics": [
+                                    {
+                                        "events": [
+                                            {
+                                                "event_id": 35,
+                                                "event_name": "event21",
+                                                "event_scope": "Global",
+                                                "event_details": null,
+                                                "event_trigger_type": "Pageload",
+                                                "datalayer_event_name": "searcheswithResult"
+                                            }
+                                        ],
+                                        "metric_id": 31,
+                                        "metric_name": "Searches with Result"
+                                    },
+                                    {
+                                        "events": [
+                                            {
+                                                "event_id": 36,
+                                                "event_name": "event22",
+                                                "event_scope": "Global",
+                                                "event_details": null,
+                                                "event_trigger_type": "Pageload",
+                                                "datalayer_event_name": "searcheswithoutResult"
+                                            }
+                                        ],
+                                        "metric_id": 32,
+                                        "metric_name": "Searches without Result"
+                                    },
+                                    {
+                                        "events": [
+                                            {
+                                                "event_id": 37,
+                                                "event_name": "event23",
+                                                "event_scope": "Global",
+                                                "event_details": null,
+                                                "event_trigger_type": "Pageload",
+                                                "datalayer_event_name": "searchresultClick"
+                                            }
+                                        ],
+                                        "metric_id": 33,
+                                        "metric_name": "Search Result Click"
+                                    }
+                                ],
+                                "kpi_name": "Internal Search",
+                                "dimensions": [
+                                    {
+                                        "evars": [
+                                            {
+                                                "evar_id": 10,
+                                                "evar_name": "eVar50",
+                                                "evar_details": null,
+                                                "data_layer_path": [
+                                                    "searches.withResult"
+                                                ]
+                                            }
+                                        ],
+                                        "properties": [],
+                                        "dimension_id": 21,
+                                        "dimension_name": "Search Keyword",
+                                        "dimension_details": null
+                                    }
+                                ]
+                            }
+                        ],
+                        "kpi_category_id": 3,
+                        "kpi_category_name": "Traffic and Engagement"
+                    }
+                ]
             }
         ],
-        "project_title": "Icicibank Project",
-        "project_domain": "icicibank.com",
+        "project_title": "Citibank Project",
+        "project_domain": "citibank.ae",
         "project_details": null,
         "project_platform": "Web"
     },

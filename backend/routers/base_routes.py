@@ -6,6 +6,7 @@ from database import get_db
 import asyncio
 import sys
 import os
+import platform
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
@@ -2051,15 +2052,37 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
             audit_id=audit_record.id,  # Return the actual audit ID
             task_id=None,
         )
-        # Start audit in background (don't await)
-        import asyncio
+        # Start audit in background in a thread with its own event loop (ProactorEventLoop on Windows)
+        # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.
         req_with_normalized = request.copy(update={'url': normalized_url})
-        asyncio.create_task(run_audit_background(req_with_normalized, audit_session_id, audit_record.id))
+        loop = asyncio.get_event_loop()
+        loop.run_in_executor(None, _run_audit_in_thread, req_with_normalized, audit_session_id, audit_record.id)
         
         return response
     except Exception as e:
         logger.error(f"Audit failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+
+def _run_audit_in_thread(request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
+    """
+    Run the full audit in a dedicated thread with its own event loop.
+    On Windows, uses ProactorEventLoop so Playwright's create_subprocess_exec works.
+    """
+    if platform.system() == "Windows" and sys.version_info >= (3, 8):
+        policy = asyncio.WindowsProactorEventLoopPolicy()
+        loop = policy.new_event_loop()
+    else:
+        loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        loop.run_until_complete(run_audit_background(request, audit_session_id, audit_id))
+    finally:
+        try:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except Exception:
+            pass
+        loop.close()
+
 
 async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
     """Run the actual audit in the background"""
@@ -2133,7 +2156,7 @@ async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session =
         
         # Import status manager and scan service
         from services.quick_scan_status_manager import scan_status_manager
-        from services.quick_analytics_scan_service import QuickAnalyticsScanService
+        from services.quick_analytics_scan_service import run_quick_scan_in_thread
         
         # Create scan session
         scan_session_id = scan_status_manager.create_scan_session(
@@ -2146,20 +2169,18 @@ async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session =
         if not scan_url.startswith('http://') and not scan_url.startswith('https://'):
             scan_url = f"https://{scan_url}"
         
-        # Start scan in background
-        async def run_scan_background():
+        # Run scan in a thread with its own event loop (ProactorEventLoop on Windows)
+        # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.
+        loop = asyncio.get_event_loop()
+        def run_scan_background():
             try:
-                scanner = QuickAnalyticsScanService()
-                results = await scanner.scan(scan_url, scan_session_id)
-                
-                # Store results
+                results = run_quick_scan_in_thread(scan_url, scan_session_id)
                 scan_status_manager.complete_scan(scan_session_id, results)
             except Exception as e:
                 logger.error(f"Background scan failed: {e}")
                 scan_status_manager.fail_scan(scan_session_id, str(e))
         
-        # Run scan in background
-        asyncio.create_task(run_scan_background())
+        loop.run_in_executor(None, run_scan_background)
         
         # Return session ID immediately
         return QuickAnalyticsScanStartResponse(

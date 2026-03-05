@@ -6,6 +6,7 @@ import { CheckCircle, Loader2, Square } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import { AuditApiService } from "@/lib/audit-api"
+import { API_CONFIG } from "@/lib/api-config"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -207,7 +208,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
 
     const fetchLogs = async () => {
       try {
-        const logResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/analytics-presence-audit/${auditSessionId}/logs`)
+        const logResponse = await fetch(`${API_CONFIG.BASE_URL}/analytics-presence-audit/${auditSessionId}/logs`)
         if (!logResponse.ok) return
         
         const logData = await logResponse.json()
@@ -465,7 +466,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
 
   const fetchStatus = async () => {
     try {
-      const statusResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/analytics-presence-audit/${auditSessionId}/status`)
+      const statusResponse = await fetch(`${API_CONFIG.BASE_URL}/analytics-presence-audit/${auditSessionId}/status`)
       if (!statusResponse.ok) return
 
       const statusData = await statusResponse.json()
