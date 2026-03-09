@@ -1368,23 +1368,33 @@ class ComprehensiveAuditService:
         return scenario_results
     
     def _convert_audit_depth_to_limit(self, audit_depth: str) -> int:
-        """Centralized conversion of audit_depth string to numeric limit"""
+        """Centralized conversion of audit_depth string to numeric limit.
+
+        The mapping is aligned with the UI labels:
+        - "single" → 1 page
+        - "10"     → 10 pages (Quick Audit)
+        - "50"     → 50 pages (Standard Audit)
+        - "100"    → 100 pages (Deep Audit)
+        - "all"    → large cap representing all pages
+        """
         # Normalize input to handle case sensitivity and whitespace
         depth = str(audit_depth).strip().lower() if audit_depth else "single"
-        
+
         if depth == "single":
             return 1
-        elif audit_depth == "10":
-            return 3
-        elif audit_depth == "50":
-            return 12
-        elif audit_depth == "100":
+        if depth == "10":
+            return 10
+        if depth == "50":
+            return 50
+        if depth == "100":
             return 100
-        elif depth == "all":
+        if depth == "all":
             return 1000  # Large number for "all"
-        else:
-            logger.warning(f"Unknown audit_depth value: '{audit_depth}' (normalized: '{depth}'), defaulting to 1")
-            return 1  # Default fallback to single page
+
+        logger.warning(
+            f"Unknown audit_depth value: '{audit_depth}' (normalized: '{depth}'), defaulting to 1"
+        )
+        return 1  # Default fallback to single page
     
     def _should_crawl_urls(self, audit_depth: str) -> bool:
         """Determine if we should crawl URLs or process single URL"""

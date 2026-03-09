@@ -1,13 +1,13 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2026-03-05T09:09:02.014063+00:00
+# Generated on: 2026-03-09T12:36:21.322383+00:00
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 1132,
-    "created_date": "2026-03-05T09:09:01.998Z",
-    "updated_date": "2026-03-05T09:09:01.998Z",
-    "project_title": "Citibank Project",
-    "project_domain": "citibank.ae",
+    "project_id": 1152,
+    "created_date": "2026-03-09T12:36:21.338Z",
+    "updated_date": "2026-03-09T12:36:21.338Z",
+    "project_title": "Kotak Project",
+    "project_domain": "kotak.bank.in/en/home.html",
     "project_platform": "Web",
     "details": {
         "goals": [
@@ -422,8 +422,8 @@ SAMPLE_XDR_CONFIG = {
                 ]
             }
         ],
-        "project_title": "Citibank Project",
-        "project_domain": "citibank.ae",
+        "project_title": "Kotak Project",
+        "project_domain": "kotak.bank.in/en/home.html",
         "project_details": null,
         "project_platform": "Web"
     },
