@@ -12,5 +12,10 @@ export default defineConfig({
   server: {
     port: 3000,
     strictPort: false,
+    allowedHosts: [
+      "autoanalyticsdev.xerago.com",
+      "autoanakyticstest.xerago.com",
+      "autoanalyticsdemo.xerago.com",
+    ],
   },
 })
