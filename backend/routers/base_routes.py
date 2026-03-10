@@ -2249,7 +2249,18 @@ def get_quick_scan_status(scan_session_id: str):
     status = scan_status_manager.get_status(scan_session_id)
     
     if not status:
-        raise HTTPException(status_code=404, detail="Scan session not found")
+        # Instead of returning 404, return a soft "initializing" status.
+        # This avoids breaking the frontend flow when the in-memory session
+        # is not found (e.g., after a restart or across workers) while keeping
+        # the contract of the status endpoint.
+        return QuickAnalyticsScanStatusResponse(
+            scan_session_id=scan_session_id,
+            status="RUNNING",
+            progress_percentage=0,
+            current_phase="initializing",
+            current_activity="Preparing quick scan session...",
+            error="Scan session not found in current instance; treating as initializing.",
+        )
     
     # If completed, include results
     response_data = {
