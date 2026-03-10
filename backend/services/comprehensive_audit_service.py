@@ -188,12 +188,21 @@ class ComprehensiveAuditService:
         # If we get here, all retries failed
         raise last_exception
     
-    async def create_comprehensive_audit(self, project_id: int, url: str, audit_depth: str = "single", audit_session_id: str = None, audit_id: int = None) -> Dict[str, Any]:
+    async def create_comprehensive_audit(
+        self,
+        project_id: int,
+        url: str,
+        audit_depth: str = "single",
+        audit_session_id: str = None,
+        audit_id: int = None,
+        audit_type: str = "adobe_launch",
+    ) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring
         Uses retry logic to handle MySQL connection issues during long-running operations
-        
-        Supports multi-URL audits when audit_depth is not "single"
+
+        Supports multi-URL audits when audit_depth is not "single".
+        audit_type: "adobe_launch" (default) or "gtm" to choose which engine to run.
         """
         # Use provided session ID or generate new one
         if not audit_session_id:
@@ -361,7 +370,7 @@ class ComprehensiveAuditService:
                     
                     audit_logger.info(f"Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
                     
-                    # Create tasks for this batch - pass shared browser and semaphore
+                    # Create tasks for this batch - pass shared browser, semaphore, and audit_type
                     tasks = [
                         self._process_url_batch(
                             url=target_url,
@@ -373,7 +382,8 @@ class ComprehensiveAuditService:
                             shared_browser=shared_browser,
                             shared_context=shared_context,
                             semaphore=semaphore if shared_browser else None,
-                            base_url=normalized_base_url  # Pass base URL for 404 tracking
+                            base_url=normalized_base_url,
+                            audit_type=audit_type,
                         )
                         for i, target_url in enumerate(batch_urls)
                     ]
@@ -820,11 +830,20 @@ class ComprehensiveAuditService:
             
             raise
     
-    async def _process_single_url(self, project_id: int, url: str, audit_session_id: str, audit_logger: AuditLogger, url_index: int = 1, total_urls: int = 1) -> Dict[str, Any]:
+    async def _process_single_url(
+        self,
+        project_id: int,
+        url: str,
+        audit_session_id: str,
+        audit_logger: AuditLogger,
+        url_index: int = 1,
+        total_urls: int = 1,
+        audit_type: str = "adobe_launch",
+    ) -> Dict[str, Any]:
         """
-        Process a single URL through the audit engine
+        Process a single URL through the audit engine (Adobe or GTM based on audit_type).
         """
-        audit_logger.info(f"Starting analysis for URL {url_index}/{total_urls}: {url}")
+        audit_logger.info(f"Starting analysis for URL {url_index}/{total_urls}: {url} (audit_type={audit_type})")
         
         # Initialize real-time monitoring
         from .real_time_audit_monitor import get_audit_monitor
@@ -854,25 +873,27 @@ class ComprehensiveAuditService:
             audit_logger.info(f"Single URL processing cancelled before advanced engine: {audit_session_id}")
             return self._create_cancelled_result(url)
         
-        # Use advanced analytics audit engine for actual website analysis
+        # Use Adobe or GTM audit engine based on audit_type
         try:
-            audit_logger.info(f"Initializing advanced analytics audit engine for URL {url_index}/{total_urls}")
-            from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-            advanced_engine = AdvancedAnalyticsAuditEngine(self.db)
-            audit_logger.info("Advanced analytics audit engine initialized successfully")
+            if audit_type == "gtm":
+                from .gtm_audit_engine import GtmAuditEngine
+                engine = GtmAuditEngine(self.db)
+                audit_logger.info("GTM audit engine initialized for single URL")
+            else:
+                from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                engine = AdvancedAnalyticsAuditEngine(self.db)
+                audit_logger.info("Advanced analytics audit engine initialized for single URL")
             audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
             
-            # Check for cancellation before calling advanced engine
+            # Check for cancellation before calling engine
             if self.is_audit_cancelled(audit_session_id):
-                audit_logger.info(f"Single URL processing cancelled before calling advanced engine: {audit_session_id}")
+                audit_logger.info(f"Single URL processing cancelled before calling engine: {audit_session_id}")
                 return self._create_cancelled_result(url)
             
-            # Get normalized base URL from the audit context
-            # For single URL audits, the url passed is the base URL
             normalized_base_url = self._normalize_url(url) if hasattr(self, '_normalize_url') else url
-            audit_data = await advanced_engine.run_comprehensive_audit(url, audit_logger, audit_session_id=audit_session_id, base_url=normalized_base_url)
+            audit_data = await engine.run_comprehensive_audit(url, audit_logger, audit_session_id=audit_session_id, base_url=normalized_base_url)
             
-            audit_logger.info(f"Advanced analytics audit engine completed for URL {url_index}/{total_urls}")
+            audit_logger.info(f"Audit engine completed for URL {url_index}/{total_urls}")
             audit_logger.info(f"Results for URL {url_index}/{total_urls}:")
             audit_logger.info(f"   Audit data session ID: {audit_data.get('audit_session_id', 'N/A')}")
             audit_logger.info(f"   Scenario results count: {len(audit_data.get('scenario_results', []))}")
@@ -918,21 +939,22 @@ class ComprehensiveAuditService:
             return audit_data
     
     async def _process_url_batch(
-        self, 
-        url: str, 
-        url_index: int, 
-        total_urls: int, 
-        project_id: int, 
+        self,
+        url: str,
+        url_index: int,
+        total_urls: int,
+        project_id: int,
         audit_logger: AuditLogger,
         audit_session_id: str,
         shared_browser=None,
         shared_context=None,
         semaphore=None,
-        base_url: str = None
+        base_url: str = None,
+        audit_type: str = "adobe_launch",
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing
-        
+
         Args:
             url: URL to process (should already be normalized, but will be normalized here as safety measure)
             url_index: Index of this URL (1-based)
@@ -944,13 +966,14 @@ class ComprehensiveAuditService:
             shared_context: Optional shared browser context
             semaphore: Optional semaphore for concurrency control
             base_url: Optional base URL for 404 tracking (only runs for base URL)
-            
+            audit_type: "adobe_launch" or "gtm" to select which engine to run
+
         Returns:
             Dict containing either success results or error information
         """
         # Normalize URL as safety measure (URLs should already be normalized before reaching here)
         normalized_url = self._normalize_url(url)
-        
+
         async def _process_with_semaphore():
             """Inner async function to use semaphore if provided"""
             try:
@@ -965,17 +988,18 @@ class ComprehensiveAuditService:
                         "cancelled": True
                     }
                 
-                audit_logger.info(f"Processing URL {url_index}/{total_urls}: {normalized_url}")
+                audit_logger.info(f"Processing URL {url_index}/{total_urls}: {normalized_url} (audit_type={audit_type})")
                 
                 # Create a fresh database session for this parallel task
                 with DatabaseSessionManager() as audit_db:
-                    # Initialize advanced analytics audit engine with shared browser
-                    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-                    advanced_engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
-                
-                    # Run comprehensive audit for this URL (use normalized URL)
-                    # Pass base_url so 404 tracking only runs for base URL
-                    audit_data = await advanced_engine.run_comprehensive_audit(
+                    if audit_type == "gtm":
+                        from .gtm_audit_engine import GtmAuditEngine
+                        engine = GtmAuditEngine(audit_db, shared_browser, shared_context)
+                    else:
+                        from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                        engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
+                    
+                    audit_data = await engine.run_comprehensive_audit(
                         normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url
                     )
                     
@@ -1368,23 +1392,35 @@ class ComprehensiveAuditService:
         return scenario_results
     
     def _convert_audit_depth_to_limit(self, audit_depth: str) -> int:
-        """Centralized conversion of audit_depth string to numeric limit"""
+        """Centralized conversion of audit_depth string to numeric limit.
+
+        The mapping is aligned with the UI labels:
+        - "single" → 1 page
+        - "10"     → 10 pages (Quick Audit)
+        - "50"     → 50 pages (Standard Audit)
+        - "100"    → 100 pages (Deep Audit)
+        - "all"    → effectively all pages (very high cap)
+        """
         # Normalize input to handle case sensitivity and whitespace
         depth = str(audit_depth).strip().lower() if audit_depth else "single"
-        
+
         if depth == "single":
             return 1
-        elif audit_depth == "10":
-            return 3
-        elif audit_depth == "50":
-            return 12
-        elif audit_depth == "100":
+        if depth == "10":
+            return 10
+        if depth == "50":
+            return 50
+        if depth == "100":
             return 100
-        elif depth == "all":
-            return 1000  # Large number for "all"
-        else:
-            logger.warning(f"Unknown audit_depth value: '{audit_depth}' (normalized: '{depth}'), defaulting to 1")
-            return 1  # Default fallback to single page
+        if depth == "all":
+            # Use a very high cap so Full Audit can cover large sites
+            # (e.g. 2,000+ pages) while still preventing runaway crawls.
+            return 100000
+
+        logger.warning(
+            f"Unknown audit_depth value: '{audit_depth}' (normalized: '{depth}'), defaulting to 1"
+        )
+        return 1  # Default fallback to single page
     
     def _should_crawl_urls(self, audit_depth: str) -> bool:
         """Determine if we should crawl URLs or process single URL"""

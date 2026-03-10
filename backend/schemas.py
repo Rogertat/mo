@@ -946,6 +946,18 @@ class AnalyticsPresenceAudit(AnalyticsPresenceAuditBase):
     class Config:
         from_attributes = True
 
+# Launcher detection (Adobe vs GTM) - request/response
+class DetectLaunchersRequest(BaseModel):
+    url: str = Field(..., max_length=500, description="URL to detect launchers on")
+
+
+class DetectLaunchersResponse(BaseModel):
+    adobe: bool = Field(..., description="True if Adobe Launch/DTM or Adobe Analytics detected")
+    gtm: bool = Field(..., description="True if Google Tag Manager detected")
+    error: Optional[str] = Field(None, description="Error message if detection failed")
+    detection_method: str = Field("none", description="network, js, both, or none")
+
+
 # Request/Response models for API endpoints
 class AnalyticsPresenceAuditRequest(BaseModel):
     project_id: int = Field(..., description="Project ID to audit")
@@ -953,6 +965,7 @@ class AnalyticsPresenceAuditRequest(BaseModel):
     enable_proxy_rotation: bool = Field(True, description="Whether to use proxy rotation")
     max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
     audit_depth: str = Field("single", description="Audit depth (single, 10, 50, 100, all)")
+    audit_type: str = Field("adobe_launch", description="Audit type: adobe_launch or gtm")
 
 class AnalyticsPresenceAuditResponse(BaseModel):
     audit_session_id: str = Field(..., description="Unique audit session identifier")
