@@ -14,7 +14,7 @@ export default defineConfig({
     strictPort: false,
     allowedHosts: [
       "autoanalyticsdev.xerago.com",
-      "autoanakyticstest.xerago.com",
+      "autoanalyticstest.xerago.com",
       "autoanalyticsdemo.xerago.com",
     ],
   },
