@@ -23,8 +23,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import { useEffect, useState, useMemo, useCallback } from "react";
-import dynamic from "next/dynamic";
+import React, { useEffect, useState, useMemo, useCallback, Suspense } from "react";
 import {
   getProjects,
   getProjectById,
@@ -44,91 +43,22 @@ import { ScanResultStep } from "@/components/scan-result-step";
 import { AuditDepthDialog } from "@/components/audit-depth-dialog";
 import { AuditApiService } from "@/lib/audit-api";
 import { ApiError } from "@/lib/api-config";
-import { useRouter } from "next/navigation";
+import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
 
-// Dynamic imports for heavy components - load only when needed
-const CreateProjectForm = dynamic(() => import("@/components/create-project-form").then(mod => ({ default: mod.CreateProjectForm })), {
-  loading: () => <div>Loading...</div>,
-  ssr: false,
-});
-
-const WelcomeCard = dynamic(() => import("@/components/welcome-card").then(mod => ({ default: mod.WelcomeCard })), {
-  ssr: false,
-  loading: () => (
-    <div className="space-y-6">
-      <div className="flex flex-col space-y-2">
-        <h2 className="text-2xl font-bold tracking-tight">Welcome to AutoAnalytics</h2>
-        <p className="text-muted-foreground">
-          Overview of your projects and recent activities. Manage your entire data strategy from one unified dashboard.
-        </p>
-      </div>
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {[1, 2, 3, 4].map((i) => (
-          <div key={i} className="flex items-center space-x-4 rounded-lg border p-4 animate-pulse">
-            <div className="rounded-full bg-gray-200 p-2 w-10 h-10"></div>
-            <div className="flex-1">
-              <div className="h-4 bg-gray-200 rounded w-20 mb-2"></div>
-              <div className="h-8 bg-gray-200 rounded w-12"></div>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  ),
-});
-
-const RecentProjectsSummary = dynamic(
-  () => import("@/components/recent-projects-summary").then((mod) => {
-    // Try to get the component from either named or default export
-    const Component = mod?.RecentProjectsSummary || mod?.default;
-    
-    if (!Component) {
-      throw new Error('RecentProjectsSummary component not found in module');
-      }
-    
-    // Return as default export for dynamic import
-    return { default: Component };
-  }).catch((err) => {
-      console.error('[Dashboard] Failed to load RecentProjectsSummary:', err);
-    // Return a safe fallback component
-      return { 
-      default: function FallbackRecentProjects({ projects = [], onViewProject }: any) {
-        return (
-          <div className="p-4 text-center text-muted-foreground">
-            <p>Failed to load recent projects. Please refresh the page.</p>
-            {process.env.NODE_ENV === 'development' && (
-              <div className="mt-2 text-xs text-red-500">{String(err)}</div>
-            )}
-          </div>
-        );
-      }
-      };
-    }),
-  {
-  ssr: false,
-    loading: () => (
-      <div className="p-4 text-center text-muted-foreground">
-        <div className="animate-pulse space-y-4">
-          <div className="h-4 bg-gray-200 rounded w-32 mx-auto"></div>
-          <div className="h-32 bg-gray-200 rounded"></div>
-        </div>
-      </div>
-    ),
-  }
+const CreateProjectForm = React.lazy(() => import("@/components/create-project-form").then((mod) => ({ default: mod.CreateProjectForm })));
+const WelcomeCard = React.lazy(() => import("@/components/welcome-card").then((mod) => ({ default: mod.WelcomeCard })));
+const RecentProjectsSummary = React.lazy(() =>
+  import("@/components/recent-projects-summary").then((mod) => ({
+    default: mod?.RecentProjectsSummary || mod?.default || (() => <div className="p-4 text-center text-muted-foreground">Failed to load.</div>),
+  }))
 );
+const TipCard = React.lazy(() => import("@/components/ui/tip-card").then((mod) => ({ default: mod.TipCard })));
+const BentoGridItem = React.lazy(() => import("@/components/ui/bento-grid").then((mod) => ({ default: mod.BentoGridItem })));
 
-const TipCard = dynamic(() => import("@/components/ui/tip-card").then(mod => ({ default: mod.TipCard })), {
-  ssr: false,
-  loading: () => <div>Loading...</div>,
-});
-
-const BentoGridItem = dynamic(() => import("@/components/ui/bento-grid").then(mod => ({ default: mod.BentoGridItem })), {
-  ssr: false,
-  loading: () => <div>Loading...</div>,
-});
+const LoadingFallback = () => <div className="p-4 text-center text-muted-foreground"><div className="animate-pulse space-y-4"><div className="h-4 bg-gray-200 rounded w-32 mx-auto" /><div className="h-32 bg-gray-200 rounded" /></div></div>;
 
 interface Project {
   id: number;
@@ -222,7 +152,7 @@ export default function Dashboard() {
   const [validatedCount, setValidatedCount] = useState(0);
   const [deployCount, setDeployCount] = useState(0);
 
-  const router = useRouter();
+  const navigate = useNavigate();
   
   // State for dynamic container
   const [containerStep, setContainerStep] = useState<1 | 2>(1);
@@ -741,7 +671,7 @@ export default function Dashboard() {
 
       setTimeout(() => {
         const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`;
-        router.push(auditPageUrl);
+        navigate(auditPageUrl);
       }, 500);
     } catch (error: any) {
       console.error("Failed to start audit:", error);
@@ -755,7 +685,7 @@ export default function Dashboard() {
 
   // Handle Start with KPIs
   const handleStartKPIs = () => {
-    router.push('/xdr');
+    navigate('/xdr');
   };
 
 
@@ -1125,23 +1055,27 @@ export default function Dashboard() {
         {dashboardCounts.total_projects > 0 && (
           <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative transition-all duration-200 hover:shadow-lg hover:-translate-y-1">
             <div className="px-4 pt-4 pb-4">
-              <WelcomeCard 
-                dashboardCounts={dashboardCounts}
-                deployCount={deployCount}
-                validatedCount={validatedCount}
-              />
+              <Suspense fallback={<LoadingFallback />}>
+                <WelcomeCard 
+                  dashboardCounts={dashboardCounts}
+                  deployCount={deployCount}
+                  validatedCount={validatedCount}
+                />
+              </Suspense>
             </div>
           </div>
         )}
 
         {/* Recent Projects Summary - Full width second row */}
         <div className="col-span-12">
-          <BentoGridItem className="min-h-[400px]">
-            <RecentProjectsSummary 
-              projects={projects} 
-              onViewProject={handleViewProject}
-            />
-          </BentoGridItem>
+          <Suspense fallback={<LoadingFallback />}>
+            <BentoGridItem className="min-h-[400px]">
+              <RecentProjectsSummary 
+                projects={projects} 
+                onViewProject={handleViewProject}
+              />
+            </BentoGridItem>
+          </Suspense>
         </div>
       </div>
 
@@ -1159,11 +1093,14 @@ export default function Dashboard() {
               }}
             >
               <DialogTitle className="sr-only">Create New Project</DialogTitle>
-              <CreateProjectForm onSuccess={handleProjectCreated} onProjectCreated={refreshProjectsList} />
+              <Suspense fallback={<LoadingFallback />}>
+                <CreateProjectForm onSuccess={handleProjectCreated} onProjectCreated={refreshProjectsList} />
+              </Suspense>
             </DialogContent>
           </Dialog>
 
       {/* Tip Card for Dashboard */}
+          <Suspense fallback={null}>
           <TipCard
             id="dashboard-create-project"
             title="Create your first or next project with ease"
@@ -1182,6 +1119,7 @@ export default function Dashboard() {
               </li>
             </ul>
           </TipCard>
+          </Suspense>
 
       {/* Project Details Modal */}
       <Dialog open={isDetailsModalOpen} onOpenChange={setIsDetailsModalOpen}>

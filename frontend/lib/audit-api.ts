@@ -1,12 +1,26 @@
 import { ApiClient, API_CONFIG } from './api-config'
 
 // Types for audit data
+export type AuditType = 'adobe_launch' | 'gtm'
+
 export interface AuditRequest {
   project_id: number
   url: string
   enable_proxy_rotation?: boolean
   max_concurrent?: number
   audit_depth?: string
+  audit_type?: AuditType
+}
+
+export interface DetectLaunchersRequest {
+  url: string
+}
+
+export interface DetectLaunchersResponse {
+  adobe: boolean
+  gtm: boolean
+  error?: string
+  detection_method: string
 }
 
 export interface AuditResponse {
@@ -19,6 +33,7 @@ export interface AuditResponse {
 export interface AnalyticsPresenceAudit {
   id: number
   audit_session_id: string
+  project_id?: number
   url: string
   overall_status: string
   status?: string  // Technical status (RUNNING, FAILED, etc.)
@@ -153,7 +168,12 @@ export interface ProjectAudits {
 
 // Audit API service
 export class AuditApiService {
-  // Run analytics presence audit
+  // Detect Adobe and/or GTM on a URL (used to show launcher dropdown when both present)
+  static async detectLaunchers(url: string): Promise<DetectLaunchersResponse> {
+    return ApiClient.post<DetectLaunchersResponse>('/audit/detect-launchers', { url })
+  }
+
+  // Run analytics presence audit (Adobe or GTM based on audit_type)
   static async runAnalyticsPresenceAudit(request: AuditRequest): Promise<AuditResponse> {
     return ApiClient.post<AuditResponse>('/analytics-presence-audit/run', request)
   }

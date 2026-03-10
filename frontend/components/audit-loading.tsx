@@ -6,6 +6,7 @@ import { CheckCircle, Loader2, Square } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import { AuditApiService } from "@/lib/audit-api"
+import { API_CONFIG } from "@/lib/api-config"
 import {
   AlertDialog,
   AlertDialogAction,
@@ -17,13 +18,21 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 
+type AuditType = "adobe_launch" | "gtm"
+
+const AUDIT_TYPE_LABELS: Record<AuditType, string> = {
+  adobe_launch: "Adobe Launch",
+  gtm: "Google Tag Manager (GTM)",
+}
+
 interface AuditLoadingProps {
   readonly depth?: string
   readonly auditSessionId?: string
   readonly auditId?: number
+  readonly auditType?: AuditType
 }
 
-export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoadingProps) {
+export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType = "adobe_launch" }: AuditLoadingProps) {
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
     new Date(d ?? Date.now()).toLocaleTimeString(undefined, { hour12: true})
@@ -112,9 +121,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
 
   useEffect(() => {
     const isMultiUrl = depth !== "single"
-    const auditType = isMultiUrl ? 'multi-URL' : 'single-page'
+    const auditMode = isMultiUrl ? 'multi-URL' : 'single-page'
     const pageCount = isMultiUrl ? ` (${depth} pages)` : ''
-    const startingMessage = `[${fmtUtc()}] Starting ${auditType} audit${pageCount}`
+    const startingMessage = `[${fmtUtc()}] Starting ${auditMode} audit${pageCount}`
     setLogs([
       startingMessage,
       `[${fmtUtc()}] Initializing audit engine...`
@@ -207,7 +216,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
 
     const fetchLogs = async () => {
       try {
-        const logResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/analytics-presence-audit/${auditSessionId}/logs`)
+        const logResponse = await fetch(`${API_CONFIG.BASE_URL}/analytics-presence-audit/${auditSessionId}/logs`)
         if (!logResponse.ok) return
         
         const logData = await logResponse.json()
@@ -465,7 +474,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
 
   const fetchStatus = async () => {
     try {
-      const statusResponse = await fetch(`${process.env.NEXT_PUBLIC_API_URL}/analytics-presence-audit/${auditSessionId}/status`)
+      const statusResponse = await fetch(`${API_CONFIG.BASE_URL}/analytics-presence-audit/${auditSessionId}/status`)
       if (!statusResponse.ok) return
 
       const statusData = await statusResponse.json()
@@ -553,6 +562,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         <div className="mb-8 text-center">
           <h1 className="mb-2 text-3xl font-bold text-gray-900">Website Audit in Progress</h1>
           <p className="text-gray-600">Please wait while we analyze your website...</p>
+          <p className="mt-2 text-sm font-medium text-blue-600">
+            Auditing with: {AUDIT_TYPE_LABELS[auditType]}
+          </p>
           <div className="mt-2 space-y-1">
             <p className="text-sm text-gray-500">
               Audit Depth: {depth === "single" ? "1 page (single)" : `${depth} pages`}

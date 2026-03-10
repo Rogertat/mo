@@ -1,6 +1,7 @@
 "use client"
 
 import { useState, useEffect } from "react"
+import { useNavigate } from "react-router-dom"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -42,17 +43,31 @@ import {
 } from "@/lib/audit-export-utils"
 import { ProjectPagination } from "@/components/project-pagination"
 
+/** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
+interface AuditProjectItem {
+  id: number
+  title?: string
+  project_name?: string
+  latest_status?: string
+  latest_health_score?: number
+  latest_audit_session_id?: string
+  project_dev_url?: string
+  project_qa_url?: string
+  [key: string]: unknown
+}
+
 interface AuditDashboardProps {
   readonly onStartAudit: (projectName?: string, url?: string) => void
   readonly projectId?: number
   readonly projectName?: string
-  readonly projects?: unknown[]
+  readonly projects?: AuditProjectItem[]
   readonly onProjectRefresh?: () => void
 }
 
 // Removed hardcoded auditProjects - now using real data from API
 
 export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], onProjectRefresh }: AuditDashboardProps) {
+  const navigate = useNavigate()
   // Commented out - summary feature not currently used (referenced in commented-out UI sections)
   // const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
   // const [loadingSummary, setLoadingSummary] = useState(true)
@@ -65,9 +80,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [searchTerm, setSearchTerm] = useState<string>("")
   const [cancellingAudit, setCancellingAudit] = useState<string | null>(null)
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
-  const [projectToCancel, setProjectToCancel] = useState<unknown | null>(null)
+  const [projectToCancel, setProjectToCancel] = useState<AuditProjectItem | null>(null)
   const [showDevTestUrlsDialog, setShowDevTestUrlsDialog] = useState<boolean>(false)
-  const [projectForUrls, setProjectForUrls] = useState<unknown | null>(null)
+  const [projectForUrls, setProjectForUrls] = useState<AuditProjectItem | null>(null)
   const [expandedProjects, setExpandedProjects] = useState<Set<number>>(new Set())
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [pageSize, setPageSize] = useState<number>(10)
@@ -232,10 +247,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     }
   }, [healthSort])
 
-  // Check if any audit is currently in progress
-  const hasInProgressAudit = (): boolean => {
-    return projects.some((p: any) => p.latest_status === 'In Progress')
-  }
+  // Helper: check if a given project is currently in progress
+  const isProjectInProgress = (project: any): boolean =>
+    project?.latest_status === 'In Progress'
 
   // Handle cancel audit click - show dialog
   // Helper function to handle viewing audit with session ID
@@ -260,13 +274,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       
       const projectIdParam = project.id ? `&projectId=${project.id}` : '';
       const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${projectIdParam}${skipLoadingParam}`;
-      window.open(url, '_blank', 'noopener,noreferrer');
+      navigate(url);
     } catch (error) {
       console.error('Error opening audit results:', error);
-      // Fallback: open with just session ID
+      // Fallback: navigate with just session ID
       const projectIdParam = project.id ? `&projectId=${project.id}` : '';
       const fallbackUrl = `/audit?fromNewTab=true&auditSessionId=${project.latest_audit_session_id}${projectIdParam}`;
-      window.open(fallbackUrl, '_blank', 'noopener,noreferrer');
+      navigate(fallbackUrl);
     }
   };
 
@@ -287,7 +301,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         
         const auditIdParam = latestAudit.id ? `&auditId=${latestAudit.id}` : '';
         const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}${skipLoadingParam}`;
-        window.open(url, '_blank', 'noopener,noreferrer');
+        navigate(url);
       } else {
         alert('No audit results available for this project');
       }
@@ -344,7 +358,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       return
     }
 
-    const project = projectToCancel as any
+    const project = projectToCancel
     setShowCancelDialog(false)
     
     // Try to get audit_session_id from project, or fetch it if missing
@@ -616,8 +630,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, url)
               }}
-              disabled={hasInProgressAudit()}
-              title={hasInProgressAudit() ? 'Another audit is in progress. Please wait or cancel it first.' : `Start audit for ${label} URL`}
+              disabled={isProjectInProgress(project)}
+              title={isProjectInProgress(project) ? 'This audit is already in progress.' : `Start audit for ${label} URL`}
             >
               <RefreshCw className="h-4 w-4 mr-1" />
               Audit
@@ -683,8 +697,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, project.project_domain_url)
               }}
-              disabled={hasInProgressAudit()}
-              title={hasInProgressAudit() ? 'Another audit is in progress. Please wait or cancel it first.' : ''}
+              disabled={isProjectInProgress(project)}
+              title={isProjectInProgress(project) ? 'This audit is already in progress.' : ''}
             >
               <RefreshCw className="h-4 w-4 mr-1" />
               {project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
@@ -1151,7 +1165,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <AlertDialogHeader>
             <AlertDialogTitle>Stop Audit</AlertDialogTitle>
             <AlertDialogDescription>
-              Are you sure you want to stop the audit for {projectToCancel ? ((projectToCancel as any).title || (projectToCancel as any).project_name) : 'this project'}? This action cannot be undone and any progress will be lost.
+              Are you sure you want to stop the audit for {projectToCancel ? (projectToCancel.title || projectToCancel.project_name) : 'this project'}? This action cannot be undone and any progress will be lost.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
@@ -1177,10 +1191,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             setProjectForUrls(null)
           }}
           onSuccess={handleDevTestUrlsSuccess}
-          projectId={(projectForUrls as any).id}
-          projectName={(projectForUrls as any).title || (projectForUrls as any).project_name}
-          currentDevUrl={(projectForUrls as any).project_dev_url}
-          currentTestUrl={(projectForUrls as any).project_qa_url}
+          projectId={projectForUrls.id}
+          projectName={projectForUrls.title || projectForUrls.project_name || ''}
+          currentDevUrl={projectForUrls.project_dev_url}
+          currentTestUrl={projectForUrls.project_qa_url}
         />
       )}
     </div>

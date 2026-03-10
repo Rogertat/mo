@@ -1,7 +1,7 @@
 "use client"
 
 import { useEffect, useState, useRef } from "react"
-import { useRouter } from "next/navigation"
+import { useNavigate } from "react-router-dom"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
@@ -13,7 +13,7 @@ import { updateProjectStatus } from "@/app/actions"
 
 
 export default function XrapperResultsPage() {
-  const router = useRouter()
+  const navigate = useNavigate()
   const [logs, setLogs] = useState<string[]>([])
   const [results, setResults] = useState<any>(null)
   const [isProcessRunning, setIsProcessRunning] = useState(true)
@@ -313,7 +313,7 @@ export default function XrapperResultsPage() {
   }
 
   const handleBackToXrapper = () => {
-    router.push('/xrapper')
+    navigate('/xrapper')
   }
 
   return (

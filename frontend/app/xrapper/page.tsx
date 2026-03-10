@@ -17,7 +17,7 @@ import {
 } from "@/components/ui/dialog" // Added imports for Dialog
 import { Input } from "@/components/ui/input" // Added Input import
 import { Label } from "@/components/ui/label" // Added Label import
-import { useRouter } from "next/navigation" // Added useRouter
+import { useNavigate } from "react-router-dom"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -98,7 +98,7 @@ export default function XrapperPage() {
   const [isRunXrapperModalOpen, setIsRunXrapperModalOpen] = useState(false) // State for the new dialog
   const [dataLayerFile, setDataLayerFile] = useState<File | null>(null)
   const [domainInput, setDomainInput] = useState("")
-  const router = useRouter()
+  const navigate = useNavigate()
 
   const [searchTerm, setSearchTerm] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
@@ -365,7 +365,7 @@ export default function XrapperPage() {
           headless: true
         }
         ValidationApi.validateSync(validationPayload)
-        router.push('/xrapper/results')
+        navigate('/xrapper/results')
         setIsRunXrapperModalOpen(false)
       } catch (error) {
         setValidationError(error instanceof Error ? error.message : 'Validation failed')
@@ -638,20 +638,20 @@ export default function XrapperPage() {
                 <CardContent>
                   {validationResults ? (
                     <div className="space-y-4">
-                      {validationResults.results.summary && (
+                      {validationResults.summary && (
                         <div>
                           <h4 className="font-semibold mb-2">Summary</h4>
                           <pre className="bg-muted p-4 rounded-lg overflow-auto text-sm">
-                            {JSON.stringify(validationResults.results.summary, null, 2)}
+                            {JSON.stringify(validationResults.summary, null, 2)}
                           </pre>
                         </div>
                       )}
                       
-                      {validationResults.results.errors && (
+                      {validationResults.errors && (
                         <div>
                           <h4 className="font-semibold mb-2">Errors</h4>
                           <pre className="bg-muted p-4 rounded-lg overflow-auto text-sm">
-                            {JSON.stringify(validationResults.results.errors, null, 2)}
+                            {JSON.stringify(validationResults.errors, null, 2)}
                           </pre>
                         </div>
                       )}
@@ -944,7 +944,7 @@ export default function XrapperPage() {
                               headless: true
                             }
                             ValidationApi.validateSync(validationPayload)
-                            router.push('/xrapper/results')
+                            navigate('/xrapper/results')
                           } catch (error) {
                             setValidationError(error instanceof Error ? error.message : 'Validation failed')
                           }

@@ -10,15 +10,11 @@ interface EnvironmentConfig {
 
 // Helper function to get default local port from environment or use 8000 as fallback
 const getDefaultLocalPort = (): string => {
-  // Check for explicit API URL first
-  if (process.env.NEXT_PUBLIC_API_URL) {
-    // If API URL is provided, extract base URL (remove /api suffix if present)
-    const baseUrl = process.env.NEXT_PUBLIC_API_URL.replace(/\/api$/, '');
-    return baseUrl;
+  const apiUrl = import.meta.env.VITE_API_URL;
+  if (apiUrl) {
+    return String(apiUrl).replace(/\/api$/, '');
   }
-  
-  // Check for explicit port in environment variables
-  const port = process.env.NEXT_PUBLIC_API_PORT || process.env.NEXT_PUBLIC_BACKEND_PORT || process.env.BACKEND_PORT || '8000';
+  const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
   return `http://localhost:${port}`;
 };
 
@@ -53,9 +49,9 @@ const ENVIRONMENT_CONFIGS: Record<Environment, EnvironmentConfig> = {
 // Auto-detect environment based on hostname and environment variables
 const detectEnvironment = (): Environment => {
   // First check explicit environment variable
-  const envVar = process.env.NEXT_PUBLIC_APP_ENVIRONMENT?.toLowerCase();
+  const envVar = (import.meta.env.VITE_APP_ENVIRONMENT as string)?.toLowerCase();
   if (envVar && envVar in ENVIRONMENT_CONFIGS) {
-    console.log(`🏷️ Environment detected from NEXT_PUBLIC_APP_ENVIRONMENT: ${envVar}`);
+    console.log(`🏷️ Environment detected from VITE_APP_ENVIRONMENT: ${envVar}`);
     return envVar as Environment;
   }
 
@@ -97,8 +93,7 @@ const getEnvironmentConfig = (): EnvironmentConfig => {
 
 // Get base URL with environment-specific overrides and SSR safety
 const getBaseUrl = (): string => {
-  // Always prioritize explicit environment variable
-  const envApiUrl = process.env.NEXT_PUBLIC_API_URL;
+  const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
   if (envApiUrl) {
     if (typeof window !== 'undefined') {
       console.log(`🔧 Using explicit API URL from environment: ${envApiUrl}`);
@@ -106,20 +101,16 @@ const getBaseUrl = (): string => {
     return envApiUrl;
   }
   
-  // For server-side rendering, default to local development
   if (typeof window === 'undefined') {
     return `${getDefaultLocalPort()}/api`;
   }
-  
-  // Use environment-specific configuration for client-side
   const config = getEnvironmentConfig();
   return config.apiUrl;
 };
 
 // Get Python API URL with environment-specific overrides and SSR safety
 const getPythonApiUrl = (): string => {
-  // Always prioritize explicit environment variable
-  const envPythonApiUrl = process.env.NEXT_PUBLIC_PYTHON_API_URL;
+  const envPythonApiUrl = import.meta.env.VITE_PYTHON_API_URL as string | undefined;
   if (envPythonApiUrl) {
     if (typeof window !== 'undefined') {
       console.log(`🐍 Using explicit Python API URL from environment: ${envPythonApiUrl}`);
@@ -139,8 +130,7 @@ const getPythonApiUrl = (): string => {
 
 // Get Admin URL with environment-specific overrides and SSR safety
 export const getAdminUrl = (): string => {
-  // Always prioritize explicit environment variable
-  const envAdminUrl = process.env.NEXT_PUBLIC_ADMIN_URL;
+  const envAdminUrl = import.meta.env.VITE_ADMIN_URL as string | undefined;
   if (envAdminUrl) {
     if (typeof window !== 'undefined') {
       console.log(`⚙️ Using explicit Admin URL from environment: ${envAdminUrl}`);
@@ -148,12 +138,9 @@ export const getAdminUrl = (): string => {
     return envAdminUrl;
   }
   
-  // For server-side rendering, default to production admin URL
   if (typeof window === 'undefined') {
     return 'https://demoadmin.xerago.com/admin/';
   }
-  
-  // Use environment-specific configuration for client-side
   const config = getEnvironmentConfig();
   return config.adminUrl;
 };
@@ -184,10 +171,10 @@ export const getEnvironmentInfo = () => {
     detectedFrom: typeof window !== 'undefined' ? 'hostname' : 'server-side',
     hostname: typeof window !== 'undefined' ? window.location.hostname : 'N/A',
     envVars: {
-      NEXT_PUBLIC_API_URL: process.env.NEXT_PUBLIC_API_URL || 'not set',
-      NEXT_PUBLIC_PYTHON_API_URL: process.env.NEXT_PUBLIC_PYTHON_API_URL || 'not set',
-      NEXT_PUBLIC_ADMIN_URL: process.env.NEXT_PUBLIC_ADMIN_URL || 'not set',
-      NEXT_PUBLIC_APP_ENVIRONMENT: process.env.NEXT_PUBLIC_APP_ENVIRONMENT || 'not set'
+      VITE_API_URL: import.meta.env.VITE_API_URL || 'not set',
+      VITE_PYTHON_API_URL: import.meta.env.VITE_PYTHON_API_URL || 'not set',
+      VITE_ADMIN_URL: import.meta.env.VITE_ADMIN_URL || 'not set',
+      VITE_APP_ENVIRONMENT: import.meta.env.VITE_APP_ENVIRONMENT || 'not set'
     }
   };
 };

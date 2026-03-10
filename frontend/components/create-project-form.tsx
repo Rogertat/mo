@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { useEffect, useState, useCallback } from "react"
-import { useRouter } from "next/navigation"
+import { useNavigate } from "react-router-dom"
 import { useToast } from "@/components/ui/use-toast"
 import { getAnalyticsTools, getIndustries, getPlatforms, getProjects} from "@/app/actions"
 import { ProjectSetupSidebar } from "@/components/project-setup-sidebar"
@@ -81,7 +81,7 @@ interface SelectOption {
 }
 
 export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProjectFormProps) {
-  const router = useRouter()
+  const navigate = useNavigate()
   const { toast } = useToast()
   const [currentStep, setCurrentStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
@@ -248,7 +248,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         
         // Redirect to audit page with all necessary parameters
         const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
-        router.push(auditPageUrl)
+        navigate(auditPageUrl)
       }, 500)
     } catch (error: any) {
       console.error("Failed to start audit:", error)
@@ -272,7 +272,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     // Close modal first
     onSuccess()
     // Redirect to Design page
-    router.push('/xdr')
+    navigate('/xdr')
   }
 
   return (

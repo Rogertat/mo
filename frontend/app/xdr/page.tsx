@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Target, BarChart3, Plus, Search, Filter, ArrowDownWideNarrow, Play, CheckCircle } from "lucide-react"
-import Link from "next/link"
+import { Link } from "react-router-dom"
 import { useEffect, useState, useMemo } from "react" // Added useEffect and useState
 import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXdrDashboardCounts } from "@/app/actions" // Import getProjects and Project type
 import {
@@ -471,7 +471,7 @@ const fetchDashboardData = async () => {
                   </TableCell>
                   <TableCell className="text-center">
                     <div className="flex items-center justify-center space-x-2">
-                      <Link href={`/xdr/goals/${project.id}`}>
+                      <Link to={`/xdr/goals/${project.id}`}>
                         <Button variant="ghost" size="sm" className="text-primary">
                           Define Goals
                         </Button>

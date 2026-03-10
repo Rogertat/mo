@@ -1,17 +1,24 @@
 "use client"
 
 import React, { useEffect, useState, useMemo } from 'react';
-import { useRouter, usePathname, useSearchParams } from 'next/navigation';
+import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
 
 interface AuthGuardProps {
   readonly children: React.ReactNode;
 }
 
 const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
-  const router = useRouter();
-  const pathname = usePathname();
-  const searchParams = useSearchParams();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const pathname = location.pathname;
+  const [searchParams] = useSearchParams();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  // Ensure server and client render the same initial output to avoid hydration mismatch
+  const [mounted, setMounted] = useState(false);
+
+  useEffect(() => {
+    setMounted(true);
+  }, []);
 
   useEffect(() => {
     // Helper: Check if session is expired
@@ -89,7 +96,7 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
       }
 
       // User is authenticated, redirect away from login
-      router.replace('/');
+      navigate('/', { replace: true });
       setIsAuthenticated(true);
       return true;
     };
@@ -97,14 +104,14 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     // Helper: Handle protected route authentication
     const handleProtectedRouteAuth = (authToken: string | null, sessionExpiry: string | null): void => {
       if (!authToken) {
-        router.push('/login');
+        navigate('/login');
         setIsAuthenticated(false);
         return;
       }
 
       if (isSessionExpired(sessionExpiry)) {
         clearAuthStorage();
-        router.push('/login');
+        navigate('/login');
         setIsAuthenticated(false);
         return;
       }
@@ -136,13 +143,21 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     };
 
     checkAuth();
-  }, [router, pathname, searchParams]);
+  }, [navigate, pathname, searchParams]);
 
   // Optimize login page: Skip loading state to improve performance
   const isLoginPage = pathname === '/login';
-  
-  // Show loading or nothing while checking authentication
-  // Skip loading state on login page for better performance
+
+  // Before mount: render same placeholder on server and client to prevent hydration mismatch.
+  // After mount: show loading spinner or content based on auth state.
+  if (!mounted) {
+    // Single consistent placeholder (no spinner) so server HTML matches client initial render
+    return (
+      <div className="flex items-center justify-center min-h-screen" suppressHydrationWarning />
+    );
+  }
+
+  // Show loading while checking authentication (client-only, after mount)
   if (isAuthenticated === null && !isLoginPage) {
     return (
       <div className="flex items-center justify-center min-h-screen">

@@ -20,10 +20,9 @@ class AuditWebSocketManager:
     
     async def connect(self, websocket: WebSocket, audit_session_id: str):
         """
-        Connect a WebSocket to a specific audit session
+        Register a WebSocket for a specific audit session.
+        Caller must have already accepted the connection (await websocket.accept()).
         """
-        await websocket.accept()
-        
         if audit_session_id not in self.active_connections:
             self.active_connections[audit_session_id] = []
         

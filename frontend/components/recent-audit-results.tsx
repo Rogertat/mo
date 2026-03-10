@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Eye, ExternalLink } from "lucide-react";
 import { useState, useEffect } from "react";
 import { AuditApiService, type AnalyticsPresenceAudit, getHealthScoreColor, getHealthScoreBadge, getStatusColor, formatAuditDate } from "@/lib/audit-api";
-import Link from "next/link";
+import { Link } from "react-router-dom";
 
 interface RecentAuditResultsProps {
   readonly limit?: number;
@@ -77,7 +77,7 @@ export function RecentAuditResults({ limit = 5 }: RecentAuditResultsProps) {
         <div className="text-center py-8">
           <p className="text-muted-foreground">No audits have been run yet</p>
           <p className="text-sm text-muted-foreground mt-2">
-            <Link href="/audit" className="text-primary hover:underline">
+            <Link to="/audit" className="text-primary hover:underline">
               Start your first audit
             </Link>
           </p>
@@ -95,7 +95,7 @@ export function RecentAuditResults({ limit = 5 }: RecentAuditResultsProps) {
             Showing {audits.length} recent audit{audits.length !== 1 ? 's' : ''}
           </p>
         </div>
-        <Link href="/audit">
+        <Link to="/audit">
           <Button variant="outline" size="sm">
             View All
             <ExternalLink className="ml-2 h-4 w-4" />
@@ -142,7 +142,7 @@ export function RecentAuditResults({ limit = 5 }: RecentAuditResultsProps) {
                     const projectIdParam = audit.project_id ? `&projectId=${audit.project_id}` : '';
                     const href = `/audit?auditId=${audit.id}&auditSessionId=${audit.audit_session_id}${projectIdParam}`;
                     return (
-                      <Link href={href}>
+                      <Link to={href}>
                         <Button variant="ghost" size="sm" className="text-primary whitespace-nowrap">
                           <Eye className="mr-2 h-4 w-4" />
                           View Details

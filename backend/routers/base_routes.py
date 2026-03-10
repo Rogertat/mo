@@ -6,6 +6,7 @@ from database import get_db
 import asyncio
 import sys
 import os
+import platform
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
@@ -22,7 +23,8 @@ from schemas import (
     AnalyticsPresenceScenario, AnalyticsPresenceScenarioCreate, AnalyticsPresenceScenarioUpdate,
     AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary,
     QuickAnalyticsScanRequest, QuickAnalyticsScanResponse, QuickAnalyticsScanStartResponse,
-    QuickAnalyticsScanStatusResponse
+    QuickAnalyticsScanStatusResponse,
+    DetectLaunchersRequest, DetectLaunchersResponse,
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from services.comprehensive_audit_service import ComprehensiveAuditService
@@ -1972,6 +1974,48 @@ def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
     }
 
 # ============================================================================
+# Launcher detection (Adobe vs GTM) - used before starting audit to show dropdown when both present
+# ============================================================================
+
+def _run_detect_launchers_sync(url: str):
+    """Run async detect_launchers in a dedicated thread with its own event loop (Windows-safe)."""
+    if platform.system() == "Windows" and sys.version_info >= (3, 8):
+        policy = asyncio.WindowsProactorEventLoopPolicy()
+        loop = policy.new_event_loop()
+    else:
+        loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        from services.launcher_detection_service import detect_launchers
+        return loop.run_until_complete(detect_launchers(url))
+    finally:
+        try:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except Exception:
+            pass
+        loop.close()
+
+
+@router.post("/api/audit/detect-launchers", response_model=DetectLaunchersResponse, tags=["Audit"])
+def detect_launchers_endpoint(request: DetectLaunchersRequest):
+    """
+    Detect whether the given URL has Adobe Launch and/or Google Tag Manager.
+    Used to show a launcher choice dropdown when both are present before starting an audit.
+    """
+    try:
+        result = _run_detect_launchers_sync(request.url)
+        return DetectLaunchersResponse(
+            adobe=result.get("adobe", False),
+            gtm=result.get("gtm", False),
+            error=result.get("error"),
+            detection_method=result.get("detection_method", "none"),
+        )
+    except Exception as e:
+        logger.exception("Detect launchers failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================================
 # Analytics Presence Audit Endpoints
 # ============================================================================
 
@@ -2051,15 +2095,38 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
             audit_id=audit_record.id,  # Return the actual audit ID
             task_id=None,
         )
-        # Start audit in background (don't await)
-        import asyncio
-        req_with_normalized = request.copy(update={'url': normalized_url})
-        asyncio.create_task(run_audit_background(req_with_normalized, audit_session_id, audit_record.id))
+        # Start audit in background in a thread with its own event loop (ProactorEventLoop on Windows)
+        # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.
+        audit_type = getattr(request, "audit_type", "adobe_launch") or "adobe_launch"
+        req_with_normalized = request.model_copy(update={"url": normalized_url, "audit_type": audit_type})
+        loop = asyncio.get_event_loop()
+        loop.run_in_executor(None, _run_audit_in_thread, req_with_normalized, audit_session_id, audit_record.id)
         
         return response
     except Exception as e:
         logger.error(f"Audit failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+
+def _run_audit_in_thread(request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
+    """
+    Run the full audit in a dedicated thread with its own event loop.
+    On Windows, uses ProactorEventLoop so Playwright's create_subprocess_exec works.
+    """
+    if platform.system() == "Windows" and sys.version_info >= (3, 8):
+        policy = asyncio.WindowsProactorEventLoopPolicy()
+        loop = policy.new_event_loop()
+    else:
+        loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        loop.run_until_complete(run_audit_background(request, audit_session_id, audit_id))
+    finally:
+        try:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except Exception:
+            pass
+        loop.close()
+
 
 async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
     """Run the actual audit in the background"""
@@ -2090,12 +2157,14 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
             # Ensure audit_depth is passed correctly - use the value we logged
             passed_depth = audit_depth_value if audit_depth_value else "single"
             logger.info(f"Passing audit_depth to service: '{passed_depth}'")
+            audit_type = getattr(request, "audit_type", "adobe_launch") or "adobe_launch"
             result = await service.create_comprehensive_audit(
                 project_id=request.project_id,
                 url=request.url,
-                audit_depth=passed_depth,  # 🚨 Pass depth value explicitly
+                audit_depth=passed_depth,
                 audit_session_id=audit_session_id,
-                audit_id=audit_id
+                audit_id=audit_id,
+                audit_type=audit_type,
             )
             
             logger.info(f"Background audit completed successfully for session: {audit_session_id}")
@@ -2133,7 +2202,7 @@ async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session =
         
         # Import status manager and scan service
         from services.quick_scan_status_manager import scan_status_manager
-        from services.quick_analytics_scan_service import QuickAnalyticsScanService
+        from services.quick_analytics_scan_service import run_quick_scan_in_thread
         
         # Create scan session
         scan_session_id = scan_status_manager.create_scan_session(
@@ -2146,20 +2215,18 @@ async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session =
         if not scan_url.startswith('http://') and not scan_url.startswith('https://'):
             scan_url = f"https://{scan_url}"
         
-        # Start scan in background
-        async def run_scan_background():
+        # Run scan in a thread with its own event loop (ProactorEventLoop on Windows)
+        # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.
+        loop = asyncio.get_event_loop()
+        def run_scan_background():
             try:
-                scanner = QuickAnalyticsScanService()
-                results = await scanner.scan(scan_url, scan_session_id)
-                
-                # Store results
+                results = run_quick_scan_in_thread(scan_url, scan_session_id)
                 scan_status_manager.complete_scan(scan_session_id, results)
             except Exception as e:
                 logger.error(f"Background scan failed: {e}")
                 scan_status_manager.fail_scan(scan_session_id, str(e))
         
-        # Run scan in background
-        asyncio.create_task(run_scan_background())
+        loop.run_in_executor(None, run_scan_background)
         
         # Return session ID immediately
         return QuickAnalyticsScanStartResponse(

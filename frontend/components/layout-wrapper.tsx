@@ -1,6 +1,6 @@
 "use client"
 
-import { usePathname } from "next/navigation"
+import { useLocation } from "react-router-dom"
 import { SidebarProvider } from "@/components/ui/sidebar"
 import { AppSidebar } from "@/components/app-sidebar"
 import { TipsProvider } from "@/context/tips-context"
@@ -11,7 +11,7 @@ interface LayoutWrapperProps {
 }
 
 export function LayoutWrapper({ children }: LayoutWrapperProps) {
-  const pathname = usePathname()
+  const pathname = useLocation().pathname
   const isLoginPage = pathname === "/login"
 
   // Prevent back navigation to login page for authenticated users

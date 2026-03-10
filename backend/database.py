@@ -56,18 +56,19 @@ try:
     
     if is_production:
         # Production settings - optimized for high load and connection safety
+        # pool_recycle must be below MySQL wait_timeout (often 610s) to avoid 2013 "Lost connection"
         pool_size = int(os.getenv('DB_POOL_SIZE', '50'))           # Increased from 20
         max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '100'))    # Increased from 50
         pool_timeout = int(os.getenv('DB_POOL_TIMEOUT', '60'))     # Keep at 60s
-        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '1800'))   # 30 minutes
+        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '600'))    # 10 min (below wait_timeout)
         pool_pre_ping = True                                        # Must be True
         pool_reset_on_return = 'rollback'                          # Changed to rollback
     else:
-        # Development settings - still robust
+        # Development settings - still robust; recycle well before MySQL wait_timeout
         pool_size = int(os.getenv('DB_POOL_SIZE', '20'))           # Increased from 5
         max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '40'))     # Increased from 10
         pool_timeout = int(os.getenv('DB_POOL_TIMEOUT', '30'))
-        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '900'))    # 15 minutes
+        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '300'))    # 5 min (below wait_timeout)
         pool_pre_ping = True
         pool_reset_on_return = 'rollback'
     
@@ -224,7 +225,7 @@ def get_db() -> Generator[Session, None, None]:
             session.commit()
             logger.debug("✅ Database session committed")
         except (OperationalError, DisconnectionError) as commit_error:
-            # Connection lost during commit - handle gracefully
+            # Connection lost during commit (e.g. MySQL 2013) - handle gracefully
             logger.warning(f"⚠️ Connection lost during commit: {commit_error}")
             try:
                 session.rollback()
@@ -232,6 +233,12 @@ def get_db() -> Generator[Session, None, None]:
             except Exception as rollback_error:
                 # Connection is completely lost, can't rollback
                 logger.warning(f"⚠️ Could not rollback - connection already lost: {rollback_error}")
+            # Invalidate the connection so the pool does not reuse a dead connection
+            try:
+                conn = session.connection()
+                conn.invalidate()
+            except Exception:
+                pass
             # Convert to HTTPException for proper API error response
             raise HTTPException(
                 status_code=503,

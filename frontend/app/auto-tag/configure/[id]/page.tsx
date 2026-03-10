@@ -9,8 +9,8 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { ArrowLeft, Save, ArrowRight } from "lucide-react"
-import Link from "next/link"
-import { useParams, useRouter } from "next/navigation"
+import { Link } from "react-router-dom"
+import { useParams, useNavigate } from "react-router-dom"
 import { toast } from "@/components/ui/use-toast"
 
 const getStageColor = (stage: string) => {
@@ -31,7 +31,7 @@ const getStageColor = (stage: string) => {
 export default function AutoTagConfigurePage() {
   const params = useParams()
   const projectId = Number.parseInt(params.id as string)
-  const router = useRouter()
+  const navigate = useNavigate()
   const [project, setProject] = useState<Project | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -140,7 +140,7 @@ export default function AutoTagConfigurePage() {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center space-x-2">
-        <Link href="/auto-tag">
+        <Link to="/auto-tag">
           <Button variant="ghost" size="sm">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to Deploy Dashboard
@@ -302,7 +302,7 @@ export default function AutoTagConfigurePage() {
             <Save className="mr-2 h-4 w-4" />
             {isPending ? "Saving..." : "Save Configuration"}
           </Button>
-          <Button variant="outline" onClick={() => router.push(`/auto-tag/process/${projectId}`)}>
+          <Button variant="outline" onClick={() => navigate(`/auto-tag/process/${projectId}`)}>
             Create Deploy
             <ArrowRight className="ml-2 h-4 w-4" />
           </Button>

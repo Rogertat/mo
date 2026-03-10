@@ -39,7 +39,6 @@ class WebSocketAuthMiddleware:
         try:
             # 1. Validate API Key
             if not api_key:
-                await websocket.close(code=1008, reason="Authentication required")
                 raise HTTPException(status_code=403, detail="No API key provided")
             
             # Find user with matching API key
@@ -47,7 +46,6 @@ class WebSocketAuthMiddleware:
             user = self.db.exec(user_statement).first()
             
             if not user:
-                await websocket.close(code=1008, reason="Invalid API key")
                 raise HTTPException(status_code=403, detail="Invalid API key")
             
             # 2. Validate Audit Session
@@ -57,7 +55,6 @@ class WebSocketAuthMiddleware:
             audit_session = self.db.exec(audit_session_statement).first()
             
             if not audit_session:
-                await websocket.close(code=1008, reason="Invalid audit session")
                 raise HTTPException(status_code=404, detail="Audit session not found")
             
             # 3. Check User Project Permissions
@@ -67,12 +64,10 @@ class WebSocketAuthMiddleware:
             project = self.db.exec(project_statement).first()
             
             if not project:
-                await websocket.close(code=1008, reason="Project not found")
                 raise HTTPException(status_code=404, detail="Project not found")
             
             # 4. Verify User's Access to Project
             if not self._user_has_project_access(user, project):
-                await websocket.close(code=1008, reason="Insufficient permissions")
                 raise HTTPException(status_code=403, detail="Insufficient project access")
             
             # Authentication successful
@@ -83,9 +78,10 @@ class WebSocketAuthMiddleware:
                 "audit_session_id": audit_session_id
             }
         
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"WebSocket authentication error: {e}")
-            await websocket.close(code=1011, reason="Internal authentication error")
             raise
     
     def _user_has_project_access(self, user: UserDB, project: ProjectDB) -> bool:
@@ -139,11 +135,9 @@ class WebSocketAuthMiddleware:
         
         except HTTPException as e:
             logger.warning(f"WebSocket authentication failed: {e.detail}")
-            await websocket.close(code=1008, reason=e.detail)
             raise
         except Exception as e:
             logger.error(f"Unexpected WebSocket authentication error: {e}")
-            await websocket.close(code=1011, reason="Authentication error")
             raise
 
 # Global WebSocket authentication middleware

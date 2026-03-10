@@ -1,7 +1,7 @@
 "use client"
 
 import type React from "react"
-import { usePathname } from "next/navigation"
+import { useLocation } from "react-router-dom"
 // import { SidebarProvider } from "@/components/ui/sidebar"
 // import { AppSidebar } from "@/components/app-sidebar"
 import { ProgressProvider } from "@/context/progress-context"
@@ -13,7 +13,7 @@ interface ClientLayoutProps {
 }
 
 export default function ClientLayout({ children }: ClientLayoutProps) {
-  const pathname = usePathname()
+  const pathname = useLocation().pathname
 
   // Define paths where the status bar should be displayed
   const showStatusBar =
