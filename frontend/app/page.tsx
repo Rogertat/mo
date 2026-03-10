@@ -546,14 +546,34 @@ export default function Dashboard() {
           
           const errorMessage = error?.message || "Failed to complete scan";
           
-          // Handle "Scan session not found" error gracefully
-          if (error instanceof ApiError && 
-              error.status === 404 && 
-              errorMessage.toLowerCase().includes('scan session not found')) {
-            console.warn("Scan session not found - session may have expired or been cleaned up");
+          // Handle "Scan session not found" error with a short warm-up window
+          if (
+            error instanceof ApiError &&
+            error.status === 404 &&
+            errorMessage.toLowerCase().includes("scan session not found")
+          ) {
+            // During the first few seconds after starting the scan, the backend
+            // may still be initializing the session (or a different worker may
+            // not yet see it). Treat early 404s as transient and keep polling.
+            const elapsed = Date.now() - startTime;
+            const warmupWindowMs = 10_000; // 10 seconds
+
+            if (elapsed < warmupWindowMs) {
+              console.warn(
+                "Scan session not found yet; treating as warm-up and continuing to poll."
+              );
+              setTimeout(poll, interval);
+              return;
+            }
+
+            // After the warm-up window, treat 404 as an expired/missing session
+            console.warn(
+              "Scan session not found - treating as expired after warm-up window."
+            );
             toast({
               title: "Scan Session Expired",
-              description: "The scan session is no longer available. Please try starting a new scan.",
+              description:
+                "The scan session is no longer available. Please try starting a new scan.",
               variant: "default",
             });
             // Reset to step 1 so user can start a new scan
