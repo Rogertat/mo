@@ -1375,7 +1375,7 @@ class ComprehensiveAuditService:
         - "10"     → 10 pages (Quick Audit)
         - "50"     → 50 pages (Standard Audit)
         - "100"    → 100 pages (Deep Audit)
-        - "all"    → large cap representing all pages
+        - "all"    → effectively all pages (very high cap)
         """
         # Normalize input to handle case sensitivity and whitespace
         depth = str(audit_depth).strip().lower() if audit_depth else "single"
@@ -1389,7 +1389,9 @@ class ComprehensiveAuditService:
         if depth == "100":
             return 100
         if depth == "all":
-            return 1000  # Large number for "all"
+            # Use a very high cap so Full Audit can cover large sites
+            # (e.g. 2,000+ pages) while still preventing runaway crawls.
+            return 100000
 
         logger.warning(
             f"Unknown audit_depth value: '{audit_depth}' (normalized: '{depth}'), defaulting to 1"

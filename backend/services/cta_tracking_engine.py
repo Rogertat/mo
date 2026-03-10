@@ -794,12 +794,28 @@ async def run_cta_tracking_analysis(url: str, audit_logger=None, audit_session_i
         
         # If no interactions were captured or no iterations ran, return a single FAIL summary as per policy
         if (results.total_iterations == 0) or (results.successful_interactions == 0):
+            # Build a more descriptive details message for FAIL status
+            if results.total_iterations == 0:
+                details = (
+                    "Button tracking analysis failed: no button click interactions could be "
+                    "executed during automated analysis (0 attempts). This usually means no "
+                    "detectable clickable CTAs or interactions were available, or they were "
+                    "blocked by overlays or consent banners."
+                )
+            else:
+                success_rate = 0.0
+                details = (
+                    "Button tracking analysis failed: 0 successful interactions out of "
+                    f"{results.total_iterations} attempts (success rate {success_rate:.1f}%). "
+                    "No button click tracking calls with the expected link parameters were detected."
+                )
+
             fail_scenario = [{
                 "scenario_id": "button_tracking_summary",
                 "scenario_title": "Button Click - Summary",
                 "status": "FAIL",
                 "category": "Button Click Tracking",
-                "details": "Button tracking analysis failed",
+                "details": details,
                 "recommendation": "Implement button click tracking properly",
             }]
             if audit_logger:

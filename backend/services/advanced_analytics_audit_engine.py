@@ -965,17 +965,36 @@ class AdvancedAnalyticsAuditEngine:
         
         # Scroll Depth Tracking
         if scroll_results:
+            scroll_result = scroll_results.get('result')
+            scroll_events = scroll_results.get('scroll_events_count', 0)
+            aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
+            websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
+
+            status = "PASS" if scroll_result == 'PASS' else "FAIL"
+
+            if status == "PASS":
+                details = "Scroll depth analysis completed"
+            else:
+                # Provide a descriptive failure reason using the captured metrics
+                details = (
+                    "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
+                    "after automated scrolling. "
+                    f"Scroll events captured={scroll_events}, "
+                    f"Adobe Analytics scroll calls={aa_scroll}, "
+                    f"Web SDK scroll calls={websdk_scroll}."
+                )
+
             scenarios.append({
                 "scenario_id": "scroll_depth_tracking",
                 "scenario_title": "Scroll Depth Tracking",
-                "status": "PASS" if scroll_results.get('result') == 'PASS' else "FAIL",
+                "status": status,
                 "evidence": [
-                    f"Scroll events: {scroll_results.get('scroll_events_count', 0)}",
-                    f"Adobe Analytics: {scroll_results.get('adobe_analytics_scroll_count', 0)}",
-                    f"WebSDK: {scroll_results.get('websdk_scroll_count', 0)}",
+                    f"Scroll events: {scroll_events}",
+                    f"Adobe Analytics: {aa_scroll}",
+                    f"WebSDK: {websdk_scroll}",
                 ],
-                "details": "Scroll depth analysis completed",
-                "recommendation": "Scroll tracking is working properly" if scroll_results.get('result') == 'PASS' else "Implement or fix scroll depth tracking"
+                "details": details,
+                "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
             })
         
         return scenarios
