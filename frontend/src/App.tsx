@@ -28,6 +28,7 @@ const router = createBrowserRouter([
       { path: "xrapper/results", lazy: () => import("@/app/xrapper/results/page").then((m) => ({ Component: m.default })) },
       { path: "settings", lazy: () => import("@/app/settings/page").then((m) => ({ Component: m.default })) },
       { path: "debug", lazy: () => import("@/app/debug/page").then((m) => ({ Component: m.default })) },
+      { path: "*", lazy: () => import("@/app/not-found/page").then((m) => ({ Component: m.default })) },
     ],
   },
 ])

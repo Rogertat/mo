@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response
 from sqlmodel import Session, select, desc, delete
 from datetime import datetime
 from typing import List, Optional, Dict, Any
@@ -2514,6 +2515,45 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     scenarios = db.exec(statement).all()
     
     return scenarios
+
+
+@router.get(
+    "/api/analytics-presence-audit/by-session/{audit_session_id}/export/excel",
+    response_class=Response,
+    tags=["AnalyticsPresenceAudit"],
+    summary="Download audit report as Excel (by session ID)",
+)
+def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(get_db)):
+    """
+    Download the analytics presence audit report as an Excel (.xlsx) file using the audit session ID.
+    Use the audit_session_id returned when you run the audit (e.g. audit_a1b26a9d-2700-47f6-97a6-4fe635f9e8).
+    Returns: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    """
+    from services.audit_excel_export import generate_audit_excel
+    statement = select(AnalyticsPresenceAuditDB).where(
+        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+    )
+    audit = db.exec(statement).first()
+    if audit is None:
+        raise HTTPException(status_code=404, detail="Audit not found")
+    try:
+        buffer, filename = generate_audit_excel(audit.id, db)
+        content = buffer.getvalue()
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+            },
+        )
+    except ValueError as e:
+        if "not found" in str(e).lower():
+            raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.exception("Excel export failed for audit_session_id=%s", audit_session_id)
+        raise HTTPException(status_code=500, detail=f"Export failed: {str(e)}")
+
 
 @router.delete("/api/analytics-presence-audit/{audit_id}", tags=["AnalyticsPresenceAudit"])
 def delete_analytics_presence_audit(audit_id: int, db: Session = Depends(get_db)):

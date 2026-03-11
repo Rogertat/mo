@@ -16,21 +16,23 @@ jest.mock('@/lib/auth', () => ({
   isAuthenticated: jest.fn(),
 }));
 
-jest.mock('next/navigation', () => ({
-  useRouter: () => ({
-    push: jest.fn(),
-    replace: jest.fn(),
-  }),
-  usePathname: () => '/login',
-}));
+const mockNavigate = jest.fn();
+jest.mock('react-router-dom', () => {
+  const actual = jest.requireActual('react-router-dom');
+  return {
+    ...actual,
+    useNavigate: () => mockNavigate,
+    useLocation: () => ({ pathname: '/login', search: '', hash: '', state: null, key: 'test' }),
+  };
+});
 
 describe('Login Component', () => {
   const mockLogin = require('@/lib/auth').login;
-  const mockRouter = require('next/navigation').useRouter();
 
   beforeEach(() => {
     jest.clearAllMocks();
     mockLogin.mockClear();
+    mockNavigate.mockClear();
   });
 
   describe('Rendering', () => {
@@ -308,11 +310,11 @@ describe('Login Component', () => {
 
 describe('Logout Component', () => {
   const mockLogout = require('@/lib/auth').logout;
-  const mockRouter = require('next/navigation').useRouter();
 
   beforeEach(() => {
     jest.clearAllMocks();
     mockLogout.mockClear();
+    mockNavigate.mockClear();
   });
 
   test('should render logout button', () => {
@@ -343,7 +345,7 @@ describe('Logout Component', () => {
     fireEvent.click(logoutButton);
     
     await waitFor(() => {
-      expect(mockRouter().push).toHaveBeenCalledWith('/login');
+      expect(mockNavigate).toHaveBeenCalledWith('/login');
     });
   });
 

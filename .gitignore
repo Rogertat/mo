@@ -4,6 +4,7 @@ backend/.env
 node_modules
 frontend/.env
 frontend/.env.local
+frontend/dist
 venv
 backend/Dockerfile
 docker-compose.yml
