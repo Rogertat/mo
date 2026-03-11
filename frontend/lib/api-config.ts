@@ -58,9 +58,9 @@ const detectEnvironment = (): Environment => {
   // If running on client side, detect from hostname
   if (typeof window !== 'undefined') {
     const hostname = window.location.hostname.toLowerCase();
-    
-    console.log(`🌐 Detecting environment from hostname: ${hostname}`);
-    
+    if (import.meta.env.DEV && import.meta.env.VITE_DEBUG_API) {
+      console.log(`[api-config] Detecting environment from hostname: ${hostname}`);
+    }
     if (hostname === 'localhost' || hostname === '127.0.0.1') {
       return 'local';
     } else if (hostname.includes('tagkpidev') || hostname.includes('devxelera') || hostname.includes('dev-xelera')) {
@@ -81,11 +81,8 @@ const getEnvironmentConfig = (): EnvironmentConfig => {
   const environment = detectEnvironment();
   const config = ENVIRONMENT_CONFIGS[environment];
   
-  if (typeof window !== 'undefined') {
-    console.log(`🔧 Using ${config.name} environment configuration`);
-    console.log(`📡 API URL: ${config.apiUrl}`);
-    console.log(`🐍 Python API URL: ${config.pythonApiUrl}`);
-    console.log(`⚙️ Admin URL: ${config.adminUrl}`);
+  if (typeof window !== 'undefined' && import.meta.env.DEV && import.meta.env.VITE_DEBUG_API) {
+    console.log(`[api-config] Using ${config.name}: API=${config.apiUrl}`);
   }
   
   return config;
@@ -95,9 +92,6 @@ const getEnvironmentConfig = (): EnvironmentConfig => {
 const getBaseUrl = (): string => {
   const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
   if (envApiUrl) {
-    if (typeof window !== 'undefined') {
-      console.log(`🔧 Using explicit API URL from environment: ${envApiUrl}`);
-    }
     return envApiUrl;
   }
   
@@ -112,9 +106,6 @@ const getBaseUrl = (): string => {
 const getPythonApiUrl = (): string => {
   const envPythonApiUrl = import.meta.env.VITE_PYTHON_API_URL as string | undefined;
   if (envPythonApiUrl) {
-    if (typeof window !== 'undefined') {
-      console.log(`🐍 Using explicit Python API URL from environment: ${envPythonApiUrl}`);
-    }
     return envPythonApiUrl;
   }
   
@@ -132,9 +123,6 @@ const getPythonApiUrl = (): string => {
 export const getAdminUrl = (): string => {
   const envAdminUrl = import.meta.env.VITE_ADMIN_URL as string | undefined;
   if (envAdminUrl) {
-    if (typeof window !== 'undefined') {
-      console.log(`⚙️ Using explicit Admin URL from environment: ${envAdminUrl}`);
-    }
     return envAdminUrl;
   }
   
@@ -214,8 +202,9 @@ export class ApiClient {
     const config = getApiConfig();
     const url = `${config.BASE_URL}${endpoint}`;
     
-    console.log(`🌐 Making API request to: ${url} (${config.ENVIRONMENT} environment)`);
-    
+    if (import.meta.env.DEV && import.meta.env.VITE_DEBUG_API) {
+      console.log(`[api] ${endpoint}`);
+    }
     const requestConfig: RequestInit = {
       headers: {
         ...config.HEADERS,
@@ -227,9 +216,8 @@ export class ApiClient {
     try {
       const response = await fetch(url, requestConfig);
       
-      // Only log non-404 responses to reduce noise
-      if (response.status !== 404) {
-        console.log(`📡 API Response: ${response.status} ${response.statusText}`);
+      if (import.meta.env.DEV && import.meta.env.VITE_DEBUG_API && response.status !== 404) {
+        console.log(`[api] ${response.status} ${endpoint}`);
       }
       
       if (!response.ok) {
@@ -248,7 +236,7 @@ export class ApiClient {
            errorMessageLower.includes('not found'))
         
         if (!isExpected404) {
-          console.error(`❌ API Error (${response.status}):`, errorMessage);
+          console.error(`[api] Error ${response.status}:`, errorMessage);
         }
         
         throw new ApiError(
@@ -263,7 +251,7 @@ export class ApiClient {
       // Only log non-ApiError exceptions (network errors, etc.)
       // ApiErrors are already logged above if needed
       if (!(error instanceof ApiError)) {
-        console.error('❌ API Request failed:', error);
+        console.error('[api] Request failed:', error);
       }
       
       if (error instanceof ApiError) {

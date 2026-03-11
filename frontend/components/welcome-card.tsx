@@ -15,17 +15,6 @@ interface WelcomeCardProps {
 }
 
 export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedCount = 0, deployCount = 0, onCreateProject }: WelcomeCardProps) {
-  // Debug logging
-  if (globalThis.window !== undefined) {
-    console.log('WelcomeCard rendered with props:', { 
-      dashboardCounts, 
-      deployStatusCount, 
-      validatedCount,
-      total_projects: dashboardCounts?.total_projects,
-      total_goals: dashboardCounts?.total_goals
-    });
-  }
-  
   // Ensure dashboardCounts has default values
   const counts = dashboardCounts || { total_projects: 0, total_goals: 0, total_websites: 0 };
   
@@ -61,12 +50,6 @@ export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedC
     },
   ];
 
-  // Debug: Log cards array
-  if (globalThis.window !== undefined) {
-    console.log('Cards array:', cards);
-    console.log('Cards length:', cards.length);
-  }
-  
   return (
     <div className="space-y-6 w-full">
       <div className="flex flex-col space-y-2">

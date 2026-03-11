@@ -7,6 +7,7 @@ export interface AuditRequest {
   enable_proxy_rotation?: boolean
   max_concurrent?: number
   audit_depth?: string
+  audit_type?: string  // "launch" (Adobe Launch) or "aep_websdk" (AEP Web SDK)
 }
 
 export interface AuditResponse {
@@ -45,6 +46,9 @@ export interface AnalyticsPresenceAudit {
     category_scores?: Record<string, number>
   }
   technical_details?: {
+    audit_type?: string  // "launch" | "aep_websdk"
+    config_id?: string
+    interact_ee_requests?: string[]
     issues_by_category?: Record<string, number>
     tag_performance?: any
     key_issues?: any[]
@@ -130,12 +134,15 @@ export interface QuickScanResponse {
   launch_container_detected: boolean
   rsids_found: string[]
   beacon_count: number
+  websdk_detected?: boolean
+  websdk_edge_requests?: string[]
   scan_duration_seconds: number
   scan_duration_formatted: string
   js_objects: {
     hasS: boolean
     hasSatellite: boolean
     hasAppMeasurement: boolean
+    hasAlloy?: boolean
   }
   error?: string
   scan_start_time?: string

@@ -183,54 +183,29 @@ class SecureIdGenerator {
 // Convert server actions to client-side functions
 export async function getProjects(): Promise<Project[]> {
   try {
-    console.log('🔄 Fetching all projects...');
     const apiProjects = await ProjectsApi.getProjects()
-    console.log('📋 Raw API projects:', apiProjects.map(p => ({ 
-      id: p.id, 
-      name: p.project_name || p.name, 
-      xdr_status: p.xdr_status, 
-      tagxpert_status: p.tagxpert_status 
-    })));
-    
     const transformedProjects = apiProjects.map(transformApiProject)
-    console.log(' Transformed projects:', transformedProjects.map(p => ({ 
-      id: p.id, 
-      name: p.name, 
-      stage: p.stage, 
-      status: p.status 
-    })));
     
     return transformedProjects
   } catch (error) {
-    console.error('❌ Error fetching projects:', error)
+    console.error('[actions] Error fetching projects:', error)
     return []
   }
 }
 
 export async function getProjectById(id: number): Promise<Project | undefined> {
   try {
-    console.log('=== FETCHING PROJECT ===');
-    console.log('Fetching project with ID:', id);
-    
     const apiProject = await ProjectsApi.getProjectById(id);
-    console.log('Raw API response for individual project:', JSON.stringify(apiProject, null, 2));
-    
+
     if (!apiProject.project_industry_id || apiProject.project_industry_id === null) {
-      console.log('Individual project missing industry ID, fetching from list...');
-      
       const allProjects = await ProjectsApi.getProjects();
       const projectFromList = allProjects.find(p => p.id === id);
-      
       if (projectFromList?.project_industry_id) {
-        console.log('Found project in list with industry ID:', projectFromList.project_industry_id);
         apiProject.project_industry_id = projectFromList.project_industry_id;
-      } else {
-        console.log('Project not found in list or missing industry ID');
       }
     }
-    
+
     const transformedProject = transformApiProject(apiProject);
-    console.log('=== END FETCHING PROJECT ===');
     
     return transformedProject;
   } catch (error) {
@@ -279,7 +254,8 @@ export async function addUser(userData: {
     };
     
     // Log for security auditing (without sensitive data)
-    console.log(' User created with secure ID:', {
+    if (import.meta.env.DEV && import.meta.env.VITE_DEBUG_ACTIONS) {
+      console.log('[actions] User created with secure ID:', {
       id: newUser.id,
       isSecureId: SecureIdGenerator.isSecureId(newUser.id),
       email: userData.email.substring(0, 3) + '***' // Partial email for logging
@@ -291,7 +267,7 @@ export async function addUser(userData: {
       user: newUser
     };
   } catch (error) {
-    console.error('❌ Error adding user:', error);
+    console.error('[actions] Error adding user:', error);
     return {
       success: false,
       message: "Failed to add user due to server error",
@@ -325,7 +301,7 @@ export async function addUserWithNumericId(userData: {
       user: newUser
     };
   } catch (error) {
-    console.error('❌ Error adding user:', error);
+    console.error('[actions] Error adding user:', error);
     return {
       success: false,
       message: "Failed to add user",
@@ -469,15 +445,6 @@ export async function getKpiRelationships(kpiIds: number | number[]) {
 
 // Keep all the helper functions
 function transformApiProject(apiProject: any): Project {
-  // Add comprehensive debugging
-  console.log('=== TRANSFORM DEBUG ===');
-  console.log('Raw API project data:', JSON.stringify(apiProject, null, 2));
-  console.log('project_industry_id value:', apiProject.project_industry_id);
-  console.log('project_industry_id type:', typeof apiProject.project_industry_id);
-  console.log('has_details value:', apiProject.has_details);
-  console.log('xdr_status value:', apiProject.xdr_status, 'type:', typeof apiProject.xdr_status);
-  console.log('tagxpert_status value:', apiProject.tagxpert_status, 'type:', typeof apiProject.tagxpert_status);
-  
   // Handle the industry ID more robustly
   let industryId: number | undefined;
   
@@ -496,8 +463,6 @@ function transformApiProject(apiProject: any): Project {
   } else {
     industryId = undefined;
   }
-  
-  console.log('Processed industryId:', industryId);
 
   const normalizedXdrStatus =
     typeof apiProject.xdr_status === "number"
@@ -514,9 +479,7 @@ function transformApiProject(apiProject: any): Project {
   
   const mappedStage = mapStatusToStage(normalizedXdrStatus, normalizedTagxpertStatus, normalizedValidateStatus);
   const mappedStatus = mapStatusToProjectStatus(normalizedXdrStatus, normalizedTagxpertStatus);
-  
-  console.log('Mapped stage:', mappedStage, 'Mapped status:', mappedStatus);
-  
+
   const transformedProject: Project = {
     id: apiProject.id,
     name: apiProject.project_name || apiProject.name || apiProject.title,
@@ -544,10 +507,7 @@ function transformApiProject(apiProject: any): Project {
       breakdown: []
     }
   };
-  
-  console.log('Final transformed project:', JSON.stringify(transformedProject, null, 2));
-  console.log('=== END TRANSFORM DEBUG ===');
-  
+
   return transformedProject;
 }
 
@@ -555,99 +515,55 @@ function mapStatusToStage(xdrStatus: number, tagxpertStatus: number, validateSta
   const normalizedXdr = Number.isFinite(xdrStatus) ? xdrStatus : 0;
   const normalizedTagxpert = Number.isFinite(tagxpertStatus) ? tagxpertStatus : 0;
   const normalizedValidate = Number.isFinite(validateStatus) ? validateStatus : 0;
-  console.log(`🔍 Mapping stage - XDR: ${normalizedXdr}, TagXpert: ${normalizedTagxpert}, Validate: ${normalizedValidate}`);
-  
+
   // 4. Complete -> when xdr_status is 100 and tagxpert_status is 100 and validate_status is 100
   if (normalizedXdr === 100 && normalizedTagxpert === 100 && normalizedValidate === 100) {
-    console.log('✅ All complete -> Complete stage');
     return "Complete"
   }
   
   // 3. Validate -> when xdr_status is 100 and tagxpert_status is 100 and validate_status is less than 100
   if (normalizedXdr === 100 && normalizedTagxpert === 100 && normalizedValidate < 100) {
-    console.log('🔍 XDR and TagXpert complete, Validation in progress -> Validate stage');
     return "Validate"
   }
   
   // 2. Deploy -> when xdr_status is 100 and tagxpert_status is less than 100
   if (normalizedXdr === 100 && normalizedTagxpert < 100) {
-    console.log('🔄 XDR complete, TagXpert in progress -> Deploy stage');
     return "Deploy"
   }
   
   // 1. Design -> when xdr_status is less than 100
-  console.log('📝 XDR in progress -> Design stage');
   return "Design"
 }
 
 function mapStatusToProjectStatus(xdrStatus: number, tagxpertStatus: number): ProjectStatus {
   const normalizedXdr = Number.isFinite(xdrStatus) ? xdrStatus : 0;
   const normalizedTagxpert = Number.isFinite(tagxpertStatus) ? tagxpertStatus : 0;
-  console.log(`🔍 Mapping status - XDR: ${normalizedXdr}, TagXpert: ${normalizedTagxpert}`);
-  
-  // If both XDR and Auto-Tag are fully complete (== 100), project is validated
-  if (normalizedXdr === 100 && normalizedTagxpert === 100) {
-    console.log('✅ Both complete -> Validated status');
-    return "Validated"
-  }
-  
-  // Status is only marked as Completed when XDR hits exactly 100
-  if (normalizedXdr === 100) {
-    console.log('🎯 XDR reached 100 -> Completed status');
-    return "Completed"
-  }
-  
-  // If XDR is in progress, show In Progress
-  if (normalizedXdr >= 25 || normalizedTagxpert >= 25) {
-    console.log('🔄 XDR in progress -> In Progress status');
-    return "In Progress"
-  }
-  
-  // Default to Issue if nothing has been started
-  console.log('❌ Nothing started -> Issue status');
-  return "Issue"
+
+  if (normalizedXdr === 100 && normalizedTagxpert === 100) return "Validated";
+  if (normalizedXdr === 100) return "Completed";
+  if (normalizedXdr >= 25 || normalizedTagxpert >= 25) return "In Progress";
+  return "Issue";
 }
 
 export async function getProjectCompleteDetailsAction(projectId: number) {
   try {
-    console.log(`Fetching complete details for project ${projectId}...`);
     const details = await ProjectsApi.getProjectCompleteDetails(projectId);
-    console.log('Raw complete details response:', JSON.stringify(details, null, 2));
-    
-    if (!details) {
-      console.log('No details returned from API');
-      return { success: true, data: null };
-    }
-    
-    if (details.detail || details.error || details.message) {
-      console.log('API returned error:', details);
-      return { success: true, data: null };
-    }
-    
+    if (!details) return { success: true, data: null };
+    if (details.detail || details.error || details.message) return { success: true, data: null };
+
     if (details.details?.goals && Array.isArray(details.details.goals)) {
-      console.log('Valid complete details found with', details.details.goals.length, 'goals');
-      
       const transformedData = {
         project_title: details.project_title || details.details.project_title,
         goals: details.details.goals
       };
-      
-      console.log('Transformed data:', transformedData);
       return { success: true, data: transformedData };
     }
-    
     if (details.goals && Array.isArray(details.goals)) {
-      console.log('Valid complete details found (direct structure)');
       return { success: true, data: details };
     }
-    
-    console.log('Unexpected response structure:', Object.keys(details));
     return { success: true, data: null };
-    
   } catch (error: any) {
-    // Handle 404 as expected (no details exist yet for new projects)
     if (error?.status === 404 || error?.message?.includes("No complete details found") || error?.message?.includes("not found")) {
-      console.log(`Project ${projectId} has no complete details yet (expected for new projects)`);
       return { success: true, data: null };
     }
     
@@ -662,13 +578,7 @@ export async function checkProjectHasDetails(projectId: number): Promise<boolean
     const projects = await ProjectsApi.getProjects();
     const project = projects.find(p => p.id === projectId);
     
-    if (project?.has_details) {
-      console.log(`Project ${projectId} has details:`, project.has_details);
-      return true;
-    }
-    
-    console.log(`Project ${projectId} does not have details`);
-    return false;
+    return !!project?.has_details;
   } catch (error) {
     console.error(`Error checking if project ${projectId} has details:`, error);
     return false;
@@ -688,7 +598,6 @@ export async function saveProjectCompleteDetailsAction(projectId: number, detail
 
 export async function resetProjectAction(projectId: number) {
   try {
-    console.log(`Resetting project ${projectId}...`);
     const response = await ProjectsApi.resetProject(projectId);
     
     if (response.success) {
@@ -783,10 +692,6 @@ export async function updateProjectTagConfig(projectId: number, formData: FormDa
       },
     };
 
-    // For now, we'll just return success since the backend API for updating tag config
-    // might not be implemented yet. In a real implementation, you would call the backend API.
-    console.log('Updating project tag config:', { projectId, updateData });
-
     return {
       success: true,
       message: "Project tag configuration updated successfully!",
@@ -814,13 +719,12 @@ function broadcastStatusUpdate(projectId: number, statusUpdate: { xdr_status?: n
     });
     channel.close();
   } catch (broadcastError) {
-    console.warn('⚠️ Failed to broadcast status update:', broadcastError);
+    if (import.meta.env.DEV) console.warn('[actions] Failed to broadcast status update:', broadcastError);
   }
 }
 
 // Helper function to handle fallback API call
 async function attemptFallbackStatusUpdate(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number }) {
-  console.log('🔄 Trying fallback direct fetch...');
   const { API_CONFIG } = await import('@/lib/api-config');
   
   const response = await fetch(`${API_CONFIG.BASE_URL}/projects/${projectId}/status`, {
@@ -837,8 +741,6 @@ async function attemptFallbackStatusUpdate(projectId: number, statusUpdate: { xd
   }
 
   const result = await response.json();
-  console.log(' Fallback status update successful:', result);
-  
   broadcastStatusUpdate(projectId, statusUpdate);
   return { success: true, data: result };
 }
@@ -856,22 +758,18 @@ function formatErrorResponse(error: unknown): { success: false; message: string 
 
 export async function updateProjectStatus(projectId: number, statusUpdate: { xdr_status?: number; tagxpert_status?: number; validate_status?: number }) {
   try {
-    console.log(`🔄 Updating project ${projectId} status:`, statusUpdate);
-    
     const { ApiClient } = await import('@/lib/api-config');
     const result = await ApiClient.put(`/projects/${projectId}/status`, statusUpdate);
-    
-    console.log(' Status update successful:', result);
     broadcastStatusUpdate(projectId, statusUpdate);
     
     return { success: true, data: result };
   } catch (error) {
-    console.error('❌ Error updating project status:', error);
+    console.error('[actions] Error updating project status:', error);
     
     try {
       return await attemptFallbackStatusUpdate(projectId, statusUpdate);
     } catch (fallbackError) {
-      console.error('❌ Fallback also failed:', fallbackError);
+      console.error('[actions] Fallback also failed:', fallbackError);
       return formatErrorResponse(error);
     }
   }

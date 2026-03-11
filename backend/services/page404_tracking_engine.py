@@ -98,8 +98,8 @@ class FourOhFourFinder:
                             'pageName': params.get('pageName', params.get('gn', [None]))[0],
                         })
                     
-                    # Web SDK detection
-                    if any(pattern in url_str for pattern in ['/ee/', '/interact', 'edge.adobedc.net']):
+                    # Web SDK detection: /interact or /ee (no Edge host)
+                    if any(pattern in url_str for pattern in ['/ee/', '/ee', '/interact']):
                         web_sdk_requests.append({
                             'url': url_str,
                             'type': 'web_sdk'

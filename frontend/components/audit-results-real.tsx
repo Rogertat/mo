@@ -1268,7 +1268,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </Button>
         <div className="flex items-center justify-between">
             <div>
-            <h1 className="mb-2 text-3xl font-bold text-gray-900">Audit Results</h1>
+            <h1 className="mb-2 text-3xl font-bold text-gray-900 flex items-center gap-2">
+              Audit Results
+              {auditData?.technical_details?.audit_type === "aep_websdk" && (
+                <Badge variant="secondary" className="text-xs">AEP Web SDK</Badge>
+              )}
+            </h1>
             <p className="text-sm text-gray-600 mb-0">Complete analysis of your website's analytics implementation</p>
             </div>
         </div>

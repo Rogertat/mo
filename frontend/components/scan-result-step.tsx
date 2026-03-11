@@ -8,6 +8,7 @@ interface ScanResultStepProps {
   readonly scanResults: QuickScanResponse | null
   readonly onRunAudit: () => void
   readonly onStartKPIs: () => void
+  readonly analyticsImplementationType?: "adobe_analytics" | "aep_websdk"
 }
 
 /**
@@ -99,38 +100,36 @@ function formatErrorMessage(error: string): { title: string; message: string; su
 }
 
 /**
- * Calculates overall scan status based on all scenarios
- * Returns 'PASS' if all pass, 'FAIL' if all fail, 'PARTIALLY PASSED' if mixed
+ * Calculates scan status based on selected implementation type.
+ * AEP Web SDK: websdk_detected (Launch/_satellite/window.alloy + /interact or /ee).
+ * Adobe Analytics: beacons, Launch, RSIDs, window.s, _satellite, AppMeasurement.
  */
-function calculateScanStatus(scanResults: QuickScanResponse): 'PASS' | 'FAIL' | 'PARTIALLY PASSED' {
-  // Count all scenarios
-  const scenarios = [
-    scanResults.adobe_beacons_detected,
-    scanResults.launch_container_detected,
-    scanResults.rsids_found.length > 0,
-    scanResults.js_objects.hasS,
-    scanResults.js_objects.hasSatellite,
-    scanResults.js_objects.hasAppMeasurement,
-  ]
-  
+function calculateScanStatus(
+  scanResults: QuickScanResponse,
+  analyticsImplementationType?: "adobe_analytics" | "aep_websdk"
+): 'PASS' | 'FAIL' | 'PARTIALLY PASSED' {
+  const isAep = analyticsImplementationType === "aep_websdk"
+
+  const scenarios = isAep
+    ? [scanResults.websdk_detected ?? false]
+    : [
+        scanResults.adobe_beacons_detected,
+        scanResults.launch_container_detected,
+        scanResults.rsids_found.length > 0,
+        scanResults.js_objects.hasS,
+        scanResults.js_objects.hasSatellite,
+        scanResults.js_objects.hasAppMeasurement,
+      ]
+
   const passedCount = scenarios.filter(Boolean).length
   const totalCount = scenarios.length
-  
-  // All pass
-  if (passedCount === totalCount) {
-    return 'PASS'
-  }
-  
-  // All fail
-  if (passedCount === 0) {
-    return 'FAIL'
-  }
-  
-  // Mixed results
+
+  if (passedCount === totalCount) return 'PASS'
+  if (passedCount === 0) return 'FAIL'
   return 'PARTIALLY PASSED'
 }
 
-export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanResultStepProps) {
+export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analyticsImplementationType }: ScanResultStepProps) {
   // const [showDetails, setShowDetails] = useState(false) // Commented out - View Details section is disabled
 
   if (!scanResults) {
@@ -151,8 +150,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
     ? formatErrorMessage(scanResults.error) 
     : null
   
-  // Calculate overall scan status
-  const scanStatus = calculateScanStatus(scanResults)
+  const scanStatus = calculateScanStatus(scanResults, analyticsImplementationType)
 
   return (
     <div className="flex-1 bg-white overflow-hidden flex flex-col">
@@ -162,19 +160,19 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs }: ScanRes
           {/* Status-Specific Messaging */}
           {scanStatus === 'PASS' && (
             <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-700 font-medium">
-              ✓ Analytics Detected.
+              {analyticsImplementationType === "aep_websdk" ? "AEP Web SDK Detected." : "Adobe Analytics Detected."}
             </div>
           )}
 
           {scanStatus === 'PARTIALLY PASSED' && (
             <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-yellow-700 font-medium">
-              ⚠ Analytics Partially Detected.
+              {analyticsImplementationType === "aep_websdk" ? "AEP Web SDK Partially Detected." : "Adobe Analytics Partially Detected."}
             </div>
           )}
 
           {scanStatus === 'FAIL' && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 font-medium">
-              ✗ Analytics Not Detected.
+              {analyticsImplementationType === "aep_websdk" ? "AEP Web SDK Not Detected." : "Adobe Analytics Not Detected."}
             </div>
           )}
         </div>

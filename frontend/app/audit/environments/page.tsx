@@ -273,7 +273,8 @@ export default function EnvironmentDetailsPage() {
         url: selectedEnvironment.url,
         enable_proxy_rotation: true,
         max_concurrent: 3,
-        audit_depth: cleanDepth  // Use cleaned depth
+        audit_depth: cleanDepth,
+        audit_type: "launch",
       })
       
       console.log('✅ Audit request sent with audit_depth:', cleanDepth)
@@ -305,7 +306,8 @@ export default function EnvironmentDetailsPage() {
         url: firstUrl,
         enable_proxy_rotation: true,
         max_concurrent: 3,
-        audit_depth: 'single'
+        audit_depth: 'single',
+        audit_type: "launch",
       })
 
       // Redirect in same tab to audit loading view (custom URLs always use 'single' depth)

@@ -2113,12 +2113,14 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
             # Ensure audit_depth is passed correctly - use the value we logged
             passed_depth = audit_depth_value if audit_depth_value else "single"
             logger.info(f"Passing audit_depth to service: '{passed_depth}'")
+            audit_type_val = getattr(request, "audit_type", None) or "launch"
             result = await service.create_comprehensive_audit(
                 project_id=request.project_id,
                 url=request.url,
-                audit_depth=passed_depth,  # 🚨 Pass depth value explicitly
+                audit_depth=passed_depth,
                 audit_session_id=audit_session_id,
-                audit_id=audit_id
+                audit_id=audit_id,
+                audit_type=audit_type_val,
             )
             
             logger.info(f"Background audit completed successfully for session: {audit_session_id}")
@@ -2247,12 +2249,15 @@ def get_quick_scan_results(scan_session_id: str):
         launch_container_detected=results.get("launch_container_detected", False),
         rsids_found=results.get("rsids_found", []),
         beacon_count=results.get("beacon_count", 0),
+        websdk_detected=results.get("websdk_detected", False),
+        websdk_edge_requests=results.get("websdk_edge_requests", []),
         scan_duration_seconds=results.get("scan_duration_seconds", 0.0),
         scan_duration_formatted=results.get("scan_duration_formatted", "0s"),
         js_objects=results.get("js_objects", {
             "hasS": False,
             "hasSatellite": False,
-            "hasAppMeasurement": False
+            "hasAppMeasurement": False,
+            "hasAlloy": False
         }),
         error=results.get("error"),
         scan_start_time=results.get("scan_start_time"),

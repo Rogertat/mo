@@ -333,36 +333,25 @@ export default function AuditPage() {
     setShowDepthDialog(true)
   }
 
-  const handleDepthConfirm = async (depth: string) => {
+  const handleDepthConfirm = async (depth: string, auditType: string) => {
     if (!selectedProject) return
     
     setAuditDepth(depth)
-    setShowDepthDialog(false) // Close the depth dialog
+    setShowDepthDialog(false)
 
     try {
-      console.log('🔍 Starting audit with depth:', depth)
-      console.log('📊 Depth type:', typeof depth)
-      console.log('📊 Depth value (stringified):', String(depth))
-      console.log('📊 Multi-URL audit:', depth !== 'single' ? `Yes (${depth} pages)` : 'No (single page)')
-      
-      // Ensure depth is a string and trim whitespace
       const cleanDepth = String(depth).trim()
-      console.log('📊 Cleaned depth:', cleanDepth)
-      
-      // Run the actual audit
-      // Use the URL from selectedProject (which may be overridden for Dev/Test URLs)
+      const cleanAuditType = auditType === "aep_websdk" ? "aep_websdk" : "launch"
       const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
+
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: selectedProject.id,
         url: auditUrl,
         enable_proxy_rotation: true,
         max_concurrent: 3,
-        audit_depth: cleanDepth  // Use cleaned depth
+        audit_depth: cleanDepth,
+        audit_type: cleanAuditType,
       })
-      
-      console.log('✅ Audit request sent with audit_depth:', cleanDepth)
-      
-      console.log(' Audit started successfully with depth:', depth)
 
       if (result.audit_id) {
         setCurrentAuditId(result.audit_id)

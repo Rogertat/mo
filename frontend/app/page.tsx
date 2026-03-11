@@ -5,6 +5,8 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Import icons individually for better tree-shaking
 import { Tag, Target, Trash2, CheckCircle, Plus } from "lucide-react";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -157,7 +159,8 @@ export default function Dashboard() {
   // State for dynamic container
   const [containerStep, setContainerStep] = useState<1 | 2>(1);
   const [domainUrl, setDomainUrl] = useState("");
-  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string } | null>(null);
+  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string } | null>(null);
+  const [selectedAnalyticsType, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
   const [scanResults, setScanResults] = useState<any>(null);
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [industries, setIndustries] = useState<{ id: number; name: string }[]>([]);
@@ -404,20 +407,24 @@ export default function Dashboard() {
         return;
       }
 
-      // Create project automatically
+      const analyticsToolLabel = selectedAnalyticsType === "aep_websdk"
+        ? "Adobe Experience Platform Web SDK"
+        : "Adobe Analytics";
+
       const project = await ProjectsApi.createProject({
         projectName: suggestedName,
         platform: "Web",
         prodUrl: url,
         industry: industryName,
         industryId: industryId,
-        analyticsTool: "Adobe Analytics",
+        analyticsTool: analyticsToolLabel,
       });
 
       setCreatedProject({
         id: project.id,
         name: project.name ?? project.project_name ?? suggestedName,
         url: project.project_domain_url || url,
+        analyticsTool: project.project_analytics_tool ?? analyticsToolLabel,
       });
 
       // Refresh projects list
@@ -630,7 +637,7 @@ export default function Dashboard() {
   };
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
-  const handleAuditDepthConfirm = async (depth: string) => {
+  const handleAuditDepthConfirm = async (depth: string, auditType?: string) => {
     if (!createdProject) {
       toast({
         title: "Error",
@@ -650,6 +657,8 @@ export default function Dashboard() {
       return;
     }
 
+    const cleanAuditType = auditType === "aep_websdk" ? "aep_websdk" : "launch";
+
     try {
       let auditUrl = createdProject.url;
       if (!auditUrl.startsWith('http://') && !auditUrl.startsWith('https://')) {
@@ -662,6 +671,7 @@ export default function Dashboard() {
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth,
+        audit_type: cleanAuditType,
       });
 
       toast({
@@ -995,6 +1005,23 @@ export default function Dashboard() {
                     {getStepHeading(1).description}
                   </p>
                 </div>
+                <div className="mb-4">
+                  <Label className="text-sm font-medium mb-2 block">Analytics Implementation</Label>
+                  <RadioGroup
+                    value={selectedAnalyticsType}
+                    onValueChange={(v) => setSelectedAnalyticsType(v as "adobe_analytics" | "aep_websdk")}
+                    className="flex flex-wrap gap-3"
+                  >
+                    <div className="flex items-center space-x-2 rounded-lg border border-gray-200 px-4 py-2.5 hover:bg-gray-50">
+                      <RadioGroupItem value="adobe_analytics" id="analytics-aa" disabled={isScanning || isCreatingProject} />
+                      <Label htmlFor="analytics-aa" className="cursor-pointer font-medium">Adobe Analytics</Label>
+                    </div>
+                    <div className="flex items-center space-x-2 rounded-lg border border-gray-200 px-4 py-2.5 hover:bg-gray-50">
+                      <RadioGroupItem value="aep_websdk" id="analytics-aep" disabled={isScanning || isCreatingProject} />
+                      <Label htmlFor="analytics-aep" className="cursor-pointer font-medium">Adobe Experience Platform Web SDK</Label>
+                    </div>
+                  </RadioGroup>
+                </div>
                 <div className="flex items-end gap-4">
                   <div className="flex-1">
                     <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
@@ -1044,6 +1071,12 @@ export default function Dashboard() {
                     scanResults={scanResults}
                     onRunAudit={handleRunAudit}
                     onStartKPIs={handleStartKPIs}
+                    analyticsImplementationType={
+                      createdProject?.analyticsTool?.toLowerCase().includes("experience platform") ||
+                      createdProject?.analyticsTool?.toLowerCase().includes("web sdk")
+                        ? "aep_websdk"
+                        : selectedAnalyticsType
+                    }
                   />
                 </div>
               )}
@@ -1239,6 +1272,13 @@ export default function Dashboard() {
         onClose={() => setShowAuditDepthDialog(false)}
         onConfirm={handleAuditDepthConfirm}
         projectName={createdProject?.name}
+        defaultAuditType={
+          createdProject?.analyticsTool?.toLowerCase().includes("experience platform") ||
+          createdProject?.analyticsTool?.toLowerCase().includes("web sdk") ||
+          createdProject?.analyticsTool?.toLowerCase().includes("aep")
+            ? "aep_websdk"
+            : "launch"
+        }
       />
 
     </div>
