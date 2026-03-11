@@ -108,17 +108,8 @@ const getBaseUrl = (): string => {
   return config.apiUrl;
 };
 
-// Get Python API URL with environment-specific overrides and SSR safety
+// Get Python API URL derived strictly from VITE_API_URL (no separate Python env)
 const getPythonApiUrl = (): string => {
-  const envPythonApiUrl = import.meta.env.VITE_PYTHON_API_URL as string | undefined;
-  if (envPythonApiUrl) {
-    if (typeof window !== 'undefined') {
-      console.log(`🐍 Using explicit Python API URL from environment: ${envPythonApiUrl}`);
-    }
-    return envPythonApiUrl;
-  }
-
-  // If only VITE_API_URL is provided, derive the Python root URL from it
   const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
   if (envApiUrl) {
     const derivedPythonUrl = String(envApiUrl).replace(/\/api$/, '');

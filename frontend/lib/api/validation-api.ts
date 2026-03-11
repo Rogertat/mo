@@ -58,19 +58,8 @@ export interface ValidationStatus {
 // Direct API client for Python backend with environment awareness
 class PythonApiClient {
   private static getPythonApiUrl(): string {
-    // Strictly derive Python API URL from environment variables.
-    // Prefer VITE_PYTHON_API_URL if set, otherwise strip `/api` from VITE_API_URL.
-    const explicitPythonUrl = import.meta.env.VITE_PYTHON_API_URL as string | undefined;
-    if (explicitPythonUrl) {
-      return explicitPythonUrl.replace(/\/$/, '');
-    }
-
-    const apiUrl = import.meta.env.VITE_API_URL as string | undefined;
-    if (!apiUrl) {
-      throw new Error('VITE_API_URL is not set. Please configure it in the frontend .env file.');
-    }
-
-    const baseUrl = apiUrl.replace(/\/api$/, '');
+    // Strictly derive Python API URL from VITE_API_URL via shared API_CONFIG.
+    const baseUrl = API_CONFIG.PYTHON_API_URL.replace(/\/$/, '');
 
     if (typeof window !== 'undefined') {
       console.log(`🐍 Using Python API URL: ${baseUrl} (${API_CONFIG.ENVIRONMENT} environment)`);
