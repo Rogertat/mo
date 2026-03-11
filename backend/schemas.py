@@ -946,14 +946,13 @@ class AnalyticsPresenceAudit(AnalyticsPresenceAuditBase):
     class Config:
         from_attributes = True
 
-# Launcher detection (Adobe vs GTM) - request/response
+# Launcher detection (Adobe only) - request/response
 class DetectLaunchersRequest(BaseModel):
     url: str = Field(..., max_length=500, description="URL to detect launchers on")
 
 
 class DetectLaunchersResponse(BaseModel):
     adobe: bool = Field(..., description="True if Adobe Launch/DTM or Adobe Analytics detected")
-    gtm: bool = Field(..., description="True if Google Tag Manager detected")
     error: Optional[str] = Field(None, description="Error message if detection failed")
     detection_method: str = Field("none", description="network, js, both, or none")
 

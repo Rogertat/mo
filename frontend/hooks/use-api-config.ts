@@ -10,34 +10,22 @@ interface ApiConfig {
   isReady: boolean;
 }
 
-// Helper to get default URLs from API_CONFIG
+// Helper to get default URLs strictly from environment variables
+// Requires VITE_API_URL to be set; no localhost or hostname-based fallbacks.
 const getDefaultUrls = () => {
-  try {
-    const config = API_CONFIG;
-    return {
-      baseUrl: config.BASE_URL || 'http://localhost:8000/api',
-      pythonApiUrl: config.PYTHON_API_URL || 'http://localhost:8000',
-    };
-  } catch {
-    // Fallback if API_CONFIG not available
-    // Check for explicit API URL first
-    if (import.meta.env.VITE_API_URL) {
-      const apiUrl = import.meta.env.VITE_API_URL as string;
-      const baseUrl = apiUrl.endsWith('/api') ? apiUrl : `${apiUrl}/api`;
-      const pythonApiUrl = apiUrl.replace(/\/api$/, '');
-      return {
-        baseUrl,
-        pythonApiUrl,
-      };
-    }
-    
-    // Fallback to port-based URL
-    const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
-    return {
-      baseUrl: `http://localhost:${port}/api`,
-      pythonApiUrl: `http://localhost:${port}`,
-    };
+  const apiUrl = import.meta.env.VITE_API_URL as string | undefined;
+
+  if (!apiUrl) {
+    throw new Error('VITE_API_URL is not set. Please configure it in the frontend .env file.');
   }
+
+  const baseUrl = apiUrl.endsWith('/api') ? apiUrl : `${apiUrl}/api`;
+  const pythonApiUrl = apiUrl.replace(/\/api$/, '');
+
+  return {
+    baseUrl,
+    pythonApiUrl,
+  };
 };
 
 export function useApiConfig(): ApiConfig {
@@ -53,19 +41,16 @@ export function useApiConfig(): ApiConfig {
     // Only run on client side
     if (typeof window !== 'undefined') {
       try {
-        const envInfo = getEnvironmentInfo();
-        
         setConfig({
-          baseUrl: envInfo.config.apiUrl,
-          pythonApiUrl: envInfo.config.pythonApiUrl,
-          environment: envInfo.environment,
+          baseUrl: API_CONFIG.BASE_URL,
+          pythonApiUrl: API_CONFIG.PYTHON_API_URL,
+          environment: API_CONFIG.ENVIRONMENT,
           isReady: true
         });
-        
         console.log('🔧 API Config loaded:', {
-          baseUrl: envInfo.config.apiUrl,
-          pythonApiUrl: envInfo.config.pythonApiUrl,
-          environment: envInfo.environment
+          baseUrl: API_CONFIG.BASE_URL,
+          pythonApiUrl: API_CONFIG.PYTHON_API_URL,
+          environment: API_CONFIG.ENVIRONMENT
         });
       } catch (error) {
         console.error('❌ Failed to load API config:', error);

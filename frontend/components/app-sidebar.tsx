@@ -3,6 +3,7 @@
 import { FileText, Settings, Tag, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect } from "react"
+import { API_CONFIG } from "@/lib/api-config"
 
 import {
   Sidebar,
@@ -89,10 +90,10 @@ export function AppSidebar() {
     },
   ]
 
-  // Settings menu item – in-app settings page
+  // Settings menu item – external admin URL (demoadmin)
   const settingsItem = {
     title: "Settings",
-    url: "/settings",
+    url: API_CONFIG.ADMIN_URL,
     icon: Settings,
     matchPaths: ["/settings"]
   }
@@ -184,13 +185,13 @@ export function AppSidebar() {
                   isActive={isMenuItemActive(settingsItem)}
                   className="data-[active=true]:text-green-600 hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
                 >
-                  <Link 
-                    to={settingsItem.url} 
+                  <a
+                    href={settingsItem.url}
                     onClick={() => handleNavItemClick(settingsItem)}
                   >
                     <Settings className={`h-4 w-4 ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`} />
                     <span className={`text-sm font-medium ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`}>{settingsItem.title}</span>
-                  </Link>
+                  </a>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>
