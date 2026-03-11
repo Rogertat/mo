@@ -256,11 +256,12 @@ export async function addUser(userData: {
     // Log for security auditing (without sensitive data)
     if (import.meta.env.DEV && import.meta.env.VITE_DEBUG_ACTIONS) {
       console.log('[actions] User created with secure ID:', {
-      id: newUser.id,
-      isSecureId: SecureIdGenerator.isSecureId(newUser.id),
-      email: userData.email.substring(0, 3) + '***' // Partial email for logging
-    });
-    
+        id: newUser.id,
+        isSecureId: SecureIdGenerator.isSecureId(newUser.id),
+        email: userData.email.substring(0, 3) + '***'
+      });
+    }
+
     return {
       success: true,
       message: "User added successfully!",
