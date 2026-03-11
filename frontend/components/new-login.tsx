@@ -158,6 +158,20 @@ const NewLogin = () => {
   const handleSubmit = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
     setLoginError('');
+
+    // Basic client-side validation to avoid backend 422 and React error
+    if (!formData.username && !formData.password) {
+      setLoginError('Enter email and password to sign in.');
+      return;
+    }
+    if (!formData.username) {
+      setLoginError('Enter your email to sign in.');
+      return;
+    }
+    if (!formData.password) {
+      setLoginError('Enter your password to sign in.');
+      return;
+    }
     
     try {
       // Call the backend login API

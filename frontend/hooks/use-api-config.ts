@@ -72,15 +72,26 @@ export function useValidationApi() {
       return false;
     }
     
-    // Delegate to shared ValidationApi logic so we use the same endpoint and config
     try {
-      const { ValidationApi } = await import('@/lib/api/validation-api');
-      console.log(`🔗 Testing connection to Python validation service via ValidationApi (v2)...`);
-      const health = await ValidationApi.healthCheck();
-      console.log(' Validation service connection successful (v2):', health);
-      return true;
+      console.log(`🔗 Testing connection to: ${config.pythonApiUrl}/api/validation/health`);
+      
+      const response = await fetch(`${config.pythonApiUrl}/api/validation/health`, {
+        method: 'GET',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+      
+      if (response.ok) {
+        const data = await response.json();
+        console.log(' Validation service connection successful:', data);
+        return true;
+      } else {
+        console.error('❌ Validation service connection failed:', response.status, response.statusText);
+        return false;
+      }
     } catch (error) {
-      console.error('❌ Validation service connection error (v2):', error);
+      console.error('❌ Validation service connection error:', error);
       return false;
     }
   };
