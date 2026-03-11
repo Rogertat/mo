@@ -41,19 +41,16 @@ export function useApiConfig(): ApiConfig {
     // Only run on client side
     if (typeof window !== 'undefined') {
       try {
-        const envInfo = getEnvironmentInfo();
-        
         setConfig({
-          baseUrl: envInfo.config.apiUrl,
-          pythonApiUrl: envInfo.config.pythonApiUrl,
-          environment: envInfo.environment,
+          baseUrl: API_CONFIG.BASE_URL,
+          pythonApiUrl: API_CONFIG.PYTHON_API_URL,
+          environment: API_CONFIG.ENVIRONMENT,
           isReady: true
         });
-        
         console.log('🔧 API Config loaded:', {
-          baseUrl: envInfo.config.apiUrl,
-          pythonApiUrl: envInfo.config.pythonApiUrl,
-          environment: envInfo.environment
+          baseUrl: API_CONFIG.BASE_URL,
+          pythonApiUrl: API_CONFIG.PYTHON_API_URL,
+          environment: API_CONFIG.ENVIRONMENT
         });
       } catch (error) {
         console.error('❌ Failed to load API config:', error);

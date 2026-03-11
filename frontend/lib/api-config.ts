@@ -117,12 +117,22 @@ const getPythonApiUrl = (): string => {
     }
     return envPythonApiUrl;
   }
-  
+
+  // If only VITE_API_URL is provided, derive the Python root URL from it
+  const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
+  if (envApiUrl) {
+    const derivedPythonUrl = String(envApiUrl).replace(/\/api$/, '');
+    if (typeof window !== 'undefined') {
+      console.log(`🐍 Derived Python API URL from VITE_API_URL: ${derivedPythonUrl}`);
+    }
+    return derivedPythonUrl;
+  }
+
   // For server-side rendering, default to local development
   if (typeof window === 'undefined') {
     return getDefaultLocalPort();
   }
-  
+
   // Use environment-specific configuration for client-side
   const config = getEnvironmentConfig();
   return config.pythonApiUrl;
