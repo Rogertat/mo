@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState, useActionState } from "react"
+import { useEffect, useState } from "react"
 import { getProjectById, updateProjectTagConfig, type Project } from "@/app/actions"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -48,10 +48,22 @@ export default function AutoTagConfigurePage() {
   const [reportSuiteName2, setReportSuiteName2] = useState("")
   const [dataLayerName, setDataLayerName] = useState("")
 
-  const [state, formAction, isPending] = useActionState(
-    async (_: any, formData: FormData) => updateProjectTagConfig(projectId, formData),
-    null,
-  )
+  const [state, setState] = useState<{ success?: boolean; message?: string } | null>(null)
+  const [isPending, setIsPending] = useState(false)
+
+  const handleSubmitConfig = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const form = e.currentTarget
+    const formData = new FormData(form)
+    if (!formData.get("reportSuiteName1") && reportSuiteName1) {
+      formData.set("reportSuiteName1", reportSuiteName1)
+    }
+    setIsPending(true)
+    setState(null)
+    const result = await updateProjectTagConfig(projectId, formData)
+    setState(result)
+    setIsPending(false)
+  }
 
   useEffect(() => {
     const fetchProject = async () => {
@@ -185,7 +197,7 @@ export default function AutoTagConfigurePage() {
         </CardContent>
       </Card>
 
-      <form action={formAction} className="space-y-6">
+      <form onSubmit={handleSubmitConfig} className="space-y-6">
         {/* Step 1: Analytics Tool Integration Setup */}
         <Card>
           <CardHeader>
