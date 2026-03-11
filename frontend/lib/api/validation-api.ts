@@ -204,11 +204,11 @@ export class ValidationApi {
     return response;
   }
 
-  // Health check - direct to Python
+  // Health check - direct to Python (v2 endpoint)
   static async healthCheck(): Promise<{ status: string; service: string; timestamp: string }> {
-    console.log(`🏥 Checking Python validation service health (${API_CONFIG.ENVIRONMENT})`);
-    const response = await PythonApiClient.get<{ status: string; service: string; timestamp: string }>('/api/validation/health');
-    console.log('💚 Python health check response:', response);
+    console.log(`🏥 Checking Python validation service health (v2) (${API_CONFIG.ENVIRONMENT})`);
+    const response = await PythonApiClient.get<{ status: string; service: string; timestamp: string }>('/api/validation/health-v2');
+    console.log('💚 Python health check (v2) response:', response);
     return response;
   }
 
