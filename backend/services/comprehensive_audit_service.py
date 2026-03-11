@@ -841,9 +841,15 @@ class ComprehensiveAuditService:
         audit_type: str = "adobe_launch",
     ) -> Dict[str, Any]:
         """
-        Process a single URL through the audit engine (Adobe or GTM based on audit_type).
+        Process a single URL through the Adobe analytics audit engine.
+
+        Note: GTM audits have been disabled; audit_type is currently ignored and the
+        Adobe engine is always used.
         """
-        audit_logger.info(f"Starting analysis for URL {url_index}/{total_urls}: {url} (audit_type={audit_type})")
+        audit_logger.info(
+            f"Starting analysis for URL {url_index}/{total_urls}: {url} "
+            f"(audit_type={audit_type}, GTM audits disabled)"
+        )
         
         # Initialize real-time monitoring
         from .real_time_audit_monitor import get_audit_monitor
@@ -873,16 +879,11 @@ class ComprehensiveAuditService:
             audit_logger.info(f"Single URL processing cancelled before advanced engine: {audit_session_id}")
             return self._create_cancelled_result(url)
         
-        # Use Adobe or GTM audit engine based on audit_type
+        # Always use Adobe analytics audit engine (GTM path disabled)
         try:
-            if audit_type == "gtm":
-                from .gtm_audit_engine import GtmAuditEngine
-                engine = GtmAuditEngine(self.db)
-                audit_logger.info("GTM audit engine initialized for single URL")
-            else:
-                from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-                engine = AdvancedAnalyticsAuditEngine(self.db)
-                audit_logger.info("Advanced analytics audit engine initialized for single URL")
+            from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+            engine = AdvancedAnalyticsAuditEngine(self.db)
+            audit_logger.info("Advanced analytics audit engine initialized for single URL (GTM audits disabled)")
             audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
             
             # Check for cancellation before calling engine
@@ -989,39 +990,36 @@ class ComprehensiveAuditService:
                     }
                 
                 audit_logger.info(f"Processing URL {url_index}/{total_urls}: {normalized_url} (audit_type={audit_type})")
-                
+
                 # Create a fresh database session for this parallel task
                 with DatabaseSessionManager() as audit_db:
-                    if audit_type == "gtm":
-                        from .gtm_audit_engine import GtmAuditEngine
-                        engine = GtmAuditEngine(audit_db, shared_browser, shared_context)
-                    else:
-                        from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-                        engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
-                    
+                    # GTM support removed: always use AdvancedAnalyticsAuditEngine
+                    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                    engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
+
                     audit_data = await engine.run_comprehensive_audit(
                         normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url
                     )
-                    
-                    audit_logger.info(f"Successfully completed URL {url_index}/{total_urls}")
-                    
-                    # Add URL context to scenario results for per-URL aggregation (use normalized URL)
-                    scenario_results = audit_data.get('scenario_results', [])
-                    for scenario in scenario_results:
-                        # Preserve source_url if it's already set (e.g., 404 tracking scenario should keep base_url)
-                        # Only set source_url if it's not already set
-                        if not scenario.get('source_url'):
-                            scenario['source_url'] = normalized_url
-                        scenario['url_index'] = url_index
-                    
-                    return {
-                        "success": True,
-                        "url": normalized_url,
-                        "url_index": url_index,
-                        "audit_data": audit_data,
-                        "scenario_results": scenario_results,
-                        "technical_details": audit_data.get("technical_details", {})
-                    }
+
+                audit_logger.info(f"Successfully completed URL {url_index}/{total_urls}")
+
+                # Add URL context to scenario results for per-URL aggregation (use normalized URL)
+                scenario_results = audit_data.get('scenario_results', [])
+                for scenario in scenario_results:
+                    # Preserve source_url if it's already set (e.g., 404 tracking scenario should keep base_url)
+                    # Only set source_url if it's not already set
+                    if not scenario.get('source_url'):
+                        scenario['source_url'] = normalized_url
+                    scenario['url_index'] = url_index
+
+                return {
+                    "success": True,
+                    "url": normalized_url,
+                    "url_index": url_index,
+                    "audit_data": audit_data,
+                    "scenario_results": scenario_results,
+                    "technical_details": audit_data.get("technical_details", {})
+                }
                     
             except Exception as e:
                 error_msg = f"Failed to process URL {url_index}/{total_urls} ({normalized_url}): {str(e)}"
@@ -1356,7 +1354,8 @@ class ComprehensiveAuditService:
         import random
         
         performance = {}
-        tag_tools = ["Google Analytics", "Facebook Pixel", "Adobe Analytics", "Google Tag Manager"]
+        # GTM support removed; only include currently supported tools
+        tag_tools = ["Google Analytics", "Facebook Pixel", "Adobe Analytics"]
         
         for tool in tag_tools:
             performance[tool] = {
@@ -1455,8 +1454,7 @@ class ComprehensiveAuditService:
                 "analytics_tool": "Adobe Analytics",
                 "tracking_id": "N/A",
                 "data_layer_configured": True,
-                "custom_events": 12,
-                "tag_manager": "Google Tag Manager"
+                "custom_events": 12
             },
             "recommendations": [
                 "Optimize Tag Loading: Use async loading for non-critical tags",

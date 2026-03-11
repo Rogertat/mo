@@ -1,6 +1,6 @@
 """
 Lightweight launcher detection service.
-Detects presence of Adobe Launch and/or Google Tag Manager on a given URL
+Detects presence of Adobe Launch on a given URL
 using Playwright (network requests + page JS checks).
 """
 
@@ -13,34 +13,25 @@ from playwright.async_api import async_playwright
 
 logger = logging.getLogger(__name__)
 
-# Network patterns
+# Network patterns (Adobe only; GTM detection disabled)
 ADOBE_LAUNCH_PATTERNS = [
     re.compile(r"launch-[a-zA-Z0-9]+\.min\.js", re.I),
     re.compile(r"satelliteLib-[a-zA-Z0-9]+", re.I),
     re.compile(r"adobedtm\.com", re.I),
     re.compile(r"/b/ss/", re.I),
 ]
-GTM_PATTERNS = [
-    re.compile(r"googletagmanager\.com.*gtm\.js", re.I),
-    re.compile(r"googletagmanager\.com/gtm\.js\?id=GTM-", re.I),
-    re.compile(r"gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
-]
+GTM_PATTERNS: list = []  # kept for backward-compatibility but unused
 
 
 async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
     """
-    Load the URL with Playwright and detect Adobe Launch and/or GTM presence.
+    Load the URL with Playwright and detect Adobe Launch presence.
 
-    Returns:
-        {
-            "adobe": bool,
-            "gtm": bool,
-            "error": str | None,
-            "detection_method": "network" | "js" | "both"
-        }
+    GTM detection has been disabled; \"gtm\" in the response is always False to
+    preserve the API shape without performing GTM-specific checks.
     """
     if not url or not url.strip():
-        return {"adobe": False, "gtm": False, "error": "URL is required", "detection_method": "none"}
+        return {"adobe": False, "error": "URL is required", "detection_method": "none"}
 
     url = url.strip()
     if not url.startswith(("http://", "https://")):
@@ -88,32 +79,23 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
                 if pattern.search(req_url):
                     adobe_from_network = True
                     break
-            for pattern in GTM_PATTERNS:
-                if pattern.search(req_url):
-                    gtm_from_network = True
-                    break
 
         js_check = await page.evaluate(
             """
             () => {
                 return {
                     adobe: typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || typeof window.AppMeasurement !== 'undefined',
-                    gtm: typeof window.google_tag_manager !== 'undefined' || (Array.isArray(window.dataLayer) && window.dataLayer.length >= 0)
                 };
             }
             """
         )
         adobe_from_js = js_check.get("adobe", False)
-        gtm_from_js = js_check.get("gtm", False)
 
         adobe = adobe_from_network or adobe_from_js
-        gtm_network_seen = any("googletagmanager" in u for u in request_urls)
-        gtm = gtm_from_network or (gtm_from_js and gtm_network_seen)
 
         method = "both" if (request_urls and js_check) else ("network" if request_urls else "js")
         return {
             "adobe": bool(adobe),
-            "gtm": bool(gtm),
             "error": None,
             "detection_method": method,
         }
@@ -121,7 +103,6 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
         logger.exception("Launcher detection failed: %s", e)
         return {
             "adobe": False,
-            "gtm": False,
             "error": str(e),
             "detection_method": "none",
         }
