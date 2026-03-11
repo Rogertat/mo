@@ -1975,7 +1975,7 @@ def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
     }
 
 # ============================================================================
-# Launcher detection (Adobe vs GTM) - used before starting audit to show dropdown when both present
+# Launcher detection (Adobe only)
 # ============================================================================
 
 def _run_detect_launchers_sync(url: str):
@@ -2000,8 +2000,7 @@ def _run_detect_launchers_sync(url: str):
 @router.post("/api/audit/detect-launchers", response_model=DetectLaunchersResponse, tags=["Audit"])
 def detect_launchers_endpoint(request: DetectLaunchersRequest):
     """
-    Detect whether the given URL has Adobe Launch and/or Google Tag Manager.
-    Used to show a launcher choice dropdown when both are present before starting an audit.
+    Detect whether the given URL has Adobe Launch.
     """
     try:
         result = _run_detect_launchers_sync(request.url)

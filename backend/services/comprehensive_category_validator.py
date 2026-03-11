@@ -859,7 +859,8 @@ class ComprehensiveAuditService:
         import random
         
         performance = {}
-        tag_tools = ["Google Analytics", "Facebook Pixel", "Adobe Analytics", "Google Tag Manager"]
+        # GTM support removed; only include currently supported tools
+        tag_tools = ["Google Analytics", "Facebook Pixel", "Adobe Analytics"]
         
         for tool in tag_tools:
             performance[tool] = {
@@ -1080,8 +1081,7 @@ class ComprehensiveAuditService:
                 "analytics_tool": "Adobe Analytics",
                 "tracking_id": "N/A",
                 "data_layer_configured": True,
-                "custom_events": 12,
-                "tag_manager": "Google Tag Manager"
+                "custom_events": 12
             },
             "recommendations": [
                 "Optimize Tag Loading: Use async loading for non-critical tags",

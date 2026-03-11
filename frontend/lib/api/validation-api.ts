@@ -58,30 +58,25 @@ export interface ValidationStatus {
 // Direct API client for Python backend with environment awareness
 class PythonApiClient {
   private static getPythonApiUrl(): string {
-    // Ensure we get fresh config on the client side
-    const getDefaultUrl = (): string => {
-      // Check for explicit API URL first
-      if (import.meta.env.VITE_API_URL) {
-        const baseUrl = (import.meta.env.VITE_API_URL as string).replace(/\/api$/, '');
-        return baseUrl;
-      }
-      
-      // Check for explicit port in environment variables
-      const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
-      return `http://localhost:${port}`;
-    };
-    
-    const apiConfig = typeof window !== 'undefined' ? 
-      { ...API_CONFIG } : 
-      { PYTHON_API_URL: getDefaultUrl(), ENVIRONMENT: 'local' };
-    
-    const url = apiConfig.PYTHON_API_URL;
-    
-    if (typeof window !== 'undefined') {
-      console.log(`🐍 Using Python API URL: ${url} (${apiConfig.ENVIRONMENT} environment)`);
+    // Strictly derive Python API URL from environment variables.
+    // Prefer VITE_PYTHON_API_URL if set, otherwise strip `/api` from VITE_API_URL.
+    const explicitPythonUrl = import.meta.env.VITE_PYTHON_API_URL as string | undefined;
+    if (explicitPythonUrl) {
+      return explicitPythonUrl.replace(/\/$/, '');
     }
-    
-    return url;
+
+    const apiUrl = import.meta.env.VITE_API_URL as string | undefined;
+    if (!apiUrl) {
+      throw new Error('VITE_API_URL is not set. Please configure it in the frontend .env file.');
+    }
+
+    const baseUrl = apiUrl.replace(/\/api$/, '');
+
+    if (typeof window !== 'undefined') {
+      console.log(`🐍 Using Python API URL: ${baseUrl} (${API_CONFIG.ENVIRONMENT} environment)`);
+    }
+
+    return baseUrl;
   }
 
   private static async request<T>(
