@@ -254,3 +254,25 @@ body {
 .scrollbar-thin-green:hover {
   scrollbar-color: rgb(107 114 128) transparent;
 }
+
+/* Login page marquee animation */
+.login-left-footer-marquee {
+  overflow: hidden;
+  width: 100%;
+}
+
+.login-left-footer-marquee__track {
+  display: flex;
+  gap: 2rem;
+  animation: marquee 30s linear infinite;
+  width: fit-content;
+}
+
+@keyframes marquee {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}

@@ -161,6 +161,7 @@ export default function Dashboard() {
   const [domainUrl, setDomainUrl] = useState("");
   const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string } | null>(null);
   const [selectedAnalyticsType, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
+  const [detectedAuditType, setDetectedAuditType] = useState<"launch" | "aep_websdk">("launch");
   const [scanResults, setScanResults] = useState<any>(null);
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [industries, setIndustries] = useState<{ id: number; name: string }[]>([]);
@@ -501,6 +502,9 @@ export default function Dashboard() {
             );
             
             setScanResults(results);
+            const isWebSdk = !!results?.websdk_detected;
+            setDetectedAuditType(isWebSdk ? "aep_websdk" : "launch");
+            setSelectedAnalyticsType(isWebSdk ? "aep_websdk" : "adobe_analytics");
             setIsCreatingProject(false);
             setContainerStep(2); // Move to Step 2 (Scan Results)
             return;
@@ -1027,20 +1031,9 @@ export default function Dashboard() {
                 </div>
                 <div className="mb-4">
                   <Label className="text-sm font-medium mb-2 block">Analytics Implementation</Label>
-                  <RadioGroup
-                    value={selectedAnalyticsType}
-                    onValueChange={(v) => setSelectedAnalyticsType(v as "adobe_analytics" | "aep_websdk")}
-                    className="flex flex-wrap gap-3"
-                  >
-                    <div className="flex items-center space-x-2 rounded-lg border border-gray-200 px-4 py-2.5 hover:bg-gray-50">
-                      <RadioGroupItem value="adobe_analytics" id="analytics-aa" disabled={isScanning || isCreatingProject} />
-                      <Label htmlFor="analytics-aa" className="cursor-pointer font-medium">Adobe Analytics</Label>
-                    </div>
-                    <div className="flex items-center space-x-2 rounded-lg border border-gray-200 px-4 py-2.5 hover:bg-gray-50">
-                      <RadioGroupItem value="aep_websdk" id="analytics-aep" disabled={isScanning || isCreatingProject} />
-                      <Label htmlFor="analytics-aep" className="cursor-pointer font-medium">Adobe Experience Platform Web SDK</Label>
-                    </div>
-                  </RadioGroup>
+                  <p className="text-sm text-muted-foreground">
+                    We’ll auto-detect Launch / Tealium / Web SDK after you enter a URL and start the scan.
+                  </p>
                 </div>
                 <div className="flex items-end gap-4">
                   <div className="flex-1">
@@ -1092,10 +1085,7 @@ export default function Dashboard() {
                     onRunAudit={handleRunAudit}
                     onStartKPIs={handleStartKPIs}
                     analyticsImplementationType={
-                      createdProject?.analyticsTool?.toLowerCase().includes("experience platform") ||
-                      createdProject?.analyticsTool?.toLowerCase().includes("web sdk")
-                        ? "aep_websdk"
-                        : selectedAnalyticsType
+                      scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
                     }
                   />
                 </div>
@@ -1292,13 +1282,7 @@ export default function Dashboard() {
         onClose={() => setShowAuditDepthDialog(false)}
         onConfirm={handleAuditDepthConfirm}
         projectName={createdProject?.name}
-        defaultAuditType={
-          createdProject?.analyticsTool?.toLowerCase().includes("experience platform") ||
-          createdProject?.analyticsTool?.toLowerCase().includes("web sdk") ||
-          createdProject?.analyticsTool?.toLowerCase().includes("aep")
-            ? "aep_websdk"
-            : "launch"
-        }
+        defaultAuditType={detectedAuditType}
       />
 
     </div>

@@ -129,6 +129,19 @@ function calculateScanStatus(
   return 'PARTIALLY PASSED'
 }
 
+function getImplementationLabel(scanResults: QuickScanResponse) {
+  const hasTealium = !!scanResults.tealium_detected || !!scanResults.js_objects?.hasUtag
+  const hasLaunch = !!scanResults.launch_container_detected || !!scanResults.js_objects?.hasSatellite
+  const hasWebSdk = !!scanResults.websdk_detected || !!scanResults.js_objects?.hasAlloy
+
+  if (hasTealium && hasWebSdk) return "Tealium iQ + AEP Web SDK Detected."
+  if (hasLaunch && hasWebSdk) return "Adobe Launch + AEP Web SDK Detected."
+  if (hasWebSdk) return "AEP Web SDK Detected."
+  if (hasTealium) return "Tealium iQ Detected."
+  if (hasLaunch) return "Adobe Launch Detected."
+  return "No Adobe / Tealium implementation detected."
+}
+
 export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analyticsImplementationType }: ScanResultStepProps) {
   // const [showDetails, setShowDetails] = useState(false) // Commented out - View Details section is disabled
 
@@ -151,6 +164,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
     : null
   
   const scanStatus = calculateScanStatus(scanResults, analyticsImplementationType)
+  const implLabel = getImplementationLabel(scanResults)
 
   return (
     <div className="flex-1 bg-white overflow-hidden flex flex-col">
@@ -160,19 +174,19 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
           {/* Status-Specific Messaging */}
           {scanStatus === 'PASS' && (
             <div className="p-3 bg-green-50 border border-green-200 rounded-lg text-sm text-green-700 font-medium">
-              {analyticsImplementationType === "aep_websdk" ? "AEP Web SDK Detected." : "Adobe Analytics Detected."}
+              {implLabel}
             </div>
           )}
 
           {scanStatus === 'PARTIALLY PASSED' && (
             <div className="p-3 bg-yellow-50 border border-yellow-200 rounded-lg text-sm text-yellow-700 font-medium">
-              {analyticsImplementationType === "aep_websdk" ? "AEP Web SDK Partially Detected." : "Adobe Analytics Partially Detected."}
+              {implLabel.replace("Detected.", "Partially Detected.")}
             </div>
           )}
 
           {scanStatus === 'FAIL' && (
             <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700 font-medium">
-              {analyticsImplementationType === "aep_websdk" ? "AEP Web SDK Not Detected." : "Adobe Analytics Not Detected."}
+              {implLabel.replace("Detected.", "Not Detected.")}
             </div>
           )}
         </div>

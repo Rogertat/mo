@@ -138,6 +138,8 @@ export interface QuickScanResponse {
   beacon_count: number
   websdk_detected?: boolean
   websdk_edge_requests?: string[]
+  tealium_detected?: boolean
+  tealium_requests?: string[]
   scan_duration_seconds: number
   scan_duration_formatted: string
   js_objects: {
@@ -145,6 +147,7 @@ export interface QuickScanResponse {
     hasSatellite: boolean
     hasAppMeasurement: boolean
     hasAlloy?: boolean
+    hasUtag?: boolean
   }
   error?: string
   scan_start_time?: string
