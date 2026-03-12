@@ -5,6 +5,8 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Import icons individually for better tree-shaking
 import { Tag, Target, Trash2, CheckCircle, Plus } from "lucide-react";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Label } from "@/components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -157,7 +159,9 @@ export default function Dashboard() {
   // State for dynamic container
   const [containerStep, setContainerStep] = useState<1 | 2>(1);
   const [domainUrl, setDomainUrl] = useState("");
-  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string } | null>(null);
+  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string } | null>(null);
+  const [selectedAnalyticsType, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
+  const [detectedAuditType, setDetectedAuditType] = useState<"launch" | "aep_websdk">("launch");
   const [scanResults, setScanResults] = useState<any>(null);
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [industries, setIndustries] = useState<{ id: number; name: string }[]>([]);
@@ -404,20 +408,24 @@ export default function Dashboard() {
         return;
       }
 
-      // Create project automatically
+      const analyticsToolLabel = selectedAnalyticsType === "aep_websdk"
+        ? "Adobe Experience Platform Web SDK"
+        : "Adobe Analytics";
+
       const project = await ProjectsApi.createProject({
         projectName: suggestedName,
         platform: "Web",
         prodUrl: url,
         industry: industryName,
         industryId: industryId,
-        analyticsTool: "Adobe Analytics",
+        analyticsTool: analyticsToolLabel,
       });
 
       setCreatedProject({
         id: project.id,
         name: project.name ?? project.project_name ?? suggestedName,
         url: project.project_domain_url || url,
+        analyticsTool: project.project_analytics_tool ?? analyticsToolLabel,
       });
 
       // Refresh projects list
@@ -494,6 +502,9 @@ export default function Dashboard() {
             );
             
             setScanResults(results);
+            const isWebSdk = !!results?.websdk_detected;
+            setDetectedAuditType(isWebSdk ? "aep_websdk" : "launch");
+            setSelectedAnalyticsType(isWebSdk ? "aep_websdk" : "adobe_analytics");
             setIsCreatingProject(false);
             setContainerStep(2); // Move to Step 2 (Scan Results)
             return;
@@ -646,11 +657,68 @@ export default function Dashboard() {
       });
       return;
     }
+    
+    // Ensure default audit type aligns with how the project was created
+    const prefersWebSdk =
+      selectedAnalyticsType === "aep_websdk" ||
+      (createdProject.analyticsTool || "")
+        .toLowerCase()
+        .includes("web sdk");
+
+    setDetectedAuditType(prefersWebSdk ? "aep_websdk" : "launch");
+
     setShowAuditDepthDialog(true);
   };
 
+  // Handle Tool Selection when multiple tools detected
+  const handleToolSelected = async (toolValue: string) => {
+    if (!createdProject) return;
+    
+    try {
+      // Update project in database
+      const updatedProject = await ProjectsApi.updateProject(createdProject.id, {
+        analyticsTool: toolValue
+      });
+      
+      // Update local state immediately
+      setCreatedProject({
+        ...createdProject,
+        analyticsTool: toolValue
+      });
+      
+      // Optimistically update the projects list immediately for instant UI feedback
+      setProjects(prevProjects => 
+        prevProjects.map(p => 
+          p.id === createdProject.id 
+            ? { ...p, analyticsTool: toolValue }
+            : p
+        )
+      );
+      
+      // Then refresh from server to ensure consistency (with small delay to ensure commit)
+      setTimeout(async () => {
+        await refreshProjectsList();
+      }, 500);
+      
+      toast({
+        title: "Tool Selected",
+        description: `Project updated to use ${toolValue}`,
+      });
+    } catch (error: any) {
+      console.error("Failed to update project:", error);
+      // Revert optimistic update on error
+      await refreshProjectsList();
+      toast({
+        title: "Error",
+        description: error?.message || "Failed to update project. Please try again.",
+        variant: "destructive",
+      });
+      throw error;
+    }
+  };
+
   // Handle Audit Depth Confirm (Dialog -> Redirect)
-  const handleAuditDepthConfirm = async (depth: string) => {
+  const handleAuditDepthConfirm = async (depth: string, auditType?: string) => {
     if (!createdProject) {
       toast({
         title: "Error",
@@ -670,6 +738,8 @@ export default function Dashboard() {
       return;
     }
 
+    const cleanAuditType = auditType === "aep_websdk" ? "aep_websdk" : "launch";
+
     try {
       let auditUrl = createdProject.url;
       if (!auditUrl.startsWith('http://') && !auditUrl.startsWith('https://')) {
@@ -682,6 +752,7 @@ export default function Dashboard() {
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth,
+        audit_type: cleanAuditType,
       });
 
       toast({
@@ -690,7 +761,7 @@ export default function Dashboard() {
       });
 
       setTimeout(() => {
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`;
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;
         navigate(auditPageUrl);
       }, 500);
     } catch (error: any) {
@@ -1015,6 +1086,12 @@ export default function Dashboard() {
                     {getStepHeading(1).description}
                   </p>
                 </div>
+                <div className="mb-4">
+                  <Label className="text-sm font-medium mb-2 block">Analytics Implementation</Label>
+                  <p className="text-sm text-muted-foreground">
+                    We’ll auto-detect Launch / Tealium / Web SDK after you enter a URL and start the scan.
+                  </p>
+                </div>
                 <div className="flex items-end gap-4">
                   <div className="flex-1">
                     <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
@@ -1064,6 +1141,11 @@ export default function Dashboard() {
                     scanResults={scanResults}
                     onRunAudit={handleRunAudit}
                     onStartKPIs={handleStartKPIs}
+                    analyticsImplementationType={
+                      scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
+                    }
+                    projectId={createdProject?.id}
+                    onToolSelected={handleToolSelected}
                   />
                 </div>
               )}
@@ -1259,6 +1341,7 @@ export default function Dashboard() {
         onClose={() => setShowAuditDepthDialog(false)}
         onConfirm={handleAuditDepthConfirm}
         projectName={createdProject?.name}
+        defaultAuditType={detectedAuditType}
       />
 
     </div>

@@ -15,7 +15,7 @@ type TaskStatus = "pending" | "scanning" | "completed"
 type Task = { id: number; name: string; status: TaskStatus }
 
 const MAX_POLLING_DURATION = 5 * 60 * 1000 // 5 minutes
-const POLLING_INTERVAL = 500 // 500ms
+const POLLING_INTERVAL = 1500 // 1.5s to reduce API noise during scan status polling
 const MAX_RETRY_ATTEMPTS = 3
 
 // Explicit Wait Strategy - wait until session exists before polling
@@ -105,12 +105,18 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       launch_container_detected: false,
       rsids_found: [],
       beacon_count: 0,
+      websdk_detected: false,
+      websdk_edge_requests: [],
+      tealium_detected: false,
+      tealium_requests: [],
       scan_duration_seconds: 0,
       scan_duration_formatted: "0s",
       js_objects: {
         hasS: false,
         hasSatellite: false,
-        hasAppMeasurement: false
+        hasAppMeasurement: false,
+        hasAlloy: false,
+        hasUtag: false
       },
       error: error || "Unknown error"
     })

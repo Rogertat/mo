@@ -179,6 +179,55 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return benefits;
   };
 
+  // Transform recommendation text based on audit type
+  const transformRecommendationForAuditType = (rec: string, auditType?: string): string => {
+    if (auditType !== "aep_websdk") {
+      // For Adobe Analytics audits, return as-is
+      return rec;
+    }
+    
+    // Transform for AEP Web SDK audits
+    let transformed = rec;
+    
+    // Replace "Adobe Analytics" with "AEP Web SDK"
+    transformed = transformed.replace(/Adobe Analytics/gi, "AEP Web SDK");
+    transformed = transformed.replace(/adobe analytics/gi, "AEP Web SDK");
+    
+    // Replace pageType='errorPage' instructions with AEP Web SDK instructions
+    if (transformed.includes("pageType='errorPage'") || transformed.includes('pageType="errorPage"')) {
+      transformed = transformed.replace(
+        /pageType=['"]errorPage['"]/g,
+        "error page context in XDM data"
+      );
+      transformed = transformed.replace(
+        /with pageType=['"]errorPage['"]/g,
+        "with error page context in XDM data"
+      );
+      transformed = transformed.replace(
+        /pageType parameter/g,
+        "error page context"
+      );
+      transformed = transformed.replace(
+        /Add pageType=['"]errorPage['"] to Adobe Analytics tracking/g,
+        "Add error page context to XDM data in AEP Web SDK sendEvent"
+      );
+      transformed = transformed.replace(
+        /implement proper Adobe Analytics tracking with pageType=['"]errorPage['"]/g,
+        "implement AEP Web SDK tracking with error page context in XDM data"
+      );
+      transformed = transformed.replace(
+        /implement Adobe Analytics tracking with pageType=['"]errorPage['"]/g,
+        "implement AEP Web SDK tracking with error page context in XDM data"
+      );
+    }
+    
+    // Replace other Adobe Analytics specific terms
+    transformed = transformed.replace(/Adobe Analytics tracking/gi, "AEP Web SDK tracking");
+    transformed = transformed.replace(/Adobe Analytics beacons/gi, "AEP Web SDK events");
+    
+    return transformed;
+  };
+
   // Recommendation to Benefit mapping
   const getBenefitsFromRecommendations = (recommendations: string[]): string[] => {
     const benefitMap: Record<string, string> = {
@@ -698,6 +747,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       title.includes('link tracking parameters') ||
       title.includes('interaction') ||
       id.includes('cta_') ||
+      id.includes('aep_cta') ||
       id.includes('button_') ||
       id.includes('click_') ||
       (title.includes('button') && (title.includes('success') || title.includes('failure') || title.includes('tracking'))) ||
@@ -728,7 +778,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     if (
       title.includes('multiple server') || id.includes('multiple_server') ||
       title.includes('multiple report suite') || id.includes('multiple_report_suite') ||
-      (title.includes('report suite') && title.includes('multiple'))
+      (title.includes('report suite') && title.includes('multiple')) ||
+      id.includes('duplicate_events') || title.includes('duplicate event') ||
+      id.includes('multiple_datastream') || title.includes('multiple datastream') ||
+      id.includes('excessive_firing') || title.includes('excessive firing')
     ) {
       return 'Tag Firing Behavior';
     }
@@ -754,8 +807,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return 'Tag Presence Audit';
     }
 
-    // Tracking Stability Audit - Empty for now, but in mapping
-    // Reserved for future JS error detection scenarios
+    // Tracking Stability Audit
+    if (
+      id.includes('tracking_stability') || title.includes('tracking stability') ||
+      id.includes('stability') || title.includes('stability')
+    ) {
+      return 'Tracking Stability Audit';
+    }
 
     // Default bucket
     return 'Tag Presence Audit';
@@ -1268,7 +1326,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </Button>
         <div className="flex items-center justify-between">
             <div>
-            <h1 className="mb-2 text-3xl font-bold text-gray-900">Audit Results</h1>
+            <h1 className="mb-2 text-3xl font-bold text-gray-900 flex items-center gap-2">
+              Audit Results
+              {auditData?.technical_details?.audit_type === "aep_websdk" && (
+                <Badge variant="secondary" className="text-xs">AEP Web SDK</Badge>
+              )}
+            </h1>
             <p className="text-sm text-gray-600 mb-0">Complete analysis of your website's analytics implementation</p>
             </div>
         </div>
@@ -1475,12 +1538,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <CardContent className="flex-1 overflow-hidden">
               <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                 {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
-                  auditData!.recommendations.map((rec, idx) => (
-                    <div key={`recommendation-${idx}-${rec.substring(0, 30)}`} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
-                      <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
-                      <div className="text-sm text-blue-700">{rec}</div>
-                    </div>
-                  ))
+                  auditData!.recommendations.map((rec, idx) => {
+                    const auditType = auditData?.technical_details?.audit_type;
+                    const transformedRec = transformRecommendationForAuditType(rec, auditType);
+                    
+                    return (
+                      <div key={`recommendation-${idx}-${rec.substring(0, 30)}`} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
+                        <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
+                        <div className="text-sm text-blue-700">{transformedRec}</div>
+                      </div>
+                    );
+                  })
                 ) : (
                   <div className="text-sm text-gray-500">No recommendations available.</div>
                 )}

@@ -964,7 +964,7 @@ class AnalyticsPresenceAuditRequest(BaseModel):
     enable_proxy_rotation: bool = Field(True, description="Whether to use proxy rotation")
     max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
     audit_depth: str = Field("single", description="Audit depth (single, 10, 50, 100, all)")
-    audit_type: str = Field("adobe_launch", description="Audit type: adobe_launch or gtm")
+    audit_type: str = Field("launch", description="Audit type: launch (Adobe Launch/Analytics) or aep_websdk (AEP Web SDK)")
 
 class AnalyticsPresenceAuditResponse(BaseModel):
     audit_session_id: str = Field(..., description="Unique audit session identifier")
@@ -1007,6 +1007,10 @@ class QuickAnalyticsScanResponse(BaseModel):
     launch_container_detected: bool = Field(..., description="Whether Adobe Launch container was detected")
     rsids_found: List[str] = Field(default_factory=list, description="List of Report Suite IDs found")
     beacon_count: int = Field(..., description="Number of beacons detected")
+    websdk_detected: bool = Field(False, description="Whether AEP Web SDK was detected (Launch/_satellite/window.alloy + /interact or /ee)")
+    websdk_edge_requests: List[str] = Field(default_factory=list, description="Requests with /interact or /ee")
+    tealium_detected: bool = Field(False, description="Whether Tealium iQ was detected (tags.tiqcdn.com and/or utag.js and/or window.utag)")
+    tealium_requests: List[str] = Field(default_factory=list, description="Tealium-related request URLs (tags.tiqcdn.com / utag.js)")
     scan_duration_seconds: float = Field(..., description="Scan duration in seconds")
     scan_duration_formatted: str = Field(..., description="Human-readable scan duration")
     js_objects: Dict[str, Any] = Field(..., description="JavaScript objects detected")

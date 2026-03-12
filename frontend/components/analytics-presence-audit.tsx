@@ -92,7 +92,8 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
         project_id: projectId,
         url: newAuditUrl,
         enable_proxy_rotation: true,
-        max_concurrent: 3
+        max_concurrent: 3,
+        audit_type: "launch",
       })
 
       setNewAuditUrl("")
