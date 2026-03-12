@@ -773,7 +773,13 @@ async def run_parallel_analysis(url: str, proxies: List[Dict], audit_session_id:
 # ============================================================================
 # INTEGRATION FUNCTION FOR AUDIT ENGINE
 # ============================================================================
-async def run_cta_tracking_analysis(url: str, audit_logger=None, audit_session_id: str = None) -> Dict[str, Any]:
+async def run_cta_tracking_analysis(
+    url: str,
+    audit_logger=None,
+    audit_session_id: str = None,
+    *,
+    emit_interaction_scenarios_on_zero_success: bool = False,
+) -> Dict[str, Any]:
     """
     Integration function for CTA tracking analysis
     Returns structured data compatible with audit engine
@@ -792,23 +798,15 @@ async def run_cta_tracking_analysis(url: str, audit_logger=None, audit_session_i
         # Run parallel analysis
         results = await run_parallel_analysis(url, proxies, audit_session_id)
         
-        # If no interactions were captured or no iterations ran, return a single FAIL summary as per policy
-        if (results.total_iterations == 0) or (results.successful_interactions == 0):
+        # If no iterations ran, we can't generate per-interaction scenarios.
+        if results.total_iterations == 0:
             # Build a more descriptive details message for FAIL status
-            if results.total_iterations == 0:
-                details = (
-                    "Button tracking analysis failed: no button click interactions could be "
-                    "executed during automated analysis (0 attempts). This usually means no "
-                    "detectable clickable CTAs or interactions were available, or they were "
-                    "blocked by overlays or consent banners."
-                )
-            else:
-                success_rate = 0.0
-                details = (
-                    "Button tracking analysis failed: 0 successful interactions out of "
-                    f"{results.total_iterations} attempts (success rate {success_rate:.1f}%). "
-                    "No button click tracking calls with the expected link parameters were detected."
-                )
+            details = (
+                "Button tracking analysis failed: no button click interactions could be "
+                "executed during automated analysis (0 attempts). This usually means no "
+                "detectable clickable CTAs or interactions were available, or they were "
+                "blocked by overlays or consent banners."
+            )
 
             fail_scenario = [{
                 "scenario_id": "button_tracking_summary",
@@ -819,7 +817,7 @@ async def run_cta_tracking_analysis(url: str, audit_logger=None, audit_session_i
                 "recommendation": "Implement button click tracking properly",
             }]
             if audit_logger:
-                audit_logger.info("CTA tracking analysis produced zero interactions; returning FAIL summary")
+                audit_logger.info("CTA tracking analysis produced zero iterations; returning FAIL summary")
             return {
                 "cta_tracking_results": results,
                 "cta_scenarios": fail_scenario,
@@ -832,8 +830,35 @@ async def run_cta_tracking_analysis(url: str, audit_logger=None, audit_session_i
                 "timeout_events": results.timeout_events
             }
 
-        # Convert to audit engine format
-        cta_scenarios = _generate_cta_scenarios(results)
+        # Convert to audit engine format.
+        #
+        # IMPORTANT: "total_iterations" means automated click attempts, not confirmed tracking.
+        # We should only emit per-interaction scenarios when there is *any* tracking evidence
+        # (i.e., at least one tracking call fired). Otherwise, return a single summary outcome
+        # to avoid misleading "0 interactions" style reporting.
+        has_tracking_evidence = results.total_tracking_calls > 0
+
+        if (not has_tracking_evidence) and (not emit_interaction_scenarios_on_zero_success):
+            details = (
+                "Button tracking analysis failed: no tracking calls fired for the attempted "
+                f"button/CTA interactions ({results.total_iterations} attempts). "
+                "This is not a confirmed '0 interactions' state; it indicates that the automated session "
+                "did not capture any Adobe tracking requests after clicks (potentially due to consent banners, "
+                "overlays, bot protections, or non-trackable UI elements)."
+            )
+            fail_scenario = [{
+                "scenario_id": "button_tracking_summary",
+                "scenario_title": "Button Click - Summary",
+                "status": "FAIL",
+                "category": "Button Click Tracking",
+                "details": details,
+                "recommendation": "Implement button click tracking properly",
+            }]
+            if audit_logger:
+                audit_logger.info("CTA tracking analysis captured no tracking calls; returning summary only")
+            cta_scenarios = fail_scenario
+        else:
+            cta_scenarios = _generate_cta_scenarios(results)
         
         if audit_logger:
             audit_logger.info(f"CTA tracking analysis completed: {results.successful_interactions} successful interactions")
