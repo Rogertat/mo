@@ -10,7 +10,7 @@ import { UserIcon, SettingsIcon, Bell, Shield, Edit, FileText, Check } from "luc
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
-import { useActionState, useState, useEffect } from "react"
+import { useState, useEffect } from "react"
 import { addUser, getUsers, type User, type UserRole, type UserFeature } from "@/app/actions"
 import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
@@ -33,10 +33,26 @@ const allFeatures: UserFeature[] = [
 
 export default function SettingsPage() {
   const [users, setUsers] = useState<User[]>([])
-  const [addUserState, addUserAction, isAddingUser] = useActionState(
-    async (_state: any, userData: any) => addUser(userData),
-    null
-  )
+  const [addUserState, setAddUserState] = useState<{ success?: boolean; message?: string } | null>(null)
+  const [isAddingUser, setIsAddingUser] = useState(false)
+
+  const handleAddUser = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    const form = e.currentTarget
+    const formData = new FormData(form)
+    const userData = {
+      name: (formData.get("name") as string)?.trim() ?? newUserName,
+      email: (formData.get("email") as string)?.trim() ?? newUserEmail,
+      role: newUserRole,
+      status: newUserStatus,
+      features: newUserFeatures,
+    }
+    setIsAddingUser(true)
+    setAddUserState(null)
+    const result = await addUser(userData)
+    setAddUserState(result)
+    setIsAddingUser(false)
+  }
 
   const [newUserName, setNewUserName] = useState("")
   const [newUserEmail, setNewUserEmail] = useState("")
@@ -256,7 +272,7 @@ export default function SettingsPage() {
             <p className="text-muted-foreground">
               Fill in the details to add a new team member or modify an existing one.
             </p>
-            <form action={addUserAction} className="space-y-6">
+            <form onSubmit={handleAddUser} className="space-y-6">
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label htmlFor="newUserName">Full Name</Label>

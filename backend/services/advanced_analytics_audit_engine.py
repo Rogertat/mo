@@ -5,11 +5,13 @@ Adobe Analytics presence detection and validation using Playwright
 """
 
 import asyncio
+import json
 import logging
 import re
 import random
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional, Tuple
+from urllib.parse import parse_qs
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
@@ -138,6 +140,16 @@ class AdvancedAnalyticsAuditEngine:
             if form_results:
                 # Include all form tracking scenarios
                 scenario_results.extend(form_results.get('form_scenarios', []))
+            else:
+                # Do not mark as FAIL when the analysis couldn't be performed (timeouts/selectors/CMP/bot protections)
+                scenario_results.append({
+                    "scenario_id": "form_tracking_analysis",
+                    "scenario_title": "Form Tracking Analysis",
+                    "status": "WARN",
+                    "evidence": ["Form tracking analysis returned no results (engine did not run or failed silently)"],
+                    "details": "Form tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
+                    "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate form beacons manually for this page."
+                })
             
             # Add 404 tracking scenario (only for base URL)
             if page404_results:
@@ -325,17 +337,94 @@ class AdvancedAnalyticsAuditEngine:
         # Lists to store detection results
         ss_calls = []
         ss_call_timestamps = []
+        websdk_calls: List[str] = []
         launch_scripts = []
         dtm_scripts = []
         all_requests = []
         rsids_found = set()
         pagenames_found = []
+        beacon_seen_event: asyncio.Event = asyncio.Event()
+
+        async def _wait_for_beacon(*, timeout_seconds: float, phase: str) -> bool:
+            """Wait until an Adobe beacon/WebSDK call is observed."""
+            if beacon_seen_event.is_set():
+                return True
+            try:
+                await asyncio.wait_for(beacon_seen_event.wait(), timeout=timeout_seconds)
+                self.audit_logger.info(f"Beacon detected during phase '{phase}'")
+                return True
+            except asyncio.TimeoutError:
+                self.audit_logger.info(
+                    f"No beacon detected within {timeout_seconds:.1f}s during phase '{phase}'"
+                )
+                return False
         
         # Capture ALL network requests and responses
         async def handle_request(request):
             url_str = request.url
             resource_type = request.resource_type
             all_requests.append({'url': url_str, 'type': resource_type})
+
+            def _extract_pagename_from_querystring(payload: str) -> List[str]:
+                """Best-effort parse for PageName-like fields from querystring payloads."""
+                if not payload or not isinstance(payload, str):
+                    return []
+                try:
+                    parsed = parse_qs(payload, keep_blank_values=False)
+                except Exception:
+                    return []
+
+                candidates: List[str] = []
+                for key in ("pageName", "gn"):
+                    values = parsed.get(key, [])
+                    for v in values:
+                        if isinstance(v, str) and v.strip():
+                            candidates.append(v.strip())
+                return candidates
+
+            def _extract_pagename_from_websdk_json(payload: str) -> List[str]:
+                """Best-effort parse for WebSDK xdm.web.webPageDetails.name."""
+                if not payload or not isinstance(payload, str):
+                    return []
+                payload_str = payload.strip()
+                if not payload_str:
+                    return []
+                # Avoid expensive parsing for clearly non-JSON payloads
+                if not (payload_str.startswith("{") or payload_str.startswith("[")):
+                    return []
+                try:
+                    data = json.loads(payload_str)
+                except Exception:
+                    return []
+
+                def _get_nested_name(obj: Any) -> Optional[str]:
+                    if not isinstance(obj, dict):
+                        return None
+                    xdm = obj.get("xdm")
+                    if not isinstance(xdm, dict):
+                        return None
+                    web = xdm.get("web")
+                    if not isinstance(web, dict):
+                        return None
+                    details = web.get("webPageDetails")
+                    if not isinstance(details, dict):
+                        return None
+                    name = details.get("name")
+                    if isinstance(name, str) and name.strip():
+                        return name.strip()
+                    return None
+
+                found: List[str] = []
+                if isinstance(data, dict):
+                    name = _get_nested_name(data)
+                    if name:
+                        found.append(name)
+                elif isinstance(data, list):
+                    for item in data:
+                        name = _get_nested_name(item)
+                        if name:
+                            found.append(name)
+                return found
             
             # Log Adobe Analytics related requests
             if '/b/ss/' in url_str:
@@ -350,6 +439,7 @@ class AdvancedAnalyticsAuditEngine:
                 timestamp = datetime.now()
                 ss_calls.append(url_str)
                 ss_call_timestamps.append((url_str, timestamp))
+                beacon_seen_event.set()
                 
                 # Extract RSID from URL path
                 try:
@@ -374,8 +464,33 @@ class AdvancedAnalyticsAuditEngine:
                         if gn_match:
                             pagename = gn_match.group(1)
                             pagenames_found.append(pagename)
+
+                    # Also attempt to extract from POST body (common when requests are POST-only)
+                    if request.method and request.method.upper() == "POST":
+                        post_data = request.post_data
+                        if post_data:
+                            pagenames_found.extend(_extract_pagename_from_querystring(post_data))
                 except Exception as e:
                     # Silently continue if regex extraction fails
+                    pass
+
+            # WebSDK / Edge Network calls (common for Adobe Experience Platform Web SDK)
+            # Examples: edge.adobedc.net/ee/, /collect, /interact
+            is_websdk_call = (
+                ("edge.adobedc.net" in url_str)
+                or ("/ee/" in url_str)
+                or ("/collect" in url_str)
+                or ("/interact" in url_str)
+            )
+            if is_websdk_call:
+                websdk_calls.append(url_str)
+                beacon_seen_event.set()
+                try:
+                    if request.method and request.method.upper() == "POST":
+                        post_data = request.post_data
+                        if post_data:
+                            pagenames_found.extend(_extract_pagename_from_websdk_json(post_data))
+                except Exception:
                     pass
             
             # Check for Adobe Launch Container
@@ -421,13 +536,17 @@ class AdvancedAnalyticsAuditEngine:
                 # Network may not settle within timeout, continue anyway
                 self.audit_logger.debug(f"Network did not settle within timeout: {e}")
                 pass
+
+            # Wait a bit for early beacons (some sites fire on initial load)
+            await _wait_for_beacon(timeout_seconds=8.0, phase="post-navigation")
             
             # Check for cancellation after network settles
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
                 self.audit_logger.info("Audit cancelled after network settled")
                 return self._create_cancelled_result(url)
             
-            await asyncio.sleep(3)
+            # Small delay for late-loading tags/CMP rendering
+            await asyncio.sleep(2)
             
             # Check for cancellation after sleep
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
@@ -498,7 +617,8 @@ class AdvancedAnalyticsAuditEngine:
                 self.audit_logger.debug(f"Error moving mouse: {e}")
                 pass
             
-            await asyncio.sleep(10)
+            # Wait for beacons after interactions (click/scroll-triggered beacons)
+            await _wait_for_beacon(timeout_seconds=12.0, phase="post-interactions")
             
             # Check JavaScript window object for Adobe Analytics
             self.audit_logger.info("Checking JavaScript objects...")
@@ -521,7 +641,12 @@ class AdvancedAnalyticsAuditEngine:
                     ss_calls.append(req_url)
             
             # Determine results
-            has_adobe = len(ss_calls) > 0 or js_check['hasS'] or js_check['hasAppMeasurement']
+            has_adobe = (
+                len(ss_calls) > 0
+                or len(websdk_calls) > 0
+                or js_check['hasS']
+                or js_check['hasAppMeasurement']
+            )
             has_container = len(launch_scripts) > 0 or js_check['hasSatellite']
             has_dtm = len(dtm_scripts) > 0
             
@@ -529,7 +654,8 @@ class AdvancedAnalyticsAuditEngine:
             server_call_analysis = self._analyze_multiple_server_calls(ss_call_timestamps, page_load_start)
             
             self.audit_logger.info("Detection Results:")
-            self.audit_logger.info(f"  - Adobe Analytics beacons: {len(ss_calls)} found")
+            self.audit_logger.info(f"  - Adobe Analytics beacons (/b/ss/): {len(ss_calls)} found")
+            self.audit_logger.info(f"  - Adobe WebSDK calls (Edge): {len(websdk_calls)} found")
             self.audit_logger.info(f"  - Adobe Analytics JS objects: s={js_check['hasS']}, AppMeasurement={js_check['hasAppMeasurement']}")
             self.audit_logger.info(f"  - Adobe Launch scripts: {len(launch_scripts)} found")
             self.audit_logger.info(f"  - Adobe DTM scripts: {len(dtm_scripts)} found")
@@ -551,11 +677,13 @@ class AdvancedAnalyticsAuditEngine:
                     self.audit_logger.info(f"  ... and {len(all_requests) - 10} more requests")
             
             return {
-                "adobe_analytics_beacons": len(ss_calls) > 0,
+                "adobe_analytics_beacons": (len(ss_calls) > 0) or (len(websdk_calls) > 0),
                 "adobe_analytics_js": js_check['hasS'] or js_check['hasAppMeasurement'],
                 "adobe_launch": has_container,
                 "adobe_dtm": has_dtm,
-                "beacon_urls": ss_calls,
+                "beacon_urls": ss_calls + websdk_calls,
+                "ss_beacon_urls": ss_calls,
+                "websdk_urls": websdk_calls,
                 "js_objects": js_check,
                 "launch_scripts": launch_scripts,
                 "dtm_scripts": dtm_scripts,
@@ -573,6 +701,8 @@ class AdvancedAnalyticsAuditEngine:
                 "adobe_launch": False,
                 "adobe_dtm": False,
                 "beacon_urls": [],
+                "ss_beacon_urls": [],
+                "websdk_urls": [],
                 "js_objects": {},
                 "launch_scripts": [],
                 "dtm_scripts": [],
@@ -957,25 +1087,53 @@ class AdvancedAnalyticsAuditEngine:
             scenarios.append({
                 "scenario_id": "button_click_tracking",
                 "scenario_title": "Button Click Tracking",
-                "status": "FAIL",
-                "evidence": [],
-                "details": "CTA tracking analysis was not performed",
-                "recommendation": "Enable CTA tracking analysis"
+                "status": "WARN",
+                "evidence": ["CTA tracking analysis returned no results (engine did not run or failed silently)"],
+                "details": "CTA tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
+                "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate link/click tracking manually for this page."
             })
         
         # Scroll Depth Tracking
         if scroll_results:
+            scroll_result = scroll_results.get('result')
+            scroll_events = scroll_results.get('scroll_events_count', 0)
+            aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
+            websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
+
+            status = "PASS" if scroll_result == 'PASS' else "FAIL"
+
+            if status == "PASS":
+                details = "Scroll depth analysis completed"
+            else:
+                # Provide a descriptive failure reason using the captured metrics
+                details = (
+                    "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
+                    "after automated scrolling. "
+                    f"Scroll events captured={scroll_events}, "
+                    f"Adobe Analytics scroll calls={aa_scroll}, "
+                    f"Web SDK scroll calls={websdk_scroll}."
+                )
+
             scenarios.append({
                 "scenario_id": "scroll_depth_tracking",
                 "scenario_title": "Scroll Depth Tracking",
-                "status": "PASS" if scroll_results.get('result') == 'PASS' else "FAIL",
+                "status": status,
                 "evidence": [
-                    f"Scroll events: {scroll_results.get('scroll_events_count', 0)}",
-                    f"Adobe Analytics: {scroll_results.get('adobe_analytics_scroll_count', 0)}",
-                    f"WebSDK: {scroll_results.get('websdk_scroll_count', 0)}",
+                    f"Scroll events: {scroll_events}",
+                    f"Adobe Analytics: {aa_scroll}",
+                    f"WebSDK: {websdk_scroll}",
                 ],
-                "details": "Scroll depth analysis completed",
-                "recommendation": "Scroll tracking is working properly" if scroll_results.get('result') == 'PASS' else "Implement or fix scroll depth tracking"
+                "details": details,
+                "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
+            })
+        else:
+            scenarios.append({
+                "scenario_id": "scroll_depth_tracking",
+                "scenario_title": "Scroll Depth Tracking",
+                "status": "WARN",
+                "evidence": ["Scroll depth analysis returned no results (engine did not run or failed silently)"],
+                "details": "Scroll depth analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
+                "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate scroll tracking manually for this page."
             })
         
         return scenarios

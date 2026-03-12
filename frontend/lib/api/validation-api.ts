@@ -58,30 +58,14 @@ export interface ValidationStatus {
 // Direct API client for Python backend with environment awareness
 class PythonApiClient {
   private static getPythonApiUrl(): string {
-    // Ensure we get fresh config on the client side
-    const getDefaultUrl = (): string => {
-      // Check for explicit API URL first
-      if (import.meta.env.VITE_API_URL) {
-        const baseUrl = (import.meta.env.VITE_API_URL as string).replace(/\/api$/, '');
-        return baseUrl;
-      }
-      
-      // Check for explicit port in environment variables
-      const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
-      return `http://localhost:${port}`;
-    };
-    
-    const apiConfig = typeof window !== 'undefined' ? 
-      { ...API_CONFIG } : 
-      { PYTHON_API_URL: getDefaultUrl(), ENVIRONMENT: 'local' };
-    
-    const url = apiConfig.PYTHON_API_URL;
-    
+    // Strictly derive Python API URL from VITE_API_URL via shared API_CONFIG.
+    const baseUrl = API_CONFIG.PYTHON_API_URL.replace(/\/$/, '');
+
     if (typeof window !== 'undefined') {
-      console.log(`🐍 Using Python API URL: ${url} (${apiConfig.ENVIRONMENT} environment)`);
+      console.log(`🐍 Using Python API URL: ${baseUrl} (${API_CONFIG.ENVIRONMENT} environment)`);
     }
-    
-    return url;
+
+    return baseUrl;
   }
 
   private static async request<T>(

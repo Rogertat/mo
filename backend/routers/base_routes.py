@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import Response
 from sqlmodel import Session, select, desc, delete
 from datetime import datetime
 from typing import List, Optional, Dict, Any
@@ -23,7 +24,8 @@ from schemas import (
     AnalyticsPresenceScenario, AnalyticsPresenceScenarioCreate, AnalyticsPresenceScenarioUpdate,
     AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary,
     QuickAnalyticsScanRequest, QuickAnalyticsScanResponse, QuickAnalyticsScanStartResponse,
-    QuickAnalyticsScanStatusResponse
+    QuickAnalyticsScanStatusResponse,
+    DetectLaunchersRequest, DetectLaunchersResponse,
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from services.comprehensive_audit_service import ComprehensiveAuditService
@@ -1973,6 +1975,47 @@ def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
     }
 
 # ============================================================================
+# Launcher detection (Adobe only)
+# ============================================================================
+
+def _run_detect_launchers_sync(url: str):
+    """Run async detect_launchers in a dedicated thread with its own event loop (Windows-safe)."""
+    if platform.system() == "Windows" and sys.version_info >= (3, 8):
+        policy = asyncio.WindowsProactorEventLoopPolicy()
+        loop = policy.new_event_loop()
+    else:
+        loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        from services.launcher_detection_service import detect_launchers
+        return loop.run_until_complete(detect_launchers(url))
+    finally:
+        try:
+            loop.run_until_complete(loop.shutdown_asyncgens())
+        except Exception:
+            pass
+        loop.close()
+
+
+@router.post("/api/audit/detect-launchers", response_model=DetectLaunchersResponse, tags=["Audit"])
+def detect_launchers_endpoint(request: DetectLaunchersRequest):
+    """
+    Detect whether the given URL has Adobe Launch.
+    """
+    try:
+        result = _run_detect_launchers_sync(request.url)
+        return DetectLaunchersResponse(
+            adobe=result.get("adobe", False),
+            gtm=result.get("gtm", False),
+            error=result.get("error"),
+            detection_method=result.get("detection_method", "none"),
+        )
+    except Exception as e:
+        logger.exception("Detect launchers failed: %s", e)
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# ============================================================================
 # Analytics Presence Audit Endpoints
 # ============================================================================
 
@@ -2054,7 +2097,8 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         )
         # Start audit in background in a thread with its own event loop (ProactorEventLoop on Windows)
         # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.
-        req_with_normalized = request.copy(update={'url': normalized_url})
+        audit_type = getattr(request, "audit_type", "adobe_launch") or "adobe_launch"
+        req_with_normalized = request.model_copy(update={"url": normalized_url, "audit_type": audit_type})
         loop = asyncio.get_event_loop()
         loop.run_in_executor(None, _run_audit_in_thread, req_with_normalized, audit_session_id, audit_record.id)
         
@@ -2117,6 +2161,7 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
             result = await service.create_comprehensive_audit(
                 project_id=request.project_id,
                 url=request.url,
+                audit_depth=passed_depth,
                 audit_depth=passed_depth,
                 audit_session_id=audit_session_id,
                 audit_id=audit_id,
@@ -2205,7 +2250,18 @@ def get_quick_scan_status(scan_session_id: str):
     status = scan_status_manager.get_status(scan_session_id)
     
     if not status:
-        raise HTTPException(status_code=404, detail="Scan session not found")
+        # Instead of returning 404, return a soft "initializing" status.
+        # This avoids breaking the frontend flow when the in-memory session
+        # is not found (e.g., after a restart or across workers) while keeping
+        # the contract of the status endpoint.
+        return QuickAnalyticsScanStatusResponse(
+            scan_session_id=scan_session_id,
+            status="RUNNING",
+            progress_percentage=0,
+            current_phase="initializing",
+            current_activity="Preparing quick scan session...",
+            error="Scan session not found in current instance; treating as initializing.",
+        )
     
     # If completed, include results
     response_data = {
@@ -2462,6 +2518,45 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     scenarios = db.exec(statement).all()
     
     return scenarios
+
+
+@router.get(
+    "/api/analytics-presence-audit/by-session/{audit_session_id}/export/excel",
+    response_class=Response,
+    tags=["AnalyticsPresenceAudit"],
+    summary="Download audit report as Excel (by session ID)",
+)
+def export_audit_excel_by_session(audit_session_id: str, db: Session = Depends(get_db)):
+    """
+    Download the analytics presence audit report as an Excel (.xlsx) file using the audit session ID.
+    Use the audit_session_id returned when you run the audit (e.g. audit_a1b26a9d-2700-47f6-97a6-4fe635f9e8).
+    Returns: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+    """
+    from services.audit_excel_export import generate_audit_excel
+    statement = select(AnalyticsPresenceAuditDB).where(
+        AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+    )
+    audit = db.exec(statement).first()
+    if audit is None:
+        raise HTTPException(status_code=404, detail="Audit not found")
+    try:
+        buffer, filename = generate_audit_excel(audit.id, db)
+        content = buffer.getvalue()
+        return Response(
+            content=content,
+            media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            headers={
+                "Content-Disposition": f'attachment; filename="{filename}"',
+            },
+        )
+    except ValueError as e:
+        if "not found" in str(e).lower():
+            raise HTTPException(status_code=404, detail=str(e))
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        logger.exception("Excel export failed for audit_session_id=%s", audit_session_id)
+        raise HTTPException(status_code=500, detail=f"Export failed: {str(e)}")
+
 
 @router.delete("/api/analytics-presence-audit/{audit_id}", tags=["AnalyticsPresenceAudit"])
 def delete_analytics_presence_audit(audit_id: int, db: Session = Depends(get_db)):

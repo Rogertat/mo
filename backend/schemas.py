@@ -946,6 +946,17 @@ class AnalyticsPresenceAudit(AnalyticsPresenceAuditBase):
     class Config:
         from_attributes = True
 
+# Launcher detection (Adobe only) - request/response
+class DetectLaunchersRequest(BaseModel):
+    url: str = Field(..., max_length=500, description="URL to detect launchers on")
+
+
+class DetectLaunchersResponse(BaseModel):
+    adobe: bool = Field(..., description="True if Adobe Launch/DTM or Adobe Analytics detected")
+    error: Optional[str] = Field(None, description="Error message if detection failed")
+    detection_method: str = Field("none", description="network, js, both, or none")
+
+
 # Request/Response models for API endpoints
 class AnalyticsPresenceAuditRequest(BaseModel):
     project_id: int = Field(..., description="Project ID to audit")

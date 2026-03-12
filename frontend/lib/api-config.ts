@@ -102,18 +102,22 @@ const getBaseUrl = (): string => {
   return config.apiUrl;
 };
 
-// Get Python API URL with environment-specific overrides and SSR safety
+// Get Python API URL derived strictly from VITE_API_URL (no separate Python env)
 const getPythonApiUrl = (): string => {
-  const envPythonApiUrl = import.meta.env.VITE_PYTHON_API_URL as string | undefined;
-  if (envPythonApiUrl) {
-    return envPythonApiUrl;
+  const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
+  if (envApiUrl) {
+    const derivedPythonUrl = String(envApiUrl).replace(/\/api$/, '');
+    if (typeof window !== 'undefined') {
+      console.log(`🐍 Derived Python API URL from VITE_API_URL: ${derivedPythonUrl}`);
+    }
+    return derivedPythonUrl;
   }
-  
+
   // For server-side rendering, default to local development
   if (typeof window === 'undefined') {
     return getDefaultLocalPort();
   }
-  
+
   // Use environment-specific configuration for client-side
   const config = getEnvironmentConfig();
   return config.pythonApiUrl;

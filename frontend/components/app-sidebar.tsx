@@ -2,7 +2,8 @@
 
 import { FileText, Settings, Tag, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect } from "react"
+import { API_CONFIG } from "@/lib/api-config"
 
 import {
   Sidebar,
@@ -18,7 +19,6 @@ import {
 } from "@/components/ui/sidebar"
 import { Button } from "@/components/ui/button"
 import Logout from "@/components/logout" // Import your Logout component
-import { getAdminUrl } from "@/lib/api-config"
 
 interface User {
   name: string
@@ -31,21 +31,11 @@ export function AppSidebar() {
   const { toggleSidebar, state, setOpen } = useSidebar()
   const [user, setUser] = useState<User | null>(null)
   
-  // Get admin URL directly from environment variable with fallback
-  const adminUrl = useMemo(() => {
-    return getAdminUrl() || getAdminUrl()
-  }, [])
-  
   // Check if sidebar is collapsed
   const collapsed = state === "collapsed"
 
   // Handle navigation item click - only expand if collapsed, don't auto-close
-  const handleNavItemClick = (item: typeof menuItems[0]) => {
-    // Skip sidebar behavior for external links (Settings)
-    if (item.url.startsWith('http')) {
-      return
-    }
-
+  const handleNavItemClick = (item: { url: string }) => {
     // Only expand if sidebar is collapsed, don't close it when navigating
     if (collapsed) {
       setOpen(true)
@@ -100,12 +90,12 @@ export function AppSidebar() {
     },
   ]
 
-  // Settings menu item (separate from main menu items)
+  // Settings menu item – external admin URL (demoadmin)
   const settingsItem = {
     title: "Settings",
-    url: adminUrl,
+    url: API_CONFIG.ADMIN_URL,
     icon: Settings,
-    matchPaths: [adminUrl] // External admin settings page
+    matchPaths: ["/settings"]
   }
 
   // Function to check if a menu item should be active
@@ -195,15 +185,13 @@ export function AppSidebar() {
                   isActive={isMenuItemActive(settingsItem)}
                   className="data-[active=true]:text-green-600 hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
                 >
-                  <Link 
-                    to={settingsItem.url} 
+                  <a
+                    href={settingsItem.url}
                     onClick={() => handleNavItemClick(settingsItem)}
-                    target="_blank"
-                    rel="noopener noreferrer"
                   >
                     <Settings className={`h-4 w-4 ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`} />
                     <span className={`text-sm font-medium ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`}>{settingsItem.title}</span>
-                  </Link>
+                  </a>
                 </SidebarMenuButton>
               </SidebarMenuItem>
             </SidebarMenu>

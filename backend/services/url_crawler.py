@@ -4,6 +4,15 @@ from urllib.parse import urljoin, urlparse
 import sys
 import json
 
+
+def normalize_host(host: str) -> str:
+    """Normalize host so 'www.domain.com' and 'domain.com' are treated the same."""
+    host = host.strip().lower()
+    if host.startswith("www."):
+        return host[4:]
+    return host
+
+
 def normalize_url(url):
     """
     Normalize URL by removing trailing slash and ensuring consistent format.
@@ -108,7 +117,8 @@ async def crawl_page(url):
     """
     # Parse the input URL to get the domain
     parsed_input = urlparse(url)
-    input_domain = f"{parsed_input.scheme}://{parsed_input.netloc}"
+    input_host = normalize_host(parsed_input.netloc)
+    input_scheme = parsed_input.scheme or "https"
     
     # Set to store unique URLs
     unique_urls = set()
@@ -125,7 +135,7 @@ async def crawl_page(url):
             # Navigate to the page
             await page.goto(url, wait_until="networkidle", timeout=30000)
             
-            # Extract links only from navigation elements
+            # Extract links primarily from navigation elements, with a safe fallback
             links = await page.evaluate("""
                 () => {
                     // Define navigation selectors - comprehensive list
@@ -164,6 +174,20 @@ async def crawl_page(url):
                             // Skip invalid selectors
                         }
                     });
+
+                    // Fallback: if we didn't find enough links in nav areas,
+                    // also collect all same-page anchors to better support
+                    // sites with custom or non-semantic navigation markup.
+                    if (links.size < 5) {
+                        const allAnchors = document.querySelectorAll('a[href]');
+                        allAnchors.forEach(a => {
+                            try {
+                                links.add(a.href);
+                            } catch (e) {
+                                // Ignore bad hrefs
+                            }
+                        });
+                    }
                     
                     return Array.from(links);
                 }
@@ -176,11 +200,13 @@ async def crawl_page(url):
                 
                 # Parse the URL
                 parsed_url = urlparse(absolute_url)
+
+                # Normalize scheme and host for comparison
+                link_scheme = parsed_url.scheme or input_scheme
+                link_host = normalize_host(parsed_url.netloc)
                 
-                # Check if it's the same domain
-                link_domain = f"{parsed_url.scheme}://{parsed_url.netloc}"
-                
-                if link_domain == input_domain:
+                # Treat same normalized host as same site and restrict to http/https
+                if link_host == input_host and link_scheme in ("http", "https"):
                     # Check if URL is analyzable (not a file)
                     if not is_analyzable_url(absolute_url):
                         continue
