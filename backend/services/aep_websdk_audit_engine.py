@@ -992,7 +992,7 @@ class AepWebSdkAuditEngine:
                 "recommendation": "Scroll tracking is working" if scroll_results.get("websdk_scroll_count", 0) > 0 else "Implement scroll depth tracking with AEP sendEvent",
             })
 
-        # Tag Firing Behavior Analysis
+        # Tag Firing Behavior Analysis (button/form-agnostic)
         tag_firing = detection.get("tag_firing_analysis", {})
         
         # Duplicate Events Detection
@@ -1078,6 +1078,179 @@ class AepWebSdkAuditEngine:
                 "evidence": ["No errors detected"],
                 "details": "No tracking stability issues detected. All requests successful, no console errors, SDK properly initialized.",
                 "recommendation": "Tracking is stable - no errors or failures detected",
+            })
+
+        # ------------------------------------------------------------------
+        # AEP-specific Button Click Tracking (aggregate view)
+        # ------------------------------------------------------------------
+        # Use CTA engine outputs + AEP /interact or /ee detection to provide
+        # a Web SDK–specific view of button tracking behaviour.
+        if cta_results is not None:
+            cta_tracking_results = cta_results.get("cta_tracking_results")
+            total_tracking_calls = getattr(cta_tracking_results, "total_tracking_calls", 0) if cta_tracking_results else 0
+
+            # AEP requests observed during the session – use only CTA-like events,
+            # i.e. web.webinteraction.linkclicks.* event types, to avoid counting
+            # generic Target / pageview / scroll events as button clicks.
+            aep_requests = detection.get("interact_ee_requests_with_timestamps", []) or []
+            cta_like_requests = [
+                req for req in aep_requests
+                if isinstance(req.get("event_type"), str)
+                and "web" in req["event_type"]
+                and "webinteraction" in req["event_type"]
+                and "link" in req["event_type"]
+            ]
+            total_cta_like_requests = len(cta_like_requests)
+
+            # Look for web.webInteraction.* fields in captured XDM payloads to confirm
+            # that button/link context (text/URL) is being sent.
+            xdm_payloads = detection.get("xdm_payloads", []) or []
+            has_webinteraction_context = False
+            webinteraction_examples: List[str] = []
+            for p in xdm_payloads:
+                try:
+                    payload_str = json.dumps(p, default=str)
+                except Exception:
+                    payload_str = str(p)
+                if "webInteraction" in payload_str or "web.webInteraction" in payload_str:
+                    has_webinteraction_context = True
+                    if len(webinteraction_examples) < 3:
+                        webinteraction_examples.append(payload_str[:160] + ("..." if len(payload_str) > 160 else ""))
+
+            # Determine status and recommendation based ONLY on CTA-like AEP events,
+            # not on raw worker iterations.
+            if total_cta_like_requests == 0:
+                button_status = "WARN"
+                button_details = (
+                    "No AEP Web SDK web.webinteraction.linkclicks events were detected during the "
+                    "audit session. This usually means CTA clicks are not wired to AEP sendEvent, "
+                    "or the automated session did not reach clickable CTAs."
+                )
+                button_reco = "Manually verify that key CTAs are present and tracked with AEP sendEvent for button/link clicks."
+            else:
+                # At least one CTA-like AEP event observed
+                if total_cta_like_requests == 1:
+                    if has_webinteraction_context:
+                        button_status = "PASS"
+                        button_details = (
+                            "Detected 1 AEP Web SDK web.webinteraction.linkclicks event. "
+                            "XDM payloads include web.webInteraction context (name/URL) for the CTA."
+                        )
+                        button_reco = "Button click tracking via AEP Web SDK is implemented correctly."
+                    else:
+                        button_status = "WARN"
+                        button_details = (
+                            "Detected 1 AEP Web SDK web.webinteraction.linkclicks event, but no clear "
+                            "web.webInteraction context (name/URL) was found in captured XDM payloads. "
+                            "Tracking may be present but lacks explicit button/link metadata."
+                        )
+                        button_reco = "Include web.webInteraction.name and web.webInteraction.URL in AEP XDM for CTA events."
+                else:
+                    # Multiple CTA-like AEP calls observed – treat as potential duplicates
+                    button_status = "WARN"
+                    button_details = (
+                        f"Detected {total_cta_like_requests} AEP Web SDK web.webinteraction.linkclicks "
+                        "events. This suggests that some CTA clicks may be generating duplicate AEP events."
+                    )
+                    if has_webinteraction_context:
+                        button_reco = (
+                            "Review AEP Web SDK sendEvent handlers to avoid firing multiple events "
+                            "for a single CTA. Context is present, but event handlers may be bound "
+                            "more than once."
+                        )
+                    else:
+                        button_reco = (
+                            "Review CTA tracking rules for AEP Web SDK. Multiple CTA-like events were "
+                            "detected and XDM lacks clear button/link context."
+                        )
+
+            scenarios.append({
+                "scenario_id": "aep_button_click_tracking",
+                "scenario_title": "AEP Button Click Tracking",
+                "status": button_status,
+                "evidence": [
+                    f"AEP CTA-like events (web.webinteraction.linkclicks.*): {total_cta_like_requests}",
+                    f"Total CTA tracking calls (all platforms): {total_tracking_calls}",
+                ] + (webinteraction_examples if has_webinteraction_context else []),
+                "details": button_details,
+                "recommendation": button_reco,
+            })
+
+        # ------------------------------------------------------------------
+        # AEP-specific Form Interaction Tracking (formStart focus)
+        # ------------------------------------------------------------------
+        if form_results is not None:
+            scenario_results = form_results.get("scenario_results", []) or []
+
+            # All formStart phases we attempted
+            total_formstart_attempts = len([r for r in scenario_results if r.get("phase") == "formStart"])
+
+            # AEP-only hits for formStart
+            aep_formstart_results = [
+                r for r in scenario_results
+                if r.get("phase") == "formStart" and r.get("platform") == "AEP"
+            ]
+
+            forms_with_aep: Dict[int, int] = {}
+            for r in aep_formstart_results:
+                form_id = int(r.get("form", 0) or 0)
+                if form_id not in forms_with_aep:
+                    forms_with_aep[form_id] = 0
+                # We treat each recorded PASS as at least one call; if in the future
+                # we store an explicit call-count, this can be refined.
+                forms_with_aep[form_id] += 1
+
+            total_forms = len({r.get("form") for r in scenario_results if r.get("phase") == "formStart"})
+            forms_with_aep_count = len(forms_with_aep)
+            forms_with_duplicates = [fid for fid, cnt in forms_with_aep.items() if cnt > 1]
+
+            if total_forms == 0:
+                form_status = "WARN"
+                form_details = (
+                    "No visible forms were detected during the AEP audit, so form interaction tracking "
+                    "could not be evaluated."
+                )
+                form_reco = "If forms exist on other pages or states, run the audit on those URLs as well."
+            else:
+                if forms_with_aep_count == 0:
+                    form_status = "FAIL"
+                    form_details = (
+                        f"Detected {total_forms} visible form(s), but none of the simulated formStart "
+                        "interactions produced AEP Web SDK events. Form start/interaction is not tracked in AEP."
+                    )
+                    form_reco = "Configure AEP Web SDK sendEvent for form start/interaction (e.g., field focus/input)."
+                else:
+                    if forms_with_duplicates:
+                        form_status = "WARN"
+                        dup_list = ", ".join(str(fid) for fid in forms_with_duplicates)
+                        form_details = (
+                            f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
+                            "produced AEP events for formStart. Some forms appear to fire multiple "
+                            f"events for a single formStart interaction (forms: {dup_list})."
+                        )
+                        form_reco = (
+                            "Review AEP Web SDK form tracking rules to avoid generating multiple sendEvent "
+                            "calls for a single form start/interaction."
+                        )
+                    else:
+                        form_status = "PASS"
+                        form_details = (
+                            f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
+                            "produced AEP Web SDK events for formStart with no apparent duplicates."
+                        )
+                        form_reco = "Form start/interaction tracking via AEP Web SDK is implemented correctly."
+
+            scenarios.append({
+                "scenario_id": "aep_form_interaction_tracking",
+                "scenario_title": "AEP Form Start / Interaction Tracking",
+                "status": form_status,
+                "evidence": [
+                    f"Forms detected (formStart attempts): {total_forms}",
+                    f"AEP-tracked forms (formStart): {forms_with_aep_count}",
+                    f"AEP formStart result entries: {len(aep_formstart_results)}",
+                ],
+                "details": form_details,
+                "recommendation": form_reco,
             })
 
         return scenarios
