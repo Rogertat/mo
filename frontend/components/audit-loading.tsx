@@ -18,18 +18,20 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 
-type AuditType = "adobe_launch" | "gtm"
+type AuditType = "adobe_launch" | "gtm" | "aep_websdk" | "launch"
 
-const AUDIT_TYPE_LABELS: Record<AuditType, string> = {
+const AUDIT_TYPE_LABELS: Record<string, string> = {
   adobe_launch: "Adobe Launch",
   gtm: "Google Tag Manager (GTM)",
+  aep_websdk: "Adobe Experience Platform Web SDK",
+  launch: "Adobe Launch",
 }
 
 interface AuditLoadingProps {
   readonly depth?: string
   readonly auditSessionId?: string
   readonly auditId?: number
-  readonly auditType?: AuditType
+  readonly auditType?: AuditType | string
 }
 
 export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType = "adobe_launch" }: AuditLoadingProps) {
@@ -563,7 +565,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
           <h1 className="mb-2 text-3xl font-bold text-gray-900">Website Audit in Progress</h1>
           <p className="text-gray-600">Please wait while we analyze your website...</p>
           <p className="mt-2 text-sm font-medium text-blue-600">
-            Auditing with: {AUDIT_TYPE_LABELS[auditType]}
+            Auditing with: {AUDIT_TYPE_LABELS[auditType ?? "launch"] ?? "Adobe Launch"}
           </p>
           <div className="mt-2 space-y-1">
             <p className="text-sm text-gray-500">

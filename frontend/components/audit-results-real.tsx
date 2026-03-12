@@ -747,6 +747,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       title.includes('link tracking parameters') ||
       title.includes('interaction') ||
       id.includes('cta_') ||
+      id.includes('aep_cta') ||
       id.includes('button_') ||
       id.includes('click_') ||
       (title.includes('button') && (title.includes('success') || title.includes('failure') || title.includes('tracking'))) ||

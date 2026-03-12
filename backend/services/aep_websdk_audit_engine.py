@@ -9,7 +9,7 @@ import json
 import logging
 import re
 from datetime import datetime, timezone
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
@@ -177,6 +177,45 @@ class AepWebSdkAuditEngine:
         finally:
             await self._cleanup_browser()
 
+    @staticmethod
+    def _has_valid_page_view_in_xdm(payload: Dict) -> Tuple[bool, List[str]]:
+        """Check if payload has valid AEP page view: web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews."""
+        evidence: List[str] = []
+
+        def _check_xdm(xdm: Any) -> bool:
+            if not isinstance(xdm, dict):
+                return False
+            try:
+                web = xdm.get("web")
+                if isinstance(web, dict):
+                    wpd = web.get("webPageDetails")
+                    if isinstance(wpd, dict):
+                        pv = wpd.get("pageViews")
+                        if isinstance(pv, dict) and pv.get("value") == 1:
+                            return True
+                        if pv == 1:
+                            return True
+            except (AttributeError, TypeError):
+                pass
+            et = (xdm.get("eventType") or "").strip().lower()
+            if et == "web.webpagedetails.pageviews":
+                return True
+            return False
+
+        if isinstance(payload.get("events"), list):
+            for ev in payload["events"]:
+                if not isinstance(ev, dict):
+                    continue
+                xdm = ev.get("xdm")
+                if _check_xdm(xdm):
+                    evidence.append("web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews in events[].xdm")
+                    return True, evidence
+        if isinstance(payload.get("xdm"), dict):
+            if _check_xdm(payload["xdm"]):
+                evidence.append("web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews in xdm")
+                return True, evidence
+        return False, evidence
+
     def _is_audit_cancelled(self, audit_session_id: str) -> bool:
         """Check if audit session has been cancelled."""
         from services.comprehensive_audit_service import ComprehensiveAuditService
@@ -255,6 +294,7 @@ class AepWebSdkAuditEngine:
         failed_requests = []  # Track failed /interact or /ee requests
         console_errors = []  # Track JavaScript console errors
         request_timestamps = []  # Track request timestamps for duplicate/excessive firing detection
+        page_view_evidence = []  # Valid page view: web.webPageDetails.pageViews.value=1 or eventType
 
         async def handle_request(request):
             url_str = request.url
@@ -377,7 +417,10 @@ class AepWebSdkAuditEngine:
                         try:
                             payload = json.loads(post_data)
                             xdm_payloads.append({"url": url_str[:100], "payload_keys": list(payload.keys())[:10]})
-                            
+                            # Check for valid page view: web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews
+                            found, ev_list = AepWebSdkAuditEngine._has_valid_page_view_in_xdm(payload)
+                            if found:
+                                page_view_evidence.extend(ev_list)
                             # Extract Config ID from POST body if not found in URL
                             if not config_ids:
                                 # Check common Config ID field names in AEP payloads
@@ -505,6 +548,7 @@ class AepWebSdkAuditEngine:
             stability_analysis = self._analyze_aep_tracking_stability(
                 failed_requests, console_errors, js_check, alloy_object_present
             )
+            has_valid_page_view = len(page_view_evidence) > 0
 
             return {
                 "launch_scripts": launch_scripts,
@@ -521,6 +565,8 @@ class AepWebSdkAuditEngine:
                 "stability_analysis": stability_analysis,
                 "failed_requests": failed_requests,
                 "console_errors": console_errors,
+                "has_valid_page_view": has_valid_page_view,
+                "page_view_evidence": page_view_evidence,
             }
 
         except Exception as e:
@@ -547,13 +593,15 @@ class AepWebSdkAuditEngine:
                 },
                 "failed_requests": [],
                 "console_errors": [],
+                "has_valid_page_view": False,
+                "page_view_evidence": [],
             }
 
     async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict]:
-        """Run CTA tracking analysis (reuses existing engine)."""
+        """Run AEP Web SDK CTA tracking (web.webInteraction) with page-based analyzer."""
         try:
-            from services.cta_tracking_engine import run_cta_tracking_analysis
-            return await run_cta_tracking_analysis(url, self.page, self.audit_logger)
+            from services.cta_tracking_engine import run_cta_tracking_analysis_with_page
+            return await run_cta_tracking_analysis_with_page(url, self.page, self.audit_logger)
         except Exception as e:
             self.audit_logger.error(f"CTA tracking analysis failed: {e}")
             return None
@@ -909,14 +957,25 @@ class AepWebSdkAuditEngine:
         })
 
         # Page view (XDM)
+        # Page view: requires web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews
+        page_view_valid = detection.get("has_valid_page_view", False)
+        page_view_evidence = detection.get("page_view_evidence", [])
         xdm_payloads = detection.get("xdm_payloads", [])
         scenarios.append({
             "scenario_id": "aep_page_view",
-            "scenario_title": "AEP Page View / XDM Events",
-            "status": "PASS" if xdm_payloads or detection.get("has_interact_ee") else "FAIL",
-            "evidence": [str(p) for p in xdm_payloads[:2]],
-            "details": f"Captured {len(xdm_payloads)} XDM payload(s)" if xdm_payloads else "No XDM payload (interact/ee may use different format)",
-            "recommendation": "Page view events sent" if (xdm_payloads or detection.get("has_interact_ee")) else "Implement sendEvent for page views",
+            "scenario_title": "AEP Page View (web.webPageDetails.pageViews.value=1)",
+            "status": "PASS" if page_view_valid else "FAIL",
+            "evidence": page_view_evidence if page_view_evidence else [str(p) for p in xdm_payloads[:2]],
+            "details": (
+                "Valid page view detected: web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
+                if page_view_valid
+                else "Page view not found. Ensure XDM includes web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
+            ),
+            "recommendation": (
+                "Page view events correctly configured"
+                if page_view_valid
+                else "Add web.webPageDetails.pageViews.value=1 to XDM in sendEvent for page loads"
+            ),
         })
 
         # Scroll depth (AEP Web SDK)

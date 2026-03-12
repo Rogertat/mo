@@ -1,10 +1,11 @@
 import asyncio
+import json
 from playwright.async_api import async_playwright
 import re
 import random
 from urllib.parse import urlparse, parse_qs, unquote
 from dataclasses import dataclass
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 import time
 import logging
 
@@ -880,6 +881,140 @@ async def run_cta_tracking_analysis(
             audit_logger.error(f"CTA tracking analysis failed: {str(e)}")
         logger.error(f"CTA tracking analysis failed: {str(e)}")
         raise
+
+
+
+def _has_web_interaction_in_payload(post_data: str) -> Tuple[bool, Optional[str], Optional[str]]:
+    """Check AEP XDM for web.webInteraction (button/link). Returns (found, link_name, link_url)."""
+    if not post_data:
+        return False, None, None
+    try:
+        payload = json.loads(post_data) if isinstance(post_data, str) else post_data
+        if not isinstance(payload, dict):
+            return False, None, None
+
+        def check_xdm(xdm):
+            if not isinstance(xdm, dict):
+                return None, None, None
+            web = xdm.get("web", {})
+            wi = web.get("webInteraction") if isinstance(web, dict) else None
+            if not isinstance(wi, dict):
+                return None, None, None
+            name = wi.get("name") or wi.get("linkName")
+            url_val = wi.get("URL") or wi.get("linkUrl")
+            if name or url_val:
+                return str(name) if name else None, str(url_val) if url_val else None
+            return None, None, None
+
+        events = payload.get("events", [])
+        if isinstance(events, list):
+            for ev in events:
+                if isinstance(ev, dict):
+                    n, u = check_xdm(ev.get("xdm"))
+                    if n is not None or u is not None:
+                        return True, n, u
+        xdm = payload.get("xdm")
+        if isinstance(xdm, dict):
+            n, u = check_xdm(xdm)
+            if n is not None or u is not None:
+                return True, n, u
+    except (json.JSONDecodeError, TypeError, KeyError):
+        pass
+    return False, None, None
+
+
+async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None) -> Dict[str, Any]:
+    """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
+    AEP_PATHS = ("/interact", "/ee")
+    captured = []
+    MAX_BUTTONS = 5
+    WINDOW_SECS = 5.0
+
+    def _is_aep_url(u: str) -> bool:
+        return any(p in u for p in AEP_PATHS)
+
+    async def on_request(req):
+        if req.method != "POST" or not _is_aep_url(req.url):
+            return
+        post_data = req.post_data
+        has_wi, name, link_url = _has_web_interaction_in_payload(post_data)
+        captured.append({
+            "ts": time.time(),
+            "url": req.url,
+            "has_web_interaction": has_wi,
+            "link_name": name,
+            "link_url": link_url,
+        })
+
+    try:
+        if audit_logger:
+            audit_logger.info(f"Starting AEP CTA tracking for {url}")
+        page.on("request", on_request)
+        if not url.startswith(("http://", "https://")):
+            url = "https://" + url
+        await handle_cookie_consent(page)
+        await asyncio.sleep(2)
+        buttons = await page.locator("button, a[href], [role='button'], input[type='button'], input[type='submit']").all()
+        buttons = await filter_clickable_elements(buttons)
+        buttons = await filter_menu_elements(buttons, page)
+        buttons = buttons[:MAX_BUTTONS]
+        successful = 0
+        with_payload = 0
+        scenarios = []
+        for i, btn in enumerate(buttons):
+            try:
+                t0 = time.time()
+                captured.clear()
+                await btn.scroll_into_view_if_needed()
+                await asyncio.sleep(0.3)
+                await btn.click(timeout=3000)
+                await asyncio.sleep(WINDOW_SECS)
+                t1 = time.time()
+                hits = [c for c in captured if t0 <= c["ts"] <= t1]
+                has_call = len(hits) > 0
+                has_wi = any(h.get("has_web_interaction") for h in hits)
+                if has_call:
+                    successful += 1
+                if has_wi:
+                    with_payload += 1
+                btn_info = await get_comprehensive_button_info(btn)
+                ev = hits[0] if hits else {}
+                status = "PASS" if has_wi else ("WARN" if has_call else "FAIL")
+                scenarios.append({
+                    "scenario_id": f"aep_cta_{i+1}",
+                    "scenario_title": f"AEP Button Click - {_extract_button_name(btn_info)}",
+                    "status": status,
+                    "evidence": [f"linkName={ev.get('link_name') or 'N/A'}", f"linkUrl={ev.get('link_url') or 'N/A'}"][:2] if ev else [],
+                    "details": f"web.webInteraction: {ev.get('link_name') or ev.get('link_url') or 'not found'}" if ev else "No /interact or /ee request",
+                    "recommendation": "Add web.webInteraction with name and URL to sendEvent" if status != "PASS" else "Button tracking correct",
+                })
+            except Exception as e:
+                logger.debug(f"AEP CTA click {i+1} failed: {e}")
+                if audit_logger:
+                    audit_logger.info(f"AEP CTA click {i+1} error: {e}")
+        try:
+            page.off("request", on_request)
+        except Exception:
+            pass
+        failed = len(buttons) - successful
+        if audit_logger:
+            audit_logger.info(f"AEP CTA: {successful} calls, {with_payload} with web.webInteraction, {failed} failed")
+        return {
+            "cta_scenarios": scenarios,
+            "total_interactions": len(buttons),
+            "successful_interactions": successful,
+            "failed_interactions": failed,
+            "tracking_calls_with_link_params": with_payload,
+        }
+    except Exception as e:
+        if audit_logger:
+            audit_logger.error(f"AEP CTA tracking failed: {e}")
+        logger.error(f"AEP CTA tracking failed: {e}")
+        return {
+            "cta_scenarios": [{"scenario_id": "aep_cta_error", "scenario_title": "AEP Button Click", "status": "FAIL", "details": str(e), "recommendation": "Check AEP sendEvent for button clicks"}],
+            "total_interactions": 0, "successful_interactions": 0, "tracking_calls_with_link_params": 0,
+        }
+
 
 def _extract_button_name(button_info: str) -> str:
     """
