@@ -185,6 +185,8 @@ class QuickAnalyticsScanService:
                 "beacon_count": 0,
                 "websdk_detected": False,
                 "websdk_edge_requests": [],
+                "tealium_detected": False,
+                "tealium_requests": [],
                 "scan_duration_seconds": round(duration_seconds, 2),
                 "scan_duration_formatted": duration_formatted,
                 "scan_start_time": start_datetime.isoformat(),
@@ -193,7 +195,8 @@ class QuickAnalyticsScanService:
                     "hasS": False,
                     "hasSatellite": False,
                     "hasAppMeasurement": False,
-                    "hasAlloy": False
+                    "hasAlloy": False,
+                    "hasUtag": False
                 }
             }
         finally:
@@ -317,9 +320,12 @@ class QuickAnalyticsScanService:
         websdk_edge_requests = []
         all_requests = []
         rsids_found = set()
+        tealium_requests = []
+        tealium_seen = False
 
         # Network request handler - capture ALL requests
         async def handle_request(request):
+            nonlocal tealium_seen
             url_str = request.url
             resource_type = request.resource_type
             all_requests.append({'url': url_str, 'type': resource_type})
@@ -350,6 +356,14 @@ class QuickAnalyticsScanService:
             if any(p in url_str for p in AEP_WEBSDK_PATHS):
                 if url_str not in websdk_edge_requests:
                     websdk_edge_requests.append(url_str)
+
+            # Detect Tealium iQ
+            # - tags.tiqcdn.com (common Tealium CDN host)
+            # - utag.js / utag.sync.js (Tealium loader)
+            if ("tags.tiqcdn.com" in url_str) or re.search(r'(^|/|\?)utag(\.sync)?\.js(\?|$)', url_str):
+                tealium_seen = True
+                if url_str not in tealium_requests:
+                    tealium_requests.append(url_str)
         
         self.page.on("request", handle_request)
         
@@ -436,14 +450,16 @@ class QuickAnalyticsScanService:
                     hasS: typeof window.s !== 'undefined',
                     hasSatellite: typeof window._satellite !== 'undefined',
                     hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
-                    hasAlloy: typeof window.alloy !== 'undefined'
+                    hasAlloy: typeof window.alloy !== 'undefined',
+                    hasUtag: typeof window.utag !== 'undefined'
                 })
             """)
             analytics_already_detected = analytics_already_detected or (
                 js_check_early.get('hasS') or 
                 js_check_early.get('hasSatellite') or 
                 js_check_early.get('hasAppMeasurement') or
-                js_check_early.get('hasAlloy')
+                js_check_early.get('hasAlloy') or
+                js_check_early.get('hasUtag')
             )
         except Exception:
             pass
@@ -545,6 +561,8 @@ class QuickAnalyticsScanService:
         has_interact_ee = len(websdk_edge_requests) > 0
         websdk_detected = has_launch_or_alloy and has_interact_ee
 
+        tealium_detected = bool(tealium_seen) or bool(js_check.get("hasUtag", False))
+
         logger.info(
             f"AEP Web SDK scan result: launch_or_alloy={has_launch_or_alloy} "
             f"(Launch={len(launch_scripts)}, _satellite={js_check.get('hasSatellite')}, window.alloy={js_check.get('hasAlloy')}), "
@@ -567,6 +585,8 @@ class QuickAnalyticsScanService:
             "dtm_scripts": dtm_scripts,
             "websdk_detected": websdk_detected,
             "websdk_edge_requests": websdk_edge_requests,
+            "tealium_detected": tealium_detected,
+            "tealium_requests": tealium_requests,
             "js_objects": js_check,
             "scan_timestamp": datetime.now().isoformat()
         }
@@ -605,6 +625,7 @@ class QuickAnalyticsScanService:
                     hasSatellite: typeof window._satellite !== 'undefined',
                     hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
                     hasAlloy: typeof window.alloy !== 'undefined',
+                    hasUtag: typeof window.utag !== 'undefined',
                     sVersion: window.s && window.s.version ? window.s.version : null,
                     satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null
                 }

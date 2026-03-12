@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, Body
 from fastapi.responses import Response
 from sqlmodel import Session, select, desc, delete
 from datetime import datetime
@@ -267,18 +267,40 @@ def init_entity_table(db: Session, model_class, data_key: str):
         db.commit()
 
 def init_admin_user(db: Session):
-    """Initialize admin user if no users exist"""
-    statement = select(UserDB)
-    users_exist = db.exec(statement).first()
-    if not users_exist:
-        admin_user = UserDB(
-            name="Admin User",
-            email="admin@example.com",
-            role="admin",
-            hashed_password=get_password_hash("admin123")
-        )
-        db.add(admin_user)
-        db.commit()
+    """
+    Ensure a default admin user exists for local/dev usage.
+
+    This is intentionally idempotent:
+    - If the configured email already exists, do nothing.
+    - Otherwise, create it.
+    """
+    admin_email = os.getenv("DEFAULT_ADMIN_EMAIL", "tkadmin@xerago.com")
+    # Default matches the login UI placeholder creds used in local demos
+    admin_password = os.getenv("DEFAULT_ADMIN_PASSWORD", "Xera@123")
+    admin_name = os.getenv("DEFAULT_ADMIN_NAME", "Admin User")
+    admin_role = os.getenv("DEFAULT_ADMIN_ROLE", "admin")
+
+    existing = db.exec(select(UserDB).where(UserDB.email == admin_email)).first()
+    if existing:
+        # Keep it simple for local dev: ensure password matches configured default
+        desired_hash = get_password_hash(admin_password)
+        if getattr(existing, "hashed_password", None) != desired_hash:
+            existing.hashed_password = desired_hash
+            # Optionally align role/name if env vars are set
+            existing.role = admin_role or existing.role
+            existing.name = admin_name or existing.name
+            db.add(existing)
+            db.commit()
+        return
+
+    admin_user = UserDB(
+        name=admin_name,
+        email=admin_email,
+        role=admin_role,
+        hashed_password=get_password_hash(admin_password)
+    )
+    db.add(admin_user)
+    db.commit()
 
 # Refactored init_sample_data function with reduced complexity
 def init_sample_data(db: Session):
@@ -888,6 +910,34 @@ def login(user_login: UserLogin, db: Session = Depends(get_db)):
     
     # Return only essential user data to reduce response size
     return user
+
+# ---------------------------------------------------------------------------
+# SSO (optional) endpoints
+# The frontend login page probes these endpoints to decide whether to show SSO
+# providers and to verify an SSO session token.
+# In local/dev setups SSO is often not configured; returning a valid JSON shape
+# prevents noisy 404s in the UI while keeping behavior explicit.
+# ---------------------------------------------------------------------------
+
+@router.get("/api/public/sso/providers", tags=["SSO"])
+def list_sso_providers():
+    """
+    Return available SSO providers for the login UI.
+    If SSO isn't configured, return an empty list with success=true.
+    """
+    return {"success": True, "providers": []}
+
+
+@router.post("/api/sso/verify", tags=["SSO"])
+def verify_sso_token(payload: Dict[str, Any] = Body(...)):
+    """
+    Verify an SSO token and return user info.
+    This instance doesn't implement a real SSO integration by default.
+    """
+    token = (payload or {}).get("token")
+    if not token:
+        raise HTTPException(status_code=400, detail="Missing token")
+    raise HTTPException(status_code=501, detail="SSO is not configured on this backend")
 
 @router.get("/api/users", response_model=List[User], tags=["Users"])
 def list_users(
@@ -2306,13 +2356,16 @@ def get_quick_scan_results(scan_session_id: str):
         beacon_count=results.get("beacon_count", 0),
         websdk_detected=results.get("websdk_detected", False),
         websdk_edge_requests=results.get("websdk_edge_requests", []),
+        tealium_detected=results.get("tealium_detected", False),
+        tealium_requests=results.get("tealium_requests", []),
         scan_duration_seconds=results.get("scan_duration_seconds", 0.0),
         scan_duration_formatted=results.get("scan_duration_formatted", "0s"),
         js_objects=results.get("js_objects", {
             "hasS": False,
             "hasSatellite": False,
             "hasAppMeasurement": False,
-            "hasAlloy": False
+            "hasAlloy": False,
+            "hasUtag": False
         }),
         error=results.get("error"),
         scan_start_time=results.get("scan_start_time"),

@@ -107,13 +107,16 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       beacon_count: 0,
       websdk_detected: false,
       websdk_edge_requests: [],
+      tealium_detected: false,
+      tealium_requests: [],
       scan_duration_seconds: 0,
       scan_duration_formatted: "0s",
       js_objects: {
         hasS: false,
         hasSatellite: false,
         hasAppMeasurement: false,
-        hasAlloy: false
+        hasAlloy: false,
+        hasUtag: false
       },
       error: error || "Unknown error"
     })
