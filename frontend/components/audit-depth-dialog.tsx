@@ -19,12 +19,12 @@ interface AuditDepthDialogProps {
   readonly onClose: () => void
   readonly onConfirm: (depth: string, auditType: string) => void
   readonly projectName?: string
-  readonly defaultAuditType?: "launch" | "aep_websdk"
+  readonly defaultAuditType?: "adobe_launch" | "aep_websdk"
 }
 
 export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaultAuditType }: AuditDepthDialogProps) {
   const [selectedDepth, setSelectedDepth] = useState("single")
-  const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "launch")
+  const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "adobe_launch")
 
   useEffect(() => {
     if (open && defaultAuditType) {
@@ -58,7 +58,7 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
             <Label className="text-sm font-medium mb-1.5 block">Audit Type</Label>
             <RadioGroup value={auditType} onValueChange={setAuditType} className="space-y-2">
               <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
-                <RadioGroupItem value="launch" id="audit-launch" className="mt-0.5" />
+                <RadioGroupItem value="adobe_launch" id="audit-launch" className="mt-0.5" />
                 <Label htmlFor="audit-launch" className="flex-1 cursor-pointer">
                   <div className="font-medium">Adobe Launch</div>
                   <div className="text-sm text-gray-500">Validate DTM/Launch tags and rules</div>

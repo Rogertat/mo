@@ -344,9 +344,10 @@ export default function AuditPage() {
 
     try {
       const cleanDepth = String(depth).trim()
-      // Map frontend AuditType to backend audit_type
-      // 'adobe_launch' -> 'launch', 'gtm' -> 'launch' (GTM audits use launch engine)
-      const cleanAuditType = "launch"
+      // Map frontend AuditType to backend audit_type expected by API
+      // 'adobe_launch' -> 'launch', 'gtm' -> 'gtm', 'aep_websdk' -> 'aep_websdk'
+      const cleanAuditType =
+        auditType === "adobe_launch" ? "launch" : auditType
       const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
 
       const result = await AuditApiService.runAnalyticsPresenceAudit({
@@ -369,6 +370,7 @@ export default function AuditPage() {
       // The backend creates the audit record immediately with "RUNNING" status.
       loadProjects()
       setTimeout(() => loadProjects(), 1000)
+      setChosenAuditType(auditType)
       setView("loading")
       const auditPageUrl =
         `/audit?fromNewTab=true&projectId=${selectedProject.id}` +
@@ -383,11 +385,21 @@ export default function AuditPage() {
     }
   }
 
-  const handleDepthConfirm = async (depth: string) => {
+  const handleDepthConfirm = async (depth: string, dialogAuditType?: string) => {
     if (!selectedProject) return
     setAuditDepth(depth)
     setShowDepthDialog(false)
+
     const cleanDepth = String(depth).trim()
+
+    // If user explicitly chose an audit type in the depth dialog (re-audit path),
+    // honour that choice and skip launcher detection entirely.
+    if (dialogAuditType) {
+      const auditType = dialogAuditType as AuditType
+      await doRunAudit(cleanDepth, auditType)
+      return
+    }
+
     const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
     setPendingDepth(cleanDepth)
     setShowLauncherDialog(true)
@@ -605,8 +617,11 @@ export default function AuditPage() {
       <AuditDepthDialog
         open={showDepthDialog}
         onClose={() => setShowDepthDialog(false)}
-        onConfirm={handleDepthConfirm}
+        onConfirm={(depth, auditType) => handleDepthConfirm(depth, auditType)}
         projectName={selectedProject?.title || selectedProject?.project_name}
+        defaultAuditType={
+          (searchParams.get("auditType") as AuditType) ?? "adobe_launch"
+        }
       />
 
       <LauncherChoiceDialog

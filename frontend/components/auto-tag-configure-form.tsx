@@ -24,6 +24,7 @@ import {
   triggerDynamicImplementation,
   prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 
 // Interface for Adobe IMS OAuth response
 interface AdobeOAuthResponse {
@@ -106,6 +107,17 @@ export function AutoTagConfigureForm({
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [token, setToken] = useState<string | null>(null);
+
+  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium">(
+    "adobe"
+  );
+
+  const selectedAnalyticsTool =
+    deployOption === "tealium"
+      ? "Tealium iQ"
+      : deployOption === "websdk"
+      ? "Adobe Web SDK"
+      : "Adobe Analytics";
 
   // Form states for credentials (Step 1)
   const [clientId, setClientId] = useState("");
@@ -713,40 +725,68 @@ export function AutoTagConfigureForm({
           <form onSubmit={handleSubmit} className="space-y-6">
           {/* Project Summary */}
           {project && (
-            <Card>
-              <CardHeader>
-                <CardTitle>Project Summary</CardTitle>
-                <CardDescription>Overview of the selected project for tag configuration.</CardDescription>
-              </CardHeader>
-              <CardContent>
-                <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                  <div>
-                    <p className="text-sm text-muted-foreground">Project Name</p>
-                    <p className="font-medium">{project.name}</p>
+            <>
+              <Card>
+                <CardHeader>
+                  <CardTitle>Project Summary</CardTitle>
+                  <CardDescription>Overview of the selected project for tag configuration.</CardDescription>
+                </CardHeader>
+                <CardContent>
+                  <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+                    <div>
+                      <p className="text-sm text-muted-foreground">Project Name</p>
+                      <p className="font-medium">{project.name}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Website Domain</p>
+                      <p className="font-medium break-all whitespace-normal">{project.domain || "Not specified"}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Analytics Tool</p>
+                      <p className="font-medium">{project.analyticsTool}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Platform</p>
+                      <p className="font-medium">{project.platform}</p>
+                    </div>
+                    <div>
+                      <p className="text-sm text-muted-foreground">Industry</p>
+                      <p className="font-medium">{project.industry || "N/A"}</p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Website Domain</p>
-                    <p className="font-medium break-all whitespace-normal">{project.domain || "Not specified"}</p>
+                  <div className="mt-4 flex items-center flex-wrap gap-2">
+                    <Badge className={getStageColor(project.stage)}>Stage: {project.stage}</Badge>
+                    <span className="text-sm text-muted-foreground">Created: {project.createdDate}</span>
                   </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Analytics Tool</p>
-                    <p className="font-medium">{project.analyticsTool}</p>
+
+                  <div className="mt-4 border-t pt-4">
+                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                      <span className="text-lg font-semibold text-foreground">
+                        Integration
+                      </span>
+                      <Tabs
+                        value={deployOption}
+                        onValueChange={(value) =>
+                          setDeployOption(value as "adobe" | "websdk" | "tealium")
+                        }
+                      >
+                        <TabsList className="w-full sm:w-auto justify-start sm:justify-center">
+                          <TabsTrigger value="adobe" disabled={step !== 1}>
+                            Adobe
+                          </TabsTrigger>
+                          <TabsTrigger value="websdk" disabled={step !== 1}>
+                            Web SDK
+                          </TabsTrigger>
+                          <TabsTrigger value="tealium" disabled={step !== 1}>
+                            Tealium
+                          </TabsTrigger>
+                        </TabsList>
+                      </Tabs>
+                    </div>
                   </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Platform</p>
-                    <p className="font-medium">{project.platform}</p>
-                  </div>
-                  <div>
-                    <p className="text-sm text-muted-foreground">Industry</p>
-                    <p className="font-medium">{project.industry || "N/A"}</p>
-                  </div>
-                </div>
-                <div className="mt-4">
-                  <Badge className={getStageColor(project.stage)}>Stage: {project.stage}</Badge>
-                  <span className="ml-2 text-sm text-muted-foreground">Created: {project.createdDate}</span>
-                </div>
-              </CardContent>
-            </Card>
+                </CardContent>
+              </Card>
+            </>
           )}
 
           {/* Step 1: Credentials */}
@@ -754,16 +794,16 @@ export function AutoTagConfigureForm({
             <Card>
               <CardHeader>
                 <CardTitle>
-                  {isTealium(project?.analyticsTool) ? "Tealium iQ Credentials" : "Adobe Analytics Credentials"}
+                  {isTealium(selectedAnalyticsTool) ? "Tealium iQ Credentials" : "Adobe Analytics Credentials"}
                 </CardTitle>
                 <CardDescription>
-                  {isTealium(project?.analyticsTool) 
+                  {isTealium(selectedAnalyticsTool) 
                     ? "Enter your Tealium iQ API credentials."
                     : "Enter your Adobe Analytics API credentials to authenticate with Adobe IMS."}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {isTealium(project?.analyticsTool) ? (
+                {isTealium(selectedAnalyticsTool) ? (
                   // Tealium iQ fields
                   <>
                     <div className="space-y-2">
@@ -840,18 +880,18 @@ export function AutoTagConfigureForm({
           )}
 
           {/* Step 2: Tag Configuration - Hidden for Tealium */}
-          {step === 2 && !isTealium(project?.analyticsTool) && (
+          {step === 2 && !isTealium(selectedAnalyticsTool) && (
             <Card>
               <CardHeader>
                 <CardTitle>Tag Configuration</CardTitle>
                 <CardDescription>
-                  {isTealium(project?.analyticsTool)
+                  {isTealium(selectedAnalyticsTool)
                     ? "Configure the Tealium iQ tag properties."
                     : "Configure the Adobe Launch tag properties and report suites."}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {!isTealium(project?.analyticsTool) && (
+                {!isTealium(selectedAnalyticsTool) && (
                   <>
                     <div className="space-y-2">
                       <Label htmlFor="organizationId">Organization ID</Label>
@@ -879,18 +919,20 @@ export function AutoTagConfigureForm({
                       />
                     </div>
                     
-                    <div className="space-y-2">
-                      <Label htmlFor="xSandboxName">X-Sandbox-Name</Label>
-                      <Input
-                        id="xSandboxName"
-                        name="xSandboxName"
-                        placeholder="Enter X-Sandbox-Name"
-                        value={xSandboxName}
-                        onChange={(e) => setXSandboxName(e.target.value)}
-                        required
-                        onBlur={handleXSandboxNameBlur}
-                      />
-                    </div>
+                    {isWebSdk(selectedAnalyticsTool) && (
+                      <div className="space-y-2">
+                        <Label htmlFor="xSandboxName">X-Sandbox-Name</Label>
+                        <Input
+                          id="xSandboxName"
+                          name="xSandboxName"
+                          placeholder="Enter X-Sandbox-Name"
+                          value={xSandboxName}
+                          onChange={(e) => setXSandboxName(e.target.value)}
+                          required
+                          onBlur={handleXSandboxNameBlur}
+                        />
+                      </div>
+                    )}
                   </>
                 )}
 
@@ -937,7 +979,7 @@ export function AutoTagConfigureForm({
                 
                 <div className="space-y-2">
                   <Label htmlFor="reportSuiteDev">
-                    {isWebSdk(project?.analyticsTool) ? "Development Datastream" : "Development Report Suite"}
+                    {isWebSdk(selectedAnalyticsTool) ? "Development Datastream" : "Development Report Suite"}
                   </Label>
                   <Input
                     id="reportSuiteDev"
@@ -954,7 +996,7 @@ export function AutoTagConfigureForm({
                 
                 <div className="space-y-2">
                   <Label htmlFor="reportSuiteStaging">
-                    {isWebSdk(project?.analyticsTool) ? "Staging Datastream" : "Staging Report Suite"}
+                    {isWebSdk(selectedAnalyticsTool) ? "Staging Datastream" : "Staging Report Suite"}
                   </Label>
                   <Input
                     id="reportSuiteStaging"
@@ -971,7 +1013,7 @@ export function AutoTagConfigureForm({
                 
                 <div className="space-y-2">
                   <Label htmlFor="reportSuiteProd">
-                    {isWebSdk(project?.analyticsTool) ? "Production Datastream" : "Production Report Suite"}
+                    {isWebSdk(selectedAnalyticsTool) ? "Production Datastream" : "Production Report Suite"}
                   </Label>
                   <Input
                     id="reportSuiteProd"
@@ -1005,7 +1047,7 @@ export function AutoTagConfigureForm({
 
           {/* Actions */}
           <div className="flex justify-between mt-6">
-            {step > 1 && !isTealium(project?.analyticsTool) && (
+            {step > 1 && !isTealium(selectedAnalyticsTool) && (
               <Button 
                 type="button" 
                 variant="outline" 
@@ -1018,7 +1060,7 @@ export function AutoTagConfigureForm({
             <div className="ml-auto space-x-2">
               {step === 1 ? (
                 // Step 1: Show different buttons based on analytics tool
-                isTealium(project?.analyticsTool) ? (
+                isTealium(selectedAnalyticsTool) ? (
                   // Tealium: Show Save Configuration directly (no Step 2)
                   <>
                     {!configSaved && (
@@ -1062,12 +1104,16 @@ export function AutoTagConfigureForm({
                       type="button" 
                       variant="outline"
                       onClick={handleSaveConfiguration}
-                      disabled={isSavingConfig || 
-                        !propertyName.trim() || 
-                        !reportSuiteName1.trim() || 
-                        !reportSuiteName2.trim() || 
+                      disabled={
+                        isSavingConfig ||
+                        !propertyName.trim() ||
+                        !reportSuiteName1.trim() ||
+                        !reportSuiteName2.trim() ||
                         !reportSuiteName3.trim() ||
-                        (!organizationId.trim() || !companyId.trim() || !xSandboxName.trim())}
+                        !organizationId.trim() ||
+                        !companyId.trim() ||
+                        (isWebSdk(selectedAnalyticsTool) && !xSandboxName.trim())
+                      }
                     >
                       {isSavingConfig ? "Saving..." : "Save Configuration"}
                       <Database className="w-4 h-4 ml-2" />
@@ -1089,7 +1135,7 @@ export function AutoTagConfigureForm({
           </div>
 
           {/* Progress indicator - Show only 1 step for Tealium */}
-          {!isTealium(project?.analyticsTool) && (
+          {!isTealium(selectedAnalyticsTool) && (
             <>
               <div className="flex items-center justify-center mt-8">
                 <div className="flex items-center space-x-4">
@@ -1121,7 +1167,7 @@ export function AutoTagConfigureForm({
       </div>
       
       {/* Floating Step 2 Tip Card - Hidden for Tealium */}
-      {!isTealium(project?.analyticsTool) && (
+      {!isTealium(selectedAnalyticsTool) && (
         <TipCard
           id="autotag-step-2-integration"
           title="Step 2: Set up integration & tagging"

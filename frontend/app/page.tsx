@@ -657,6 +657,16 @@ export default function Dashboard() {
       });
       return;
     }
+    
+    // Ensure default audit type aligns with how the project was created
+    const prefersWebSdk =
+      selectedAnalyticsType === "aep_websdk" ||
+      (createdProject.analyticsTool || "")
+        .toLowerCase()
+        .includes("web sdk");
+
+    setDetectedAuditType(prefersWebSdk ? "aep_websdk" : "launch");
+
     setShowAuditDepthDialog(true);
   };
 
