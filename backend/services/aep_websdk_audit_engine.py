@@ -240,7 +240,7 @@ class AepWebSdkAuditEngine:
             logger.debug(f"Error during browser cleanup: {e}")
 
     async def _detect_aep_websdk(self, url: str) -> Dict[str, Any]:
-        """Detect AEP Web SDK: window.alloy + /interact or /ee, config ID from datastreamId."""
+        """Detect AEP Web SDK: window.alloy + /interact or /ee, config ID from datastreamId/configId (URL or POST body)."""
         self.audit_logger.info(f"Starting AEP Web SDK detection for {url}")
 
         if not url.startswith(("http://", "https://")):
@@ -248,33 +248,128 @@ class AepWebSdkAuditEngine:
 
         launch_scripts = []
         interact_ee_requests = []
+        interact_ee_requests_with_timestamps = []  # Track requests with timestamps for duplicate detection
         xdm_payloads = []
         config_ids = []
         alloy_object_present = False
+        failed_requests = []  # Track failed /interact or /ee requests
+        console_errors = []  # Track JavaScript console errors
+        request_timestamps = []  # Track request timestamps for duplicate/excessive firing detection
 
         async def handle_request(request):
             url_str = request.url
             url_lower = url_str.lower()
+            request_time = datetime.now(timezone.utc)
 
             # Detect /interact or /ee requests (no Edge host filter)
             if any(p in url_str for p in AEP_WEBSDK_PATHS):
                 if url_str not in interact_ee_requests:
                     interact_ee_requests.append(url_str)
+                
+                # Extract config_id from URL query parameters
+                config_id_from_url = None
                 try:
                     from urllib.parse import urlparse, parse_qs
                     parsed = urlparse(url_str)
                     params = parse_qs(parsed.query)
+                    
+                    # Check for datastreamId first (preferred), then fall back to configId
                     if "datastreamId" in params and params["datastreamId"]:
-                        config_ids.append(params["datastreamId"][0])
+                        config_id_from_url = params["datastreamId"][0]
+                    elif "configId" in params and params["configId"]:
+                        config_id_from_url = params["configId"][0]
+                    
+                    if config_id_from_url:
+                        config_ids.append(config_id_from_url)
                 except Exception:
                     pass
+                
+                # Extract event records from POST body if available (eventType + payload timestamp)
+                # This is required to detect duplicates even when requests are batched/delayed.
+                event_type = None
+                event_records: List[Dict[str, Optional[str]]] = []
+                config_id_from_body = None
+                
+                if request.method == "POST":
+                    try:
+                        post_data = request.post_data
+                        if post_data:
+                            payload = json.loads(post_data)
+                            
+                            # Extract config_id from POST body if not found in URL
+                            if not config_id_from_url:
+                                # Check common Config ID field names in AEP payloads
+                                # Direct fields
+                                for field in ["configId", "datastreamId", "datasetId", "config_id", "datastream_id"]:
+                                    if field in payload and payload[field]:
+                                        config_id_from_body = str(payload[field])
+                                        break
+                                
+                                # Nested in meta/config objects
+                                if not config_id_from_body:
+                                    if "meta" in payload and isinstance(payload["meta"], dict):
+                                        for field in ["configId", "datastreamId", "datasetId"]:
+                                            if field in payload["meta"] and payload["meta"][field]:
+                                                config_id_from_body = str(payload["meta"][field])
+                                                break
+                                
+                                if not config_id_from_body and "config" in payload and isinstance(payload["config"], dict):
+                                    for field in ["configId", "datastreamId", "datasetId", "id"]:
+                                        if field in payload["config"] and payload["config"][field]:
+                                            config_id_from_body = str(payload["config"][field])
+                                            break
+                                
+                                if config_id_from_body:
+                                    config_ids.append(config_id_from_body)
+
+                            # Common AEP Web SDK format: payload.events[].xdm
+                            if isinstance(payload.get("events"), list):
+                                for ev in payload["events"]:
+                                    if not isinstance(ev, dict):
+                                        continue
+                                    xdm = ev.get("xdm")
+                                    if not isinstance(xdm, dict):
+                                        continue
+                                    et = xdm.get("eventType")
+                                    ts = xdm.get("timestamp")
+                                    if et and not event_type:
+                                        event_type = et
+                                    event_records.append({"event_type": et, "event_ts": ts})
+
+                            # Fallback format: payload.xdm
+                            if not event_records and isinstance(payload.get("xdm"), dict):
+                                xdm = payload["xdm"]
+                                et = xdm.get("eventType")
+                                ts = xdm.get("timestamp")
+                                if et and not event_type:
+                                    event_type = et
+                                event_records.append({"event_type": et, "event_ts": ts})
+
+                            # Last-resort: payload.eventType
+                            if not event_type and payload.get("eventType"):
+                                event_type = payload.get("eventType")
+                    except (json.JSONDecodeError, KeyError, TypeError):
+                        pass
+                
+                # Use config_id from URL first, then from POST body
+                config_id = config_id_from_url or config_id_from_body
+                
+                interact_ee_requests_with_timestamps.append({
+                    "url": url_str,
+                    "timestamp": request_time,
+                    "method": request.method,
+                    "event_type": event_type,
+                    "event_records": event_records,  # Event-level data for duplicate detection
+                    "config_id": config_id,  # Store config_id for duplicate detection
+                })
+                request_timestamps.append(request_time)
 
             # Launch library (Launch or _satellite)
             if re.search(r"launch-[a-zA-Z0-9]+\.min\.js", url_str) or "adobedtm.com" in url_lower:
                 if url_str not in launch_scripts:
                     launch_scripts.append(url_str)
 
-            # Capture POST body for XDM (interact/collect)
+            # Capture POST body for XDM (interact/collect) and extract Config ID
             if request.method == "POST" and any(p in url_str for p in AEP_WEBSDK_PATHS):
                 try:
                     post_data = request.post_data
@@ -282,12 +377,66 @@ class AepWebSdkAuditEngine:
                         try:
                             payload = json.loads(post_data)
                             xdm_payloads.append({"url": url_str[:100], "payload_keys": list(payload.keys())[:10]})
+                            
+                            # Extract Config ID from POST body if not found in URL
+                            if not config_ids:
+                                # Check common Config ID field names in AEP payloads
+                                config_id_from_body = None
+                                
+                                # Direct fields
+                                for field in ["configId", "datastreamId", "datasetId", "config_id", "datastream_id"]:
+                                    if field in payload and payload[field]:
+                                        config_id_from_body = str(payload[field])
+                                        break
+                                
+                                # Nested in meta/config objects
+                                if not config_id_from_body:
+                                    if "meta" in payload and isinstance(payload["meta"], dict):
+                                        for field in ["configId", "datastreamId", "datasetId"]:
+                                            if field in payload["meta"] and payload["meta"][field]:
+                                                config_id_from_body = str(payload["meta"][field])
+                                                break
+                                
+                                if not config_id_from_body and "config" in payload and isinstance(payload["config"], dict):
+                                    for field in ["configId", "datastreamId", "datasetId", "id"]:
+                                        if field in payload["config"] and payload["config"][field]:
+                                            config_id_from_body = str(payload["config"][field])
+                                            break
+                                
+                                if config_id_from_body:
+                                    config_ids.append(config_id_from_body)
                         except json.JSONDecodeError:
                             pass
                 except Exception:
                     pass
 
+        async def handle_response(response):
+            """Monitor responses for failed /interact or /ee requests."""
+            url_str = response.url
+            if any(p in url_str for p in AEP_WEBSDK_PATHS):
+                status = response.status
+                if status >= 400:
+                    failed_requests.append({
+                        "url": url_str[:100],
+                        "status": status,
+                        "timestamp": datetime.now(timezone.utc)
+                    })
+
+        async def handle_console(msg):
+            """Capture console errors related to AEP Web SDK."""
+            if msg.type == "error":
+                text = msg.text.lower()
+                # Check if error is related to AEP Web SDK, Alloy, or Launch
+                if any(keyword in text for keyword in ["alloy", "adobe", "launch", "satellite", "websdk", "interact", "edge"]):
+                    console_errors.append({
+                        "text": msg.text[:200],
+                        "type": msg.type,
+                        "timestamp": datetime.now(timezone.utc)
+                    })
+
         self.page.on("request", handle_request)
+        self.page.on("response", handle_response)
+        self.page.on("console", handle_console)
 
         try:
             await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
@@ -312,6 +461,16 @@ class AepWebSdkAuditEngine:
             await self.page.evaluate("window.scrollTo(0, 0)")
             await asyncio.sleep(3)
 
+            # Wait for network to settle to ensure all POST requests are captured
+            try:
+                await self.page.wait_for_load_state("networkidle", timeout=15000)
+            except Exception:
+                # Network may not settle within timeout, continue anyway
+                pass
+            
+            # Additional wait to ensure POST body extraction completes
+            await asyncio.sleep(2)
+
             # Check window.alloy and Launch (_satellite) via console
             js_check = await self.page.evaluate("""
                 () => ({
@@ -324,27 +483,44 @@ class AepWebSdkAuditEngine:
             alloy_object_present = js_check.get("hasAlloy", False) or js_check.get("has_alloy_configured", False)
             launch_present = len(launch_scripts) > 0 or js_check.get("hasSatellite", False)
 
-            # AEP Web SDK: (Launch OR _satellite OR window.alloy) AND /interact or /ee
-            has_launch_or_alloy = launch_present or alloy_object_present
+            # AEP Web SDK: (Launch AND window.alloy) AND /interact or /ee
+            has_launch_and_alloy = launch_present and alloy_object_present
             has_interact_ee = len(interact_ee_requests) > 0
-            has_alloy_library = has_launch_or_alloy and has_interact_ee
+            has_alloy_library = has_launch_and_alloy and has_interact_ee
 
+            # Final config_id extraction after all network requests have been processed
             config_id = config_ids[0] if config_ids else None
 
             self.audit_logger.info(
-                f"AEP Detection: launch_or_alloy={has_launch_or_alloy}, interact_ee={len(interact_ee_requests)}, "
+                f"AEP Detection: launch_and_alloy={has_launch_and_alloy}, interact_ee={len(interact_ee_requests)}, "
                 f"config_id={config_id}"
+            )
+
+            # Analyze tag firing behavior
+            tag_firing_analysis = self._analyze_aep_tag_firing_behavior(
+                interact_ee_requests_with_timestamps, config_ids, request_timestamps
+            )
+            
+            # Analyze tracking stability
+            stability_analysis = self._analyze_aep_tracking_stability(
+                failed_requests, console_errors, js_check, alloy_object_present
             )
 
             return {
                 "launch_scripts": launch_scripts,
                 "alloy_object_present": alloy_object_present,
                 "interact_ee_requests": interact_ee_requests,
+                "interact_ee_requests_with_timestamps": interact_ee_requests_with_timestamps,
                 "config_id": config_id,
+                "config_ids": config_ids,  # Keep all config IDs for multiple datastream detection
                 "xdm_payloads": xdm_payloads,
                 "has_alloy_library": has_alloy_library,
                 "has_interact_ee": has_interact_ee,
                 "js_check": js_check,
+                "tag_firing_analysis": tag_firing_analysis,
+                "stability_analysis": stability_analysis,
+                "failed_requests": failed_requests,
+                "console_errors": console_errors,
             }
 
         except Exception as e:
@@ -352,11 +528,25 @@ class AepWebSdkAuditEngine:
             return {
                 "alloy_object_present": False,
                 "interact_ee_requests": [],
+                "interact_ee_requests_with_timestamps": [],
                 "config_id": None,
+                "config_ids": [],
                 "xdm_payloads": [],
                 "has_alloy_library": False,
                 "has_interact_ee": False,
                 "js_check": {},
+                "tag_firing_analysis": {
+                    "duplicate_events": False,
+                    "multiple_datastreams": False,
+                    "excessive_firing": False,
+                },
+                "stability_analysis": {
+                    "has_failed_requests": False,
+                    "has_console_errors": False,
+                    "sdk_init_issues": True,  # True because detection failed
+                },
+                "failed_requests": [],
+                "console_errors": [],
             }
 
     async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict]:
@@ -395,6 +585,274 @@ class AepWebSdkAuditEngine:
             self.audit_logger.error(f"404 tracking analysis failed: {e}")
             return None
 
+    def _normalize_payload_for_comparison(self, payload: Dict) -> str:
+        """
+        Normalize XDM payload by removing timestamp fields for duplicate comparison.
+        Returns a JSON string representation that can be used for comparison.
+        """
+        if not payload:
+            return ""
+        
+        # Create a deep copy to avoid modifying original
+        import copy
+        normalized = copy.deepcopy(payload)
+        
+        # Remove timestamp-related fields from various locations
+        def remove_timestamps(obj):
+            if isinstance(obj, dict):
+                # Remove timestamp fields
+                fields_to_remove = [
+                    "timestamp", "localTime", "localTimezoneOffset",
+                    "serverTimestamp", "clientTimestamp"
+                ]
+                for field in fields_to_remove:
+                    obj.pop(field, None)
+                
+                # Recursively process nested objects
+                if "xdm" in obj and isinstance(obj["xdm"], dict):
+                    # Remove timestamp from xdm
+                    obj["xdm"].pop("timestamp", None)
+                    if "placeContext" in obj["xdm"]:
+                        obj["xdm"]["placeContext"].pop("localTime", None)
+                        obj["xdm"]["placeContext"].pop("localTimezoneOffset", None)
+                
+                # Process events array
+                if "events" in obj and isinstance(obj["events"], list):
+                    for event in obj["events"]:
+                        if isinstance(event, dict) and "xdm" in event:
+                            event["xdm"].pop("timestamp", None)
+                            if "placeContext" in event["xdm"]:
+                                event["xdm"]["placeContext"].pop("localTime", None)
+                                event["xdm"]["placeContext"].pop("localTimezoneOffset", None)
+                
+                # Recursively process all nested dicts
+                for key, value in obj.items():
+                    remove_timestamps(value)
+            elif isinstance(obj, list):
+                for item in obj:
+                    remove_timestamps(item)
+        
+        remove_timestamps(normalized)
+        
+        # Return sorted JSON string for consistent comparison
+        return json.dumps(normalized, sort_keys=True)
+
+    def _analyze_aep_tag_firing_behavior(
+        self, 
+        interact_ee_requests_with_timestamps: List[Dict], 
+        config_ids: List[str],
+        request_timestamps: List[datetime]
+    ) -> Dict[str, Any]:
+        """Analyze AEP Web SDK tag firing behavior for duplicate events, multiple datastreams, and excessive firing."""
+        analysis = {
+            "duplicate_events": False,
+            "multiple_datastreams": False,
+            "excessive_firing": False,
+            "duplicate_count": 0,
+            "unique_datastreams": [],
+            "request_count": len(interact_ee_requests_with_timestamps),
+        }
+        
+        # Setup dedicated duplicate detection log file
+        from pathlib import Path
+        logs_dir = Path("logs")
+        logs_dir.mkdir(exist_ok=True)
+        
+        # Create duplicate detection log file
+        audit_session_id = getattr(self, 'audit_session_id', None) or 'unknown'
+        dup_log_file = logs_dir / f"duplicate_detection_{audit_session_id}.txt"
+        dup_logger = logging.getLogger(f"duplicate_detection_{audit_session_id}")
+        dup_logger.setLevel(logging.DEBUG)
+        dup_logger.handlers.clear()  # Clear existing handlers
+        
+        # File handler for duplicate detection
+        file_handler = logging.FileHandler(dup_log_file)
+        file_handler.setLevel(logging.DEBUG)
+        formatter = logging.Formatter(
+            '%(asctime)s - [DUPLICATE_DETECTION] - %(levelname)s - %(message)s',
+            datefmt='%Y-%m-%d %H:%M:%S'
+        )
+        file_handler.setFormatter(formatter)
+        dup_logger.addHandler(file_handler)
+        
+        # Also log to audit_logger if available
+        audit_log = self.audit_logger if hasattr(self, 'audit_logger') and self.audit_logger else None
+        
+        # 1. Duplicate detection (AEP Web SDK)
+        # Rule: same endpoint + same eventType + within 1 second => DUPLICATE
+        # Use payload event timestamps (events[].xdm.timestamp) when available to avoid missing delayed/batched sends.
+        def _parse_iso(ts: Optional[str]) -> Optional[datetime]:
+            if not ts:
+                return None
+            try:
+                # Handles "2026-03-12T02:57:27.169Z" and variations
+                ts_clean = ts.strip()
+                # Remove 'Z' and replace with '+00:00' for fromisoformat
+                if ts_clean.endswith("Z"):
+                    ts_clean = ts_clean[:-1] + "+00:00"
+                # Handle timestamps without timezone (assume UTC)
+                elif "+" not in ts_clean and "-" not in ts_clean[-6:]:
+                    ts_clean = ts_clean + "+00:00"
+                return datetime.fromisoformat(ts_clean)
+            except Exception as e:
+                # Log parsing failures for debugging
+                dup_logger.debug(f"Failed to parse timestamp '{ts}': {e}")
+                if audit_log:
+                    audit_log.log("DEBUG", f"Failed to parse timestamp '{ts}': {e}")
+                return None
+
+        seen_events: Dict[tuple, datetime] = {}  # (base_url, event_type_norm) -> last_seen_dt
+        duplicate_count = 0
+        total_events_processed = 0
+
+        dup_logger.info("=" * 80)
+        dup_logger.info("DUPLICATE DETECTION ANALYSIS STARTED")
+        dup_logger.info(f"Total requests to analyze: {len(interact_ee_requests_with_timestamps)}")
+        dup_logger.info("=" * 80)
+
+        for req in interact_ee_requests_with_timestamps:
+            url = req["url"]
+            capture_dt: datetime = req["timestamp"]
+            records = req.get("event_records") or []
+            config_id = req.get("config_id")  # Get config_id from request
+
+            # Normalize URL to only use path (ignore domain) for comparison
+            # Only consider /interact or /ee path, not the domain
+            from urllib.parse import urlparse
+            parsed = urlparse(url)
+            path = parsed.path  # Keep leading slash
+            
+            # Normalize path: extract just /interact or /ee (ignore sub-paths and domain)
+            if '/interact' in path or path.endswith('/interact') or path.endswith('interact'):
+                normalized_path = '/interact'
+            elif '/ee' in path or path.startswith('/ee'):
+                normalized_path = '/ee'  # All /ee/* variations become /ee
+            else:
+                normalized_path = '/interact'  # Default fallback
+
+            # If we couldn't parse payload, fall back to a single event_type on the request
+            if not records:
+                records = [{"event_type": req.get("event_type", "unknown"), "event_ts": None}]
+
+            # Detect duplicates within the same request too (events[] can contain repeats)
+            seen_in_same_request = set()
+
+            for r in records:
+                total_events_processed += 1
+                et_raw = r.get("event_type") if isinstance(r, dict) else None
+                et_norm = (et_raw or "unknown").strip().lower()
+                payload_dt = _parse_iso(r.get("event_ts") if isinstance(r, dict) else None)
+                current_dt = payload_dt or capture_dt  # prefer payload timestamp
+
+                # Comparison key: (normalized_path, config_id, event_type)
+                # Domain is ignored, only path, config_id, and event_type matter
+                config_id_key = config_id or "unknown"
+                key = (normalized_path, config_id_key, et_norm)
+
+                # Debug logging to dedicated file
+                dup_logger.debug(f"Processing event #{total_events_processed}: path={normalized_path}, config_id={config_id_key}, eventType={et_norm}, "
+                               f"payload_ts={r.get('event_ts') if isinstance(r, dict) else None}, "
+                               f"parsed_dt={payload_dt}, using_dt={current_dt}")
+
+                # Same-request duplication
+                if key in seen_in_same_request:
+                    duplicate_count += 1
+                    analysis["duplicate_events"] = True
+                    dup_logger.warning(f"⚠️  DUPLICATE DETECTED (same request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}")
+                    if audit_log:
+                        audit_log.log("WARNING", f"Duplicate detected (same request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}")
+                    continue
+                seen_in_same_request.add(key)
+
+                if key in seen_events:
+                    # Use absolute value to handle out-of-order processing
+                    diff = abs((current_dt - seen_events[key]).total_seconds())
+                    dup_logger.debug(f"Comparing with previous: diff={diff:.3f}s, key={key}, "
+                                   f"current={current_dt}, previous={seen_events[key]}")
+                    if diff < 1.0:
+                        duplicate_count += 1
+                        analysis["duplicate_events"] = True
+                        dup_logger.warning(f"⚠️  DUPLICATE DETECTED (cross-request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}, timeDiff={diff:.3f}s")
+                        if audit_log:
+                            audit_log.log("WARNING", f"Duplicate detected (cross-request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}, timeDiff={diff:.3f}s")
+                    # Rolling window update always
+                    seen_events[key] = current_dt
+                else:
+                    seen_events[key] = current_dt
+        
+        analysis["duplicate_count"] = duplicate_count
+        
+        # Summary logging
+        dup_logger.info("=" * 80)
+        dup_logger.info("DUPLICATE DETECTION SUMMARY")
+        dup_logger.info(f"Total events processed: {total_events_processed}")
+        dup_logger.info(f"Duplicates found: {duplicate_count}")
+        dup_logger.info(f"Unique (base_url, eventType) combinations: {len(seen_events)}")
+        dup_logger.info(f"Duplicate detection status: {'FAIL' if duplicate_count > 0 else 'PASS'}")
+        dup_logger.info("=" * 80)
+        
+        if audit_log:
+            audit_log.log("INFO", f"Duplicate detection summary: {duplicate_count} duplicates found out of {total_events_processed} events processed, "
+                       f"{len(seen_events)} unique (base_url, eventType) combinations")
+        
+        # Clean up handler to prevent file locks
+        dup_logger.removeHandler(file_handler)
+        file_handler.close()
+        
+        # 2. Check for multiple datastream IDs
+        unique_config_ids = list(set(config_ids))
+        analysis["unique_datastreams"] = unique_config_ids
+        if len(unique_config_ids) > 1:
+            analysis["multiple_datastreams"] = True
+        
+        # 3. Check for excessive firing (more than 20 requests in 10 seconds)
+        if len(request_timestamps) > 1:
+            time_span = (request_timestamps[-1] - request_timestamps[0]).total_seconds()
+            if time_span > 0 and len(request_timestamps) / time_span > 2.0:  # More than 2 requests per second
+                if len(request_timestamps) > 20:  # And more than 20 total requests
+                    analysis["excessive_firing"] = True
+        
+        return analysis
+
+    def _analyze_aep_tracking_stability(
+        self,
+        failed_requests: List[Dict],
+        console_errors: List[Dict],
+        js_check: Dict,
+        alloy_object_present: bool
+    ) -> Dict[str, Any]:
+        """Analyze AEP Web SDK tracking stability for failed requests, console errors, and SDK initialization issues."""
+        analysis = {
+            "has_failed_requests": len(failed_requests) > 0,
+            "has_console_errors": len(console_errors) > 0,
+            "sdk_init_issues": False,
+            "failed_request_count": len(failed_requests),
+            "console_error_count": len(console_errors),
+            "error_details": [],
+        }
+        
+        # Check SDK initialization issues
+        if not alloy_object_present:
+            analysis["sdk_init_issues"] = True
+            analysis["error_details"].append("window.alloy not available")
+        
+        if js_check.get("hasAlloy") is False and js_check.get("has_alloy_configured") is False:
+            analysis["sdk_init_issues"] = True
+            if "window.alloy not available" not in analysis["error_details"]:
+                analysis["error_details"].append("Alloy SDK not initialized")
+        
+        # Add failed request details
+        if failed_requests:
+            for req in failed_requests[:3]:  # Limit to first 3
+                analysis["error_details"].append(f"Failed request: {req['status']} - {req['url']}")
+        
+        # Add console error details
+        if console_errors:
+            for err in console_errors[:3]:  # Limit to first 3
+                analysis["error_details"].append(f"Console error: {err['text'][:100]}")
+        
+        return analysis
+
     def _generate_aep_scenario_results(
         self,
         detection: Dict,
@@ -405,25 +863,28 @@ class AepWebSdkAuditEngine:
         """Generate AEP-specific scenario results."""
         scenarios = []
 
-        # AEP Web SDK: window.alloy + /interact or /ee (Launch or _satellite or alloy)
+        # AEP Web SDK: window.alloy AND Launch + /interact or /ee
         ev = detection.get("launch_scripts") or detection.get("interact_ee_requests", [])
         scenarios.append({
             "scenario_id": "aep_websdk_loaded",
-            "scenario_title": "AEP Web SDK (window.alloy / interact / ee)",
+            "scenario_title": "AEP Web SDK (window.alloy AND Launch / interact / ee)",
             "status": "PASS" if detection.get("has_alloy_library") else "FAIL",
             "evidence": [u[:80] + ("..." if len(u) > 80 else "") for u in (ev or [])[:3]],
-            "details": "window.alloy or Launch + /interact or /ee detected" if detection.get("has_alloy_library") else "Need Launch or window.alloy + /interact or /ee",
-            "recommendation": "Web SDK is properly loaded" if detection.get("has_alloy_library") else "Implement AEP Web SDK with window.alloy and sendEvent",
+            "details": "window.alloy AND Launch + /interact or /ee detected" if detection.get("has_alloy_library") else "Need both Launch AND window.alloy + /interact or /ee",
+            "recommendation": "Web SDK is properly loaded" if detection.get("has_alloy_library") else "Implement AEP Web SDK with both Launch and window.alloy and sendEvent",
         })
 
-        # window.alloy or Launch (_satellite) - detection rule
+        # window.alloy AND Launch (_satellite) - both must be detected
+        has_both_launch_and_alloy = detection.get("alloy_object_present") and (len(detection.get("launch_scripts", [])) > 0 or detection.get("js_check", {}).get("hasSatellite", False))
         scenarios.append({
             "scenario_id": "aep_alloy_launch",
-            "scenario_title": "window.alloy or Launch (_satellite)",
-            "status": "PASS" if detection.get("alloy_object_present") or detection.get("launch_scripts") else "WARN",
-            "evidence": ["window.alloy present"] if detection.get("alloy_object_present") else detection.get("launch_scripts", [])[:2] or [],
-            "details": "window.alloy or Launch present" if (detection.get("alloy_object_present") or detection.get("launch_scripts")) else "window.alloy and Launch not found",
-            "recommendation": "Alloy or Launch initialized" if (detection.get("alloy_object_present") or detection.get("launch_scripts")) else "Load via Launch or window.alloy",
+            "scenario_title": "window.alloy AND Launch (_satellite)",
+            "status": "PASS" if has_both_launch_and_alloy else "WARN",
+            "evidence": (
+                ["window.alloy present"] if detection.get("alloy_object_present") else []
+            ) + (detection.get("launch_scripts", [])[:2] or []),
+            "details": "window.alloy AND Launch both present" if has_both_launch_and_alloy else "Both window.alloy and Launch must be detected",
+            "recommendation": "Both Alloy and Launch initialized" if has_both_launch_and_alloy else "Load both Launch and window.alloy for proper SDK detection",
         })
 
         # /interact or /ee requests (no Edge host)
@@ -472,23 +933,132 @@ class AepWebSdkAuditEngine:
                 "recommendation": "Scroll tracking is working" if scroll_results.get("websdk_scroll_count", 0) > 0 else "Implement scroll depth tracking with AEP sendEvent",
             })
 
+        # Tag Firing Behavior Analysis
+        tag_firing = detection.get("tag_firing_analysis", {})
+        
+        # Duplicate Events Detection
+        if tag_firing.get("duplicate_events", False):
+            scenarios.append({
+                "scenario_id": "aep_duplicate_events",
+                "scenario_title": "AEP Duplicate Event Detection",
+                "status": "WARN",
+                "evidence": [f"Found {tag_firing.get('duplicate_count', 0)} duplicate /interact or /ee request(s)"],
+                "details": f"Duplicate events detected: {tag_firing.get('duplicate_count', 0)} duplicate request(s) found within 1 second",
+                "recommendation": "Review event handlers to prevent duplicate sendEvent calls. Ensure events are not fired multiple times for the same action.",
+            })
+        else:
+            scenarios.append({
+                "scenario_id": "aep_duplicate_events",
+                "scenario_title": "AEP Duplicate Event Detection",
+                "status": "PASS",
+                "evidence": [f"Total requests: {tag_firing.get('request_count', 0)}"],
+                "details": "No duplicate /interact or /ee requests detected",
+                "recommendation": "Event firing is clean - no duplicates detected",
+            })
+        
+        # Multiple Datastream Detection
+        unique_datastreams = tag_firing.get("unique_datastreams", [])
+        if tag_firing.get("multiple_datastreams", False):
+            scenarios.append({
+                "scenario_id": "aep_multiple_datastreams",
+                "scenario_title": "AEP Multiple Datastream Detection",
+                "status": "WARN",
+                "evidence": unique_datastreams[:5],  # Limit to first 5
+                "details": f"Multiple datastream IDs detected: {', '.join(unique_datastreams)}",
+                "recommendation": "Multiple datastreams detected. Verify if this is intentional. For most implementations, a single datastream per environment is recommended.",
+            })
+        elif len(unique_datastreams) == 1:
+            scenarios.append({
+                "scenario_id": "aep_multiple_datastreams",
+                "scenario_title": "AEP Multiple Datastream Detection",
+                "status": "PASS",
+                "evidence": unique_datastreams,
+                "details": f"Single datastream configured: {unique_datastreams[0]}",
+                "recommendation": "Single datastream configured correctly",
+            })
+        
+        # Excessive Firing Detection
+        if tag_firing.get("excessive_firing", False):
+            scenarios.append({
+                "scenario_id": "aep_excessive_firing",
+                "scenario_title": "AEP Excessive Event Firing",
+                "status": "WARN",
+                "evidence": [f"Total requests: {tag_firing.get('request_count', 0)}"],
+                "details": f"Excessive event firing detected: {tag_firing.get('request_count', 0)} requests in short time period",
+                "recommendation": "Review event handlers to prevent excessive sendEvent calls. Consider debouncing or throttling event triggers.",
+            })
+        else:
+            scenarios.append({
+                "scenario_id": "aep_excessive_firing",
+                "scenario_title": "AEP Excessive Event Firing",
+                "status": "PASS",
+                "evidence": [f"Total requests: {tag_firing.get('request_count', 0)}"],
+                "details": f"Event firing rate is normal: {tag_firing.get('request_count', 0)} request(s)",
+                "recommendation": "Event firing rate is within acceptable limits",
+            })
+
+        # Tracking Stability Analysis
+        stability = detection.get("stability_analysis", {})
+        has_issues = stability.get("has_failed_requests", False) or stability.get("has_console_errors", False) or stability.get("sdk_init_issues", False)
+        
+        if has_issues:
+            error_details = stability.get("error_details", [])
+            scenarios.append({
+                "scenario_id": "aep_tracking_stability",
+                "scenario_title": "AEP Web SDK Tracking Stability",
+                "status": "FAIL" if stability.get("sdk_init_issues") else "WARN",
+                "evidence": error_details[:5],  # Limit to first 5 errors
+                "details": f"Tracking stability issues detected: {len(error_details)} issue(s) found. Failed requests: {stability.get('failed_request_count', 0)}, Console errors: {stability.get('console_error_count', 0)}",
+                "recommendation": "Review console errors and failed requests. Ensure AEP Web SDK is properly initialized and network requests are successful.",
+            })
+        else:
+            scenarios.append({
+                "scenario_id": "aep_tracking_stability",
+                "scenario_title": "AEP Web SDK Tracking Stability",
+                "status": "PASS",
+                "evidence": ["No errors detected"],
+                "details": "No tracking stability issues detected. All requests successful, no console errors, SDK properly initialized.",
+                "recommendation": "Tracking is stable - no errors or failures detected",
+            })
+
         return scenarios
 
     def _map_aep_scenario_to_category(self, scenario_id: str, scenario_title: str) -> str:
         """Map AEP scenario to scoring category."""
         id_lower = scenario_id.lower()
+        
+        # Tag Firing Behavior (1.3×)
+        if "duplicate" in id_lower or "multiple_datastream" in id_lower or "excessive_firing" in id_lower:
+            return "Tag Firing Behavior"
+        
+        # Tracking Stability (1.1×)
+        if "tracking_stability" in id_lower or "stability" in id_lower:
+            return "Tracking Stability"
+        
+        # Tag Presence (1.5×)
         if "alloy" in id_lower or "interact" in id_lower or "config" in id_lower or "websdk" in id_lower:
             return "Tag Presence"
+        
+        # Page View (1.3×)
         if "page_view" in id_lower or "xdm" in id_lower:
             return "Page View"
+        
+        # Interaction (1.2×)
         if "button" in id_lower or "cta" in id_lower:
             return "Interaction"
+        
+        # Form (1.2×)
         if "form" in id_lower:
             return "Form"
+        
+        # Scroll (1.1×)
         if "scroll" in id_lower:
             return "Scroll"
+        
+        # Error (1.2×)
         if "404" in id_lower or "error" in id_lower:
             return "Error"
+        
         return "Configuration"
 
     def _calculate_aep_weighted_score(self, scenario_results: List[Dict]) -> Dict:
@@ -501,6 +1071,8 @@ class AepWebSdkAuditEngine:
             "Form": 1.2,
             "Scroll": 1.1,
             "Error": 1.2,
+            "Tag Firing Behavior": 1.3,
+            "Tracking Stability": 1.1,
         }
         STATUS_POINTS = {"PASS": 1.0, "WARN": 0.5, "INFO": 0.0, "FAIL": 0.0}
 
