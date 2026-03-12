@@ -339,15 +339,14 @@ export default function AuditPage() {
     setShowDepthDialog(true)
   }
 
-  const handleDepthConfirm = async (depth: string, auditType: string) => {
+  const doRunAudit = async (depth: string, auditType: AuditType) => {
     if (!selectedProject) return
-    
-    setAuditDepth(depth)
-    setShowDepthDialog(false)
 
     try {
       const cleanDepth = String(depth).trim()
-      const cleanAuditType = auditType === "aep_websdk" ? "aep_websdk" : "launch"
+      // Map frontend AuditType to backend audit_type
+      // 'adobe_launch' -> 'launch', 'gtm' -> 'launch' (GTM audits use launch engine)
+      const cleanAuditType = "launch"
       const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
 
       const result = await AuditApiService.runAnalyticsPresenceAudit({

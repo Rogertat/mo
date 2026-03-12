@@ -2162,7 +2162,6 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
                 project_id=request.project_id,
                 url=request.url,
                 audit_depth=passed_depth,
-                audit_depth=passed_depth,
                 audit_session_id=audit_session_id,
                 audit_id=audit_id,
                 audit_type=audit_type_val,
