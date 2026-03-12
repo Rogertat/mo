@@ -660,6 +660,53 @@ export default function Dashboard() {
     setShowAuditDepthDialog(true);
   };
 
+  // Handle Tool Selection when multiple tools detected
+  const handleToolSelected = async (toolValue: string) => {
+    if (!createdProject) return;
+    
+    try {
+      // Update project in database
+      const updatedProject = await ProjectsApi.updateProject(createdProject.id, {
+        analyticsTool: toolValue
+      });
+      
+      // Update local state immediately
+      setCreatedProject({
+        ...createdProject,
+        analyticsTool: toolValue
+      });
+      
+      // Optimistically update the projects list immediately for instant UI feedback
+      setProjects(prevProjects => 
+        prevProjects.map(p => 
+          p.id === createdProject.id 
+            ? { ...p, analyticsTool: toolValue }
+            : p
+        )
+      );
+      
+      // Then refresh from server to ensure consistency (with small delay to ensure commit)
+      setTimeout(async () => {
+        await refreshProjectsList();
+      }, 500);
+      
+      toast({
+        title: "Tool Selected",
+        description: `Project updated to use ${toolValue}`,
+      });
+    } catch (error: any) {
+      console.error("Failed to update project:", error);
+      // Revert optimistic update on error
+      await refreshProjectsList();
+      toast({
+        title: "Error",
+        description: error?.message || "Failed to update project. Please try again.",
+        variant: "destructive",
+      });
+      throw error;
+    }
+  };
+
   // Handle Audit Depth Confirm (Dialog -> Redirect)
   const handleAuditDepthConfirm = async (depth: string, auditType?: string) => {
     if (!createdProject) {
@@ -1087,6 +1134,8 @@ export default function Dashboard() {
                     analyticsImplementationType={
                       scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
                     }
+                    projectId={createdProject?.id}
+                    onToolSelected={handleToolSelected}
                   />
                 </div>
               )}

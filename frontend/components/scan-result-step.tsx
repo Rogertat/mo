@@ -1,5 +1,6 @@
 "use client"
 
+import { useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { QuickScanResponse } from "@/lib/audit-api"
@@ -9,6 +10,8 @@ interface ScanResultStepProps {
   readonly onRunAudit: () => void
   readonly onStartKPIs: () => void
   readonly analyticsImplementationType?: "adobe_analytics" | "aep_websdk"
+  readonly projectId?: number
+  readonly onToolSelected?: (tool: string) => Promise<void>
 }
 
 /**
@@ -134,16 +137,67 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
   const hasLaunch = !!scanResults.launch_container_detected || !!scanResults.js_objects?.hasSatellite
   const hasWebSdk = !!scanResults.websdk_detected || !!scanResults.js_objects?.hasAlloy
 
-  if (hasTealium && hasWebSdk) return "Tealium iQ + AEP Web SDK Detected."
-  if (hasLaunch && hasWebSdk) return "Adobe Launch + AEP Web SDK Detected."
-  if (hasWebSdk) return "AEP Web SDK Detected."
-  if (hasTealium) return "Tealium iQ Detected."
-  if (hasLaunch) return "Adobe Launch Detected."
+  // Check for all three first (most specific)
+  if (hasTealium && hasLaunch && hasWebSdk) {
+    return "Tealium iQ + Adobe Launch + AEP Web SDK Detected."
+  }
+
+  // Then check pairs (most specific combinations first)
+  if (hasTealium && hasLaunch) {
+    return "Tealium iQ + Adobe Launch Detected."
+  }
+  if (hasTealium && hasWebSdk) {
+    return "Tealium iQ + AEP Web SDK Detected."
+  }
+  if (hasLaunch && hasWebSdk) {
+    return "Adobe Launch + AEP Web SDK Detected."
+  }
+
+  // Then individual
+  if (hasWebSdk) {
+    return "AEP Web SDK Detected."
+  }
+  if (hasTealium) {
+    return "Tealium iQ Detected."
+  }
+  if (hasLaunch) {
+    return "Adobe Launch Detected."
+  }
+
   return "No Adobe / Tealium implementation detected."
 }
 
-export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analyticsImplementationType }: ScanResultStepProps) {
-  // const [showDetails, setShowDetails] = useState(false) // Commented out - View Details section is disabled
+/**
+ * Helper function to get detected tools and their count
+ */
+function getDetectedTools(scanResults: QuickScanResponse): {
+  hasTealium: boolean
+  hasLaunch: boolean
+  hasWebSdk: boolean
+  count: number
+  tools: Array<{ id: string; label: string; value: string }>
+} {
+  const hasTealium = !!scanResults.tealium_detected || !!scanResults.js_objects?.hasUtag
+  const hasLaunch = !!scanResults.launch_container_detected || !!scanResults.js_objects?.hasSatellite
+  const hasWebSdk = !!scanResults.websdk_detected || !!scanResults.js_objects?.hasAlloy
+
+  const tools: Array<{ id: string; label: string; value: string }> = []
+  if (hasTealium) tools.push({ id: "tealium", label: "Tealium iQ", value: "Tealium iQ" })
+  if (hasLaunch) tools.push({ id: "launch", label: "Adobe Launch", value: "Adobe Analytics" })
+  if (hasWebSdk) tools.push({ id: "websdk", label: "AEP Web SDK", value: "Adobe Experience Platform Web SDK" })
+
+  return {
+    hasTealium,
+    hasLaunch,
+    hasWebSdk,
+    count: tools.length,
+    tools
+  }
+}
+
+export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analyticsImplementationType, projectId, onToolSelected }: ScanResultStepProps) {
+  const [selectedTool, setSelectedTool] = useState<string | null>(null)
+  const [isUpdating, setIsUpdating] = useState(false)
 
   if (!scanResults) {
     return (
@@ -165,6 +219,23 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
   
   const scanStatus = calculateScanStatus(scanResults, analyticsImplementationType)
   const implLabel = getImplementationLabel(scanResults)
+  const detectedTools = getDetectedTools(scanResults)
+  const needsSelection = detectedTools.count > 1 && !selectedTool
+
+  const handleToolSelect = async (toolValue: string) => {
+    setSelectedTool(toolValue)
+    if (projectId && onToolSelected) {
+      setIsUpdating(true)
+      try {
+        await onToolSelected(toolValue)
+      } catch (error) {
+        console.error("Failed to update project:", error)
+        setSelectedTool(null) // Reset on error
+      } finally {
+        setIsUpdating(false)
+      }
+    }
+  }
 
   return (
     <div className="flex-1 bg-white overflow-hidden flex flex-col">
@@ -212,8 +283,40 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
           </div>
         )}
 
-        {/* Conditional: How would you like to proceed / We recommend */}
-        <div className="flex-shrink-0">
+        {/* Tool Selection UI when multiple tools detected */}
+        {needsSelection && (
+          <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg mb-4">
+            <h3 className="text-base font-semibold mb-3 text-gray-900">
+              Multiple analytics tools detected. Please select which one you want to proceed with:
+            </h3>
+            <div className="space-y-2">
+              {detectedTools.tools.map((tool) => (
+                <label
+                  key={tool.id}
+                  className="flex items-center space-x-2 p-3 rounded-lg border border-gray-200 bg-white hover:bg-gray-50 cursor-pointer transition-colors"
+                >
+                  <input
+                    type="radio"
+                    name="analytics-tool"
+                    value={tool.value}
+                    checked={selectedTool === tool.value}
+                    onChange={() => handleToolSelect(tool.value)}
+                    disabled={isUpdating}
+                    className="w-4 h-4 text-green-600 focus:ring-green-500"
+                  />
+                  <span className="text-sm font-medium text-gray-900">{tool.label}</span>
+                </label>
+              ))}
+            </div>
+            {isUpdating && (
+              <p className="text-xs text-gray-500 mt-2">Updating project...</p>
+            )}
+          </div>
+        )}
+
+        {/* Conditional: How would you like to proceed / We recommend - Only show if tool selected or single tool */}
+        {!needsSelection && (
+          <div className="flex-shrink-0">
           {scanStatus === 'FAIL' ? (
             // FAIL status: Show "We recommend" with single Design option
             <>
@@ -288,7 +391,8 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
               </div>
             </>
           )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   )
