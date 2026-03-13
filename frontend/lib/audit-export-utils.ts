@@ -9,6 +9,48 @@ import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import type { AnalyticsPresenceAudit, AnalyticsPresenceScenario } from '@/lib/audit-api';
 
+/** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
+const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
+  adobe_analytics_beacons: 'Unable to measure page visits; undermines web traffic reporting.',
+  adobe_analytics_js: 'No analytics data collection; marketing ROI and campaign performance cannot be measured.',
+  adobe_launch: 'Tag updates require code changes; slower campaigns and higher maintenance cost.',
+  adobe_dtm: 'Legacy implementation; higher risk of tracking gaps and inconsistent data.',
+  button_click_tracking: 'Cannot measure CTAs; conversion funnel and campaign effectiveness are invisible.',
+  cta_interaction_2: 'Critical conversion actions not tracked; difficult to optimize conversions.',
+  form_tracking_analysis: 'Form engagement and drop-off not measured; poor lead quality insights.',
+  form_tracking_1_start: 'Form start events missing; incomplete funnel and attribution.',
+  form_tracking_2_complete: 'Form completion not tracked; no reliable conversion metrics.',
+  page404_error_tagging: 'Error page visits not captured; broken UX and lost opportunities not visible.',
+  pagename_detection: 'Page-level reporting unclear; harder to analyze content and user journeys.',
+  rsid_detection: 'Data may route to wrong report suite; reporting and segments could be wrong.',
+  scroll_depth_tracking: 'Content engagement unknown; cannot optimize layout or prioritize content.',
+  multiple_server_calls: 'Duplicate or excessive tracking; potential data inflation and cost.',
+  default_analytics_code: 'Core analytics missing; entire digital measurement unreliable.',
+  implementation_type: 'Implementation type unknown; may impact data governance.',
+  page_name_reporting: 'Inconsistent page names; unreliable content and section reporting.',
+  environment_detection: 'Prod vs non-prod mixing risk; invalid production reporting.',
+  error_page_tagging: 'Error pages not tagged; error flows and user pain points invisible.',
+  hierarchy_language_props: 'Content hierarchy missing; limited segmentation and path analysis.',
+  multiple_report_suites: 'Data split across suites; harder to get single view of performance.',
+  performance_metrics: 'Cannot measure analytics performance; page speed and reliability unclear.',
+  aep_websdk_loaded: 'AEP Web SDK not loaded; experience events and personalization not available.',
+  aep_alloy_launch: 'AEP and Launch integration missing; unified data collection incomplete.',
+  aep_interact_ee: 'AEP interact/ee requests missing; behavioral data not sent to AEP.',
+  aep_config_id: 'AEP config ID missing; datastream routing incorrect.',
+  aep_page_view: 'Page view events not in AEP; journey and attribution incomplete.',
+  aep_scroll_depth: 'Scroll engagement not in AEP; content optimization data missing.',
+  aep_duplicate_events: 'Duplicate events inflate metrics; reporting accuracy compromised.',
+  aep_multiple_datastreams: 'Multiple datastreams may cause data duplication and inconsistency.',
+  aep_excessive_firing: 'Excessive events increase cost and noise; data quality degraded.',
+  aep_tracking_stability: 'Unstable tracking; data gaps and unreliable personalization.',
+  aep_button_click_tracking: 'AEP button clicks not tracked; CTA performance invisible in AEP.',
+  aep_form_interaction_tracking: 'Form interactions not in AEP; lead and conversion data incomplete.',
+  button_tracking_summary: 'Button tracking summary missing; CTA effectiveness not measurable.',
+};
+
+const DEFAULT_IMPACT = 'Incomplete analytics leads to unreliable reporting and weaker business decisions.';
+const PASS_IMPACT = 'No business impact; tracking is in place.';
+
 // Extend jsPDF type to include autoTable
 // NOSONAR: Interface name must match the external library's class name (jsPDF)
 declare module 'jspdf' {
@@ -48,6 +90,7 @@ export interface AuditExportData {
     status: string;
     details: string;
     recommendation: string;
+    impact: string;
     evidenceCount: number;
   }>;
   issues: Array<{
@@ -98,6 +141,13 @@ export function transformAuditData(
     return auditData.url || '/';
   };
 
+  // Helper: get business impact from scenario_id and status (non-technical)
+  const getImpact = (scenarioId: string, status: string): string => {
+    if (status === 'PASS') return PASS_IMPACT;
+    const sid = scenarioId || '';
+    return SCENARIO_BUSINESS_IMPACT[sid] ?? DEFAULT_IMPACT;
+  };
+
   // Transform pages/scenarios
   const pages = scenarios.map((scenario, index) => ({
     url: getUrl(scenario, index),
@@ -106,6 +156,7 @@ export function transformAuditData(
     status: scenario.status || 'UNKNOWN',
     details: scenario.details || '',
     recommendation: scenario.recommendation || '',
+    impact: getImpact(scenario.scenario_id || '', scenario.status || 'UNKNOWN'),
     evidenceCount: Array.isArray(scenario.evidence) ? scenario.evidence.length : 0,
   }));
 
@@ -430,10 +481,10 @@ export function generateCSVReport(data: AuditExportData): Blob {
   urlGroups.forEach((urlGroup, urlIndex) => {
     if (urlGroup.pages.length > 0) {
       csvData.push(`--- URL ${urlIndex + 1}: ${q(urlGroup.url)} ---`);
-      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation');
+      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Impact');
       urlGroup.pages.forEach((page) => {
         csvData.push(
-          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(page.status)},${q(page.details)},${q(page.recommendation)}`
+          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(page.status)},${q(page.details)},${q(page.recommendation)},${q(page.impact)}`
         );
       });
       csvData.push('');
@@ -486,10 +537,10 @@ export function generateXLSXReport(data: AuditExportData): Blob {
   const urlGroups = groupDataByUrl(data);
 
   // Sheet 2: Page-Based Results - All URLs grouped
-  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation']];
+  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation', 'Impact']];
   urlGroups.forEach((urlGroup, urlIndex) => {
     if (urlGroup.pages.length > 0) {
-      pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '']);
+      pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '', '']);
       urlGroup.pages.forEach((page) => {
         pageData.push([
           page.url,
@@ -498,6 +549,7 @@ export function generateXLSXReport(data: AuditExportData): Blob {
           page.status,
           page.details,
           page.recommendation,
+          page.impact,
         ]);
       });
       pageData.push([]); // Empty row separator
@@ -611,16 +663,18 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
       checkNewPage(20);
       addSubsectionHeader(`URL ${urlIndex + 1}: ${urlGroup.url}`);
       const pageTableData = [
-        ['Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation'],
+        ['Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation', 'Impact'],
       ];
       urlGroup.pages.forEach((page) => {
         const recommendation = page.recommendation || '';
+        const impact = page.impact || '';
         pageTableData.push([
           page.scenarioId,
           page.scenarioTitle.substring(0, 25) + (page.scenarioTitle.length > 25 ? '...' : ''),
           page.status,
           page.details.substring(0, 30) + (page.details.length > 30 ? '...' : ''),
           recommendation.substring(0, 40) + (recommendation.length > 40 ? '...' : ''),
+          impact.substring(0, 35) + (impact.length > 35 ? '...' : ''),
         ]);
       });
 
@@ -632,11 +686,12 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
         styles: { fontSize: 8 },
         headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
         columnStyles: {
-          0: { cellWidth: 30 },
-          1: { cellWidth: 35 },
-          2: { cellWidth: 20 },
-          3: { cellWidth: 40 },
-          4: { cellWidth: 40 },
+          0: { cellWidth: 28 },
+          1: { cellWidth: 32 },
+          2: { cellWidth: 18 },
+          3: { cellWidth: 35 },
+          4: { cellWidth: 35 },
+          5: { cellWidth: 37 },
         },
       });
       yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;
