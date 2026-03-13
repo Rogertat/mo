@@ -151,7 +151,7 @@ describe('Login Component', () => {
       fireEvent.click(submitButton);
       
       await waitFor(() => {
-        expect(mockRouter().push).toHaveBeenCalledWith('/dashboard');
+        expect(mockNavigate).toHaveBeenCalledWith('/dashboard');
       });
     });
 
