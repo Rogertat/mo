@@ -18,6 +18,39 @@ from sqlmodel import Session, select
 
 from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
 
+# Scenario ID -> business impact (non-technical, for stakeholders)
+SCENARIO_BUSINESS_IMPACT: Dict[str, str] = {
+    "adobe_analytics_beacons": "Unable to measure page visits; undermines web traffic reporting.",
+    "adobe_analytics_js": "No analytics data collection; marketing ROI cannot be measured.",
+    "adobe_launch": "Tag updates require code changes; slower campaigns and higher maintenance cost.",
+    "adobe_dtm": "Legacy implementation; higher risk of tracking gaps and inconsistent data.",
+    "button_click_tracking": "Cannot measure CTAs; conversion funnel and campaign effectiveness invisible.",
+    "cta_interaction_2": "Critical conversion actions not tracked; difficult to optimize conversions.",
+    "form_tracking_analysis": "Form engagement and drop-off not measured; poor lead quality insights.",
+    "page404_error_tagging": "Error page visits not captured; broken UX and lost opportunities invisible.",
+    "pagename_detection": "Page-level reporting unclear; harder to analyze content and user journeys.",
+    "rsid_detection": "Data may route to wrong report suite; reporting and segments could be wrong.",
+    "scroll_depth_tracking": "Content engagement unknown; cannot optimize layout or prioritize content.",
+    "multiple_server_calls": "Duplicate or excessive tracking; potential data inflation and cost.",
+    "form_tracking": "Form start or completion not tracked; incomplete funnel and attribution.",
+    "default_analytics_code": "Core analytics missing; entire digital measurement unreliable.",
+}
+DEFAULT_IMPACT = "Incomplete analytics leads to unreliable reporting and weaker business decisions."
+PASS_IMPACT = "No business impact; tracking is in place."
+
+
+def _get_impact(scenario_id: str, status: str) -> str:
+    """Return business impact for a scenario (PASS = no impact, else mapped or default)."""
+    if status == "PASS":
+        return PASS_IMPACT
+    sid = (scenario_id or "").strip()
+    if sid in SCENARIO_BUSINESS_IMPACT:
+        return SCENARIO_BUSINESS_IMPACT[sid]
+    for key in SCENARIO_BUSINESS_IMPACT:
+        if sid.startswith(key.replace("_2", "")) or key in sid:
+            return SCENARIO_BUSINESS_IMPACT[key]
+    return DEFAULT_IMPACT
+
 
 def _normalize_url(raw: Optional[str]) -> str:
     """Normalize URL for grouping (consistent with frontend)."""
@@ -147,7 +180,7 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
 
     # ----- Sheet 2: Page Results -----
     ws_pages = wb.create_sheet("Page Results", index=1)
-    page_headers = ["Page URL", "Scenario ID", "Scenario Title", "Status", "Details", "Recommendation"]
+    page_headers = ["Page URL", "Scenario ID", "Scenario Title", "Status", "Details", "Recommendation", "Impact"]
     row_num = 1
     for col_idx, h in enumerate(page_headers, start=1):
         ws_pages.cell(row=row_num, column=col_idx, value=h)
@@ -158,12 +191,14 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
         ws_pages.cell(row=row_num, column=1, value=f"URL {url_index + 1}: {url}")
         row_num += 1
         for scenario, _ in scenarios_list:
+            impact = _get_impact(scenario.scenario_id or "", scenario.status or "UNKNOWN")
             ws_pages.cell(row=row_num, column=1, value=url)
             ws_pages.cell(row=row_num, column=2, value=scenario.scenario_id or "N/A")
             ws_pages.cell(row=row_num, column=3, value=(scenario.scenario_title or "")[:255])
             ws_pages.cell(row=row_num, column=4, value=scenario.status or "UNKNOWN")
             ws_pages.cell(row=row_num, column=5, value=(scenario.details or "")[:1000])
             ws_pages.cell(row=row_num, column=6, value=(scenario.recommendation or "")[:1000])
+            ws_pages.cell(row=row_num, column=7, value=impact[:1000])
             row_num += 1
         row_num += 1  # empty row between URL groups
 
