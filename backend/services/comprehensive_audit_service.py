@@ -195,14 +195,11 @@ class ComprehensiveAuditService:
         audit_depth: str = "single",
         audit_session_id: str = None,
         audit_id: int = None,
-        audit_type: str = "adobe_launch",
+        audit_type: str = "launch",
     ) -> Dict[str, Any]:
         """
-        Create a comprehensive audit using real audit engine with real-time monitoring
-        Uses retry logic to handle MySQL connection issues during long-running operations
-
-        Supports multi-URL audits when audit_depth is not "single".
-        audit_type: "adobe_launch" (default) or "gtm" to choose which engine to run.
+        Create a comprehensive audit using real audit engine with real-time monitoring.
+        Supports launch (Adobe Launch/Analytics) or aep_websdk (AEP Web SDK) audit types.
         """
         # Use provided session ID or generate new one
         if not audit_session_id:
@@ -215,6 +212,9 @@ class ComprehensiveAuditService:
             return self._create_cancelled_result(url)
         
         try:
+            audit_type_normalized = str(audit_type or "launch").strip().lower()
+            audit_logger.info(f"Audit type: {audit_type_normalized}")
+
             # Normalize audit_depth to ensure consistent string comparison
             audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
             audit_logger.info(f"Audit depth received: '{audit_depth}'")
@@ -383,7 +383,7 @@ class ComprehensiveAuditService:
                             shared_context=shared_context,
                             semaphore=semaphore if shared_browser else None,
                             base_url=normalized_base_url,
-                            audit_type=audit_type,
+                            audit_type=audit_type_normalized,
                         )
                         for i, target_url in enumerate(batch_urls)
                     ]
@@ -951,7 +951,7 @@ class ComprehensiveAuditService:
         shared_context=None,
         semaphore=None,
         base_url: str = None,
-        audit_type: str = "adobe_launch",
+        audit_type: str = "launch",
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing
@@ -993,10 +993,17 @@ class ComprehensiveAuditService:
 
                 # Create a fresh database session for this parallel task
                 with DatabaseSessionManager() as audit_db:
-                    # GTM support removed: always use AdvancedAnalyticsAuditEngine
-                    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-                    engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
+                    audit_type_val = str(audit_type or "launch").strip().lower()
+                    if audit_type_val == "aep_websdk":
+                        from .aep_websdk_audit_engine import AepWebSdkAuditEngine
+                        engine = AepWebSdkAuditEngine(audit_db, shared_browser, shared_context)
+                        audit_logger.info("Using AEP Web SDK audit engine")
+                    else:
+                        from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                        engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
+                        audit_logger.info("Using Adobe Launch audit engine")
 
+                    # Run comprehensive audit for this URL
                     audit_data = await engine.run_comprehensive_audit(
                         normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url
                     )

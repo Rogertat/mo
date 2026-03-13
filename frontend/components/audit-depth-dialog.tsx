@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useState, useEffect } from "react"
 import {
   Dialog,
   DialogContent,
@@ -17,15 +17,23 @@ import { FileSearch, Clock } from "lucide-react"
 interface AuditDepthDialogProps {
   readonly open: boolean
   readonly onClose: () => void
-  readonly onConfirm: (depth: string) => void
+  readonly onConfirm: (depth: string, auditType: string) => void
   readonly projectName?: string
+  readonly defaultAuditType?: "adobe_launch" | "aep_websdk"
 }
 
-export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: AuditDepthDialogProps) {
+export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaultAuditType }: AuditDepthDialogProps) {
   const [selectedDepth, setSelectedDepth] = useState("single")
+  const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "adobe_launch")
+
+  useEffect(() => {
+    if (open && defaultAuditType) {
+      setAuditType(defaultAuditType)
+    }
+  }, [open, defaultAuditType])
 
   const handleConfirm = () => {
-    onConfirm(selectedDepth)
+    onConfirm(selectedDepth, auditType)
     onClose()
   }
 
@@ -44,7 +52,29 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName }: Audi
           </DialogDescription>
         </DialogHeader>
 
-        <div className="py-2.5 overflow-y-auto flex-1 min-h-0">
+        <div className="py-2.5 overflow-y-auto flex-1 min-h-0 space-y-3">
+          {/* Audit type selector */}
+          <div>
+            <Label className="text-sm font-medium mb-1.5 block">Audit Type</Label>
+            <RadioGroup value={auditType} onValueChange={setAuditType} className="space-y-2">
+              <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                <RadioGroupItem value="adobe_launch" id="audit-launch" className="mt-0.5" />
+                <Label htmlFor="audit-launch" className="flex-1 cursor-pointer">
+                  <div className="font-medium">Adobe Launch</div>
+                  <div className="text-sm text-gray-500">Validate DTM/Launch tags and rules</div>
+                </Label>
+              </div>
+              <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                <RadioGroupItem value="aep_websdk" id="audit-aep" className="mt-0.5" />
+                <Label htmlFor="audit-aep" className="flex-1 cursor-pointer">
+                  <div className="font-medium">AEP Web SDK</div>
+                  <div className="text-sm text-gray-500">Validate Alloy SDK, window.alloy, config ID, XDM</div>
+                </Label>
+              </div>
+            </RadioGroup>
+          </div>
+
+          <Label className="text-sm font-medium mb-1.5 block">Depth</Label>
           <RadioGroup value={selectedDepth} onValueChange={setSelectedDepth} className="space-y-2">
             <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
               <RadioGroupItem value="single" id="depth-single" className="mt-0.5" />

@@ -1,56 +1,104 @@
 "use client"
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { Building2, Eye, EyeOff } from 'lucide-react';
 
-// Inline SVG icons to eliminate lucide-react bundle on login page
-// This significantly reduces initial bundle size and TBT
-const UserIcon = ({ className }: { className?: string }) => (
-  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z" />
-  </svg>
-);
+import asset1Logo from '../Asset 1 1.png';
+import asset2Logo from '../Asset 2 1.png';
+import frame8028Logo from '../Frame 8028.png';
+import gdprLogo from '../gdpr-compliant 1.png';
+import group27Logo from '../Group 27.png';
+import image121Logo from '../image 121.png';
+import image124Logo from '../image 124.png';
+import owaspLogo from '../OWASP_black_logo 1.png';
+import leftPanelBg from '../image 1.png';
 
-const LockIcon = ({ className }: { className?: string }) => (
-  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
-  </svg>
-);
+// Validation functions
+const validateEmailInline = (email: string): { isValid: boolean; message?: string } => {
+  if (!email) return { isValid: false, message: 'Email is required' };
+  const emailRegex = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+  if (!emailRegex.test(email)) return { isValid: false, message: 'Please enter a valid email address' };
+  return { isValid: true };
+};
 
-const EyeIcon = ({ className }: { className?: string }) => (
-  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
-  </svg>
-);
+const validatePasswordInline = (password: string): { isValid: boolean; message?: string } => {
+  if (!password) return { isValid: false, message: 'Password is required' };
+  if (password.length < 8) return { isValid: false, message: 'Password must be at least 8 characters long' };
+  return { isValid: true };
+};
 
-const EyeOffIcon = ({ className }: { className?: string }) => (
-  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="20" height="20">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.88 9.88l-3.29-3.29m7.532 7.532l3.29 3.29M3 3l3.59 3.59m0 0A9.953 9.953 0 0112 5c4.478 0 8.268 2.943 9.543 7a10.025 10.025 0 01-4.132 5.411m0 0L21 21" />
-  </svg>
-);
+// Form validation hook
+const useLoginForm = () => {
+  const [values, setValues] = useState({ email: '', password: '' });
+  const [errors, setErrors] = useState<Record<string, string>>({});
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
-const CheckIcon = ({ className }: { className?: string }) => (
-  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24" width="16" height="16">
-    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-  </svg>
-);
+  const validateField = (field: 'email' | 'password', value: string) => {
+    const validator = field === 'email' ? validateEmailInline : validatePasswordInline;
+    const result = validator(value);
+    if (!result.isValid && result.message) {
+      setErrors(prev => ({ ...prev, [field]: result.message! }));
+      return false;
+    }
+    setErrors(prev => {
+      const newErrors = { ...prev };
+      delete newErrors[field];
+      return newErrors;
+    });
+    return true;
+  };
 
-// Memoize API URL to prevent re-computation on every render
+  const setFieldValue = (field: 'email' | 'password', value: string) => {
+    setValues(prev => ({ ...prev, [field]: value }));
+    if (touched[field] || !!errors[field]) {
+      validateField(field, value);
+    }
+  };
+
+  const setFieldTouched = (field: 'email' | 'password') => {
+    setTouched(prev => ({ ...prev, [field]: true }));
+    validateField(field, values[field]);
+  };
+
+  const validateForm = () => {
+    setTouched({ email: true, password: true });
+    const emailOk = validateField('email', values.email);
+    const passwordOk = validateField('password', values.password);
+    return emailOk && passwordOk;
+  };
+
+  const isValid = Object.keys(errors).length === 0 && values.email && values.password;
+
+  return { values, errors, touched, isSubmitting, isValid, setFieldValue, setFieldTouched, setIsSubmitting, validateForm };
+};
+
+// Error message components
+const FieldErrorMessage = ({ error, touched, id }: { error?: string; touched?: boolean; id?: string }) => {
+  if (!error || !touched) return null;
+  return <div id={id} className="mt-1 text-sm text-destructive" role="alert">{error}</div>;
+};
+
+const FormErrorMessage = ({ error }: { error?: string }) => {
+  if (!error) return null;
+  return (
+    <div className="mb-4 flex items-center gap-2 px-3 py-2 rounded-md border text-sm text-destructive bg-destructive/10 border-destructive/20" role="alert">
+      <span>{error}</span>
+    </div>
+  );
+};
+
+// Get API URL
 const getApiUrl = (): string => {
   if (typeof window === 'undefined') return '/api';
   
-  // Check environment variable first
   const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
   if (envApiUrl) {
-    // Ensure it ends with /api
     return envApiUrl.endsWith('/api') ? envApiUrl : `${envApiUrl}/api`;
   }
   
-  // Fallback: construct from port if available
   const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
-  
-  // Auto-detect from hostname
   const hostname = window.location.hostname.toLowerCase();
   if (hostname === 'localhost' || hostname === '127.0.0.1') {
     return `http://localhost:${port}/api`;
@@ -62,134 +110,107 @@ const getApiUrl = (): string => {
   return 'https://tagkpitest-api.xerago.com/api';
 };
 
+// SSO URL detection
+const getSSOUrlInline = (): string => {
+  const ssoUrl = import.meta.env.VITE_SSO_URL;
+  if (ssoUrl) return ssoUrl.endsWith('/') ? ssoUrl : `${ssoUrl}/`;
+  
+  const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
+  if (hostname.includes('test')) return 'https://autoanalyticstestsso.example.com/';
+  if (hostname.includes('demo') || hostname.includes('prod') || hostname.includes('live')) {
+    return 'https://autoanalyticsdemosso.example.com/';
+  }
+  return 'https://autoanalyticsdevsso.example.com/';
+};
+
+// Style constants
+const INPUT_STYLE = {
+  borderColor: '#E5E7EB',
+  backgroundColor: '#ffffff',
+  color: '#000000',
+  fontFamily: "'Space Grotesk', sans-serif"
+} as const;
+
+const LABEL_STYLE: React.CSSProperties = {
+  fontFamily: 'Inter, sans-serif',
+  fontSize: '15px',
+  fontWeight: 500,
+  color: '#0D0D0D',
+  margin: '0px 0px 6px'
+};
+
+const INPUT_BASE_STYLE: React.CSSProperties = {
+  fontFamily: 'Inter, sans-serif',
+  backgroundColor: '#FFFFFF',
+  fontSize: '15px',
+  color: '#0D0D0D',
+  height: '46.93px',
+  padding: '12px 16px',
+  WebkitBoxShadow: '0 0 0 1000px white inset',
+  boxShadow: '0 0 0 1000px white inset'
+};
+
+// Some setups import images as `{ src, width, height, ... }` instead of a string URL.
+// Normalize to a URL string so <img src="..."> always works.
+const imgUrl = (img: any): string => (typeof img === 'string' ? img : (img?.src ?? ''));
+
+const LEFT_PANEL_FOOTER_LOGOS = [
+  { src: imgUrl(asset1Logo), alt: 'Compliance badge 1' },
+  { src: imgUrl(asset2Logo), alt: 'Compliance badge 2' },
+  { src: imgUrl(frame8028Logo), alt: 'Compliance badge 3' },
+  { src: imgUrl(gdprLogo), alt: 'GDPR compliant' },
+  { src: imgUrl(group27Logo), alt: 'Compliance badge 4' },
+  { src: imgUrl(image121Logo), alt: 'Compliance badge 5' },
+  { src: imgUrl(image124Logo), alt: 'Compliance badge 6' },
+  { src: imgUrl(owaspLogo), alt: 'OWASP badge' },
+] as const;
+
 const NewLogin = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const [submitError, setSubmitError] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [loginError, setLoginError] = useState('');
-  const [formData, setFormData] = useState({
-    username: '',
-    password: '',
-    rememberMe: false
-  });
+  const [isProcessingSSO, setIsProcessingSSO] = useState(false);
+  const [loadingSSOCheck, setLoadingSSOCheck] = useState(true);
+  const [rememberMe, setRememberMe] = useState(false);
+  const [privacyPolicyAccepted, setPrivacyPolicyAccepted] = useState(false);
+  const [privacyPolicyError, setPrivacyPolicyError] = useState('');
+  const [ssoProviders, setSsoProviders] = useState<Array<{
+    id: string;
+    name: string;
+    display_name: string;
+    protocol: string;
+    is_active: boolean;
+    is_default: boolean;
+    is_connected: boolean;
+    login_url: string | null;
+  }>>([]);
+  const ssoSectionRef = useRef<HTMLDivElement>(null);
+  const hasLoadedSSO = useRef(false);
 
-  // Simple replaceHistory function - no hook needed
-  const replaceHistory = useCallback((path: string) => {
-    if (typeof window !== 'undefined') {
-      window.history.replaceState(null, '', path);
-    }
-  }, []);
-
-  // Icons are now inline SVGs - no need to defer rendering
-  // This eliminates the lucide-react bundle completely from login page
-
-  // Defer auth check aggressively to avoid blocking initial render
+  // Check if already logged in
   useEffect(() => {
-    let cleanup: (() => void) | undefined;
-    
-    const checkAuth = () => {
-      const authToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
-      if (authToken) {
-        navigate('/');
-        return;
-      }
-
-      // Handle browser back button - prevent going back to login if authenticated
-      const handlePopState = () => {
-        const currentAuthToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
-        if (currentAuthToken) {
-          window.history.pushState(null, '', '/');
-          navigate('/');
-        }
-      };
-
-      window.addEventListener('popstate', handlePopState);
-      cleanup = () => window.removeEventListener('popstate', handlePopState);
-    };
-
-    // Aggressively defer to avoid blocking - use multiple layers of deferral
-    if (typeof window !== 'undefined') {
-      // First defer with requestAnimationFrame, then scheduler
-      requestAnimationFrame(() => {
-        if ('scheduler' in window && 'postTask' in (window as any).scheduler) {
-          const task = (window as any).scheduler.postTask(checkAuth, { priority: 'background' });
-          return () => {
-            task.abort?.();
-            cleanup?.();
-          };
-        } else if ('requestIdleCallback' in window) {
-          const idleId = window.requestIdleCallback(checkAuth, { timeout: 500 });
-          return () => {
-            window.cancelIdleCallback(idleId);
-            cleanup?.();
-          };
-        } else {
-          // Multiple setTimeout layers to break up task
-          setTimeout(() => {
-            setTimeout(checkAuth, 0);
-          }, 0);
-          return cleanup;
-        }
-      });
+    const authToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
+    if (authToken) {
+      navigate('/');
     }
-    
-    return cleanup;
   }, [navigate]);
 
-  // Memoize handlers to prevent unnecessary re-renders
-  // Use functional updates to avoid dependency on loginError
-  const handleChange = useCallback((e: React.ChangeEvent<HTMLInputElement>) => {
-    const { name, value, type, checked } = e.target;
-    setFormData(prev => ({
-      ...prev,
-      [name]: type === 'checkbox' ? checked : value
-    }));
-    
-    // Clear error when typing - use functional update
-    setLoginError(prev => prev ? '' : prev);
-  }, []);
-
-  const togglePasswordVisibility = useCallback(() => {
-    setShowPassword(prev => !prev);
-  }, []);
-
-  // Memoize API URL to prevent re-computation
-  const apiUrl = useMemo(() => getApiUrl(), []);
-
-  const handleSubmit = useCallback(async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError('');
-
-    // Basic client-side validation to avoid backend 422 and React error
-    if (!formData.username && !formData.password) {
-      setLoginError('Enter email and password to sign in.');
-      return;
-    }
-    if (!formData.username) {
-      setLoginError('Enter your email to sign in.');
-      return;
-    }
-    if (!formData.password) {
-      setLoginError('Enter your password to sign in.');
-      return;
-    }
-    
+  // SSO login handler
+  const handleSSOLogin = useCallback(async (token: string) => {
     try {
-      // Call the backend login API
-      const response = await fetch(`${apiUrl}/login`, {
+      setIsProcessingSSO(true);
+      sessionStorage.setItem('session_token', token);
+      
+      const apiUrl = getApiUrl();
+      const response = await fetch(`${apiUrl}/sso/verify`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          email: formData.username, // Using username field as email
-          password: formData.password
-        })
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token })
       });
 
       if (response.ok) {
         const userData = await response.json();
-        
-        // Store auth in sessionStorage for security
         const sessionToken = `auth-token-${Date.now()}`;
         sessionStorage.setItem('authToken', sessionToken);
         sessionStorage.setItem('user', JSON.stringify({
@@ -200,13 +221,200 @@ const NewLogin = () => {
         }));
         sessionStorage.setItem('loginTime', new Date().toISOString());
         
-        // Set session expiry (8 hours)
         const expiryTime = new Date();
         expiryTime.setHours(expiryTime.getHours() + 8);
         sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
         
-        // Only use localStorage if "remember me" is checked
-        if (formData.rememberMe) {
+        setTimeout(() => {
+          navigate('/', { replace: true });
+        }, 100);
+      } else {
+        sessionStorage.removeItem('session_token');
+        setSubmitError('SSO authentication failed. Please try again.');
+        setIsProcessingSSO(false);
+        const url = new URL(window.location.href);
+        url.searchParams.delete('session_token');
+        window.history.replaceState({}, '', url.pathname);
+      }
+    } catch (error) {
+      sessionStorage.removeItem('session_token');
+      setSubmitError('SSO authentication error. Please try again.');
+      setIsProcessingSSO(false);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('session_token');
+      window.history.replaceState({}, '', url.pathname);
+    }
+  }, [navigate]);
+
+  // Fetch SSO providers
+  useEffect(() => {
+    if (hasLoadedSSO.current) return;
+    
+    let observer: IntersectionObserver | null = null;
+    let cancelled = false;
+
+    const loadSSOProviders = async () => {
+      if (cancelled || hasLoadedSSO.current) return;
+      hasLoadedSSO.current = true;
+      
+      try {
+        setLoadingSSOCheck(true);
+        const baseUrl = getApiUrl();
+        const providersUrl = baseUrl.endsWith('/api')
+          ? `${baseUrl}/public/sso/providers`
+          : `${baseUrl}/api/public/sso/providers`;
+        
+        const providersResp = await fetch(providersUrl, {
+          priority: 'low' as any,
+        });
+        if (providersResp.ok && !cancelled) {
+          const providersData = await providersResp.json();
+          const providers = (providersData && providersData.success && Array.isArray(providersData.providers))
+            ? providersData.providers
+            : [];
+          if (!cancelled) {
+            setSsoProviders(providers);
+          }
+        } else if (!cancelled) {
+          setSsoProviders([]);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          setSsoProviders([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoadingSSOCheck(false);
+        }
+      }
+    };
+
+    const checkAndObserve = () => {
+      if (ssoSectionRef.current && 'IntersectionObserver' in window) {
+        observer = new IntersectionObserver(
+          (entries) => {
+            entries.forEach((entry) => {
+              if (entry.isIntersecting && !cancelled && !hasLoadedSSO.current) {
+                if ('requestIdleCallback' in window) {
+                  requestIdleCallback(loadSSOProviders, { timeout: 2000 });
+                } else {
+                  setTimeout(loadSSOProviders, 1500);
+                }
+                observer?.disconnect();
+              }
+            });
+          },
+          { rootMargin: '50px' }
+        );
+        observer.observe(ssoSectionRef.current);
+      } else {
+        if ('requestIdleCallback' in window) {
+          requestIdleCallback(loadSSOProviders, { timeout: 2000 });
+        } else {
+          setTimeout(loadSSOProviders, 2000);
+        }
+      }
+    };
+
+    if ('requestIdleCallback' in window) {
+      const idleId = requestIdleCallback(checkAndObserve, { timeout: 1000 });
+      return () => {
+        cancelled = true;
+        cancelIdleCallback(idleId);
+        observer?.disconnect();
+      };
+    } else {
+      const timeoutId = setTimeout(checkAndObserve, 300);
+      return () => {
+        cancelled = true;
+        clearTimeout(timeoutId);
+        observer?.disconnect();
+      };
+    }
+  }, []);
+
+  // Handle SSO redirect
+  useEffect(() => {
+    const sessionToken = searchParams.get('session_token');
+    const ssoError = searchParams.get('sso_error');
+    
+    if (ssoError && !isProcessingSSO) {
+      setSubmitError('SSO authentication failed. Please try logging in again.');
+      setIsProcessingSSO(false);
+      const url = new URL(window.location.href);
+      url.searchParams.delete('sso_error');
+      window.history.replaceState({}, '', url.pathname);
+      return;
+    }
+    
+    if (sessionToken && !isProcessingSSO) {
+      handleSSOLogin(sessionToken);
+    }
+  }, [searchParams, isProcessingSSO, handleSSOLogin]);
+
+  const handleSSOButtonClick = useCallback((provider: typeof ssoProviders[0]) => {
+    const url = (provider.protocol === 'SAML') ? getSSOUrlInline() : (provider.login_url || getSSOUrlInline());
+    const disabled = loadingSSOCheck || !provider.is_active || !provider.is_connected || (provider.protocol !== 'SAML' && !provider.login_url);
+    if (disabled) return;
+    window.location.href = url;
+  }, [loadingSSOCheck]);
+
+  const {
+    values,
+    errors,
+    touched,
+    isSubmitting,
+    isValid,
+    setFieldValue,
+    setFieldTouched,
+    setIsSubmitting,
+    validateForm
+  } = useLoginForm();
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!validateForm()) return;
+    
+    if (!privacyPolicyAccepted) {
+      setPrivacyPolicyError('You must acknowledge the Privacy Policy to continue.');
+      return;
+    }
+    
+    setPrivacyPolicyError('');
+    setIsSubmitting(true);
+    setSubmitError('');
+    
+    try {
+      const apiUrl = getApiUrl();
+      const response = await fetch(`${apiUrl}/login`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          email: values.email,
+          password: values.password
+        })
+      });
+
+      if (response.ok) {
+        const userData = await response.json();
+        
+        const sessionToken = `auth-token-${Date.now()}`;
+        sessionStorage.setItem('authToken', sessionToken);
+        sessionStorage.setItem('user', JSON.stringify({
+          id: userData.id,
+          name: userData.name,
+          email: userData.email,
+          role: userData.role
+        }));
+        sessionStorage.setItem('loginTime', new Date().toISOString());
+        
+        const expiryTime = new Date();
+        expiryTime.setHours(expiryTime.getHours() + 8);
+        sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
+        
+        if (rememberMe) {
           localStorage.setItem('authToken', sessionToken);
           localStorage.setItem('user', JSON.stringify({
             id: userData.id,
@@ -216,183 +424,510 @@ const NewLogin = () => {
           }));
         }
         
-        // Prevent back navigation by replacing history entry
-        replaceHistory('/');
-        
-        // Redirect to dashboard
         navigate('/');
       } else {
         const errorData = await response.json().catch(() => ({}));
-        setLoginError(errorData.detail || 'Invalid email or password');
+        setSubmitError(errorData.detail || 'Invalid email or password');
       }
     } catch (error) {
-      console.error('Login error:', error);
-      setLoginError('Network error. Please try again.');
+      setSubmitError('Login failed. Please try again.');
+    } finally {
+      setIsSubmitting(false);
     }
-  }, [formData, replaceHistory, navigate, apiUrl]);
+  };
 
   return (
-    <div className="min-h-screen flex">
-      {/* Left Panel - Branding */}
-      <div className="hidden lg:flex lg:w-1/2 bg-gradient-to-br from-green-50 to-green-100 justify-center items-center">
-        <div className="text-center px-8 max-w-md">
-          {/* Logo - Using regular img for maximum control and performance */}
-          {/* Explicitly prevent Next.js from optimizing this image */}
-          <div className="mb-0" data-logo-container>
-            <img
-              src="/tagkpi_logo.png"
-              alt="TagKPI Logo"
-              width={250}
-              height={125}
-              loading="eager"
-              decoding="async"
-              className="mx-auto"
-              style={{ 
-                color: 'transparent',
-                display: 'block',
-                maxWidth: '100%',
-                height: 'auto'
-              }}
-            />
+    <div className="min-h-screen flex" style={{ fontFamily: "'Space Grotesk', sans-serif" }}>
+      {/* Left Side - Logo & Branding */}
+      <div 
+        className="hidden lg:flex lg:w-2/5 items-center justify-center relative overflow-hidden pb-14"
+        style={{
+          backgroundImage: `url('${imgUrl(leftPanelBg)}')`,
+          backgroundSize: 'cover',
+          backgroundPosition: 'center',
+          backgroundRepeat: 'no-repeat'
+        }}
+      >
+        {/* Gradient overlays */}
+        <div 
+          className="absolute top-0 right-0 w-80 h-80 pointer-events-none"
+          style={{
+            background: 'radial-gradient(circle at top right, rgba(34, 197, 94, 0.3) 0%, transparent 65%)',
+            filter: 'blur(50px)',
+            zIndex: 1
+          }}
+        />
+        
+        <div 
+          className="absolute bottom-0 left-0 w-80 h-80 pointer-events-none"
+          style={{
+            background: 'radial-gradient(circle at bottom left, rgba(34, 197, 94, 0.3) 0%, transparent 65%)',
+            filter: 'blur(50px)',
+            zIndex: 1
+          }}
+        />
+
+        <div className="text-center relative z-10">
+          <div className="relative z-20">
+            {/* Auto Analytics Logo */}
+            <div className="h-16 w-auto mb-4 mx-auto flex items-center justify-center">
+              <img
+                src="/tagkpi_logo.png"
+                alt="Auto Analytics"
+                className="h-16 w-auto"
+                width="64"
+                height="64"
+                loading="eager"
+                decoding="async"
+                style={{ contentVisibility: 'auto' }}
+              />
+            </div>
+            {/* Welcome message */}
+            <div className="mt-2 flex justify-center">
+              <p
+                style={{
+                  fontFamily: 'Inter, sans-serif',
+                  fontSize: '0.78rem',
+                  fontWeight: 500,
+                  color: 'rgb(26, 107, 67)',
+                  letterSpacing: '0.05em',
+                  textTransform: 'uppercase',
+                  maxWidth: '220px',
+                  lineHeight: 1.6,
+                  textAlign: 'center'
+                }}
+              >
+                Intelligent Analytics Automation
+              </p>
+            </div>
           </div>
-          
-          {/* Branding Text */}
-          <p className="text-lg text-gray-700 leading-relaxed text-center mt-4 whitespace-nowrap -ml-8">
-            Automate and Optimize Digital Analytics Implementation
-          </p>
+        </div>
+
+        {/* Footer marquee */}
+        <div className="absolute bottom-0 left-0 right-0 z-20">
+          <div className="bg-transparent py-2">
+            <div
+              className="px-4"
+              style={{
+                fontFamily: 'Inter, sans-serif',
+                fontSize: '0.7rem',
+                fontWeight: 600,
+                letterSpacing: '0.08em',
+                textTransform: 'uppercase',
+                color: 'rgba(26, 107, 67, 0.65)',
+                marginBottom: '10px',
+                textAlign: 'center'
+              }}
+            >
+              Built on Trust, Backed by Compliance
+            </div>
+            <div className="login-left-footer-marquee px-4" aria-label="Compliance and security badges">
+              <div className="login-left-footer-marquee__track">
+                {[...LEFT_PANEL_FOOTER_LOGOS, ...LEFT_PANEL_FOOTER_LOGOS].map((logo, idx) => (
+                  <img
+                    key={`${logo.src}-${idx}`}
+                    src={logo.src}
+                    alt={logo.alt}
+                    className="h-7 w-auto shrink-0 object-contain"
+                    loading="lazy"
+                    decoding="async"
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
         </div>
       </div>
-      
-      {/* Right Panel - Login Form */}
-      <div className="w-full lg:w-1/2 flex items-center justify-center p-8 bg-white">
-        <div className="w-full max-w-md">
-          {/* Form Header */}
-          <div className="mb-8">
-            <h2 className="text-lg font-semibold text-gray-800 mb-4">
-              Enter your credentials to access your account
-            </h2>
+
+      {/* Right Side - Login Form */}
+      <div className="w-full lg:w-3/5 flex items-center justify-center px-4 sm:px-6 lg:px-8" style={{ backgroundColor: '#ffffff' }}>
+        <div className="max-w-md w-full space-y-6">
+          <div className="text-left">
+            <h1
+              className="mb-1"
+              style={{
+                fontFamily: 'Inter, sans-serif',
+                fontSize: '26.4px',
+                fontWeight: 700,
+                lineHeight: 1.3,
+                color: 'rgb(13, 13, 13)',
+                margin: '0px 0px 4px'
+              }}
+            >
+              {isProcessingSSO ? 'Processing SSO authentication...' : 'Sign in to Auto Analytics'}
+            </h1>
           </div>
-          
-          {loginError && (
-            <div className="bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded-lg mb-6">
-              {loginError}
-            </div>
-          )}
-          
-          <form onSubmit={handleSubmit} className="space-y-4 text-left" noValidate>
-            {/* Email Field */}
-            <div>
-              <label htmlFor="username" className="block text-sm font-medium text-gray-900 mb-1">
-                Email
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <UserIcon className="h-5 w-5 text-gray-400" />
-                </div>
-                <input
-                  type="email"
-                  id="username"
-                  name="username"
-                  placeholder="Enter your email"
-                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                  value={formData.username}
-                  onChange={handleChange}
-                />
+
+          <div className="w-full">
+            {isProcessingSSO ? (
+              <div className="flex flex-col items-center justify-center py-8" role="status" aria-live="polite">
+                <div className="h-8 w-8 animate-spin rounded-full border-4 border-primary border-t-transparent mb-4" aria-hidden="true"></div>
+                <p className="text-sm text-muted-foreground">Authenticating via SSO...</p>
               </div>
-            </div>
-            
-            {/* Password Field */}
-            <div>
-              <label htmlFor="password" className="block text-sm font-medium text-gray-900 mb-1">
-                Password
-              </label>
-              <div className="relative">
-                <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                  <LockIcon className="h-5 w-5 text-gray-400" />
+            ) : (
+            <div className="space-y-3">
+              <form onSubmit={handleSubmit} className="space-y-3">
+                {/* Email Field */}
+                <div className="space-y-2" style={{ margin: '0px 0px 20px' }}>
+                  <label
+                    htmlFor="email"
+                    className="block"
+                    style={LABEL_STYLE}
+                  >
+                    Username / Email address
+                  </label>
+                  <div className="relative" style={{ margin: '6.375px 0px 0px' }}>
+                    <input
+                      id="email"
+                      type="email"
+                      placeholder="you@company.com"
+                      value={values.email}
+                      onChange={(e) => setFieldValue('email', e.target.value)}
+                      onBlur={(e) => {
+                        setFieldTouched('email');
+                        e.target.style.boxShadow = '0 0 0 1000px white inset';
+                      }}
+                      aria-describedby={touched.email && errors.email ? 'email-error' : undefined}
+                      aria-invalid={touched.email && errors.email ? 'true' : 'false'}
+                      className={`flex rounded-lg border ring-offset-background placeholder:text-[#9CA3AF] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 transition-all duration-200 autofill:bg-white autofill:shadow-[inset_0_0_0px_1000px_white] ${
+                        touched.email && errors.email 
+                          ? 'border-[#DC2626] focus:border-[#DC2626]' 
+                          : 'border-[#E5E7EB] focus:border-[#249E5E]'
+                      }`}
+                      style={{
+                        ...INPUT_BASE_STYLE,
+                        width: '400px',
+                      }}
+                      onFocus={(e) => {
+                        if (!touched.email || !errors.email) {
+                          e.target.style.boxShadow = '0 0 0 3px rgba(36, 158, 94, 0.15), 0 0 0 1000px white inset';
+                        } else {
+                          e.target.style.boxShadow = '0 0 0 3px rgba(220, 38, 38, 0.1), 0 0 0 1000px white inset';
+                        }
+                      }}
+                      required
+                    />
+                  </div>
+                  <FieldErrorMessage
+                    error={errors.email}
+                    touched={touched.email}
+                    id="email-error"
+                  />
                 </div>
-                <input
-                  type={showPassword ? "text" : "password"}
-                  id="password"
-                  name="password"
-                  placeholder="Enter your password"
-                  className="w-full pl-10 pr-12 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent"
-                  value={formData.password}
-                  onChange={handleChange}
-                />
+
+                {/* Password Field */}
+                <div className="space-y-2" style={{ margin: '0px 0px 20px' }}>
+                  <label 
+                    htmlFor="password" 
+                    className="block"
+                    style={LABEL_STYLE}
+                  >
+                    Password
+                  </label>
+                  <div className="relative w-full" style={{ margin: '6.375px 0px 0px', width: '400px' }}>
+                    <input
+                      id="password"
+                      type={showPassword ? 'text' : 'password'}
+                      placeholder="Enter your password"
+                      value={values.password}
+                      onChange={(e) => setFieldValue('password', e.target.value)}
+                      onBlur={(e) => {
+                        setFieldTouched('password');
+                        e.target.style.boxShadow = '0 0 0 1000px white inset';
+                      }}
+                      aria-describedby={touched.password && errors.password ? 'password-error' : undefined}
+                      aria-invalid={touched.password && errors.password ? 'true' : 'false'}
+                      className={`flex w-full rounded-lg border ring-offset-background placeholder:text-[#9CA3AF] focus-visible:outline-none disabled:cursor-not-allowed disabled:opacity-50 transition-all duration-200 autofill:bg-white autofill:shadow-[inset_0_0_0px_1000px_white] ${
+                        touched.password && errors.password 
+                          ? 'border-[#DC2626] focus:border-[#DC2626]' 
+                          : 'border-[#E5E7EB] focus:border-[#249E5E]'
+                      }`}
+                      style={{
+                        ...INPUT_BASE_STYLE,
+                        padding: '12px 48px 12px 16px',
+                      }}
+                      onFocus={(e) => {
+                        if (!touched.password || !errors.password) {
+                          e.target.style.boxShadow = '0 0 0 3px rgba(36, 158, 94, 0.15), 0 0 0 1000px white inset';
+                        } else {
+                          e.target.style.boxShadow = '0 0 0 3px rgba(220, 38, 38, 0.1), 0 0 0 1000px white inset';
+                        }
+                      }}
+                      required
+                    />
+                    <button
+                      type="button"
+                      className="absolute right-0 top-0 h-full flex items-center justify-center hover:bg-transparent cursor-pointer pr-3 pl-2"
+                      onClick={() => setShowPassword(!showPassword)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      style={{
+                        color: '#6b7280',
+                        background: 'transparent',
+                        border: 'none'
+                      }}
+                    >
+                      {showPassword ? (
+                        <Eye className="h-5 w-5" />
+                      ) : (
+                        <EyeOff className="h-5 w-5" />
+                      )}
+                    </button>
+                  </div>
+                  <FieldErrorMessage
+                    error={errors.password}
+                    touched={touched.password}
+                    id="password-error"
+                  />
+                </div>
+
+                <FormErrorMessage error={submitError} />
+
+                {/* Remember / Forgot / Privacy */}
+                <div className="space-y-3">
+                  <div 
+                    className="flex items-center justify-between" 
+                    style={{ 
+                      margin: '8px 0px 0px',
+                      width: '400px',
+                      height: '19.69px'
+                    }}
+                  >
+                    <label 
+                      className="inline-flex items-center"
+                      style={{
+                        fontFamily: 'Inter, sans-serif',
+                        fontSize: '0.875rem',
+                        fontWeight: 400,
+                        color: 'rgb(17, 24, 39)'
+                      }}
+                    >
+                      <input
+                        id="remember"
+                        type="checkbox"
+                        checked={rememberMe}
+                        onChange={(e) => setRememberMe(e.target.checked)}
+                        className="mr-2 h-4 w-4 rounded border-[#D1D5DB] accent-[#16A34A]"
+                      />
+                      <span
+                        style={{
+                          fontFamily: 'Inter, sans-serif',
+                          fontSize: '13.12px',
+                          color: '#6B7280',
+                          fontWeight: 400,
+                          lineHeight: 1.5
+                        }}
+                      >
+                        Remember me
+                      </span>
+                    </label>
+                    <a 
+                      href="/forgot-password" 
+                      className="inline-block transition-colors duration-150"
+                      style={{
+                        fontFamily: 'Inter, sans-serif',
+                        fontSize: '13.12px',
+                        fontWeight: 400,
+                        color: '#249E5E'
+                      }}
+                    >
+                      Forgot password?
+                    </a>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="flex items-start gap-2 leading-snug">
+                      <input
+                        type="checkbox"
+                        checked={privacyPolicyAccepted}
+                        onChange={(e) => {
+                          setPrivacyPolicyAccepted(e.target.checked);
+                          if (e.target.checked && privacyPolicyError) {
+                            setPrivacyPolicyError('');
+                          }
+                        }}
+                        className={`mt-[2px] h-4 w-4 rounded accent-[#16A34A] ${
+                          privacyPolicyError ? 'border-2 border-red-500' : 'border-[#D1D5DB]'
+                        }`}
+                      />
+                      <span
+                        style={{
+                          fontFamily: 'Inter, sans-serif',
+                          fontSize: '12px',
+                          color: privacyPolicyError ? 'rgb(239, 68, 68)' : '#6B7280',
+                          fontWeight: 400,
+                          lineHeight: 1.5,
+                          display: 'inline-block',
+                          maxWidth: '400px',
+                          whiteSpace: 'nowrap'
+                        }}
+                      >
+                        By signing in, you acknowledge and agree to the{' '}
+                        <a
+                          href="/privacy-policy"
+                          style={{
+                            color: privacyPolicyError ? 'rgb(239, 68, 68)' : 'rgb(36, 158, 94)',
+                            fontWeight: 500,
+                            textDecoration: 'none'
+                          }}
+                        >
+                          Privacy Policy
+                        </a>
+                      </span>
+                    </label>
+                    {privacyPolicyError && (
+                      <div className="flex items-center gap-2 text-sm text-red-500" role="alert">
+                        <svg
+                          className="h-5 w-5 flex-shrink-0"
+                          viewBox="0 0 20 20"
+                          fill="none"
+                          xmlns="http://www.w3.org/2000/svg"
+                          aria-hidden="true"
+                        >
+                          <circle cx="10" cy="10" r="10" fill="rgb(239, 68, 68)" />
+                          <path
+                            d="M10 6v4M10 13h.01"
+                            stroke="white"
+                            strokeWidth="2"
+                            strokeLinecap="round"
+                          />
+                        </svg>
+                        <span>{privacyPolicyError}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Submit Button */}
                 <button
-                  type="button"
-                  onClick={togglePasswordVisibility}
-                  className="absolute inset-y-0 right-0 pr-3 flex items-center"
-                  aria-label={showPassword ? "Hide password" : "Show password"}
+                  type="submit"
+                  className="rounded-xl flex items-center justify-center gap-2 disabled:pointer-events-none disabled:opacity-50"
+                  disabled={!values.email || !values.password || isSubmitting}
+                  style={{
+                    fontFamily: 'Inter, sans-serif',
+                    background: '#249E5E',
+                    cursor: 'pointer',
+                    boxShadow: 'none',
+                    border: 'none',
+                    fontWeight: 600,
+                    fontSize: '14.88px',
+                    color: '#FFFFFF',
+                    padding: '12px 24px',
+                    width: '400px',
+                    height: '48.98px',
+                    transition: 'all 0.18s'
+                  }}
                 >
-                  {showPassword ? (
-                    <EyeOffIcon className="h-5 w-5 text-gray-400 hover:text-gray-600" />
+                  {isSubmitting ? (
+                    <div className="flex items-center space-x-2">
+                      <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" />
+                      <span>Signing in...</span>
+                    </div>
                   ) : (
-                    <EyeIcon className="h-5 w-5 text-gray-400 hover:text-gray-600" />
+                    <>
+                      <span>Sign in</span>
+                      <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="lucide lucide-arrow-right" aria-hidden="true">
+                        <path d="M5 12h14"></path>
+                        <path d="m12 5 7 7-7 7"></path>
+                      </svg>
+                    </>
                   )}
                 </button>
-              </div>
-            </div>
-            
-            {/* Remember Me and Forgot Password */}
-            <div className="flex items-center justify-between text-center">
-              <div className="flex items-center">
-                <input
-                  type="checkbox"
-                  id="rememberMe"
-                  name="rememberMe"
-                  className="h-4 w-4 text-green-600 focus:ring-green-500 border-gray-300 rounded"
-                  checked={formData.rememberMe}
-                  onChange={handleChange}
-                />
-                <label htmlFor="rememberMe" className="ml-2 block text-sm text-gray-900">
-                  Remember me
-                </label>
-              </div>
-              <div className="text-sm">
-                <button 
-                  type="button" 
-                  className="text-gray-700 hover:text-green-700 transition-colors font-medium"
+              </form>
+
+              {/* SSO Section */}
+              <div className="mt-4" ref={ssoSectionRef}>
+                <div 
+                  className="flex items-center gap-4" 
+                  style={{ 
+                    margin: '24px 0px',
+                    width: '400px',
+                    height: '18px'
+                  }}
                 >
-                  Forgot password?
-                </button>
+                  <div className="flex-1 border-t border-gray-300"></div>
+                  <span className="text-xs uppercase text-muted-foreground">OR</span>
+                  <div className="flex-1 border-t border-gray-300"></div>
+                </div>
+
+                <div className="mt-3 space-y-2">
+                  {loadingSSOCheck ? (
+                    <button
+                      type="button"
+                      disabled
+                      className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0 disabled:pointer-events-none disabled:opacity-70"
+                      style={{
+                        fontFamily: 'Inter, sans-serif',
+                        backgroundColor: '#FFFFFF',
+                        color: '#0D0D0D',
+                        fontSize: '14.4px',
+                        fontWeight: 500,
+                        width: '400px',
+                        height: '46.93px',
+                        padding: '12px 24px'
+                      }}
+                    >
+                      <div className="flex items-center space-x-2" role="status">
+                        <div className="h-4 w-4 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden="true" />
+                        <span>Checking SSO...</span>
+                      </div>
+                    </button>
+                  ) : ssoProviders.length > 0 ? (
+                    ssoProviders.map((p) => {
+                      const disabled = !p.is_active || !p.is_connected || (p.protocol !== 'SAML' && !p.login_url);
+                      return (
+                        <button
+                          key={p.id || p.name}
+                          type="button"
+                          onClick={() => handleSSOButtonClick(p)}
+                          disabled={disabled}
+                          className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0 disabled:pointer-events-none disabled:opacity-70"
+                          style={{
+                            fontFamily: 'Inter, sans-serif',
+                            backgroundColor: '#FFFFFF',
+                            color: '#0D0D0D',
+                            fontSize: '14.4px',
+                            fontWeight: 500,
+                            width: '400px',
+                            height: '46.93px',
+                            padding: '12px 24px'
+                          }}
+                          title={!p.is_active ? 'SSO provider is disabled' : (!p.is_connected ? 'SSO provider is not connected' : '')}
+                        >
+                          <Building2 className="mr-2 h-5 w-5 text-[#16A34A]" />
+                          Sign in with SSO
+                        </button>
+                      );
+                    })
+                  ) : (
+                    // Fallback behavior (legacy): show a single SSO button even when the backend returns no providers.
+                    // This keeps SSO visible in the UI as before, using the configured/default SSO URL.
+                    <button
+                      type="button"
+                      onClick={() => {
+                        window.location.href = getSSOUrlInline();
+                      }}
+                      className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0 disabled:pointer-events-none disabled:opacity-70"
+                      style={{
+                        fontFamily: 'Inter, sans-serif',
+                        backgroundColor: '#FFFFFF',
+                        color: '#0D0D0D',
+                        fontSize: '14.4px',
+                        fontWeight: 500,
+                        width: '400px',
+                        height: '46.93px',
+                        padding: '12px 24px'
+                      }}
+                      title="Sign in with your organization's SSO"
+                    >
+                      <Building2 className="mr-2 h-5 w-5 text-[#16A34A]" />
+                      Sign in with SSO
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
-            
-            {/* Sign In Button */}
-            <div>
-              <button
-                type="submit"
-                className="w-full bg-green-600 text-white py-2 px-4 rounded-lg hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-green-500 focus:ring-offset-2 transition-colors flex items-center justify-center"
-              >
-                Sign in
-                <svg className="ml-2 h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-                </svg>
-              </button>
-            </div>
-            
-            {/* Separator */}
-            <div className="relative">
-              <div className="absolute inset-0 flex items-center">
-                <div className="w-full border-t border-gray-300" />
-              </div>
-              <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-white text-gray-700 font-medium">OR CONTINUE WITH</span>
-              </div>
-            </div>
-            
-            {/* SSO Button */}
-            <div>
-              <button
-                type="button"
-                className="w-full bg-blue-800 text-white py-2 px-4 rounded-lg hover:bg-blue-900 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:ring-offset-2 transition-colors flex items-center justify-center"
-              >
-                <CheckIcon className="mr-2 h-4 w-4" />
-                SSO
-              </button>
-            </div>
-          </form>
+            )}
+          </div>
         </div>
       </div>
     </div>

@@ -233,6 +233,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth,
+        audit_type: "launch",
       })
 
       // Show success message
