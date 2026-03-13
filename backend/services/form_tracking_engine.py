@@ -515,7 +515,24 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
     if audit_logger:
         audit_logger.info(f"Found {len(forms)} visible forms on the page")
     
-    # Track results for summary
+    if len(forms) == 0:
+        try:
+            page.off("request", on_request)
+        except Exception:
+            pass
+        if audit_logger:
+            audit_logger.info("No visible forms detected; skipping form tracking checks")
+        return {
+            "form_scenarios": [],
+            "scenario_results": [],
+            "total_scenarios": 0,
+            "passed_scenarios": 0,
+            "failed_scenarios": 0,
+            "forms_found": 0,
+            "tracking_beacons_captured": 0,
+        }
+    
+    # Track results for summary; only Form Start is validated per requirement
     scenario_results = []
     form_tracking_scenarios = []
     
@@ -524,8 +541,6 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
         
         for phase, action_fn in [
             ("formStart", _simulate_start),
-            ("fieldError", _simulate_error),
-            ("formSubmit", _simulate_submit)
         ]:
             try:
                 t0 = time.time()
