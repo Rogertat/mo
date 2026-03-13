@@ -26,6 +26,12 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipProvider,
+  TooltipTrigger,
+} from "@/components/ui/tooltip"
 import React, { useState, useEffect } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { Progress } from "@/components/ui/progress"
@@ -138,6 +144,83 @@ const issueCategories = [
 ]
 
 // Removed mock datasets; pagewise view is disabled until per-page data is available
+
+// Scenario ID to business impact mapping (same as in audit-export-utils.ts)
+const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
+  adobe_analytics_beacons: 'Unable to measure page visits; undermines web traffic reporting.',
+  adobe_analytics_js: 'No analytics data collection; marketing ROI and campaign performance cannot be measured.',
+  adobe_launch: 'Tag updates require code changes; slower campaigns and higher maintenance cost.',
+  adobe_dtm: 'Legacy implementation; higher risk of tracking gaps and inconsistent data.',
+  button_click_tracking: 'Cannot measure CTAs; conversion funnel and campaign effectiveness are invisible.',
+  cta_interaction_2: 'Critical conversion actions not tracked; difficult to optimize conversions.',
+  form_tracking_analysis: 'Form engagement and drop-off not measured; poor lead quality insights.',
+  form_tracking_1_start: 'Form start events missing; incomplete funnel and attribution.',
+  form_tracking_2_complete: 'Form completion not tracked; no reliable conversion metrics.',
+  page404_error_tagging: 'Error page visits not captured; broken UX and lost opportunities not visible.',
+  pagename_detection: 'Page-level reporting unclear; harder to analyze content and user journeys.',
+  rsid_detection: 'Data may route to wrong report suite; reporting and segments could be wrong.',
+  scroll_depth_tracking: 'Content engagement unknown; cannot optimize layout or prioritize content.',
+  multiple_server_calls: 'Duplicate or excessive tracking; potential data inflation and cost.',
+  default_analytics_code: 'Core analytics missing; entire digital measurement unreliable.',
+  implementation_type: 'Implementation type unknown; may impact data governance.',
+  page_name_reporting: 'Inconsistent page names; unreliable content and section reporting.',
+  environment_detection: 'Prod vs non-prod mixing risk; invalid production reporting.',
+  error_page_tagging: 'Error pages not tagged; error flows and user pain points invisible.',
+  hierarchy_language_props: 'Content hierarchy missing; limited segmentation and path analysis.',
+  multiple_report_suites: 'Data split across suites; harder to get single view of performance.',
+  performance_metrics: 'Cannot measure analytics performance; page speed and reliability unclear.',
+  aep_websdk_loaded: 'AEP Web SDK not loaded; experience events and personalization not available.',
+  aep_alloy_launch: 'AEP and Launch integration missing; unified data collection incomplete.',
+  aep_interact_ee: 'AEP interact/ee requests missing; behavioral data not sent to AEP.',
+  aep_config_id: 'AEP config ID missing; datastream routing incorrect.',
+  aep_page_view: 'Page view events not in AEP; journey and attribution incomplete.',
+  aep_scroll_depth: 'Scroll engagement not in AEP; content optimization data missing.',
+  aep_duplicate_events: 'Duplicate events inflate metrics; reporting accuracy compromised.',
+  aep_multiple_datastreams: 'Multiple datastreams may cause data duplication and inconsistency.',
+  aep_excessive_firing: 'Excessive events increase cost and noise; data quality degraded.',
+  aep_tracking_stability: 'Unstable tracking; data gaps and unreliable personalization.',
+  aep_button_click_tracking: 'AEP button clicks not tracked; CTA performance invisible in AEP.',
+  aep_form_interaction_tracking: 'Form interactions not in AEP; lead and conversion data incomplete.',
+  button_tracking_summary: 'Button tracking summary missing; CTA effectiveness not measurable.',
+};
+
+// Category to impact mapping (fallback when scenario IDs don't match)
+const CATEGORY_IMPACT: Record<string, string> = {
+  'Tag Presence Audit': 'Core analytics missing; entire digital measurement unreliable.',
+  'Library Validation': 'Implementation issues may cause data routing problems and inconsistent reporting.',
+  'Interaction Tracking Audit': 'Cannot measure CTAs; conversion funnel and campaign effectiveness are invisible.',
+  'Form & Engagement Tracking Audit': 'Form engagement and content interaction not measured; poor user behavior insights.',
+  'Error Detection': 'Error page visits not captured; broken UX and lost opportunities not visible.',
+  'Tracking Stability Audit': 'Unstable tracking; data gaps and unreliable personalization.',
+  'Tag Firing Behavior': 'Duplicate or excessive tracking; potential data inflation and cost.',
+};
+
+const DEFAULT_IMPACT = 'Incomplete analytics leads to unreliable reporting and weaker business decisions.';
+const PASS_IMPACT = 'No business impact; tracking is in place.';
+
+// Helper function to get impact for a category based on its scenarios
+const getCategoryImpact = (
+  category: string,
+  iterations: Array<{ scenario_id?: string; status: string }>
+): string => {
+  // If all iterations are PASS, return PASS_IMPACT
+  if (iterations.every(iter => iter.status === 'PASS')) {
+    return PASS_IMPACT;
+  }
+
+  // Try to find impact from scenario IDs (prioritize FAIL scenarios)
+  const failIterations = iterations.filter(iter => iter.status === 'FAIL');
+  const iterationsToCheck = failIterations.length > 0 ? failIterations : iterations;
+
+  for (const iter of iterationsToCheck) {
+    if (iter.scenario_id && SCENARIO_BUSINESS_IMPACT[iter.scenario_id]) {
+      return SCENARIO_BUSINESS_IMPACT[iter.scenario_id];
+    }
+  }
+
+  // Fallback to category-based impact
+  return CATEGORY_IMPACT[category] || DEFAULT_IMPACT;
+};
 
 export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
@@ -1305,12 +1388,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return (
       <div className="p-8">
         <div className="flex items-center justify-center py-12">
-        <div className="text-center">
+          <div className="text-center">
             <XCircle className="mx-auto h-12 w-12 text-red-600" />
             <p className="mt-4 text-sm font-semibold text-gray-900">Error Loading Results</p>
             <p className="mt-2 text-sm text-gray-600">{displayError}</p>
             <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
-        </div>
+          </div>
         </div>
       </div>
     )
@@ -1319,37 +1402,39 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   return (
     <div className="px-8 pt-4 pb-8">
       {/* Header */}
-      <div className="mb-6">
-        <Button variant="ghost" onClick={onBack} className="mb-3">
-          <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to Dashboard
-            </Button>
-        <div className="flex items-center justify-between">
+        <div className="mb-6">
+          <Button variant="ghost" onClick={onBack} className="mb-3">
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            Back to Dashboard
+          </Button>
+          <div className="flex items-center justify-between">
             <div>
-            <h1 className="mb-2 text-3xl font-bold text-gray-900 flex items-center gap-2">
-              Audit Results
-              {auditData?.technical_details?.audit_type === "aep_websdk" && (
-                <Badge variant="secondary" className="text-xs">AEP Web SDK</Badge>
-              )}
-            </h1>
-            <p className="text-sm text-gray-600 mb-0">Complete analysis of your website's analytics implementation</p>
+              <h1 className="mb-2 text-3xl font-bold text-gray-900 flex items-center gap-2">
+                Audit Results
+                {auditData?.technical_details?.audit_type === "aep_websdk" && (
+                  <Badge variant="secondary" className="text-xs">AEP Web SDK</Badge>
+                )}
+              </h1>
+              <p className="text-sm text-gray-600 mb-0">
+                Complete analysis of your website's analytics implementation
+              </p>
             </div>
+          </div>
         </div>
-      </div>
 
-      {/* Row 1: Analytic score (left) and Analytical Issues by Category (right) - Same Height */}
-      <div className="mb-4 grid gap-4 lg:grid-cols-[280px_1fr]">
+      {/* Row 1: Analytic score (left) and Analytical Issues by Category (right) - More compact */}
+      <div className="mb-4 grid gap-4 lg:grid-cols-[200px_1fr]">
         {/* Left: Analytic score */}
         <Card className="h-full">
-          <CardContent className="p-6 h-full flex flex-col">
+          <CardContent className="p-4 h-full flex flex-col">
             <div className="mb-3">
-              <h2 className="text-xl font-bold text-gray-900 text-center">Analytic score</h2>
+              <h2 className="text-lg font-bold text-gray-900 text-center">Analytic score</h2>
             </div>
             
             <div className="flex-1 flex items-center justify-center">
-              <div className="flex flex-col items-center">
-                <div className="relative mb-4">
-                  <svg width="260" height="130" viewBox="0 0 240 120" className="overflow-visible">
+              <div className="flex flex-col items-center w-full">
+                <div className="relative mb-3 w-full flex justify-center">
+                  <svg width="180" height="90" viewBox="0 0 240 120" className="overflow-visible">
                     {/* Background arc */}
                     <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
 
@@ -1371,20 +1456,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     )}
 
                     {/* Score text */}
-                    <text x="120" y="82" textAnchor="middle" className="text-3xl font-bold" fill="#1f2937">
+                    <text x="120" y="82" textAnchor="middle" className="text-4xl font-bold" fill="#1f2937">
                       {overallScore !== null ? overallScore : '--'}
                     </text>
-                    <text x="120" y="100" textAnchor="middle" className="text-xs" fill="#6b7280">
+                    <text x="120" y="100" textAnchor="middle" className="text-sm" fill="#6b7280">
                       {overallScore !== null ? 'out of 100' : ''}
                     </text>
                   </svg>
                 </div>
 
-                <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>{scoreStatus.label}</Badge>
+                <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor} text-xs px-2 py-0.5`}>{scoreStatus.label}</Badge>
                 
                 {/* PRD-based status description */}
                 {scoreStatus.description && (
-                  <p className="mb-0 text-center text-xs text-gray-600 px-2">
+                  <p className="mb-0 text-center text-xs text-gray-600">
                     {scoreStatus.description}
                   </p>
                 )}
@@ -1395,15 +1480,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
         {/* Right: Analytical Issues by Category */}
         <Card className="h-full">
-          <CardContent className="p-6">
+          <CardContent className="p-2.5">
             <div className="flex items-center justify-between mb-1">
-              <h2 className="text-xl font-bold text-gray-900">Analytical Issues by Category</h2>
+              <h2 className="text-sm font-bold text-gray-900">Analytical Issues by Category</h2>
               {overallScore !== null && overallScore <= 90 && (
                 <div className="relative overflow-hidden rounded-md animate-button-bounce">
                   {overallScore > 50 && overallScore <= 90 ? (
                     <Button 
-                      size="default"
-                      className="relative h-10 px-8 text-sm bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
+                      size="sm"
+                      className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
                       onClick={() => {
                         // Extract categories with FAIL/WARN issues
                         const categoriesWithIssues = categoryGroups
@@ -1442,8 +1527,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     </Button>
                   ) : overallScore <= 50 ? (
                     <Button 
-                      size="default"
-                      className="relative h-10 px-8 text-sm bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
+                      size="sm"
+                      className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
                       onClick={() => {
                         // Build URL with audit context params for AuthGuard bypass
                         // Get audit params from props first, then fallback to URL params
@@ -1471,24 +1556,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 </div>
               )}
             </div>
-            <p className="mb-4 text-sm text-gray-600">Each card shows the number of issues found in that category.</p>
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            <p className="mb-2 text-xs text-gray-600">Each card shows the number of issues found in that category.</p>
+            <div className="grid gap-2 md:grid-cols-3 auto-rows-auto items-stretch">
               {dynamicIssueCategories.map((category) => {
                 const Icon = category.icon
                 return (
-                  <Card key={category.name} className="cursor-pointer transition-shadow hover:shadow-md h-[75px]">
-                    <CardContent className="px-6 py-2 h-full flex items-center">
-                      <div className="flex items-center justify-between w-full">
-                        <div className="flex items-center gap-3">
-                          <div className={`flex h-10 w-10 items-center justify-center rounded-lg ${category.color}`}>
-                            <Icon className="h-5 w-5" />
-                          </div>
-                          <div>
-                            <p className="text-sm text-gray-600">{category.name}</p>
-                            <div className="flex items-baseline gap-2" title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}>
-                              <span className="text-lg font-bold text-gray-900">{category.count}</span>
-                              <span className="text-sm text-gray-600">{category.count === 1 ? 'issue' : 'issues'}</span>
-                            </div>
+                  <Card
+                    key={category.name}
+                    className="cursor-pointer transition-shadow hover:shadow-md h-full min-h-[48px] max-h-[48px]"
+                  >
+                    <CardContent className="px-2.5 py-1.5 h-full flex items-center">
+                      <div className="flex flex-row items-center gap-2 w-full">
+                        <div className={`flex h-6 w-6 items-center justify-center rounded-lg flex-shrink-0 ${category.color}`}>
+                          <Icon className="h-3.5 w-3.5" />
+                        </div>
+                        <div className="flex flex-col justify-center min-w-0 flex-1">
+                          <p className="text-[11px] font-medium text-gray-700 line-clamp-2 leading-tight">
+                            {category.name}
+                          </p>
+                          <div
+                            className="mt-0.5 flex items-baseline gap-1"
+                            title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}
+                          >
+                            <span className="text-xs font-semibold text-gray-900">{category.count}</span>
+                            <span className="text-[9px] text-gray-600">
+                              {category.count === 1 ? 'issue' : 'issues'}
+                            </span>
                           </div>
                         </div>
                       </div>
@@ -1502,22 +1595,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       </div>
 
       {/* Row 2: Audit Summary, Recommendations, and Benefits - Fixed Height */}
-      {/* Summary matches Health Score (280px), Recommendations and Benefits together match Issues section width (1fr) */}
-      {/* Each of Recommendations and Benefits matches the width of one issue card above */}
-      <div className="mb-4 grid gap-4 lg:grid-cols-[280px_1fr]">
-        {/* Left: Audit Summary - matches Health Score width */}
+      <div className="mb-4 grid gap-4 lg:grid-cols-3">
+        {/* Left: Audit Summary */}
         <Card className="h-[200px]">
           <CardHeader className="pb-3">
-            <CardTitle className="text-lg">Audit Summary</CardTitle>
+            <CardTitle className="text-base font-bold">Audit Summary</CardTitle>
           </CardHeader>
           <CardContent className="p-4 pt-0 space-y-3">
             <div className="flex items-center justify-between border-b border-gray-100 pb-2">
               <span className="text-sm text-gray-600">Total Pages Scanned</span>
-              <span className="text-base font-bold text-gray-900">{auditMetrics.totalPagesScanned}</span>
+              <span className="text-sm font-semibold text-gray-900">{auditMetrics.totalPagesScanned}</span>
             </div>
             <div className="flex items-center justify-between border-b border-gray-100 pb-2">
               <span className="text-sm text-gray-600">Total Issues Found</span>
-              <span className="text-base font-bold text-red-600">{auditMetrics.totalIssuesFound}</span>
+              <span className="text-sm font-semibold text-red-600">{auditMetrics.totalIssuesFound}</span>
             </div>
             <div className="flex items-center justify-between">
               <span className="text-sm text-gray-600">Last Audit</span>
@@ -1526,57 +1617,55 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </CardContent>
         </Card>
 
-        {/* Right: Recommendations and Benefits - together match the full width of Issues section above */}
-        <div className="grid gap-4 lg:grid-cols-2">
-          {/* Recommendations - takes 1/2 of the container width */}
-          <Card className="h-[200px] flex flex-col">
-            <CardHeader className="pb-3 pt-3">
-              <div className="flex items-center justify-between">
-                <CardTitle className="text-base">Recommendations</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent className="flex-1 overflow-hidden">
-              <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-                {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
-                  auditData!.recommendations.map((rec, idx) => {
-                    const auditType = auditData?.technical_details?.audit_type;
-                    const transformedRec = transformRecommendationForAuditType(rec, auditType);
-                    
-                    return (
-                      <div key={`recommendation-${idx}-${rec.substring(0, 30)}`} className="flex gap-3 rounded-lg border border-blue-200 bg-blue-50 p-2.5">
-                        <CheckCircle className="h-5 w-5 flex-shrink-0 text-blue-600" />
-                        <div className="text-sm text-blue-700">{transformedRec}</div>
-                      </div>
-                    );
-                  })
-                ) : (
-                  <div className="text-sm text-gray-500">No recommendations available.</div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-
-          {/* Benefits - takes 1/2 of the container width */}
-          <Card className="h-[200px] flex flex-col">
-            <CardHeader className="pb-3 pt-3">
-              <CardTitle className="text-base">Benefits</CardTitle>
-            </CardHeader>
-            <CardContent className="flex-1 overflow-hidden">
-              <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-                {computedBenefits.length > 0 ? (
-                  computedBenefits.map((benefit: string, idx: number) => (
-                    <div key={`benefit-${idx}-${benefit.substring(0, 20)}`} className="flex gap-3 rounded-lg border border-green-200 bg-green-50 p-2.5">
-                      <TrendingUp className="h-5 w-5 flex-shrink-0 text-green-600" />
-                      <div className="text-sm text-green-700">{benefit}</div>
+        {/* Center: Recommendations */}
+        <Card className="h-[200px] flex flex-col">
+          <CardHeader className="pb-3 pt-3">
+            <CardTitle className="text-base font-bold">Recommendations</CardTitle>
+          </CardHeader>
+          <CardContent className="flex-1 overflow-hidden pt-0">
+            <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+              {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
+                auditData!.recommendations.map((rec, idx) => {
+                  const auditType = auditData?.technical_details?.audit_type;
+                  const transformedRec = transformRecommendationForAuditType(rec, auditType);
+                  // Use AlertCircle for error-related recommendations, CheckCircle for others
+                  const isErrorRelated = transformedRec.toLowerCase().includes('error') || transformedRec.toLowerCase().includes('404');
+                  const IconComponent = isErrorRelated ? AlertCircle : CheckCircle;
+                  
+                  return (
+                    <div key={`recommendation-${idx}-${rec.substring(0, 30)}`} className="flex gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2">
+                      <IconComponent className="h-3.5 w-3.5 flex-shrink-0 text-blue-600 mt-0.5" />
+                      <div className="text-xs text-blue-700 leading-snug break-words min-w-0 flex-1">{transformedRec}</div>
                     </div>
-                  ))
-                ) : (
-                  <div className="text-sm text-gray-500">No benefits available. Benefits will be displayed here once recommendations are available.</div>
-                )}
-              </div>
-            </CardContent>
-          </Card>
-        </div>
+                  );
+                })
+              ) : (
+                <div className="text-xs text-gray-500">No recommendations available.</div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
+
+        {/* Right: Benefits */}
+        <Card className="h-[200px] flex flex-col">
+          <CardHeader className="pb-3 pt-3">
+            <CardTitle className="text-base font-bold">Benefits</CardTitle>
+          </CardHeader>
+          <CardContent className="flex-1 overflow-hidden pt-0">
+            <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+              {computedBenefits.length > 0 ? (
+                computedBenefits.map((benefit: string, idx: number) => (
+                  <div key={`benefit-${idx}-${benefit.substring(0, 20)}`} className="flex gap-2 rounded-lg border border-green-200 bg-green-50 p-2">
+                    <TrendingUp className="h-3.5 w-3.5 flex-shrink-0 text-green-600 mt-0.5" />
+                    <div className="text-xs text-green-700 leading-snug break-words min-w-0 flex-1">{benefit}</div>
+                  </div>
+                ))
+              ) : (
+                <div className="text-xs text-gray-500">No benefits available. Benefits will be displayed here once recommendations are available.</div>
+              )}
+            </div>
+          </CardContent>
+        </Card>
       </div>
 
       {/* Row 3: Issue List - Full Width with Lazy Loading */}
@@ -1679,23 +1768,80 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     </div>
                   )}
 
-                  {ug.categories.map((cat, cIdx) => {
-                    return (
-                      <div key={cat.category + '-' + cIdx} className="px-4 py-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-3">
-                            <Badge variant="outline" className="font-normal">
-                              {cat.category}
-                            </Badge>
-                            <div className="text-sm font-semibold text-gray-900">{cat.displayTitle}</div>
-                          </div>
-                          <span className={cat.groupStatus === 'FAIL' ? 'text-red-600 text-sm font-semibold' : 'text-yellow-600 text-sm font-semibold'}>
-                            {cat.groupStatus}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {/* Table structure for categories */}
+                  {ug.categories.length > 0 && (
+                    <div className="overflow-x-auto">
+                      <table className="w-full border-collapse">
+                        <thead>
+                          <tr className="border-b border-gray-200 bg-gray-50">
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[180px]">
+                              Category
+                            </th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[280px]">
+                              Issue Title
+                            </th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[250px] max-w-[300px] w-[300px]">
+                              Impact
+                            </th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">
+                              Status
+                            </th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ug.categories.map((cat, cIdx) => {
+                            const impact = getCategoryImpact(cat.category, cat.iterations);
+                            return (
+                              <tr 
+                                key={cat.category + '-' + cIdx} 
+                                className="border-b border-gray-100 hover:bg-gray-50"
+                              >
+                                {/* Category column */}
+                                <td className="px-4 py-3 align-top">
+                                  <Badge variant="outline" className="font-normal whitespace-nowrap">
+                                    {cat.category}
+                                  </Badge>
+                                </td>
+                                
+                                {/* Issue Title column */}
+                                <td className="px-4 py-3 align-top">
+                                  <div className="text-sm font-semibold text-gray-900">
+                                    {cat.displayTitle}
+                                  </div>
+                                </td>
+                                
+                                {/* Impact column with line-clamp and tooltip */}
+                                <td className="px-4 py-3 align-top">
+                                  <TooltipProvider>
+                                    <Tooltip>
+                                      <TooltipTrigger asChild>
+                                        <div className="text-sm text-gray-700 line-clamp-2 cursor-help">
+                                          {impact}
+                                        </div>
+                                      </TooltipTrigger>
+                                      <TooltipContent 
+                                        side="top" 
+                                        className="max-w-md p-3 text-sm bg-gray-900 text-white z-50"
+                                      >
+                                        <p className="whitespace-normal">{impact}</p>
+                                      </TooltipContent>
+                                    </Tooltip>
+                                  </TooltipProvider>
+                                </td>
+                                
+                                {/* Status column */}
+                                <td className="px-4 py-3 align-top">
+                                  <span className={`${cat.groupStatus === 'FAIL' ? 'text-red-600' : 'text-yellow-600'} text-sm font-semibold whitespace-nowrap`}>
+                                    {cat.groupStatus}
+                                  </span>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
