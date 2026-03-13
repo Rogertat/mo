@@ -164,6 +164,12 @@ export interface ProjectAudits {
   audits: AnalyticsPresenceAudit[]
 }
 
+export interface DetectLaunchersResponse {
+  adobe?: boolean
+  gtm?: boolean
+  error?: string
+}
+
 // Audit API service
 export class AuditApiService {
   // Detect Adobe and/or GTM on a URL (used to show launcher dropdown when both present)

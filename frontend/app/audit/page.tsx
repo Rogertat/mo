@@ -408,8 +408,8 @@ export default function AuditPage() {
     try {
       const detected = await AuditApiService.detectLaunchers(auditUrl)
       setLauncherDetection({
-        adobe: detected.adobe,
-        gtm: detected.gtm,
+        adobe: !!detected.adobe,
+        gtm: !!detected.gtm,
         error: detected.error ?? undefined,
       })
       const both = detected.adobe && detected.gtm
@@ -620,7 +620,7 @@ export default function AuditPage() {
         onConfirm={(depth, auditType) => handleDepthConfirm(depth, auditType)}
         projectName={selectedProject?.title || selectedProject?.project_name}
         defaultAuditType={
-          (searchParams.get("auditType") as AuditType) ?? "adobe_launch"
+          searchParams.get("auditType") === "aep_websdk" ? "aep_websdk" : "adobe_launch"
         }
       />
 
