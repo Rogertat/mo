@@ -66,7 +66,7 @@ export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedC
             return (
               <div 
                 key={`card-${index}-${card.label}`}
-                className="flex items-center space-x-4 rounded-lg border p-4 bg-white shadow-sm"
+                className="flex items-center space-x-4 rounded-lg border border-gray-200 p-4 bg-white shadow-md transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5"
                 data-testid={`metric-card-${card.label.toLowerCase().replace(/\s+/g, '-')}`}
               >
                 <div className={`rounded-full ${card.bgColor} p-2 flex-shrink-0`}>
