@@ -1075,7 +1075,7 @@ export default function Dashboard() {
       {/* Bento Grid Layout */}
       <div className="grid grid-cols-12 gap-6">
         {/* Combined Container: Project Setup */}
-        <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative transition-all duration-200 hover:shadow-lg hover:-translate-y-1">
+        <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
             {/* Project Setup Container - Dynamic */}
             <div className="px-6 pb-6 pt-6">
               {/* Step 1: Domain URL Input - Always visible */}
@@ -1104,7 +1104,7 @@ export default function Dashboard() {
                       value={domainUrl}
                       onChange={(e) => setDomainUrl(e.target.value)}
                       disabled={isScanning || isCreatingProject}
-                      className="w-full px-4 py-2.5 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-green-500 focus:border-transparent disabled:bg-gray-100 disabled:cursor-not-allowed"
+                      className="w-full px-4 py-2.5 rounded-md border border-gray-200 bg-white hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary/15 focus:ring-offset-2 focus:border-primary disabled:bg-gray-50 disabled:cursor-not-allowed"
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
                           handleStartSmartScan();
@@ -1119,7 +1119,7 @@ export default function Dashboard() {
                     <Button 
                       onClick={handleStartSmartScan}
                       disabled={!domainUrl.trim() || isCreatingProject || isScanning}
-                      className="bg-green-600 hover:bg-green-700 text-white px-6 py-2.5 h-10 rounded-lg shadow-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                      className="px-6 py-2.5 h-10 rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                     >
                       <Plus className="mr-1 h-4 w-4" />
                       {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Create Project"}
@@ -1155,7 +1155,7 @@ export default function Dashboard() {
 
         {/* Stats Section - Metrics Cards */}
         {dashboardCounts.total_projects > 0 && (
-          <div className="col-span-12 rounded-2xl border border-neutral-200 bg-card relative transition-all duration-200 hover:shadow-lg hover:-translate-y-1">
+          <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
             <div className="px-4 pt-4 pb-4">
               <Suspense fallback={<LoadingFallback />}>
                 <WelcomeCard 

@@ -24,7 +24,7 @@ import {
   triggerDynamicImplementation,
   prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 // Interface for Adobe IMS OAuth response
 interface AdobeOAuthResponse {
@@ -764,24 +764,50 @@ export function AutoTagConfigureForm({
                       <span className="text-lg font-semibold text-foreground">
                         Integration
                       </span>
-                      <Tabs
-                        value={deployOption}
-                        onValueChange={(value) =>
-                          setDeployOption(value as "adobe" | "websdk" | "tealium")
-                        }
-                      >
-                        <TabsList className="w-full sm:w-auto justify-start sm:justify-center">
-                          <TabsTrigger value="adobe" disabled={step !== 1}>
-                            Adobe
-                          </TabsTrigger>
-                          <TabsTrigger value="websdk" disabled={step !== 1}>
-                            Web SDK
-                          </TabsTrigger>
-                          <TabsTrigger value="tealium" disabled={step !== 1}>
+                      <div className="flex flex-col sm:flex-row gap-4 w-full sm:w-auto">
+                        {/* Adobe Launch Dropdown */}
+                        <div className="flex-1 sm:flex-initial min-w-[200px]">
+                          <Label htmlFor="adobe-launch-select" className="text-sm text-muted-foreground mb-2 block">
+                            Adobe Launch
+                          </Label>
+                          <Select
+                            value={deployOption === "adobe" || deployOption === "websdk" ? deployOption : ""}
+                            onValueChange={(value) => {
+                              setDeployOption(value as "adobe" | "websdk");
+                            }}
+                            disabled={step !== 1}
+                          >
+                            <SelectTrigger id="adobe-launch-select" className="w-full">
+                              <SelectValue placeholder="Select analytics" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="adobe">Adobe Analytics</SelectItem>
+                              <SelectItem value="websdk">Web SDK</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        
+                        {/* Tealium Option */}
+                        <div className="flex-1 sm:flex-initial min-w-[200px]">
+                          <Label htmlFor="tealium-select" className="text-sm text-muted-foreground mb-2 block">
                             Tealium
-                          </TabsTrigger>
-                        </TabsList>
-                      </Tabs>
+                          </Label>
+                          <Select
+                            value={deployOption === "tealium" ? "tealium" : ""}
+                            onValueChange={(value) => {
+                              setDeployOption(value as "tealium");
+                            }}
+                            disabled={step !== 1}
+                          >
+                            <SelectTrigger id="tealium-select" className="w-full">
+                              <SelectValue placeholder="Select Tealium" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="tealium">Tealium</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 </CardContent>
@@ -794,11 +820,17 @@ export function AutoTagConfigureForm({
             <Card>
               <CardHeader>
                 <CardTitle>
-                  {isTealium(selectedAnalyticsTool) ? "Tealium iQ Credentials" : "Adobe Analytics Credentials"}
+                  {isTealium(selectedAnalyticsTool)
+                    ? "Tealium iQ Credentials"
+                    : isWebSdk(selectedAnalyticsTool)
+                    ? "Adobe Web SDK Credentials"
+                    : "Adobe Analytics Credentials"}
                 </CardTitle>
                 <CardDescription>
-                  {isTealium(selectedAnalyticsTool) 
+                  {isTealium(selectedAnalyticsTool)
                     ? "Enter your Tealium iQ API credentials."
+                    : isWebSdk(selectedAnalyticsTool)
+                    ? "Enter your Adobe Web SDK API credentials to authenticate with Adobe IMS."
                     : "Enter your Adobe Analytics API credentials to authenticate with Adobe IMS."}
                 </CardDescription>
               </CardHeader>

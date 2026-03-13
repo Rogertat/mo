@@ -10,6 +10,8 @@ import sys
 import time
 import platform
 import logging
+import os
+import random
 from datetime import datetime
 from typing import Dict, Any, Optional
 from playwright.async_api import async_playwright
@@ -18,6 +20,62 @@ logger = logging.getLogger(__name__)
 
 # AEP Web SDK: Launch or _satellite or window.alloy + /interact or /ee (no Edge host)
 AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]
+
+
+def _load_proxy_from_env() -> Optional[Dict[str, str]]:
+    """
+    Load a single proxy configuration for Playwright from WEBSHARE_PROXIES.
+
+    WEBSHARE_PROXIES format (in .env):
+      WEBSHARE_PROXIES=host:port:user:pass,host2:port2:user2:pass2,...
+
+    Returns a dict suitable for Playwright's 'proxy' option or None if disabled/unavailable.
+    """
+    enable_proxy_rotation = (
+        os.getenv("ENABLE_PROXY_ROTATION", "false").lower() == "true"
+    )
+    if not enable_proxy_rotation:
+        return None
+
+    raw = os.getenv("WEBSHARE_PROXIES", "")
+    entries = [e.strip() for e in raw.split(",") if e.strip()]
+    if not entries:
+        logger.info(
+            "ENABLE_PROXY_ROTATION=true but WEBSHARE_PROXIES is empty; running quick scan without proxy."
+        )
+        return None
+
+    valid_proxies: list[Dict[str, str]] = []
+    for entry in entries:
+        parts = entry.split(":")
+        if len(parts) != 4:
+            logger.warning(
+                "Invalid proxy entry in WEBSHARE_PROXIES "
+                "(expected host:port:user:pass): %s",
+                entry,
+            )
+            continue
+        host, port, user, pwd = parts
+        valid_proxies.append(
+            {
+                "server": f"http://{host}:{port}",
+                "username": user,
+                "password": pwd,
+            }
+        )
+
+    if not valid_proxies:
+        logger.info(
+            "No valid proxies parsed from WEBSHARE_PROXIES; running quick scan without proxy."
+        )
+        return None
+
+    chosen = random.choice(valid_proxies)
+    logger.info(
+        "Quick analytics scan using Webshare proxy with host %s (rotation enabled).",
+        chosen.get("server", ""),
+    )
+    return chosen
 
 
 def run_quick_scan_in_thread(scan_url: str, scan_session_id: Optional[str]) -> Dict[str, Any]:
@@ -280,15 +338,23 @@ class QuickAnalyticsScanService:
 
         try:
             self.playwright = await async_playwright().start()
-            self.browser = await self.playwright.chromium.launch(
-                headless=True,
-                args=[
-                    '--ignore-certificate-errors',
-                    '--ignore-certificate-errors-spki-list',
-                    '--disable-web-security',
-                    '--disable-features=IsolateOrigins,site-per-process',
-                ]
-            )
+
+            # Load a single proxy for this quick scan run if enabled
+            proxy = _load_proxy_from_env()
+
+            launch_kwargs: Dict[str, Any] = {
+                "headless": True,
+                "args": [
+                    "--ignore-certificate-errors",
+                    "--ignore-certificate-errors-spki-list",
+                    "--disable-web-security",
+                    "--disable-features=IsolateOrigins,site-per-process",
+                ],
+            }
+            if proxy:
+                launch_kwargs["proxy"] = proxy
+
+            self.browser = await self.playwright.chromium.launch(**launch_kwargs)
             
             self.context = await self.browser.new_context(
                 ignore_https_errors=True,
