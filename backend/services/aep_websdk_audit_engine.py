@@ -101,8 +101,7 @@ class AepWebSdkAuditEngine:
                 ]
                 scenario_results.extend(ui_cta_scenarios)
 
-            if form_results:
-                scenario_results.extend(form_results.get("form_scenarios", []))
+            # Form: aggregate Form Start scenario added in _generate_aep_scenario_results when forms exist
 
             if page404_results:
                 scenario_results.append(page404_results)
@@ -1177,13 +1176,11 @@ class AepWebSdkAuditEngine:
             })
 
         # ------------------------------------------------------------------
-        # AEP-specific Form Interaction Tracking (formStart focus)
+        # AEP Form Start Tracking (only when forms exist; skip when no forms)
         # ------------------------------------------------------------------
-        if form_results is not None:
+        forms_found = form_results.get("forms_found", 0) if form_results else 0
+        if form_results is not None and forms_found > 0:
             scenario_results = form_results.get("scenario_results", []) or []
-
-            # All formStart phases we attempted
-            total_formstart_attempts = len([r for r in scenario_results if r.get("phase") == "formStart"])
 
             # AEP-only hits for formStart
             aep_formstart_results = [
@@ -1196,53 +1193,43 @@ class AepWebSdkAuditEngine:
                 form_id = int(r.get("form", 0) or 0)
                 if form_id not in forms_with_aep:
                     forms_with_aep[form_id] = 0
-                # We treat each recorded PASS as at least one call; if in the future
-                # we store an explicit call-count, this can be refined.
                 forms_with_aep[form_id] += 1
 
             total_forms = len({r.get("form") for r in scenario_results if r.get("phase") == "formStart"})
             forms_with_aep_count = len(forms_with_aep)
             forms_with_duplicates = [fid for fid, cnt in forms_with_aep.items() if cnt > 1]
 
-            if total_forms == 0:
-                form_status = "WARN"
+            if forms_with_aep_count == 0:
+                form_status = "FAIL"
                 form_details = (
-                    "No visible forms were detected during the AEP audit, so form interaction tracking "
-                    "could not be evaluated."
+                    f"Detected {total_forms} visible form(s), but none of the simulated formStart "
+                    "interactions produced AEP Web SDK events. Form start is not tracked in AEP."
                 )
-                form_reco = "If forms exist on other pages or states, run the audit on those URLs as well."
+                form_reco = "Configure AEP Web SDK sendEvent for form start (e.g., field focus/input)."
             else:
-                if forms_with_aep_count == 0:
-                    form_status = "FAIL"
+                if forms_with_duplicates:
+                    form_status = "WARN"
+                    dup_list = ", ".join(str(fid) for fid in forms_with_duplicates)
                     form_details = (
-                        f"Detected {total_forms} visible form(s), but none of the simulated formStart "
-                        "interactions produced AEP Web SDK events. Form start/interaction is not tracked in AEP."
+                        f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
+                        "produced AEP events for formStart. Some forms appear to fire multiple "
+                        f"events for a single formStart interaction (forms: {dup_list})."
                     )
-                    form_reco = "Configure AEP Web SDK sendEvent for form start/interaction (e.g., field focus/input)."
+                    form_reco = (
+                        "Review AEP Web SDK form tracking rules to avoid generating multiple sendEvent "
+                        "calls for a single form start."
+                    )
                 else:
-                    if forms_with_duplicates:
-                        form_status = "WARN"
-                        dup_list = ", ".join(str(fid) for fid in forms_with_duplicates)
-                        form_details = (
-                            f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
-                            "produced AEP events for formStart. Some forms appear to fire multiple "
-                            f"events for a single formStart interaction (forms: {dup_list})."
-                        )
-                        form_reco = (
-                            "Review AEP Web SDK form tracking rules to avoid generating multiple sendEvent "
-                            "calls for a single form start/interaction."
-                        )
-                    else:
-                        form_status = "PASS"
-                        form_details = (
-                            f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
-                            "produced AEP Web SDK events for formStart with no apparent duplicates."
-                        )
-                        form_reco = "Form start/interaction tracking via AEP Web SDK is implemented correctly."
+                    form_status = "PASS"
+                    form_details = (
+                        f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
+                        "produced AEP Web SDK events for formStart with no apparent duplicates."
+                    )
+                    form_reco = "Form start tracking via AEP Web SDK is implemented correctly."
 
             scenarios.append({
-                "scenario_id": "aep_form_interaction_tracking",
-                "scenario_title": "AEP Form Start / Interaction Tracking",
+                "scenario_id": "aep_form_start_tracking",
+                "scenario_title": "AEP Form Start Tracking",
                 "status": form_status,
                 "evidence": [
                     f"Forms detected (formStart attempts): {total_forms}",

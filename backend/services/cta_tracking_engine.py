@@ -923,12 +923,54 @@ def _has_web_interaction_in_payload(post_data: str) -> Tuple[bool, Optional[str]
     return False, None, None
 
 
+def _extract_event_type_from_payload(post_data: str) -> Optional[str]:
+    """Extract eventType from AEP POST payload for duplicate detection."""
+    if not post_data:
+        return None
+    try:
+        payload = json.loads(post_data) if isinstance(post_data, str) else post_data
+        if not isinstance(payload, dict):
+            return None
+        if isinstance(payload.get("events"), list):
+            for ev in payload["events"]:
+                if isinstance(ev, dict):
+                    xdm = ev.get("xdm")
+                    if isinstance(xdm, dict) and xdm.get("eventType"):
+                        return str(xdm["eventType"])
+        if isinstance(payload.get("xdm"), dict) and payload["xdm"].get("eventType"):
+            return str(payload["xdm"]["eventType"])
+        if payload.get("eventType"):
+            return str(payload["eventType"])
+    except (json.JSONDecodeError, TypeError, KeyError):
+        pass
+    return None
+
+
+def _detect_duplicates_within_window(hits: List[Dict], window_secs: float = 1.0) -> Tuple[bool, int]:
+    """Same event_type within window_secs = duplicate. Returns (is_duplicate, duplicate_count)."""
+    if len(hits) <= 1:
+        return False, 0
+    by_event_type: Dict[str, List[float]] = {}
+    for h in hits:
+        et = (h.get("event_type") or "unknown").strip().lower()
+        by_event_type.setdefault(et, []).append(h["ts"])
+    dup_count = 0
+    for et, timestamps in by_event_type.items():
+        if len(timestamps) >= 2:
+            timestamps.sort()
+            if timestamps[-1] - timestamps[0] <= window_secs:
+                dup_count += len(timestamps)
+    return dup_count > 0, dup_count
+
+
 async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None) -> Dict[str, Any]:
     """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
     AEP_PATHS = ("/interact", "/ee")
     captured = []
     MAX_BUTTONS = 5
-    WINDOW_SECS = 5.0
+    PAGE_LOAD_WAIT_SECS = 5.0
+    BUTTON_CLICK_WINDOW_SECS = 3.0
+    DUPLICATE_WINDOW_SECS = 1.0
 
     def _is_aep_url(u: str) -> bool:
         return any(p in u for p in AEP_PATHS)
@@ -938,12 +980,14 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
             return
         post_data = req.post_data
         has_wi, name, link_url = _has_web_interaction_in_payload(post_data)
+        event_type = _extract_event_type_from_payload(post_data)
         captured.append({
             "ts": time.time(),
             "url": req.url,
             "has_web_interaction": has_wi,
             "link_name": name,
             "link_url": link_url,
+            "event_type": event_type,
         })
 
     try:
@@ -953,7 +997,9 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
         await handle_cookie_consent(page)
-        await asyncio.sleep(2)
+        await asyncio.sleep(PAGE_LOAD_WAIT_SECS)
+        if audit_logger:
+            audit_logger.info(f"Page load wait: {PAGE_LOAD_WAIT_SECS}s, button window: {BUTTON_CLICK_WINDOW_SECS}s")
         buttons = await page.locator("button, a[href], [role='button'], input[type='button'], input[type='submit']").all()
         buttons = await filter_clickable_elements(buttons)
         buttons = await filter_menu_elements(buttons, page)
@@ -968,25 +1014,50 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
                 await btn.scroll_into_view_if_needed()
                 await asyncio.sleep(0.3)
                 await btn.click(timeout=3000)
-                await asyncio.sleep(WINDOW_SECS)
+                await asyncio.sleep(BUTTON_CLICK_WINDOW_SECS)
                 t1 = time.time()
                 hits = [c for c in captured if t0 <= c["ts"] <= t1]
                 has_call = len(hits) > 0
                 has_wi = any(h.get("has_web_interaction") for h in hits)
+                is_duplicate, dup_count = _detect_duplicates_within_window(hits, DUPLICATE_WINDOW_SECS)
                 if has_call:
                     successful += 1
                 if has_wi:
                     with_payload += 1
                 btn_info = await get_comprehensive_button_info(btn)
                 ev = hits[0] if hits else {}
-                status = "PASS" if has_wi else ("WARN" if has_call else "FAIL")
+                evidence = [f"linkName={ev.get('link_name') or 'N/A'}", f"linkUrl={ev.get('link_url') or 'N/A'}"] if ev else []
+                if is_duplicate:
+                    evidence.append(f"DUPLICATE: {dup_count} calls same event_type within 1 sec")
+                    if audit_logger:
+                        audit_logger.info(f"AEP CTA button {i+1}: duplicate detected, {dup_count} calls same event_type within 1s")
+                if has_wi and not is_duplicate:
+                    status = "PASS"
+                    details = f"web.webInteraction: {ev.get('link_name') or ev.get('link_url') or 'found'}"
+                    recommendation = "Button tracking correct"
+                elif has_wi and is_duplicate:
+                    status = "WARN"
+                    details = f"web.webInteraction present but {dup_count} duplicate call(s) (same event_type within 1 sec)"
+                    recommendation = "Review event handlers to avoid multiple sendEvent for single click"
+                elif has_call and not is_duplicate:
+                    status = "WARN"
+                    details = f"web.webInteraction: {ev.get('link_name') or ev.get('link_url') or 'not found'}"
+                    recommendation = "Add web.webInteraction with name and URL to sendEvent"
+                elif has_call and is_duplicate:
+                    status = "WARN"
+                    details = f"AEP call(s) captured but duplicate ({dup_count} same event_type within 1 sec), no web.webInteraction"
+                    recommendation = "Fix duplicate firing and add web.webInteraction"
+                else:
+                    status = "FAIL"
+                    details = "No /interact or /ee request"
+                    recommendation = "Implement button click tracking with AEP sendEvent"
                 scenarios.append({
                     "scenario_id": f"aep_cta_{i+1}",
                     "scenario_title": f"AEP Button Click - {_extract_button_name(btn_info)}",
                     "status": status,
-                    "evidence": [f"linkName={ev.get('link_name') or 'N/A'}", f"linkUrl={ev.get('link_url') or 'N/A'}"][:2] if ev else [],
-                    "details": f"web.webInteraction: {ev.get('link_name') or ev.get('link_url') or 'not found'}" if ev else "No /interact or /ee request",
-                    "recommendation": "Add web.webInteraction with name and URL to sendEvent" if status != "PASS" else "Button tracking correct",
+                    "evidence": evidence[:3],
+                    "details": details,
+                    "recommendation": recommendation,
                 })
             except Exception as e:
                 logger.debug(f"AEP CTA click {i+1} failed: {e}")
