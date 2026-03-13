@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from typing import Optional, List, Dict, Any, Tuple
 import time
 import logging
+import os
 
 logger = logging.getLogger(__name__)
 
@@ -49,26 +50,79 @@ class AggregatedResults:
     worker_results: List[WorkerResult]
 
 # ============================================================================
-# UTILITY FUNCTIONS (unchanged from original)
+# UTILITY FUNCTIONS (proxy loading, helpers)
 # ============================================================================
-def load_proxies(file_path):
-    """Load proxies from a file"""
-    proxies = []
+def load_proxies(file_path: str) -> List[Dict[str, str]]:
+    """
+    Legacy loader: read proxies from a text file.
+
+    Each line must be in the format: host:port:username:password
+    """
+    proxies: List[Dict[str, str]] = []
     try:
-        with open(file_path, 'r') as f:
+        with open(file_path, "r") as f:
             for line in f:
                 line = line.strip()
-                if line:
-                    parts = line.split(':')
-                    if len(parts) == 4:
-                        proxy = {
-                            'server': f'http://{parts[0]}:{parts[1]}',
-                            'username': parts[2],
-                            'password': parts[3]
-                        }
-                        proxies.append(proxy)
+                if not line:
+                    continue
+                parts = line.split(":")
+                if len(parts) != 4:
+                    logger.warning(
+                        "Invalid proxy entry in %s (expected host:port:user:pass): %s",
+                        file_path,
+                        line,
+                    )
+                    continue
+                host, port, user, pwd = parts
+                proxy = {
+                    "server": f"http://{host}:{port}",
+                    "username": user,
+                    "password": pwd,
+                }
+                proxies.append(proxy)
     except FileNotFoundError:
         print(f"Warning: Proxy file '{file_path}' not found. Running without proxy.")
+    return proxies
+
+
+def load_proxies_from_env() -> List[Dict[str, str]]:
+    """
+    Load Webshare proxies from the WEBSHARE_PROXIES environment variable.
+
+    Expected format in .env:
+      WEBSHARE_PROXIES=host:port:user:pass,host2:port2:user2:pass2,...
+    """
+    proxies: List[Dict[str, str]] = []
+    raw = os.getenv("WEBSHARE_PROXIES", "")
+
+    if not raw.strip():
+        logger.info(
+            "No WEBSHARE_PROXIES configured in environment; running without proxy."
+        )
+        return proxies
+
+    for entry in raw.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        parts = entry.split(":")
+        if len(parts) != 4:
+            logger.warning(
+                "Invalid proxy entry in WEBSHARE_PROXIES "
+                "(expected host:port:user:pass): %s",
+                entry,
+            )
+            continue
+
+        host, port, user, pwd = parts
+        proxy = {
+            "server": f"http://{host}:{port}",
+            "username": user,
+            "password": pwd,
+        }
+        proxies.append(proxy)
+
+    logger.info("Loaded %d proxies from WEBSHARE_PROXIES", len(proxies))
     return proxies
 
 def check_link_tracking_in_payload(url):
@@ -788,10 +842,26 @@ async def run_cta_tracking_analysis(
     try:
         if audit_logger:
             audit_logger.info(f"Starting CTA tracking analysis for {url}")
-        
-        # Load proxies (optional)
-        proxies = load_proxies('proxies.txt')
-        
+
+        # Decide whether to enable proxy rotation from environment
+        enable_proxy_rotation_env = (
+            os.getenv("ENABLE_PROXY_ROTATION", "false").lower() == "true"
+        )
+
+        # Load proxies from environment if enabled
+        proxies: List[Dict[str, Any]] = []
+        if enable_proxy_rotation_env:
+            proxies = load_proxies_from_env()
+            if audit_logger:
+                audit_logger.info(
+                    "Proxy rotation enabled via env; loaded %d proxies", len(proxies)
+                )
+        else:
+            if audit_logger:
+                audit_logger.info(
+                    "Proxy rotation disabled via env; running CTA analysis without proxies"
+                )
+
         # Ensure URL has protocol
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
@@ -1222,9 +1292,11 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
 # ENTRY POINT (for standalone usage)
 # ============================================================================
 async def main():
-    # Load proxies
-    proxies = load_proxies('proxies.txt')
-    
+    # Load proxies (prefer env, fall back to file for local CLI usage)
+    proxies = load_proxies_from_env()
+    if not proxies:
+        proxies = load_proxies("proxies.txt")
+
     # Get URL
     url = input("Enter the webpage URL to check: ").strip()
     if not url.startswith(("http://", "https://")):
