@@ -577,7 +577,7 @@ export default function AutoTagProcessPage() {
             </div>
 
             {error && (
-              <Alert variant="destructive">
+              <Alert variant="error">
                 <AlertTriangle className="h-4 w-4" />
                 <AlertDescription>{error}</AlertDescription>
               </Alert>

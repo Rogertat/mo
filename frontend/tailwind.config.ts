@@ -23,22 +23,63 @@ const config = {
     },
     extend: {
       colors: {
-        border: "hsl(var(--border))",
-        input: "hsl(var(--input))",
-        ring: "hsl(var(--ring))",
-        background: "hsl(var(--background))",
-        foreground: "hsl(var(--foreground))",
+        // Design System Colors
         primary: {
-          DEFAULT: "#249E5E", // Your new primary color
-          foreground: "hsl(var(--primary-foreground))", // Assuming white for contrast
+          50: "var(--primary-50)",
+          200: "var(--primary-200)",
+          DEFAULT: "var(--primary)",
+          600: "var(--primary-600)",
+          700: "var(--primary-700)",
+          foreground: "#FFFFFF",
         },
         secondary: {
-          DEFAULT: "#292C89", // Your new secondary color
-          foreground: "hsl(var(--secondary-foreground))", // Assuming white for contrast
+          DEFAULT: "var(--secondary)",
+          foreground: "#FFFFFF",
         },
-        destructive: {
-          DEFAULT: "hsl(var(--destructive))",
-          foreground: "hsl(var(--destructive-foreground))",
+        gray: {
+          50: "var(--gray-50)",
+          100: "var(--gray-100)",
+          200: "var(--gray-200)",
+          300: "var(--gray-300)",
+          400: "var(--gray-400)",
+          500: "var(--gray-500)",
+          600: "var(--gray-600)",
+          700: "var(--gray-700)",
+          800: "var(--gray-800)",
+          900: "var(--gray-900)",
+        },
+        success: {
+          light: "var(--success-light)",
+          DEFAULT: "var(--success)",
+        },
+        warning: {
+          light: "var(--warning-light)",
+          DEFAULT: "var(--warning)",
+        },
+        danger: {
+          light: "var(--danger-light)",
+          DEFAULT: "var(--danger)",
+          foreground: "#FFFFFF",
+        },
+        info: {
+          light: "var(--info-light)",
+          DEFAULT: "var(--info)",
+        },
+        // Surface colors
+        white: "var(--white)",
+        "page-bg": "var(--page-bg)",
+        "card-alt": "var(--card-alt)",
+        border: "var(--border)",
+        // Legacy shadcn colors (for compatibility)
+        background: "hsl(var(--background))",
+        foreground: "hsl(var(--foreground))",
+        card: {
+          DEFAULT: "hsl(var(--card))",
+          foreground: "hsl(var(--card-foreground))",
+        },
+        popover: {
+          DEFAULT: "hsl(var(--popover))",
+          foreground: "hsl(var(--popover-foreground))",
         },
         muted: {
           DEFAULT: "hsl(var(--muted))",
@@ -48,13 +89,11 @@ const config = {
           DEFAULT: "hsl(var(--accent))",
           foreground: "hsl(var(--accent-foreground))",
         },
-        popover: {
-          DEFAULT: "hsl(var(--popover))",
-          foreground: "hsl(var(--popover-foreground))",
-        },
-        card: {
-          DEFAULT: "hsl(var(--card))",
-          foreground: "hsl(var(--card-foreground))",
+        input: "hsl(var(--input))",
+        ring: "hsl(var(--ring))",
+        destructive: {
+          DEFAULT: "hsl(var(--destructive))",
+          foreground: "hsl(var(--destructive-foreground))",
         },
         "goal-blue": {
           DEFAULT: "#E0F2FE", // light blue for background
@@ -65,10 +104,51 @@ const config = {
           border: "#8B5CF6", // medium purple for border
         },
       },
+      fontFamily: {
+        sans: ["var(--font-sans)", "-apple-system", "BlinkMacSystemFont", "sans-serif"],
+      },
+      fontSize: {
+        display: ["var(--text-display)", { lineHeight: "1.25", fontWeight: "700" }],
+        h1: ["var(--text-h1)", { lineHeight: "1.35", fontWeight: "600" }],
+        h2: ["var(--text-h2)", { lineHeight: "1.4", fontWeight: "600" }],
+        h3: ["var(--text-h3)", { lineHeight: "1.4", fontWeight: "600" }],
+        h4: ["var(--text-h4)", { lineHeight: "1.5", fontWeight: "600" }],
+        "body-lg": ["var(--text-body-lg)", { lineHeight: "1.6", fontWeight: "400" }],
+        "body-md": ["var(--text-body-md)", { lineHeight: "1.6", fontWeight: "400" }],
+        "body-sm": ["var(--text-body-sm)", { lineHeight: "1.5", fontWeight: "400" }],
+        caption: ["var(--text-caption)", { lineHeight: "1.4", fontWeight: "400" }],
+        label: ["var(--text-label)", { lineHeight: "1.4", fontWeight: "600" }],
+        micro: ["var(--text-micro)", { lineHeight: "1.4", fontWeight: "600" }],
+      },
+      spacing: {
+        "1": "var(--space-1)",
+        "2": "var(--space-2)",
+        "3": "var(--space-3)",
+        "4": "var(--space-4)",
+        "5": "var(--space-5)",
+        "6": "var(--space-6)",
+        "7": "var(--space-7)",
+        "8": "var(--space-8)",
+        "9": "var(--space-9)",
+        "10": "var(--space-10)",
+        "11": "var(--space-11)",
+        "12": "var(--space-12)",
+      },
       borderRadius: {
-        lg: "var(--radius)",
-        md: "calc(var(--radius) - 2px)",
-        sm: "calc(var(--radius) - 4px)",
+        sm: "var(--radius-sm)",
+        md: "var(--radius-md)",
+        lg: "var(--radius-lg)",
+        xl: "var(--radius-xl)",
+        "2xl": "var(--radius-2xl)",
+        full: "var(--radius-full)",
+      },
+      boxShadow: {
+        sm: "var(--shadow-sm)",
+        md: "var(--shadow-md)",
+        lg: "var(--shadow-lg)",
+        xl: "var(--shadow-xl)",
+        brand: "var(--shadow-brand)",
+        "card-hover": "var(--shadow-card-hover)",
       },
       keyframes: {
         "accordion-down": {
