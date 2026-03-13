@@ -161,7 +161,7 @@ export default function Dashboard() {
   const [domainUrl, setDomainUrl] = useState("");
   const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string } | null>(null);
   const [selectedAnalyticsType, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
-  const [detectedAuditType, setDetectedAuditType] = useState<"launch" | "aep_websdk">("launch");
+  const [detectedAuditType, setDetectedAuditType] = useState<"adobe_launch" | "aep_websdk">("adobe_launch");
   const [scanResults, setScanResults] = useState<any>(null);
   const [isCreatingProject, setIsCreatingProject] = useState(false);
   const [industries, setIndustries] = useState<{ id: number; name: string }[]>([]);
@@ -503,7 +503,7 @@ export default function Dashboard() {
             
             setScanResults(results);
             const isWebSdk = !!results?.websdk_detected;
-            setDetectedAuditType(isWebSdk ? "aep_websdk" : "launch");
+            setDetectedAuditType(isWebSdk ? "aep_websdk" : "adobe_launch");
             setSelectedAnalyticsType(isWebSdk ? "aep_websdk" : "adobe_analytics");
             setIsCreatingProject(false);
             setContainerStep(2); // Move to Step 2 (Scan Results)
@@ -665,7 +665,7 @@ export default function Dashboard() {
         .toLowerCase()
         .includes("web sdk");
 
-    setDetectedAuditType(prefersWebSdk ? "aep_websdk" : "launch");
+    setDetectedAuditType(prefersWebSdk ? "aep_websdk" : "adobe_launch");
 
     setShowAuditDepthDialog(true);
   };
