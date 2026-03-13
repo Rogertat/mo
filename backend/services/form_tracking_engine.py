@@ -103,6 +103,36 @@ def _platform(url: str):
     if "adobedtm.com" in url: return "Launch"
     return "Adobe"
 
+def _classify_aep_event(payload: dict) -> Optional[str]:
+    """Classify AEP Web SDK XDM payload by eventType. Returns formStart, formSubmit, fieldError, or None."""
+    if not isinstance(payload, dict):
+        return None
+
+    def check_xdm(xdm: Any) -> Optional[str]:
+        if not isinstance(xdm, dict):
+            return None
+        et = (xdm.get("eventType") or "").strip().lower()
+        if any(x in et for x in ["formstart", "form_start", "formbegin", "forminteract", "form_interact"]):
+            return "formStart"
+        if any(x in et for x in ["formcomplete", "form_complete", "formsubmit", "form_submit"]):
+            return "formSubmit"
+        if any(x in et for x in ["fielderror", "field_error", "validationerror", "validation_error", "formvalidation"]):
+            return "fieldError"
+        return None
+
+    events = payload.get("events")
+    if isinstance(events, list):
+        for ev in events:
+            if isinstance(ev, dict):
+                r = check_xdm(ev.get("xdm"))
+                if r:
+                    return r
+    xdm = payload.get("xdm")
+    if isinstance(xdm, dict):
+        return check_xdm(xdm)
+    return None
+
+
 def _classify_event(payload_text: str):
     t = payload_text.lower()
     
@@ -405,7 +435,12 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
         is_adobe = _is_adobe_url(req.url)
         if is_adobe:
             payload = _extract_query(req.url) if req.method == "GET" else _parse_post(req.post_data)
-            event_type = _classify_event(json.dumps(payload))
+            platform = _platform(req.url)
+            # AEP Web SDK: parse XDM eventType for form events
+            if platform == "AEP" and isinstance(payload, dict):
+                event_type = _classify_aep_event(payload) or _classify_event(json.dumps(payload))
+            else:
+                event_type = _classify_event(json.dumps(payload))
             
             beacon_data = {
                 "ts": time.time(),

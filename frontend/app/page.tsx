@@ -657,6 +657,16 @@ export default function Dashboard() {
       });
       return;
     }
+    
+    // Ensure default audit type aligns with how the project was created
+    const prefersWebSdk =
+      selectedAnalyticsType === "aep_websdk" ||
+      (createdProject.analyticsTool || "")
+        .toLowerCase()
+        .includes("web sdk");
+
+    setDetectedAuditType(prefersWebSdk ? "aep_websdk" : "launch");
+
     setShowAuditDepthDialog(true);
   };
 
@@ -751,7 +761,7 @@ export default function Dashboard() {
       });
 
       setTimeout(() => {
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`;
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;
         navigate(auditPageUrl);
       }, 500);
     } catch (error: any) {
