@@ -19,12 +19,13 @@ interface AuditDepthDialogProps {
   readonly onClose: () => void
   readonly onConfirm: (depth: string, auditType: string) => void
   readonly projectName?: string
-  readonly defaultAuditType?: "adobe_launch" | "aep_websdk"
+  readonly defaultAuditType?: "adobe_launch" | "aep_websdk" | "gtm"
 }
 
 export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaultAuditType }: AuditDepthDialogProps) {
   const [selectedDepth, setSelectedDepth] = useState("single")
   const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "adobe_launch")
+  const isGtmOnly = defaultAuditType === "gtm"
 
   useEffect(() => {
     if (open && defaultAuditType) {
@@ -56,22 +57,40 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
           {/* Audit type selector */}
           <div>
             <Label className="text-sm font-medium mb-1.5 block">Audit Type</Label>
-            <RadioGroup value={auditType} onValueChange={setAuditType} className="space-y-2">
-              <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
-                <RadioGroupItem value="adobe_launch" id="audit-launch" className="mt-0.5" />
-                <Label htmlFor="audit-launch" className="flex-1 cursor-pointer">
-                  <div className="font-medium">Adobe Launch</div>
-                  <div className="text-sm text-gray-500">Validate DTM/Launch tags and rules</div>
-                </Label>
+            {isGtmOnly ? (
+              <div className="rounded-lg border border-gray-200 p-2.5 bg-gray-50">
+                <div className="font-medium">Google Tag Manager (GTM)</div>
+                <div className="text-sm text-gray-500">
+                  Validate GTM container and dataLayer implementation
+                </div>
               </div>
-              <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
-                <RadioGroupItem value="aep_websdk" id="audit-aep" className="mt-0.5" />
-                <Label htmlFor="audit-aep" className="flex-1 cursor-pointer">
-                  <div className="font-medium">AEP Web SDK</div>
-                  <div className="text-sm text-gray-500">Validate Alloy SDK, window.alloy, config ID, XDM</div>
-                </Label>
-              </div>
-            </RadioGroup>
+            ) : (
+              <RadioGroup value={auditType} onValueChange={setAuditType} className="space-y-2">
+                <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                  <RadioGroupItem value="adobe_launch" id="audit-launch" className="mt-0.5" />
+                  <Label htmlFor="audit-launch" className="flex-1 cursor-pointer">
+                    <div className="font-medium">Adobe Launch</div>
+                    <div className="text-sm text-gray-500">Validate DTM/Launch tags and rules</div>
+                  </Label>
+                </div>
+                <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                  <RadioGroupItem value="aep_websdk" id="audit-aep" className="mt-0.5" />
+                  <Label htmlFor="audit-aep" className="flex-1 cursor-pointer">
+                    <div className="font-medium">AEP Web SDK</div>
+                    <div className="text-sm text-gray-500">Validate Alloy SDK, window.alloy, config ID, XDM</div>
+                  </Label>
+                </div>
+                <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                  <RadioGroupItem value="gtm" id="audit-gtm" className="mt-0.5" />
+                  <Label htmlFor="audit-gtm" className="flex-1 cursor-pointer">
+                    <div className="font-medium">Google Tag Manager (GTM)</div>
+                    <div className="text-sm text-gray-500">
+                      Validate GTM container, dataLayer, and tag firing behavior
+                    </div>
+                  </Label>
+                </div>
+              </RadioGroup>
+            )}
           </div>
 
           <Label className="text-sm font-medium mb-1.5 block">Depth</Label>

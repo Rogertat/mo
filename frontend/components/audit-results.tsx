@@ -1309,7 +1309,11 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                   <CardContent className="space-y-4">
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Analytics Tool</span>
-                      <Badge variant="outline">Adobe Analytics</Badge>
+                      <Badge variant="outline">
+                        {summaryMetrics.analyticsTool && summaryMetrics.analyticsTool !== "Unknown"
+                          ? summaryMetrics.analyticsTool
+                          : "Not Detected"}
+                      </Badge>
                     </div>
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Tracking ID</span>
@@ -1396,7 +1400,11 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     </div> */}
                     <div className="flex items-center justify-between">
                       <span className="text-sm text-gray-600">Tag Manager</span>
-                      <Badge variant="outline">Google Tag Manager</Badge>
+                      <Badge variant="outline">
+                        {summaryMetrics.tagManager && summaryMetrics.tagManager !== "Unknown"
+                          ? summaryMetrics.tagManager
+                          : "Not Detected"}
+                      </Badge>
                     </div>
                   </CardContent>
                 </Card>

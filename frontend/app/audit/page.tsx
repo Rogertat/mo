@@ -275,18 +275,6 @@ export default function AuditPage() {
       }))
 
       setProjects(enriched)
-      
-      // Set up polling if there are audits in progress
-      const hasInProgressAudits = enriched.some((p: any) => 
-        p.latest_status === 'In Progress'
-      )
-      
-      if (hasInProgressAudits) {
-        // Schedule next refresh in 5 seconds
-        setTimeout(() => {
-          loadProjects()
-        }, 5000)
-      }
     } catch (err) {
       console.error("Error loading projects:", err)
       setProjects([])
@@ -620,7 +608,11 @@ export default function AuditPage() {
         onConfirm={(depth, auditType) => handleDepthConfirm(depth, auditType)}
         projectName={selectedProject?.title || selectedProject?.project_name}
         defaultAuditType={
-          searchParams.get("auditType") === "aep_websdk" ? "aep_websdk" : "adobe_launch"
+          searchParams.get("auditType") === "aep_websdk"
+            ? "aep_websdk"
+            : searchParams.get("auditType") === "gtm"
+              ? "gtm"
+              : "adobe_launch"
         }
       />
 
