@@ -34,7 +34,7 @@ app = FastAPI(
 
 cors_origins = os.getenv(
     "CORS_ORIGINS",
-    "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,https://autoanalyticsdev-api.xerago.com",
+    "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,https://autoanalyticsdev.xerago.com",
 ).split(",")
 
 trusted_origins = [origin.strip() for origin in cors_origins if origin.strip()]
