@@ -32,13 +32,20 @@ app = FastAPI(
     description="Automated Adobe Launch property setup with XDR configuration support"
 )
 
+cors_origins = os.getenv(
+    "CORS_ORIGINS",
+    "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,https://autoanalyticsdev-api.xerago.com",
+).split(",")
+
+trusted_origins = [origin.strip() for origin in cors_origins if origin.strip()]
+
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=trusted_origins,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
+    allow_headers=["Content-Type", "Authorization"],
 )
 
 # ===========================
