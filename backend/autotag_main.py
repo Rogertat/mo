@@ -32,20 +32,31 @@ app = FastAPI(
     description="Automated Adobe Launch property setup with XDR configuration support"
 )
 
-cors_origins = os.getenv(
-    "CORS_ORIGINS",
-    "http://localhost:3000,http://localhost:3001,http://127.0.0.1:3000,http://127.0.0.1:3001,https://autoanalyticsdev.xerago.com",
-).split(",")
-
-trusted_origins = [origin.strip() for origin in cors_origins if origin.strip()]
+# Origins are hardcoded so no .env variable is required.
+# Add any new frontend host to this list.
+ALLOWED_ORIGINS = [
+    "http://localhost:3000",
+    "http://localhost:3001",
+    "http://127.0.0.1:3000",
+    "http://127.0.0.1:3001",
+    "https://autoanalyticsdev.xerago.com",
+    "https://tagkpidev-api.xerago.com",
+    "https://tagkpitest-api.xerago.com",
+    "https://xelera-api.xerago.com",
+    "https://autoanalyticstest.xerago.com",
+    "https://autoanalyticsdemo.xerago.com",
+    "https://autoanalyticskotak.xerago.com",
+    "https://autoanalytics.xerago.com",
+]
 
 # Add CORS middleware
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=trusted_origins,
+    allow_origins=ALLOWED_ORIGINS,
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
-    allow_headers=["Content-Type", "Authorization"],
+    # Cache-Control and Pragma are sent by polling requests; must be allowed or preflight returns 400.
+    allow_headers=["Content-Type", "Authorization", "Cache-Control", "Pragma", "X-Requested-With"],
 )
 
 # ===========================
