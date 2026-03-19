@@ -331,10 +331,20 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
   // Helper: Calculate progress when total URLs unknown
   const calculateProgressWithoutTotal = (completedUrls: number, logs: string[]): number => {
-    if (completedUrls > 0) {
-      return 5
+    // If we see explicit completion keywords, jump near the end and let
+    // handleCompletionStatus() push to 100.
+    if (hasCompletionKeywords(logs)) {
+      return 99
     }
-    return hasCompletionKeywords(logs) ? 99 : 5
+
+    // For single-page audits (no URL counts), use log growth itself to drive
+    // a smooth progress curve instead of sitting at 5%.
+    const safeLogCount = Math.max(0, logs.length)
+    // Start at 5 and grow by ~2% per log line, capped below 99 so that
+    // completion handling can still create a visible final jump.
+    const dynamicProgress = 5 + safeLogCount * 2
+
+    return clampToWorkRange(Math.min(dynamicProgress, 95))
   }
 
   // Helper: Calculate progress when total URLs known

@@ -1200,7 +1200,7 @@ class AepWebSdkAuditEngine:
             forms_with_duplicates = [fid for fid, cnt in forms_with_aep.items() if cnt > 1]
 
             if forms_with_aep_count == 0:
-                form_status = "FAIL"
+                form_status = "INFO"
                 form_details = (
                     f"Detected {total_forms} visible form(s), but none of the simulated formStart "
                     "interactions produced AEP Web SDK events. Form start is not tracked in AEP."
