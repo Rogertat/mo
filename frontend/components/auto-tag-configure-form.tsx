@@ -94,6 +94,13 @@ const isTealium = (analyticsTool: string | undefined): boolean => {
   return toolLower.includes('tealium');
 };
 
+// Helper function to check if analytics tool is Google Tag Manager
+const isGtm = (analyticsTool: string | undefined): boolean => {
+  if (!analyticsTool) return false;
+  const toolLower = analyticsTool.toLowerCase();
+  return toolLower.includes('google tag manager') || toolLower.includes('gtm');
+};
+
 // Default scope for Adobe API
 const defaultScope = "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles";
 
@@ -108,13 +115,15 @@ export function AutoTagConfigureForm({
   const [loading, setLoading] = useState(true);
   const [token, setToken] = useState<string | null>(null);
 
-  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium">(
+  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">(
     "adobe"
   );
 
   const selectedAnalyticsTool =
     deployOption === "tealium"
       ? "Tealium iQ"
+      : deployOption === "gtm"
+      ? "Google Tag Manager"
       : deployOption === "websdk"
       ? "Adobe Web SDK"
       : "Adobe Analytics";
@@ -127,6 +136,16 @@ export function AutoTagConfigureForm({
   // Form states for Tealium iQ credentials
   const [username, setUsername] = useState("");
   const [key, setKey] = useState("");
+
+  // Form states for GTM credentials
+  const [gtmAccountId, setGtmAccountId] = useState("");
+  const [gtmContainerId, setGtmContainerId] = useState("");
+  const [gtmWorkspaceId, setGtmWorkspaceId] = useState("");
+  const [gtmWorkspaceName, setGtmWorkspaceName] = useState("");
+  const [gtmClientId, setGtmClientId] = useState("");
+  const [gtmClientSecret, setGtmClientSecret] = useState("");
+  const [gtmRefreshToken, setGtmRefreshToken] = useState("");
+  const [gtmMeasurementId, setGtmMeasurementId] = useState("");
 
   // Form states for tag configuration (Step 2)
   const [propertyName, setPropertyName] = useState("");
@@ -162,6 +181,18 @@ export function AutoTagConfigureForm({
       setUsername(schemaDetails.username || '');
       setKey(schemaDetails.key || '');
     }
+
+    // Load GTM credentials if present
+    if (schemaDetails.gtm_client_id) {
+      setGtmAccountId(schemaDetails.gtm_account_id || '');
+      setGtmContainerId(schemaDetails.gtm_container_id || '');
+      setGtmWorkspaceId(schemaDetails.gtm_workspace_id || '');
+      setGtmWorkspaceName(schemaDetails.gtm_workspace_name || '');
+      setGtmClientId(schemaDetails.gtm_client_id || '');
+      setGtmClientSecret(schemaDetails.gtm_client_secret || '');
+      setGtmRefreshToken(schemaDetails.gtm_refresh_token || '');
+      setGtmMeasurementId(schemaDetails.gtm_measurement_id || '');
+    }
     
     // Load Adobe credentials if present
     if (schemaDetails.client_id || schemaDetails.client_secret) {
@@ -180,6 +211,18 @@ export function AutoTagConfigureForm({
     if (schemaDetails.username || schemaDetails.key) {
       sessionStorage.setItem('autotag_step1_username', schemaDetails.username || '');
       sessionStorage.setItem('autotag_step1_key', schemaDetails.key || '');
+    }
+
+    // Store GTM credentials if present
+    if (schemaDetails.gtm_client_id) {
+      sessionStorage.setItem('autotag_gtm_account_id', schemaDetails.gtm_account_id || '');
+      sessionStorage.setItem('autotag_gtm_container_id', schemaDetails.gtm_container_id || '');
+      sessionStorage.setItem('autotag_gtm_workspace_id', schemaDetails.gtm_workspace_id || '');
+      sessionStorage.setItem('autotag_gtm_workspace_name', schemaDetails.gtm_workspace_name || '');
+      sessionStorage.setItem('autotag_gtm_client_id', schemaDetails.gtm_client_id || '');
+      sessionStorage.setItem('autotag_gtm_client_secret', schemaDetails.gtm_client_secret || '');
+      sessionStorage.setItem('autotag_gtm_refresh_token', schemaDetails.gtm_refresh_token || '');
+      sessionStorage.setItem('autotag_gtm_measurement_id', schemaDetails.gtm_measurement_id || '');
     }
     
     // Store Adobe credentials if present
@@ -290,7 +333,7 @@ export function AutoTagConfigureForm({
         setToken(mockToken);
         
         // For Tealium, skip Step 2 and go directly to save configuration
-        if (isTealium(project?.analyticsTool)) {
+        if (isTealium(selectedAnalyticsTool)) {
           toast({
             title: "Credentials Entered",
             description: "Tealium iQ credentials entered successfully.",
@@ -486,13 +529,26 @@ export function AutoTagConfigureForm({
     };
 
     // Tealium iQ: Only username and key (no Step 2 fields)
-    if (isTealium(project?.analyticsTool)) {
+    if (isTealium(selectedAnalyticsTool)) {
       return {
         ...projectMetadata,
         // Tealium iQ credentials only
         username: username,
         key: key,
         access_token: token,
+      };
+    } else if (isGtm(selectedAnalyticsTool)) {
+      return {
+        ...projectMetadata,
+        // GTM credentials and configuration
+        gtm_account_id: gtmAccountId,
+        gtm_container_id: gtmContainerId,
+        gtm_workspace_id: gtmWorkspaceId,
+        gtm_workspace_name: gtmWorkspaceName,
+        gtm_client_id: gtmClientId,
+        gtm_client_secret: gtmClientSecret,
+        gtm_refresh_token: gtmRefreshToken,
+        gtm_measurement_id: gtmMeasurementId,
       };
     } else {
       // Adobe: Include Step 2 data
@@ -616,10 +672,13 @@ export function AutoTagConfigureForm({
       };
       
       console.log('📤 Sending configuration payload:', payload);
-      console.log('🌐 Making direct request to Python backend:', `${API_CONFIG.BASE_URL}/autotag/configure`);
+      const configureEndpoint = isGtm(selectedAnalyticsTool)
+        ? `${API_CONFIG.BASE_URL}/autotag/gtm/configure`
+        : `${API_CONFIG.BASE_URL}/autotag/configure`;
+      console.log('🌐 Making direct request to Python backend:', configureEndpoint);
       
       // Call the Python backend using environment-based URL
-      const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/configure`, {
+      const response = await fetch(configureEndpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -633,9 +692,13 @@ export function AutoTagConfigureForm({
       // Store session data and update state
       storeSuccessSessionData(autoTagSchemaDetails, result.id);
       
+      const gtmConnectivityMessage = isGtm(selectedAnalyticsTool) && result?.connectivity
+        ? ` ${result.connectivity.credentials_details || result.connectivity.details}`
+        : "";
+
       toast({
         title: "Configuration Saved",
-        description: "Configuration has been saved to the database successfully.",
+        description: `Configuration has been saved to the database successfully.${gtmConnectivityMessage}`,
         variant: "default",
       });
       
@@ -659,6 +722,33 @@ export function AutoTagConfigureForm({
       const result = await getAutotagByProject(projectId);
       const latestConfig = validateConfiguration(result.configurations || []);
       console.log('📋 Using configuration:', latestConfig);
+
+      // GTM uses dedicated deploy trigger endpoint and the same process page/status polling.
+      if (isGtm(selectedAnalyticsTool)) {
+        const triggerResp = await fetch(`${API_CONFIG.BASE_URL}/autotag/gtm/trigger-implementation`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            config_id: latestConfig.id,
+            project_id: projectId,
+          }),
+        });
+
+        if (!triggerResp.ok) {
+          const errorData = await triggerResp.json().catch(() => ({}));
+          throw new Error(errorData.detail || `Failed to trigger GTM implementation: ${triggerResp.status}`);
+        }
+
+        const triggerData = await triggerResp.json();
+        console.log('🚀 GTM implementation triggered:', triggerData);
+        toast({
+          title: "GTM Implementation Started",
+          description: "GTM deploy has started. You can monitor logs in the process page.",
+          variant: "default",
+        });
+        navigate(`/auto-tag/process/${projectId}?implementationId=${triggerData.implementation_id}`);
+        return;
+      }
 
       // Step 2: Extract schema and project details
       const schemaDetails = latestConfig.auto_tag_schema_details || {};
@@ -807,6 +897,27 @@ export function AutoTagConfigureForm({
                             </SelectContent>
                           </Select>
                         </div>
+
+                        {/* GTM Option */}
+                        <div className="flex-1 sm:flex-initial min-w-[200px]">
+                          <Label htmlFor="gtm-select" className="text-sm text-muted-foreground mb-2 block">
+                            Google Tag Manager
+                          </Label>
+                          <Select
+                            value={deployOption === "gtm" ? "gtm" : ""}
+                            onValueChange={(value) => {
+                              setDeployOption(value as "gtm");
+                            }}
+                            disabled={step !== 1}
+                          >
+                            <SelectTrigger id="gtm-select" className="w-full">
+                              <SelectValue placeholder="Select GTM" />
+                            </SelectTrigger>
+                            <SelectContent>
+                              <SelectItem value="gtm">Google Tag Manager</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -822,6 +933,8 @@ export function AutoTagConfigureForm({
                 <CardTitle>
                   {isTealium(selectedAnalyticsTool)
                     ? "Tealium iQ Credentials"
+                    : isGtm(selectedAnalyticsTool)
+                    ? "Google Tag Manager Credentials"
                     : isWebSdk(selectedAnalyticsTool)
                     ? "Adobe Web SDK Credentials"
                     : "Adobe Analytics Credentials"}
@@ -829,6 +942,8 @@ export function AutoTagConfigureForm({
                 <CardDescription>
                   {isTealium(selectedAnalyticsTool)
                     ? "Enter your Tealium iQ API credentials."
+                    : isGtm(selectedAnalyticsTool)
+                    ? "Enter your Google Tag Manager credentials and configuration details."
                     : isWebSdk(selectedAnalyticsTool)
                     ? "Enter your Adobe Web SDK API credentials to authenticate with Adobe IMS."
                     : "Enter your Adobe Analytics API credentials to authenticate with Adobe IMS."}
@@ -861,6 +976,24 @@ export function AutoTagConfigureForm({
                         onChange={(e) => setKey(e.target.value)}
                         required
                       />
+                    </div>
+                  </>
+                ) : isGtm(selectedAnalyticsTool) ? (
+                  // GTM fields
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="gtmClientId">Client ID</Label>
+                        <Input id="gtmClientId" placeholder="Google OAuth Client ID" value={gtmClientId} onChange={(e) => setGtmClientId(e.target.value)} required />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="gtmClientSecret">Client Secret</Label>
+                        <Input id="gtmClientSecret" type="password" placeholder="Google OAuth Client Secret" value={gtmClientSecret} onChange={(e) => setGtmClientSecret(e.target.value)} required />
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="gtmRefreshToken">Refresh Token</Label>
+                      <Input id="gtmRefreshToken" type="password" placeholder="Enter OAuth Refresh Token" value={gtmRefreshToken} onChange={(e) => setGtmRefreshToken(e.target.value)} required />
                     </div>
                   </>
                 ) : (
@@ -911,19 +1044,47 @@ export function AutoTagConfigureForm({
             </Card>
           )}
 
-          {/* Step 2: Tag Configuration - Hidden for Tealium */}
+          {/* Step 2: Tag Configuration - Hidden only for Tealium */}
           {step === 2 && !isTealium(selectedAnalyticsTool) && (
             <Card>
               <CardHeader>
                 <CardTitle>Tag Configuration</CardTitle>
                 <CardDescription>
-                  {isTealium(selectedAnalyticsTool)
+                  {isGtm(selectedAnalyticsTool)
+                    ? "Configure Google Tag Manager container and measurement settings."
+                    : isTealium(selectedAnalyticsTool)
                     ? "Configure the Tealium iQ tag properties."
                     : "Configure the Adobe Launch tag properties and report suites."}
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                {!isTealium(selectedAnalyticsTool) && (
+                {isGtm(selectedAnalyticsTool) && (
+                  <>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="gtmAccountId">Account ID</Label>
+                        <Input id="gtmAccountId" placeholder="Enter GTM Account ID" value={gtmAccountId} onChange={(e) => setGtmAccountId(e.target.value)} required />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="gtmContainerId">Container ID</Label>
+                        <Input id="gtmContainerId" placeholder="Enter GTM Container ID" value={gtmContainerId} onChange={(e) => setGtmContainerId(e.target.value)} required />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="gtmWorkspaceId">Workspace ID (Optional)</Label>
+                        <Input id="gtmWorkspaceId" placeholder="Enter GTM Workspace ID" value={gtmWorkspaceId} onChange={(e) => setGtmWorkspaceId(e.target.value)} />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="gtmWorkspaceName">Workspace Name</Label>
+                        <Input id="gtmWorkspaceName" placeholder="Enter GTM Workspace Name" value={gtmWorkspaceName} onChange={(e) => setGtmWorkspaceName(e.target.value)} />
+                      </div>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="gtmMeasurementId">Measurement ID</Label>
+                      <Input id="gtmMeasurementId" placeholder="G-12345" value={gtmMeasurementId} onChange={(e) => setGtmMeasurementId(e.target.value)} required />
+                    </div>
+                  </>
+                )}
+                {!isTealium(selectedAnalyticsTool) && !isGtm(selectedAnalyticsTool) && (
                   <>
                     <div className="space-y-2">
                       <Label htmlFor="organizationId">Organization ID</Label>
@@ -968,6 +1129,7 @@ export function AutoTagConfigureForm({
                   </>
                 )}
 
+                {!isGtm(selectedAnalyticsTool) && (
                 <div className="space-y-2">
                   <Label htmlFor="propertyName">Property Name</Label>
                   <Input
@@ -984,7 +1146,9 @@ export function AutoTagConfigureForm({
                     Property name is auto-generated using the format: 01|domain|platform from your project data.
                   </p>
                 </div>
+                )}
                 
+                {!isGtm(selectedAnalyticsTool) && (
                 <div className="space-y-2">
                   <Label htmlFor="domain">Website Domain</Label>
                   <Input
@@ -1008,7 +1172,9 @@ export function AutoTagConfigureForm({
                     </p>
                   )}
                 </div>
+                )}
                 
+                {!isGtm(selectedAnalyticsTool) && (
                 <div className="space-y-2">
                   <Label htmlFor="reportSuiteDev">
                     {isWebSdk(selectedAnalyticsTool) ? "Development Datastream" : "Development Report Suite"}
@@ -1025,7 +1191,9 @@ export function AutoTagConfigureForm({
                     onBlur={handleReportSuiteDevBlur}
                   />
                 </div>
+                )}
                 
+                {!isGtm(selectedAnalyticsTool) && (
                 <div className="space-y-2">
                   <Label htmlFor="reportSuiteStaging">
                     {isWebSdk(selectedAnalyticsTool) ? "Staging Datastream" : "Staging Report Suite"}
@@ -1042,7 +1210,9 @@ export function AutoTagConfigureForm({
                     onBlur={handleReportSuiteStagingBlur}
                   />
                 </div>
+                )}
                 
+                {!isGtm(selectedAnalyticsTool) && (
                 <div className="space-y-2">
                   <Label htmlFor="reportSuiteProd">
                     {isWebSdk(selectedAnalyticsTool) ? "Production Datastream" : "Production Report Suite"}
@@ -1059,6 +1229,7 @@ export function AutoTagConfigureForm({
                     onBlur={handleReportSuiteProdBlur}
                   />
                 </div>
+                )}
               </CardContent>
             </Card>
           )}
@@ -1100,7 +1271,11 @@ export function AutoTagConfigureForm({
                         type="button" 
                         variant="outline"
                         onClick={handleSaveConfiguration}
-                        disabled={isSavingConfig || !username.trim() || !key.trim()}
+                        disabled={
+                          isSavingConfig ||
+                          !username.trim() ||
+                          !key.trim()
+                        }
                       >
                         {isSavingConfig ? "Saving..." : "Save Configuration"}
                         <Database className="w-4 h-4 ml-2" />
@@ -1118,18 +1293,23 @@ export function AutoTagConfigureForm({
                     )}
                   </>
                 ) : (
-                  // Adobe: Show Next button to go to Step 2
+                  // Adobe/GTM: Show Next button to go to Step 2
                   <Button 
                     type="button" 
                     onClick={handleNextStep}
-                    disabled={isSubmitting || !clientId.trim() || !clientSecret.trim() || !scope.trim()}
+                    disabled={
+                      isSubmitting ||
+                      (isGtm(selectedAnalyticsTool)
+                        ? (!gtmClientId.trim() || !gtmClientSecret.trim() || !gtmRefreshToken.trim())
+                        : (!clientId.trim() || !clientSecret.trim() || !scope.trim()))
+                    }
                   >
                     {isSubmitting ? "Authenticating..." : "Next"}
                     <ArrowRight className="w-4 h-4 ml-2" />
                   </Button>
                 )
               ) : (
-                // Step 2: Only shown for Adobe (Tealium skips this)
+                // Step 2: Shown for Adobe/GTM (Tealium skips this)
                 <>
                   {!configSaved && (
                     <Button 
@@ -1138,13 +1318,17 @@ export function AutoTagConfigureForm({
                       onClick={handleSaveConfiguration}
                       disabled={
                         isSavingConfig ||
-                        !propertyName.trim() ||
-                        !reportSuiteName1.trim() ||
-                        !reportSuiteName2.trim() ||
-                        !reportSuiteName3.trim() ||
-                        !organizationId.trim() ||
-                        !companyId.trim() ||
-                        (isWebSdk(selectedAnalyticsTool) && !xSandboxName.trim())
+                        (isGtm(selectedAnalyticsTool)
+                          ? (!gtmAccountId.trim() ||
+                             !gtmContainerId.trim() ||
+                             !gtmMeasurementId.trim())
+                          : (!propertyName.trim() ||
+                             !reportSuiteName1.trim() ||
+                             !reportSuiteName2.trim() ||
+                             !reportSuiteName3.trim() ||
+                             !organizationId.trim() ||
+                             !companyId.trim() ||
+                             (isWebSdk(selectedAnalyticsTool) && !xSandboxName.trim())))
                       }
                     >
                       {isSavingConfig ? "Saving..." : "Save Configuration"}
