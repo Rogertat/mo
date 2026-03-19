@@ -57,6 +57,8 @@ interface ProcessStatus {
   };
   logs: Log[];
   error?: string;
+  currentStep?: number;
+  totalSteps?: number;
 }
 
 interface Log {
@@ -132,6 +134,8 @@ export default function AutoTagProcessPage() {
       status: response.status,
       error: response.error ?? "",
       progress: response.progress ?? 0,
+      currentStep: response.current_step ?? 0,
+      totalSteps: response.total_steps ?? 0,
       steps: {
         property_created: isStepCompleted(response.steps, "property"),
         extension_created: isStepCompleted(response.steps, "extension"),
@@ -323,6 +327,64 @@ export default function AutoTagProcessPage() {
 
   // Function to render success screen
   const renderSuccessScreen = () => {
+    const isGtmImplementation =
+      typeof implementationId === "string" &&
+      implementationId.toLowerCase().startsWith("gtm_impl_");
+
+    if (isGtmImplementation) {
+      const tagsCount = Number(
+        (implementationStatus as any)?.results?.tags_count ??
+          pollData?.rules_count ??
+          (pollData as any)?.completion_details?.tags_count ??
+          0
+      );
+      const rulesCount =
+        implementationStatus?.results?.rules_count ?? pollData?.rules_count ?? 0;
+
+      return (
+        <div className="flex flex-col items-center justify-center space-y-8 py-12">
+          <div className="flex flex-col items-center text-center space-y-4">
+            <CheckCircle className="h-16 w-16 text-green-500" />
+            <h2 className="text-2xl font-semibold text-green-500">
+              GTM Deploy Completed Successfully
+            </h2>
+            <div className="text-gray-600 space-y-1">
+              <p className="text-lg">
+                {tagsCount > 0 ? tagsCount : "All configured"} GA4 Tags Processed
+              </p>
+              <p className="text-lg">{rulesCount} Triggers Processed</p>
+            </div>
+          </div>
+
+          <Card className="w-full max-w-3xl">
+            <CardHeader>
+              <CardTitle className="text-xl">Deployment Summary</CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-gray-700">
+              <p>Your Google Tag Manager deployment flow has completed.</p>
+              <p>
+                Variables, triggers, and GA4 tags were processed based on the
+                configured GTM event contract.
+              </p>
+            </CardContent>
+          </Card>
+
+          <div className="flex gap-4">
+            <Button asChild variant="outline">
+              <Link to={`/auto-tag`}>
+                <ArrowLeft className="mr-2 h-4 w-4" />
+                Back to Deploy
+              </Link>
+            </Button>
+            <Button onClick={() => window.location.reload()}>
+              <RefreshCw className="mr-2 h-4 w-4" />
+              Create New Deploy
+            </Button>
+          </div>
+        </div>
+      );
+    }
+
     // Get data elements and rules count from either poll data or implementation status
     const dataElementsCount = pollData?.data_elements_count ?? implementationStatus?.results?.data_elements_count ?? 0;
     const rulesCount = pollData?.rules_count ?? implementationStatus?.results?.rules_count ?? 0;
@@ -468,6 +530,30 @@ export default function AutoTagProcessPage() {
 
   // Function to render process screen
   const renderProcessScreen = () => {
+    const isGtmImplementation =
+      typeof implementationId === "string" &&
+      implementationId.toLowerCase().startsWith("gtm_impl_");
+
+    const currentStep = status.currentStep ?? 0;
+    const totalSteps = status.totalSteps ?? 0;
+    const progressPercent = Math.floor(status.progress);
+    const completedFromProgress =
+      totalSteps > 0
+        ? Math.max(
+            0,
+            Math.min(totalSteps, Math.floor((progressPercent / 100) * totalSteps))
+          )
+        : 0;
+    const completedSteps = Math.max(currentStep, completedFromProgress);
+
+    const gtmStages = [
+      "Authentication Validated",
+      "Workspace Verified",
+      "Data Layer Variables Created",
+      "Triggers Created",
+      "GA4 Tags Created",
+    ];
+
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         <Card>
@@ -539,41 +625,59 @@ export default function AutoTagProcessPage() {
             </div>
 
             <div className="space-y-4">
-              <div className="flex items-center gap-2">
-                {status.steps.property_created ? (
-                  <CheckCircle className="h-5 w-5 text-green-500" />
-                ) : (
-                  <Clock className="h-5 w-5 text-gray-400" />
-                )}
-                <span>Property Created</span>
-              </div>
+              {isGtmImplementation ? (
+                gtmStages.map((label, idx) => {
+                  const done = completedSteps >= idx + 1;
+                  return (
+                    <div key={label} className="flex items-center gap-2">
+                      {done ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>{label}</span>
+                    </div>
+                  );
+                })
+              ) : (
+                <>
+                  <div className="flex items-center gap-2">
+                    {status.steps.property_created ? (
+                      <CheckCircle className="h-5 w-5 text-green-500" />
+                    ) : (
+                      <Clock className="h-5 w-5 text-gray-400" />
+                    )}
+                    <span>Property Created</span>
+                  </div>
 
-              <div className="flex items-center gap-2">
-                {status.steps.extension_created ? (
-                  <CheckCircle className="h-5 w-5 text-green-500" />
-                ) : (
-                  <Clock className="h-5 w-5 text-gray-400" />
-                )}
-                <span>Extension Created</span>
-              </div>
+                  <div className="flex items-center gap-2">
+                    {status.steps.extension_created ? (
+                      <CheckCircle className="h-5 w-5 text-green-500" />
+                    ) : (
+                      <Clock className="h-5 w-5 text-gray-400" />
+                    )}
+                    <span>Extension Created</span>
+                  </div>
 
-              <div className="flex items-center gap-2">
-                {status.steps.data_element_created ? (
-                  <CheckCircle className="h-5 w-5 text-green-500" />
-                ) : (
-                  <Clock className="h-5 w-5 text-gray-400" />
-                )}
-                <span>Data Element Created</span>
-              </div>
+                  <div className="flex items-center gap-2">
+                    {status.steps.data_element_created ? (
+                      <CheckCircle className="h-5 w-5 text-green-500" />
+                    ) : (
+                      <Clock className="h-5 w-5 text-gray-400" />
+                    )}
+                    <span>Data Element Created</span>
+                  </div>
 
-              <div className="flex items-center gap-2">
-                {status.steps.rules_created ? (
-                  <CheckCircle className="h-5 w-5 text-green-500" />
-                ) : (
-                  <Clock className="h-5 w-5 text-gray-400" />
-                )}
-                <span>Rules Created</span>
-              </div>
+                  <div className="flex items-center gap-2">
+                    {status.steps.rules_created ? (
+                      <CheckCircle className="h-5 w-5 text-green-500" />
+                    ) : (
+                      <Clock className="h-5 w-5 text-gray-400" />
+                    )}
+                    <span>Rules Created</span>
+                  </div>
+                </>
+              )}
             </div>
 
             {error && (
