@@ -152,12 +152,25 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       })
     }
 
-    // Helper: Format logs with timestamps
+  // Helper: Format logs with timestamps (include level/url, keep JSON details for optional display)
     const formatLogs = (logs: any[]): string[] => {
       return logs.map((log: any) => {
         const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
-        return `[${timestamp}] ${log.message}`
+        const level = (log.level || '').toString().toUpperCase()
+        const lvl = level ? `${level} ` : ''
+        const url = log.url ? ` (${log.url})` : ''
+        const data = log.data ? ` | data=${safeStringify(log.data)}` : ''
+        return `[${timestamp}] ${lvl}${log.message}${url}${data}`
       })
+    }
+
+    // Helper: stringify without crashing on circular values
+    const safeStringify = (val: any) => {
+      try {
+        return JSON.stringify(val)
+      } catch {
+        return String(val)
+      }
     }
 
     // Helper: Update progress from formatted logs

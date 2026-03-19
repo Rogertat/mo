@@ -249,6 +249,26 @@ class AdvancedAnalyticsAuditEngine:
                     + library_validation_scenarios
                     + error_scenarios
                 )
+
+                # Run 404 tracking analysis for GTM audits (base URL only)
+                # In GTM mode, callers may not pass base_url; default to the audited URL.
+                page404_results = None
+                effective_base_url = base_url or url
+                if effective_base_url:
+                    normalized_current = url.replace('https://', '').replace('http://', '').rstrip('/')
+                    normalized_base = effective_base_url.replace('https://', '').replace('http://', '').rstrip('/')
+                    if normalized_current == normalized_base:
+                        audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
+                        page404_results = await self._run_404_tracking_analysis(effective_base_url)
+
+                    # Check for cancellation after 404 tracking analysis
+                    if audit_session_id and self._is_audit_cancelled(audit_session_id):
+                        audit_logger.info("Audit cancelled after 404 tracking analysis")
+                        await self._cleanup_browser()
+                        return self._create_cancelled_result(url)
+
+                if page404_results:
+                    scenario_results.append(page404_results)
                 total_scenarios = len(scenario_results)
                 passed_scenarios = len([s for s in scenario_results if s['status'] == 'PASS'])
                 failed_scenarios = len([s for s in scenario_results if s['status'] == 'FAIL'])
@@ -1384,10 +1404,9 @@ class AdvancedAnalyticsAuditEngine:
 
             has_label = any(k in params for k in ("ep.link_text", "ep.section", "ep.position"))
 
-            # Relaxed PASS criteria: any GA4 event counts as PASS; missing context params becomes WARN
+            # PASS criteria: any non-false-positive GA4 event counts as PASS.
+            # Missing context params should be a recommendation, not a downgrade.
             status = "PASS" if new_events else "FAIL"
-            if status == "PASS" and not has_label:
-                status = "WARN"
             scenarios.append({
                 "scenario_id": "gtm_cta_tracking",
                 "scenario_title": "GTM CTA tracking via GA4",
@@ -1397,8 +1416,8 @@ class AdvancedAnalyticsAuditEngine:
                 ],
                 "details": f'CTA "{text}" click produced GA4 event "{event_name}"',
                 "recommendation": (
-                    "Add descriptive ep.* parameters (ep.link_text, ep.section, ep.position) to this CTA event for better reporting."
-                    if status == "WARN"
+                    "Add descriptive event parameters (e.g., link_text/section/position) to improve reporting."
+                    if not has_label
                     else "CTA click is correctly tracked via GA4; verify reporting in GA4."
                 ),
             })

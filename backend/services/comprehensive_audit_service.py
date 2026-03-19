@@ -241,7 +241,7 @@ class ComprehensiveAuditService:
                     # Ensure URL has protocol for crawling
                     crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
                     audit_logger.info(f"Crawling {crawl_url} to discover URLs...")
-                    discovered_urls = await crawl_page(crawl_url)
+                    discovered_urls = await crawl_page(crawl_url, audit_logger=audit_logger)
                     audit_logger.info(f"Discovered {len(discovered_urls)} URLs")
                     
                     # Normalize all discovered URLs for deduplication
