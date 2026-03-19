@@ -8,6 +8,15 @@ interface EnvironmentConfig {
   name: string;
 }
 
+// Runtime config injected by nginx via /env.js
+const getRuntimeApiUrl = (): string | undefined => {
+  if (typeof window === 'undefined') {
+    return undefined;
+  }
+  const runtimeEnv = (window as any).__ENV__;
+  return runtimeEnv?.API_URL as string | undefined;
+};
+
 // Helper function to get default local port from environment or use 8000 as fallback
 const getDefaultLocalPort = (): string => {
   const apiUrl = import.meta.env.VITE_API_URL;
@@ -90,6 +99,11 @@ const getEnvironmentConfig = (): EnvironmentConfig => {
 
 // Get base URL with environment-specific overrides and SSR safety
 const getBaseUrl = (): string => {
+  const runtimeApiUrl = getRuntimeApiUrl();
+  if (runtimeApiUrl) {
+    return runtimeApiUrl;
+  }
+
   const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
   if (envApiUrl) {
     return envApiUrl;
@@ -104,6 +118,15 @@ const getBaseUrl = (): string => {
 
 // Get Python API URL derived strictly from VITE_API_URL (no separate Python env)
 const getPythonApiUrl = (): string => {
+  const runtimeApiUrl = getRuntimeApiUrl();
+  if (runtimeApiUrl) {
+    const derivedPythonUrl = String(runtimeApiUrl).replace(/\/api$/, '');
+    if (typeof window !== 'undefined') {
+      console.log(`🐍 Derived Python API URL from env.js: ${derivedPythonUrl}`);
+    }
+    return derivedPythonUrl;
+  }
+
   const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
   if (envApiUrl) {
     const derivedPythonUrl = String(envApiUrl).replace(/\/api$/, '');

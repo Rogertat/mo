@@ -1,6 +1,23 @@
 #!/bin/sh
 set -e
 
+# Load runtime variables from .env if present in container web root.
+# Parse safely and strip CRLF to avoid "/.../.e: not found" errors.
+if [ -f /usr/share/nginx/html/.env ]; then
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="$(printf '%s' "$line" | tr -d '\r')"
+    case "$line" in
+      ''|\#*) continue
+        ;;
+      *=*)
+        key="${line%%=*}"
+        val="${line#*=}"
+        export "$key=$val"
+        ;;
+    esac
+  done < /usr/share/nginx/html/.env
+fi
+
 # Default API_URL for containers that don't set it (e.g. local docker run without -e)
 export API_URL="${API_URL:-http://localhost:8000/api}"
 
