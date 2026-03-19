@@ -12,7 +12,11 @@ if [ -f /usr/share/nginx/html/.env ]; then
       *=*)
         key="${line%%=*}"
         val="${line#*=}"
-        export "$key=$val"
+        # Do not override runtime environment variables passed by Docker/Swarm.
+        eval "existing=\${$key-}"
+        if [ -z "$existing" ]; then
+          export "$key=$val"
+        fi
         ;;
     esac
   done < /usr/share/nginx/html/.env
