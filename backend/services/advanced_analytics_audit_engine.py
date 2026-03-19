@@ -61,6 +61,134 @@ class AdvancedAnalyticsAuditEngine:
         if h in GA4_HOSTS_EXACT:
             return True
         return any(h.endswith(suf) for suf in GA4_HOST_SUFFIXES)
+
+    def _parse_ga4_collect_events(
+        self,
+        *,
+        query: str,
+        post_data: str,
+        fallback_url: str,
+    ) -> List[Dict[str, Any]]:
+        """
+        Parse a GA4 collect request into one-or-more normalized event dicts.
+
+        Why: GA4 can batch multiple events into a single request. If we only emit one
+        event per request, CTA attribution becomes wrong (later clicks appear "missing").
+        """
+        try:
+            qs = parse_qs(query or "")
+
+            # POST body can be either:
+            # - x-www-form-urlencoded with en & ep.* keys (common for /g/collect)
+            # - JSON with events[] (common for /mp/collect)
+            if isinstance(post_data, str) and post_data.strip():
+                body = post_data.strip()
+                if body.startswith("{"):
+                    try:
+                        payload = json.loads(body)
+                        if isinstance(payload, dict) and isinstance(payload.get("events"), list):
+                            # measurement id can be tid (g/collect style) or measurement_id (mp/collect style)
+                            measurement_id = (
+                                (qs.get("tid") or [""])[0]
+                                or (qs.get("measurement_id") or [""])[0]
+                                or "unknown"
+                            )
+                            out: List[Dict[str, Any]] = []
+                            for ev in payload.get("events") or []:
+                                if not isinstance(ev, dict):
+                                    continue
+                                name = (ev.get("name") or "").strip() or "unknown_event"
+                                params_obj = ev.get("params") if isinstance(ev.get("params"), dict) else {}
+
+                                # Normalize params to ep.* (string values) to match existing consumers.
+                                params: Dict[str, str] = {}
+                                for k, v in (params_obj or {}).items():
+                                    if k is None or v is None:
+                                        continue
+                                    kk = str(k)
+                                    key = kk if kk.startswith("ep.") else f"ep.{kk}"
+                                    params[key] = str(v)
+
+                                page_url = (
+                                    str(params_obj.get("page_location"))
+                                    if isinstance(params_obj.get("page_location"), str)
+                                    else ""
+                                ) or fallback_url
+
+                                out.append(
+                                    {
+                                        "eventName": name,
+                                        "measurementId": measurement_id,
+                                        "pageUrl": page_url,
+                                        "parameters": params,
+                                        "timestamp": datetime.utcnow()
+                                        .isoformat()
+                                        .replace("+00:00", "Z"),
+                                        "v": (qs.get("v") or [""])[0],
+                                        "count": 1,
+                                    }
+                                )
+                            if out:
+                                return out
+                    except (json.JSONDecodeError, TypeError):
+                        # Fall through to form parsing
+                        pass
+
+                # Form-encoded payload (merge into query-string params)
+                try:
+                    qs_body = parse_qs(body)
+                    for k, v in qs_body.items():
+                        if isinstance(v, list):
+                            qs.setdefault(k, []).extend(v)
+                        else:
+                            qs.setdefault(k, []).append(v)  # type: ignore[arg-type]
+                except Exception:
+                    pass
+
+            # Build one event per "en" value (supports "en" repeated when batched)
+            en_values = qs.get("en") or []
+            if not isinstance(en_values, list):
+                en_values = [en_values] if en_values else []
+            if not en_values:
+                en_values = ["unknown_event"]
+
+            measurement_id = (
+                (qs.get("tid") or [""])[0]
+                or (qs.get("measurement_id") or [""])[0]
+                or "unknown"
+            )
+            page_url = (qs.get("dl") or [fallback_url])[0] or fallback_url
+            protocol_version = (qs.get("v") or [""])[0]
+
+            out: List[Dict[str, Any]] = []
+            for idx, raw_name in enumerate(en_values):
+                event_name = (raw_name or "").strip() or "unknown_event"
+                params: Dict[str, str] = {}
+                for k, v in qs.items():
+                    if not k.startswith("ep.") or not v:
+                        continue
+                    if isinstance(v, list):
+                        val = v[idx] if idx < len(v) else v[0]
+                    else:
+                        val = v
+                    params[k] = str(val)
+
+                out.append(
+                    {
+                        "eventName": event_name,
+                        "measurementId": measurement_id,
+                        "pageUrl": page_url,
+                        "parameters": params,
+                        "timestamp": datetime.utcnow()
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                        "v": protocol_version,
+                        "count": 1,
+                    }
+                )
+            return out
+        except Exception:
+            return []
     
     async def run_comprehensive_audit(self, url: str, audit_logger: AuditLogger, audit_session_id: str = None, base_url: str = None) -> Dict[str, Any]:
         """
@@ -443,40 +571,20 @@ class AdvancedAnalyticsAuditEngine:
                 url_str = request.url
                 parsed = urlparse(url_str)
                 if self._is_ga4_collect(parsed.hostname or "", parsed.path):
-                    qs = parse_qs(parsed.query)
-
-                    # Measurement Protocol (/mp/collect) can use POST body
                     try:
-                        if parsed.path == "/mp/collect" and request.method and request.method.upper() == "POST":
+                        post_data = ""
+                        if request.method and request.method.upper() == "POST":
                             post_data = request.post_data or ""
-                            if post_data:
-                                qs_post = parse_qs(post_data)
-                                qs.update(qs_post)
                     except Exception:
-                        pass
+                        post_data = ""
 
-                    def _first(key: str, default: str = "") -> str:
-                        return qs.get(key, [default])[0]
-
-                    event_name = _first("en", "unknown_event")
-                    measurement_id = _first("tid", "unknown")
-                    page_url = _first("dl", url)
-                    protocol_version = _first("v", "")
-
-                    params: Dict[str, str] = {}
-                    for k, v in qs.items():
-                        if k.startswith("ep.") and v:
-                            params[k] = v[0]
-
-                    self.ga4_hits.append({
-                        "eventName": event_name,
-                        "measurementId": measurement_id,
-                        "pageUrl": page_url,
-                        "parameters": params,
-                        "timestamp": datetime.utcnow().isoformat().replace("+00:00", "Z"),
-                        "v": protocol_version,
-                        "count": 1,
-                    })
+                    events = self._parse_ga4_collect_events(
+                        query=parsed.query,
+                        post_data=post_data,
+                        fallback_url=url,
+                    )
+                    if events:
+                        self.ga4_hits.extend(events)
             except Exception:
                 pass
 
@@ -534,6 +642,63 @@ class AdvancedAnalyticsAuditEngine:
             except Exception:
                 pass
         self.page.on("console", handle_console)
+
+        # Record GTM/GA4 "queued" events even when GA/GTM loads late.
+        # This makes CTA detection resilient to delayed collector calls.
+        try:
+            await self.page.add_init_script(
+                """
+                (() => {
+                  try {
+                    if (!Array.isArray(window.__xdrQueuedEvents)) window.__xdrQueuedEvents = [];
+                    const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+                    const record = (src, payload) => {
+                      try {
+                        window.__xdrQueuedEvents.push({ ts: now(), src, payload });
+                        // keep bounded to avoid memory growth
+                        if (window.__xdrQueuedEvents.length > 500) window.__xdrQueuedEvents.shift();
+                      } catch (e) {}
+                    };
+
+                    // dataLayer push hook (GTM)
+                    window.dataLayer = window.dataLayer || [];
+                    if (!window.dataLayer.__xdrHooked) {
+                      const dl = window.dataLayer;
+                      const origPush = dl.push ? dl.push.bind(dl) : Array.prototype.push.bind(dl);
+                      const wrappedPush = function(...args) {
+                        try { record("dataLayer.push", args.length === 1 ? args[0] : args); } catch (e) {}
+                        return origPush(...args);
+                      };
+                      try { Object.defineProperty(dl, "push", { value: wrappedPush, configurable: true, writable: true }); }
+                      catch (e) { dl.push = wrappedPush; }
+                      dl.__xdrHooked = true;
+                    }
+
+                    // gtag hook (GA4)
+                    if (!window.__xdrOrigGtag && typeof window.gtag === "function") {
+                      window.__xdrOrigGtag = window.gtag;
+                    }
+                    if (!window.__xdrGtagHooked) {
+                      const existing = typeof window.gtag === "function" ? window.gtag : null;
+                      window.gtag = function(...args) {
+                        try {
+                          if (args && args[0] === "event") {
+                            record("gtag.event", { eventName: args[1] || "", params: args[2] || {} });
+                          } else {
+                            record("gtag", args);
+                          }
+                        } catch (e) {}
+                        try { return existing ? existing.apply(this, args) : undefined; } catch (e) { return undefined; }
+                      };
+                      window.__xdrGtagHooked = true;
+                    }
+                  } catch (e) {}
+                })();
+                """
+            )
+        except Exception:
+            # Best-effort only; continue silently if init injection fails.
+            pass
 
         await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
         try:
@@ -988,6 +1153,18 @@ class AdvancedAnalyticsAuditEngine:
         for i, button in business_ctas:
             text = (await _safe_button_text(button)).strip() or "<no text>"
             before_len = len(self.ga4_hits)
+            click_t0 = 0
+            queued_after_click = 0
+            href = ""
+            cls = ""
+            try:
+                href = (await button.get_attribute("href")) or ""
+            except Exception:
+                href = ""
+            try:
+                cls = (await button.get_attribute("class")) or ""
+            except Exception:
+                cls = ""
 
             try:
                 # Actively wait for a GA4 collect request after click (more reliable than passive logging)
@@ -999,17 +1176,59 @@ class AdvancedAnalyticsAuditEngine:
                         return False
 
                 try:
-                    async with page.expect_request(_is_ga4_req, timeout=6000):
+                    # Some sites load GTM/GA4 late (5–6s+). Give enough buffer.
+                    async with page.expect_request(_is_ga4_req, timeout=12000):
                         await button.click(timeout=5000, force=True)
                 except Exception:
                     # If no GA4 request is observed within timeout, still perform the click
                     # and fall back to passive capture.
                     await button.click(timeout=5000, force=True)
                 actually_clicked += 1
-                # Increased wait after click; best-effort network idle to capture delayed GA4 hits
-                await page.wait_for_timeout(3000)
+                # Adaptive post-click observation window:
+                # - detect delayed GA4 collect hits
+                # - also detect queued GTM/gtag events when network collection is delayed
                 try:
-                    await page.wait_for_load_state("networkidle", timeout=3000)
+                    click_t0 = await page.evaluate(
+                        "() => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())"
+                    )
+                except Exception:
+                    click_t0 = 0
+
+                MAX_WAIT_MS = 15000
+                STEP_MS = 500
+                waited = 0
+                while waited < MAX_WAIT_MS:
+                    # New GA4 hit arrived
+                    if len(self.ga4_hits) > before_len:
+                        break
+
+                    # Check for queued events (dataLayer/gtag) after click
+                    try:
+                        queued_after_click = await page.evaluate(
+                            """(t0) => {
+                              try {
+                                const evs = Array.isArray(window.__xdrQueuedEvents) ? window.__xdrQueuedEvents : [];
+                                const t = (typeof t0 === 'number') ? t0 : 0;
+                                let n = 0;
+                                for (const e of evs) {
+                                  if (!e || typeof e.ts !== 'number') continue;
+                                  if (e.ts >= t) n++;
+                                }
+                                return n;
+                              } catch (e) { return 0; }
+                            }""",
+                            click_t0,
+                        )
+                    except Exception:
+                        queued_after_click = 0
+
+                    # If we saw a queued event, still keep waiting a bit for the collector call to appear.
+                    await page.wait_for_timeout(STEP_MS)
+                    waited += STEP_MS
+
+                # Best-effort: let the page settle; don't block long if it never reaches idle.
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=2000)
                 except Exception:
                     pass
             except Exception:
@@ -1022,14 +1241,62 @@ class AdvancedAnalyticsAuditEngine:
             new_events = filter_false_positive_events(new_events)
             
             if not new_events:
-                scenarios.append({
-                    "scenario_id": "gtm_cta_tracking_missing",
-                    "scenario_title": "GTM CTA tracking not configured",
-                    "status": "FAIL",
-                    "evidence": [f'CTA "{text}" on {url} produced no GA4 event'],
-                    "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
-                    "recommendation": "Configure a GTM tag to send a GA4 event with CTA context when this button is clicked.",
-                })
+                # If GA4 hit is delayed/missed but we saw a queued push for THIS click, flag as WARN.
+                try:
+                    queued_after_click = await page.evaluate(
+                        """(t0) => {
+                          try {
+                            const evs = Array.isArray(window.__xdrQueuedEvents) ? window.__xdrQueuedEvents : [];
+                            const t = (typeof t0 === 'number') ? t0 : 0;
+                            let n = 0;
+                            for (const e of evs) {
+                              if (!e || typeof e.ts !== 'number') continue;
+                              if (e.ts >= t) n++;
+                            }
+                            return n;
+                          } catch (e) { return 0; }
+                        }""",
+                        click_t0,
+                    )
+                except Exception:
+                    queued_after_click = 0
+
+                if queued_after_click and int(queued_after_click) > 0:
+                    scenarios.append({
+                        "scenario_id": "gtm_cta_tracking_delayed_collect",
+                        "scenario_title": "GTM CTA tracking (queued, collect delayed)",
+                        "status": "WARN",
+                        "evidence": [f'CTA "{text}" on {url} queued a tracking push but no GA4 collect hit was detected within the audit window'],
+                        "details": f'CTA "{text}" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time',
+                        "recommendation": (
+                            "GA4/GTM may be loading late or blocked by consent/adblock. Verify GTM container load timing and consent gating; "
+                            "ensure the GA4 tag fires on this CTA. "
+                            + (
+                                f'Recommended GTM: Trigger=Click - Just Links (Some Link Clicks) where Click URL contains "{href}". '
+                                'GA4 Event name="cta_click" with params link_text={{Click Text}}, link_url={{Click URL}}, section, position.'
+                                if href
+                                else "Recommended GTM: Trigger=Click - Just Links / All Elements on this CTA; GA4 Event name=\"cta_click\" with link_text/link_url params."
+                            )
+                        ),
+                    })
+                else:
+                    scenarios.append({
+                        "scenario_id": "gtm_cta_tracking_missing",
+                        "scenario_title": "GTM CTA tracking not configured",
+                        "status": "FAIL",
+                        "evidence": [f'CTA "{text}" on {url} produced no GA4 event'],
+                        "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
+                        "recommendation": (
+                            "Configure a GTM tag to send a GA4 event with CTA context when this button is clicked. "
+                            + (
+                                f'Recommended GTM: Trigger=Click - Just Links (Some Link Clicks) where Click URL contains "{href}". '
+                                f'(CTA element class="{cls}" if you need a backup filter.) '
+                                'GA4 Event name="cta_click" with params link_text={{Click Text}}, link_url={{Click URL}}, section, position.'
+                                if href
+                                else "Recommended GTM: Trigger=Click - Just Links / All Elements on this CTA; GA4 Event name=\"cta_click\" with link_text/link_url params."
+                            )
+                        ),
+                    })
                 continue
 
             first = new_events[0]
@@ -1715,41 +1982,20 @@ class AdvancedAnalyticsAuditEngine:
             try:
                 parsed = urlparse(url_str)
                 if self._is_ga4_collect(parsed.hostname or "", parsed.path):
-                    qs = parse_qs(parsed.query)
-
-                    # Measurement Protocol (/mp/collect) often sends params in POST body
                     try:
-                        if parsed.path == "/mp/collect" and request.method and request.method.upper() == "POST":
+                        post_data = ""
+                        if request.method and request.method.upper() == "POST":
                             post_data = request.post_data or ""
-                            if post_data:
-                                # Merge POST body params (x-www-form-urlencoded) over query params
-                                qs_post = parse_qs(post_data)
-                                qs.update(qs_post)
                     except Exception:
-                        pass
+                        post_data = ""
 
-                    def _first(key: str, default: str = "") -> str:
-                        return qs.get(key, [default])[0]
-
-                    event_name = _first("en", "unknown_event")
-                    measurement_id = _first("tid", "unknown")
-                    page_url = _first("dl", url)
-                    protocol_version = _first("v", "")
-
-                    params: Dict[str, str] = {}
-                    for k, v in qs.items():
-                        if k.startswith("ep.") and v:
-                            params[k] = v[0]
-
-                    self.ga4_hits.append({
-                        "eventName": event_name,
-                        "measurementId": measurement_id,
-                        "pageUrl": page_url,
-                        "parameters": params,
-                        "timestamp": datetime.utcnow().isoformat().replace("+00:00", "Z"),
-                        "v": protocol_version,
-                        "count": 1,
-                    })
+                    events = self._parse_ga4_collect_events(
+                        query=parsed.query,
+                        post_data=post_data,
+                        fallback_url=url,
+                    )
+                    if events:
+                        self.ga4_hits.extend(events)
             except Exception:
                 # GA4 parsing is best-effort; ignore failures
                 pass
