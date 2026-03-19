@@ -1,13 +1,54 @@
 import asyncio
 import json
+from urllib.parse import urlparse, parse_qs
 from playwright.async_api import async_playwright
 from .cta_tracking_engine import handle_cookie_consent
 
 # Constants
 ADOBE_ANALYTICS_TYPE = "Adobe Analytics"
 WEBSDK_TYPE = "WebSDK"
+GA4_TYPE = "GA4"
 HTTPS_PROTOCOL = "https://"
 HTTP_PROTOCOL = "http://"
+
+# --- GA4 helpers ---
+def _is_ga4_collect_url(u: str) -> bool:
+    """Return True if the URL looks like a GA4 Measurement Protocol collect beacon."""
+    if not u:
+        return False
+    u_low = u.lower()
+    # Common GA4 endpoints:
+    # - https://www.google-analytics.com/g/collect?v=2&tid=G-...&en=...
+    # - https://www.google-analytics.com/collect?v=2&tid=G-...&en=...
+    return (
+        ("google-analytics.com" in u_low or "analytics.google.com" in u_low) and
+        ("/g/collect" in u_low or "/collect" in u_low)
+    )
+
+def _parse_ga4_event_from_url(u: str) -> dict:
+    """Best-effort parse of GA4 event name, tracking id, and scroll percent from URL query params."""
+    try:
+        parsed = urlparse(u)
+        qs = parse_qs(parsed.query)
+
+        def first(key: str):
+            v = qs.get(key)
+            return v[0] if v else None
+
+        # GA4 generally uses `en=<event_name>` for v=2 beacons
+        event_name = first("en") or first("t")
+        tracking_id = first("tid")
+
+        # Common ways scroll depth may be encoded by implementations/templates
+        percent = (
+            first("epn.percent_scrolled") or first("ep.percent_scrolled") or
+            first("epn.scroll_percent") or first("ep.scroll_percent") or
+            first("ep.event_label") or first("ep.label")
+        )
+
+        return {"event_name": event_name, "tracking_id": tracking_id, "percent": percent}
+    except Exception:
+        return {"event_name": None, "tracking_id": None, "percent": None}
 
 class ScrollDepthAnalyzer:
     def __init__(self, url):
@@ -17,7 +58,7 @@ class ScrollDepthAnalyzer:
         self.page_loaded = False
         
     async def capture_network(self, route, request):
-        """Capture network requests for Adobe Analytics and WebSDK"""
+        """Capture network requests for Adobe Analytics, WebSDK, and GA4"""
         url = request.url
         
         # Adobe Analytics detection
@@ -42,6 +83,23 @@ class ScrollDepthAnalyzer:
                 'during_scroll': not self.page_loaded
             }
             
+            if self.page_loaded:
+                self.scroll_events.append(event_data)
+            else:
+                self.page_load_events.append(event_data)
+
+        # GA4 detection (NEW)
+        elif _is_ga4_collect_url(url):
+            ga4 = _parse_ga4_event_from_url(url)
+            event_data = {
+                'type': GA4_TYPE,
+                'url': url,
+                'event_name': ga4.get('event_name'),
+                'tracking_id': ga4.get('tracking_id'),
+                'percent': ga4.get('percent'),
+                'during_scroll': not self.page_loaded
+            }
+
             if self.page_loaded:
                 self.scroll_events.append(event_data)
             else:
@@ -183,6 +241,12 @@ def _build_analysis_result(page_load_events: list, scroll_events: list) -> dict:
     result = "PASS" if len(scroll_events) > 0 else "FAIL"
     adobe_scroll = sum(1 for e in scroll_events if e['type'] == ADOBE_ANALYTICS_TYPE)
     websdk_scroll = sum(1 for e in scroll_events if e['type'] == WEBSDK_TYPE)
+    ga4_scroll = sum(1 for e in scroll_events if e.get('type') == GA4_TYPE)
+
+    ga4_percents = []
+    for e in scroll_events:
+        if e.get('type') == GA4_TYPE and e.get('percent'):
+            ga4_percents.append(str(e.get('percent')))
     
     return {
         'result': result,
@@ -190,7 +254,9 @@ def _build_analysis_result(page_load_events: list, scroll_events: list) -> dict:
         'scroll_events': scroll_events,
         'scroll_events_count': len(scroll_events),
         'adobe_analytics_scroll_count': adobe_scroll,
-        'websdk_scroll_count': websdk_scroll
+        'websdk_scroll_count': websdk_scroll,
+        'ga4_scroll_count': ga4_scroll,
+        'ga4_scroll_percents': sorted(set(ga4_percents)),
     }
 
 # New reusable function for integration with existing Playwright Page
@@ -211,6 +277,9 @@ async def run_scroll_depth_analysis(page, url, logger=None):
         return (any(x in u for x in ['interact', 'collect', 'edge']) and
                 any(x in u for x in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']))
 
+    def _is_ga4(u: str) -> bool:
+        return _is_ga4_collect_url(u)
+
     async def _on_request(request):
         nonlocal page_loaded
         req_url = request.url
@@ -222,6 +291,19 @@ async def run_scroll_depth_analysis(page, url, logger=None):
                 page_load_events.append(event)
         elif _is_websdk(req_url):
             event = {'type': WEBSDK_TYPE, 'url': req_url}
+            if page_loaded:
+                scroll_events.append(event)
+            else:
+                page_load_events.append(event)
+        elif _is_ga4(req_url):
+            ga4 = _parse_ga4_event_from_url(req_url)
+            event = {
+                'type': GA4_TYPE,
+                'url': req_url,
+                'event_name': ga4.get('event_name'),
+                'tracking_id': ga4.get('tracking_id'),
+                'percent': ga4.get('percent'),
+            }
             if page_loaded:
                 scroll_events.append(event)
             else:
