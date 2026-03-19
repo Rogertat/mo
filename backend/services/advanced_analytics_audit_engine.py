@@ -11,12 +11,20 @@ import re
 import random
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional, Tuple
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlparse
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
 
 logger = logging.getLogger(__name__)
+
+# GA4 / GTM detection constants
+# GA4 hits can go to regional hosts like region1.google-analytics.com and can use
+# /collect (v=2), /g/collect, or /mp/collect
+GA4_HOSTS_EXACT = {"www.google-analytics.com", "analytics.google.com"}
+GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net")
+GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
+BUSINESS_EVENTS = {"purchase", "add_to_cart", "form_submit"}
 
 def _has_running_event_loop() -> bool:
     """Check if there is a running event loop in the current context"""
@@ -30,13 +38,157 @@ def _has_running_event_loop() -> bool:
 class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection"""
     
-    def __init__(self, db: Session, shared_browser=None, shared_context=None):
+    def __init__(self, db: Session, shared_browser=None, shared_context=None, audit_type: str = "launch"):
         self.db = db
         self.audit_logger = None
         self.browser = shared_browser  # Use shared browser if provided
         self.context = shared_context  # Use shared context if provided
         self.page = None
         self.owns_browser = shared_browser is None  # Flag to track if we need to close browser
+        # GA4 hit storage per page
+        self.ga4_hits: List[Dict[str, Any]] = []
+        # GTM / GA4 console issues (errors & warnings)
+        self.gtm_console_issues: List[Dict[str, Any]] = []
+        self.audit_type = (audit_type or "launch").strip().lower()
+
+    def _is_ga4_collect(self, host: str, path: str) -> bool:
+        """Return True if the request host/path looks like a GA4 collect endpoint."""
+        h = (host or "").lower()
+        # Normalize path a bit (some stacks may include trailing slashes)
+        p = (path or "").rstrip("/") or "/"
+        if p not in GA4_PATHS:
+            return False
+        if h in GA4_HOSTS_EXACT:
+            return True
+        return any(h.endswith(suf) for suf in GA4_HOST_SUFFIXES)
+
+    def _parse_ga4_collect_events(
+        self,
+        *,
+        query: str,
+        post_data: str,
+        fallback_url: str,
+    ) -> List[Dict[str, Any]]:
+        """
+        Parse a GA4 collect request into one-or-more normalized event dicts.
+
+        Why: GA4 can batch multiple events into a single request. If we only emit one
+        event per request, CTA attribution becomes wrong (later clicks appear "missing").
+        """
+        try:
+            qs = parse_qs(query or "")
+
+            # POST body can be either:
+            # - x-www-form-urlencoded with en & ep.* keys (common for /g/collect)
+            # - JSON with events[] (common for /mp/collect)
+            if isinstance(post_data, str) and post_data.strip():
+                body = post_data.strip()
+                if body.startswith("{"):
+                    try:
+                        payload = json.loads(body)
+                        if isinstance(payload, dict) and isinstance(payload.get("events"), list):
+                            # measurement id can be tid (g/collect style) or measurement_id (mp/collect style)
+                            measurement_id = (
+                                (qs.get("tid") or [""])[0]
+                                or (qs.get("measurement_id") or [""])[0]
+                                or "unknown"
+                            )
+                            out: List[Dict[str, Any]] = []
+                            for ev in payload.get("events") or []:
+                                if not isinstance(ev, dict):
+                                    continue
+                                name = (ev.get("name") or "").strip() or "unknown_event"
+                                params_obj = ev.get("params") if isinstance(ev.get("params"), dict) else {}
+
+                                # Normalize params to ep.* (string values) to match existing consumers.
+                                params: Dict[str, str] = {}
+                                for k, v in (params_obj or {}).items():
+                                    if k is None or v is None:
+                                        continue
+                                    kk = str(k)
+                                    key = kk if kk.startswith("ep.") else f"ep.{kk}"
+                                    params[key] = str(v)
+
+                                page_url = (
+                                    str(params_obj.get("page_location"))
+                                    if isinstance(params_obj.get("page_location"), str)
+                                    else ""
+                                ) or fallback_url
+
+                                out.append(
+                                    {
+                                        "eventName": name,
+                                        "measurementId": measurement_id,
+                                        "pageUrl": page_url,
+                                        "parameters": params,
+                                        "timestamp": datetime.utcnow()
+                                        .isoformat()
+                                        .replace("+00:00", "Z"),
+                                        "v": (qs.get("v") or [""])[0],
+                                        "count": 1,
+                                    }
+                                )
+                            if out:
+                                return out
+                    except (json.JSONDecodeError, TypeError):
+                        # Fall through to form parsing
+                        pass
+
+                # Form-encoded payload (merge into query-string params)
+                try:
+                    qs_body = parse_qs(body)
+                    for k, v in qs_body.items():
+                        if isinstance(v, list):
+                            qs.setdefault(k, []).extend(v)
+                        else:
+                            qs.setdefault(k, []).append(v)  # type: ignore[arg-type]
+                except Exception:
+                    pass
+
+            # Build one event per "en" value (supports "en" repeated when batched)
+            en_values = qs.get("en") or []
+            if not isinstance(en_values, list):
+                en_values = [en_values] if en_values else []
+            if not en_values:
+                en_values = ["unknown_event"]
+
+            measurement_id = (
+                (qs.get("tid") or [""])[0]
+                or (qs.get("measurement_id") or [""])[0]
+                or "unknown"
+            )
+            page_url = (qs.get("dl") or [fallback_url])[0] or fallback_url
+            protocol_version = (qs.get("v") or [""])[0]
+
+            out: List[Dict[str, Any]] = []
+            for idx, raw_name in enumerate(en_values):
+                event_name = (raw_name or "").strip() or "unknown_event"
+                params: Dict[str, str] = {}
+                for k, v in qs.items():
+                    if not k.startswith("ep.") or not v:
+                        continue
+                    if isinstance(v, list):
+                        val = v[idx] if idx < len(v) else v[0]
+                    else:
+                        val = v
+                    params[k] = str(val)
+
+                out.append(
+                    {
+                        "eventName": event_name,
+                        "measurementId": measurement_id,
+                        "pageUrl": page_url,
+                        "parameters": params,
+                        "timestamp": datetime.utcnow()
+                        .isoformat()
+                        .replace("+00:00", "Z"),
+                        "v": protocol_version,
+                        "count": 1,
+                    }
+                )
+            return out
+        except Exception:
+            return []
     
     async def run_comprehensive_audit(self, url: str, audit_logger: AuditLogger, audit_session_id: str = None, base_url: str = None) -> Dict[str, Any]:
         """
@@ -71,9 +223,86 @@ class AdvancedAnalyticsAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
             
+            # GTM audit mode: GA4-only capture + GTM/GA4 interaction + GTM configuration scenarios
+            if self.audit_type == "gtm":
+                # Reset GA4 and console state for this run
+                self.ga4_hits = []
+                self.gtm_console_issues = []
+                await self._collect_ga4_hits_only(url)
+
+                # Core GA4 behavior scenarios (page_view, business events, duplicates, etc.)
+                ga4_core_scenarios = self._generate_ga4_scenarios(self.ga4_hits, url)
+                # GTM interaction scenarios (CTA & forms)
+                cta_scenarios = await self._run_gtm_cta_checks(url)
+                form_scenarios = await self._run_gtm_form_checks(url)
+                # GTM config scenarios (snippet presence, library validation)
+                tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
+                library_validation_scenarios = await self._run_gtm_library_validation(url)
+                # Error detection based on console output
+                error_scenarios = self._generate_gtm_error_detection_scenarios(url)
+
+                scenario_results = (
+                    ga4_core_scenarios
+                    + cta_scenarios
+                    + form_scenarios
+                    + tag_presence_scenarios
+                    + library_validation_scenarios
+                    + error_scenarios
+                )
+                total_scenarios = len(scenario_results)
+                passed_scenarios = len([s for s in scenario_results if s['status'] == 'PASS'])
+                failed_scenarios = len([s for s in scenario_results if s['status'] == 'FAIL'])
+                warning_scenarios = len([s for s in scenario_results if s['status'] == 'WARN'])
+
+                weighted_score_result = self._calculate_weighted_score(scenario_results)
+                health_score = weighted_score_result['health_score']
+                category_scores = weighted_score_result['category_scores']
+
+                overall_status = "COMPLETED" if health_score >= 60 else "FAIL"
+                evidence_summary = {
+                    "total_pages_scanned": 1,
+                    "total_scenarios": total_scenarios,
+                    "passed_scenarios": passed_scenarios,
+                    "failed_scenarios": failed_scenarios,
+                    "warning_scenarios": warning_scenarios,
+                }
+                technical_details = {
+                    "category_breakdown": category_scores,
+                    "audit_type": "gtm",
+                }
+                recommendations = []
+                recommendation_counts: Dict[str, int] = {}
+                
+                for s in scenario_results:
+                    if s.get("status") in ("FAIL", "WARN") and s.get("recommendation"):
+                        rec = s["recommendation"]
+                        recommendation_counts[rec] = recommendation_counts.get(rec, 0) + 1
+                
+                # Deduplicate recommendations with counts
+                for rec, count in recommendation_counts.items():
+                    if count > 1:
+                        recommendations.append(f"{rec}\n→ Applies to {count} buttons on this page")
+                    else:
+                        recommendations.append(rec)
+
+                return {
+                    "audit_session_id": audit_logger.audit_session_id,
+                    "url": url,
+                    "overall_status": overall_status,
+                    "health_score": health_score,
+                    "total_scenarios": total_scenarios,
+                    "passed_scenarios": passed_scenarios,
+                    "failed_scenarios": failed_scenarios,
+                    "warning_scenarios": warning_scenarios,
+                    "evidence_summary": evidence_summary,
+                    "recommendations": recommendations,
+                    "technical_details": technical_details,
+                    "scenario_results": scenario_results,
+                }
+
             # Run Adobe Analytics detection
             detection_results = await self._detect_adobe_analytics(url)
-            
+
             # Check for cancellation after Adobe Analytics detection
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
                 audit_logger.info("Audit cancelled after Adobe Analytics detection")
@@ -127,6 +356,13 @@ class AdvancedAnalyticsAuditEngine:
             
             # Generate scenario results based on detection and CTA results
             scenario_results = self._generate_scenario_results(detection_results, cta_results, scroll_results)
+
+            # ------------------------------------------------------------------
+            # GA4 / GTM scenarios (based on captured GA4 hits)
+            # ------------------------------------------------------------------
+            if self.ga4_hits:
+                ga4_scenarios = self._generate_ga4_scenarios(self.ga4_hits, url)
+                scenario_results.extend(ga4_scenarios)
             
             if cta_results:
                 # Filter out PASS scenarios and CSV-only scenarios for UI display
@@ -320,7 +556,1315 @@ class AdvancedAnalyticsAuditEngine:
             )
             
             self.page = await self.context.new_page()
-            self.audit_logger.info("Browser initialized successfully")
+
+    async def _collect_ga4_hits_only(self, url: str) -> None:
+        """Navigate and capture GA4 /g/collect hits (GTM audit mode)."""
+        if not self.page:
+            await self._initialize_browser()
+
+        # Ensure console issues list is reset
+        if not hasattr(self, "gtm_console_issues"):
+            self.gtm_console_issues = []
+
+        def handle_request(request):
+            try:
+                url_str = request.url
+                parsed = urlparse(url_str)
+                if self._is_ga4_collect(parsed.hostname or "", parsed.path):
+                    try:
+                        post_data = ""
+                        if request.method and request.method.upper() == "POST":
+                            post_data = request.post_data or ""
+                    except Exception:
+                        post_data = ""
+
+                    events = self._parse_ga4_collect_events(
+                        query=parsed.query,
+                        post_data=post_data,
+                        fallback_url=url,
+                    )
+                    if events:
+                        self.ga4_hits.extend(events)
+            except Exception:
+                pass
+
+        def handle_console(msg):
+            """Capture GTM/GA4-related console errors & warnings for Error Detection."""
+            try:
+                msg_type = (msg.type or "").lower()
+                text = msg.text or ""
+                if msg_type not in ("error", "warning"):
+                    return
+                # Heuristic: only keep messages that look related to GTM / GA / dataLayer
+                lower = text.lower()
+                if any(
+                    key in lower
+                    for key in (
+                        "googletagmanager.com",
+                        "gtm.js",
+                        "gtm-",
+                        "google analytics",
+                        "ga4",
+                        "gtag(",
+                        "datalayer.push",
+                        "dataLayer is not defined",
+                    )
+                ):
+                    self.gtm_console_issues.append(
+                        {
+                            "type": msg_type,
+                            "text": text,
+                        }
+                    )
+            except Exception:
+                # Console capture is best-effort only
+                pass
+
+        # Attach listener (safe if attached multiple times — play only for this run)
+        # Prefer context-level capture so requests from popups/new tabs are also observed.
+        # Guard so we don't attach duplicates across multiple audit steps.
+        if getattr(self, "_ga4_request_listener_attached", False) is False:
+            try:
+                if self.context:
+                    self.context.on("request", handle_request)
+                    self._ga4_request_listener_attached = True
+                else:
+                    self.page.on("request", handle_request)
+                    self._ga4_request_listener_attached = True
+            except Exception:
+                # Fall back to page-level capture
+                self.page.on("request", handle_request)
+                self._ga4_request_listener_attached = True
+        else:
+            # Ensure at least page is also listening in case context listener isn't supported
+            try:
+                self.page.on("request", handle_request)
+            except Exception:
+                pass
+        self.page.on("console", handle_console)
+
+        # Record GTM/GA4 "queued" events even when GA/GTM loads late.
+        # This makes CTA detection resilient to delayed collector calls.
+        try:
+            await self.page.add_init_script(
+                """
+                (() => {
+                  try {
+                    if (!Array.isArray(window.__xdrQueuedEvents)) window.__xdrQueuedEvents = [];
+                    const now = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+                    const record = (src, payload) => {
+                      try {
+                        window.__xdrQueuedEvents.push({ ts: now(), src, payload });
+                        // keep bounded to avoid memory growth
+                        if (window.__xdrQueuedEvents.length > 500) window.__xdrQueuedEvents.shift();
+                      } catch (e) {}
+                    };
+
+                    // dataLayer push hook (GTM)
+                    window.dataLayer = window.dataLayer || [];
+                    if (!window.dataLayer.__xdrHooked) {
+                      const dl = window.dataLayer;
+                      const origPush = dl.push ? dl.push.bind(dl) : Array.prototype.push.bind(dl);
+                      const wrappedPush = function(...args) {
+                        try { record("dataLayer.push", args.length === 1 ? args[0] : args); } catch (e) {}
+                        return origPush(...args);
+                      };
+                      try { Object.defineProperty(dl, "push", { value: wrappedPush, configurable: true, writable: true }); }
+                      catch (e) { dl.push = wrappedPush; }
+                      dl.__xdrHooked = true;
+                    }
+
+                    // gtag hook (GA4)
+                    if (!window.__xdrOrigGtag && typeof window.gtag === "function") {
+                      window.__xdrOrigGtag = window.gtag;
+                    }
+                    if (!window.__xdrGtagHooked) {
+                      const existing = typeof window.gtag === "function" ? window.gtag : null;
+                      window.gtag = function(...args) {
+                        try {
+                          if (args && args[0] === "event") {
+                            record("gtag.event", { eventName: args[1] || "", params: args[2] || {} });
+                          } else {
+                            record("gtag", args);
+                          }
+                        } catch (e) {}
+                        try { return existing ? existing.apply(this, args) : undefined; } catch (e) { return undefined; }
+                      };
+                      window.__xdrGtagHooked = true;
+                    }
+                  } catch (e) {}
+                })();
+                """
+            )
+        except Exception:
+            # Best-effort only; continue silently if init injection fails.
+            pass
+
+        await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        try:
+            await self.page.wait_for_load_state("networkidle", timeout=15000)
+        except Exception:
+            pass
+
+        # Best-effort cookie consent handling (many CMPs block GA/GTM until consent is granted)
+        try:
+            cookie_selectors = [
+                'button:has-text("Accept All")',
+                'button:has-text("Accept all")',
+                'button:has-text("Accept")',
+                'button:has-text("I Accept")',
+                'button:has-text("Agree")',
+                'button:has-text("Allow all")',
+                'button:has-text("Allow")',
+                '[aria-label*="accept" i]',
+                '[id*="accept" i]',
+                '[class*="accept" i]',
+                '.cookie-accept',
+                '#cookie-accept',
+                # Some banners have a generic primary button
+                '[class*="cookie" i] button',
+                '[id*="cookie" i] button',
+            ]
+            for selector in cookie_selectors:
+                try:
+                    btn = self.page.locator(selector).first
+                    if await btn.is_visible(timeout=800):
+                        await btn.click(timeout=2000, force=True)
+                        await self.page.wait_for_timeout(1500)
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            # Cookie handling is best-effort; continue silently
+            pass
+
+        # Basic interaction to trigger potential GA4 events (best-effort)
+        try:
+            await self.page.mouse.wheel(0, 800)
+        except Exception:
+            pass
+
+    async def _run_gtm_tag_presence_audit(self, url: str) -> List[Dict[str, Any]]:
+        """
+        Inspect the DOM for GTM script/noscript snippet presence.
+        This is intentionally tolerant of modern CMP / lazy-load setups:
+          - PASS: script + noscript iframe present
+          - WARN: script present, noscript missing
+          - FAIL: no GTM snippet found
+        """
+        scenarios: List[Dict[str, Any]] = []
+        page = self.page
+        if not page:
+            return scenarios
+
+        try:
+            result = await page.evaluate(
+                """
+                () => {
+                    const head = document.head || document.querySelector('head');
+                    const body = document.body || document.querySelector('body');
+                    const scriptSelector = 'script[src*="googletagmanager.com/gtm.js"]';
+                    const nsSelector = 'noscript iframe[src*="googletagmanager.com/ns.html"]';
+
+                    const scriptInHead = !!(head && head.querySelector(scriptSelector));
+                    const scriptInBody = !!(body && body.querySelector(scriptSelector));
+                    const anyScript = scriptInHead || scriptInBody;
+                    const noscriptIframe = !!document.querySelector(nsSelector);
+
+                    return {
+                        scriptInHead,
+                        scriptInBody,
+                        anyScript,
+                        noscriptIframe,
+                    };
+                }
+                """
+            )
+        except Exception:
+            # If we cannot inspect DOM, return neutral (no scenario)
+            return scenarios
+
+        script_in_head = bool(result.get("scriptInHead"))
+        any_script = bool(result.get("anyScript"))
+        noscript_iframe = bool(result.get("noscriptIframe"))
+
+        if any_script and noscript_iframe:
+            status = "PASS"
+            details = "GTM script and noscript iframe snippet are both present."
+        elif any_script and not noscript_iframe:
+            status = "WARN"
+            details = (
+                "GTM script is present but noscript iframe is missing. "
+                "This is often acceptable for modern CMP / lazy-load setups, "
+                "but may reduce coverage for users without JavaScript."
+            )
+        else:
+            status = "FAIL"
+            details = "No GTM script or noscript snippet was detected in the DOM."
+
+        evidence: List[str] = []
+        if script_in_head:
+            evidence.append("GTM script found in <head>.")
+        elif any_script:
+            evidence.append("GTM script found outside <head> (e.g., in <body>).")
+        else:
+            evidence.append("No <script src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXX\"> found.")
+
+        if noscript_iframe:
+            evidence.append("GTM <noscript><iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-XXXX\"></iframe></noscript> found.")
+        else:
+            evidence.append("No GTM noscript iframe found.")
+
+        scenarios.append(
+            {
+                "scenario_id": "gtm_tag_presence",
+                "scenario_title": "GTM Tag Presence Audit",
+                "status": status,
+                "evidence": evidence,
+                "details": details,
+                "recommendation": (
+                    "Keep GTM script in <head> with a matching noscript iframe for optimal coverage."
+                    if status == "PASS"
+                    else "Ensure the GTM script is present in <head> and consider adding the noscript iframe for non‑JS users."
+                    if status == "WARN"
+                    else "Implement the standard GTM container snippet (script + noscript) on this page."
+                ),
+            }
+        )
+
+        return scenarios
+
+    async def _run_gtm_library_validation(self, url: str) -> List[Dict[str, Any]]:
+        """
+        Validate GTM runtime objects on window:
+          - window.dataLayer exists and is an Array
+          - window.google_tag_manager exists (container loaded)
+          - dataLayer has at least one base config/pageload push
+        """
+        scenarios: List[Dict[str, Any]] = []
+        page = self.page
+        if not page:
+            return scenarios
+
+        try:
+            result = await page.evaluate(
+                """
+                () => {
+                    const hasDataLayer = typeof window.dataLayer !== 'undefined';
+                    const dataLayerIsArray = hasDataLayer && Array.isArray(window.dataLayer);
+                    const dataLayerLength = hasDataLayer && dataLayerIsArray ? window.dataLayer.length : 0;
+                    const hasGoogleTagManager = typeof window.google_tag_manager !== 'undefined';
+                    const gtmContainerIds = hasGoogleTagManager
+                        ? Object.keys(window.google_tag_manager || {}).filter(k => k.startsWith('GTM-'))
+                        : [];
+
+                    return {
+                        hasDataLayer,
+                        dataLayerIsArray,
+                        dataLayerLength,
+                        hasGoogleTagManager,
+                        gtmContainerIds,
+                    };
+                }
+                """
+            )
+        except Exception:
+            # If JS evaluation fails, treat as no GTM library detected
+            result = {
+                "hasDataLayer": False,
+                "dataLayerIsArray": False,
+                "dataLayerLength": 0,
+                "hasGoogleTagManager": False,
+                "gtmContainerIds": [],
+            }
+
+        has_dl = bool(result.get("hasDataLayer"))
+        dl_is_array = bool(result.get("dataLayerIsArray"))
+        dl_len = int(result.get("dataLayerLength") or 0)
+        has_gtm = bool(result.get("hasGoogleTagManager"))
+        containers = result.get("gtmContainerIds") or []
+
+        # Decide status
+        if has_dl and dl_is_array and dl_len > 0 and has_gtm:
+            status = "PASS"
+            details = "dataLayer is initialized as an Array with at least one entry and GTM container is loaded."
+        elif has_dl and dl_is_array and has_gtm:
+            status = "WARN"
+            details = (
+                "dataLayer exists and GTM is loaded, but no pushes were observed during the audit window. "
+                "Minimal implementations may only push a small number of events; verify base config/pageload pushes."
+            )
+        else:
+            status = "FAIL"
+            details = (
+                "dataLayer and/or GTM runtime objects are not in a healthy state. "
+                "This usually indicates GTM is not properly initialized on this page."
+            )
+
+        evidence: List[str] = [
+            f"hasDataLayer={has_dl}",
+            f"dataLayerIsArray={dl_is_array}",
+            f"dataLayerLength={dl_len}",
+            f"hasGoogleTagManager={has_gtm}",
+            f"gtmContainerIds={containers}",
+        ]
+
+        scenarios.append(
+            {
+                "scenario_id": "gtm_library_validation",
+                "scenario_title": "GTM Library Validation",
+                "status": status,
+                "evidence": evidence,
+                "details": details,
+                "recommendation": (
+                    "GTM library and dataLayer look healthy; keep monitoring for regressions."
+                    if status == "PASS"
+                    else "Review GTM initialization and ensure a base dataLayer declaration (window.dataLayer = window.dataLayer || []) "
+                    "and initial pushes are in place before key interactions."
+                    if status == "WARN"
+                    else "Implement or fix the GTM container snippet so that window.dataLayer is an Array and window.google_tag_manager is available."
+                ),
+            }
+        )
+
+        return scenarios
+
+    def _generate_gtm_error_detection_scenarios(self, url: str) -> List[Dict[str, Any]]:
+        """
+        Build Error Detection scenarios from GTM/GA4-related console output captured during GA4-only run.
+        PASS  -> no tracking-related console errors/warnings
+        WARN  -> only warnings (no hard failures)
+        FAIL  -> at least one error from GTM/GA/GA4 runtime
+        """
+        scenarios: List[Dict[str, Any]] = []
+
+        issues = getattr(self, "gtm_console_issues", []) or []
+        if not issues:
+            scenarios.append(
+                {
+                    "scenario_id": "gtm_error_detection",
+                    "scenario_title": "GTM / GA4 Error Detection",
+                    "status": "PASS",
+                    "evidence": ["No GTM/GA4-related console errors or warnings detected during the audit window."],
+                    "details": "Console is clean of GTM/GA4-related errors and warnings.",
+                    "recommendation": "Keep monitoring browser console for GTM/GA4 errors during deployments.",
+                }
+            )
+            return scenarios
+
+        # Partition issues by severity
+        errors = [i for i in issues if i.get("type") == "error"]
+        warnings = [i for i in issues if i.get("type") == "warning"]
+
+        if errors:
+            status = "FAIL"
+            details = "One or more GTM/GA4-related console errors were detected; these may break tracking."
+        else:
+            status = "WARN"
+            details = "Only GTM/GA4-related console warnings were detected; tracking may still function but should be reviewed."
+
+        evidence_lines: List[str] = []
+        for item in issues[:20]:
+            evidence_lines.append(f"[{item.get('type','?').upper()}] {item.get('text','')}")
+        if len(issues) > 20:
+            evidence_lines.append(f"... and {len(issues) - 20} more console messages.")
+
+        scenarios.append(
+            {
+                "scenario_id": "gtm_error_detection",
+                "scenario_title": "GTM / GA4 Error Detection",
+                "status": status,
+                "evidence": evidence_lines,
+                "details": details,
+                "recommendation": (
+                    "Investigate and fix the reported GTM/GA4 console errors before relying on analytics data."
+                    if status == "FAIL"
+                    else "Review GTM/GA4 console warnings and clean up non-critical issues to improve tracking robustness."
+                ),
+            }
+        )
+
+        return scenarios
+
+    async def _run_gtm_cta_checks(self, url: str) -> List[Dict[str, Any]]:
+        """Click ALL CTAs and verify GA4 events fire via GTM."""
+        scenarios: List[Dict[str, Any]] = []
+        page = self.page
+        if not page:
+            return scenarios
+
+        # Expanded CTA selectors to include common button-like elements
+        locator = page.locator(
+            "button, input[type='button'], input[type='submit'], a[role='button'], "
+            "[role='button'], a.btn, div.btn, [data-cta]"
+        )
+        total = await locator.count()
+        total_found = total
+        skipped_duplicate = 0
+        skipped_hidden = 0
+        actually_clicked = 0
+
+        async def _restore_original_page(original_url: str) -> None:
+            """
+            After clicking a CTA, the page may navigate or open a new tab.
+            Restore to original_url so subsequent CTAs can still be audited.
+            """
+            try:
+                ctx = page.context
+                # Close any popup/new tabs (keep the main page)
+                try:
+                    for p in list(getattr(ctx, "pages", []) or []):
+                        if p is not page:
+                            try:
+                                await p.close()
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+
+                # Navigate back if URL changed; otherwise no-op
+                try:
+                    if page.url != original_url:
+                        try:
+                            await page.go_back(timeout=8000)
+                        except Exception:
+                            await page.goto(original_url, wait_until="domcontentloaded", timeout=60000)
+                        try:
+                            await page.wait_for_load_state("networkidle", timeout=8000)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
+        async def _safe_button_text(button) -> str:
+            """
+            Avoid Locator.inner_text() timeouts on dynamic/detached nodes by pulling text via JS.
+            """
+            try:
+                txt = await button.evaluate(
+                    """(el) => {
+                      const v = (x) => (typeof x === "string" ? x : "");
+                      return v(el.innerText) || v(el.textContent) || v(el.value) || v(el.getAttribute && el.getAttribute("aria-label")) || "";
+                    }"""
+                )
+                return (txt or "").strip()
+            except Exception:
+                return ""
+
+        # Helper function to check if button text is a number only
+        def is_number_only(text: str) -> bool:
+            text_stripped = text.strip()
+            if not text_stripped:
+                return False
+            try:
+                float(text_stripped)
+                return True
+            except ValueError:
+                return False
+
+        async def hidden_or_cloned_reason(button) -> Tuple[bool, str]:
+            """
+            Skip CTAs that are in hidden/cloned DOM regions (carousel duplicates, hidden responsive variants, etc.)
+            Returns (should_skip, matched_class) where matched_class is the ancestor's className that triggered the skip.
+            """
+            try:
+                res = await button.evaluate(
+                    """(el) => {
+                      const badClass = (cls) =>
+                        /swiper-slide-duplicate|\\bclone\\b|\\bhidden\\b|\\bd-none\\b/i.test(cls || "");
+                      let cur = el;
+                      while (cur && cur !== document.documentElement) {
+                        const cls = cur.className || "";
+                        if (typeof cls === "string" && badClass(cls)) return [true, cls];
+                        const st = window.getComputedStyle(cur);
+                        if (st && (st.display === "none" || st.visibility === "hidden")) {
+                          return [true, (cls && typeof cls === "string" ? cls : "(no class)")];
+                        }
+                        cur = cur.parentElement;
+                      }
+                      return [false, ""];
+                    }"""
+                )
+                if isinstance(res, (list, tuple)) and len(res) == 2:
+                    return bool(res[0]), str(res[1] or "")
+                return False, ""
+            except Exception:
+                return False, ""
+
+        # Helper function to check if button should be filtered out (non-business)
+        async def should_skip_button(button) -> bool:
+            text = (await _safe_button_text(button)).strip() or ""
+            text_lower = text.lower()
+            
+            # Filter 1: Text is a number only
+            if is_number_only(text):
+                return True
+            
+            # Filter 2: Text matches UI control patterns
+            ui_control_texts = ["next", "previous", "×", "close", "<", ">"]
+            if text_lower in ui_control_texts:
+                return True
+            
+            # Filter 3: Element has a class containing slider, carousel, pagination, swiper, arrow
+            try:
+                class_attr = await button.get_attribute("class") or ""
+                class_lower = class_attr.lower()
+                ui_control_classes = ["slider", "carousel", "pagination", "swiper", "arrow"]
+                if any(ui_class in class_lower for ui_class in ui_control_classes):
+                    return True
+            except Exception:
+                pass
+            
+            return False
+
+        # Helper function to check if button is a business CTA
+        async def is_business_cta(button) -> bool:
+            text = (await _safe_button_text(button)).strip() or ""
+            text_lower = text.lower()
+            
+            business_keywords = [
+                "book", "talk", "start", "explore", "know more", "demo", 
+                "contact", "get started", "learn"
+            ]
+            
+            return any(keyword in text_lower for keyword in business_keywords)
+
+        # Helper function to filter out false positive GA4 events
+        def filter_false_positive_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            """Filter out scroll, page_view, page_scroll events as false positives."""
+            false_positive_names = {"scroll", "page_view", "page_scroll"}
+            return [
+                event for event in events
+                if event.get("eventName", "").lower() not in false_positive_names
+            ]
+
+        # Split buttons into business CTAs and UI controls
+        business_ctas: List[Dict[str, str]] = []
+        ui_controls = []
+        seen_texts: set = set()
+        
+        for i in range(total):
+            button = locator.nth(i)
+            if not await button.is_visible():
+                continue
+
+            button_text = (await _safe_button_text(button)).strip() or ""
+            if not button_text:
+                continue
+            
+            # Skip non-business buttons
+            if await should_skip_button(button):
+                continue
+
+            # Skip hidden/cloned elements (carousel duplicates, hidden responsive markup, etc.)
+            should_skip_hidden, matched_class = await hidden_or_cloned_reason(button)
+            if should_skip_hidden:
+                skipped_hidden += 1
+                logger.info(
+                    f"Skipped hidden/cloned CTA: '{button_text}' — ancestor has class '{matched_class}'"
+                )
+                continue
+
+            # Only click the FIRST visible instance of each unique button text
+            key = button_text.strip().lower()
+            if key in seen_texts:
+                skipped_duplicate += 1
+                logger.info(
+                    f"Skipped duplicate CTA: '{button_text}' (already clicked first visible instance)"
+                )
+                continue
+            seen_texts.add(key)
+            
+            # Categorize buttons
+            if await is_business_cta(button):
+                # Store stable descriptors so we can re-locate after navigation.
+                href = ""
+                cls = ""
+                try:
+                    href = (await button.get_attribute("href")) or ""
+                except Exception:
+                    href = ""
+                try:
+                    cls = (await button.get_attribute("class")) or ""
+                except Exception:
+                    cls = ""
+                business_ctas.append({"text": button_text, "href": href, "class": cls})
+            else:
+                ui_controls.append((i, button))
+
+        # Only audit business CTAs
+        original_url = page.url
+        for cta in business_ctas:
+            text = (cta.get("text") or "").strip() or "<no text>"
+            before_len = len(self.ga4_hits)
+            click_t0 = 0
+            queued_after_click = 0
+            href = ""
+            cls = ""
+            href = (cta.get("href") or "").strip()
+            cls = (cta.get("class") or "").strip()
+
+            try:
+                # Re-locate the CTA fresh on the current page
+                btn = None
+                escaped_text = text.replace('"', '\\"')
+                if href:
+                    # Prefer href match (most stable), fall back to text match.
+                    escaped_href = href.replace('"', '\\"')
+                    btn = page.locator(f'a[href="{escaped_href}"]').first
+                    try:
+                        if not await btn.is_visible(timeout=800):
+                            btn = page.locator(f'a[href*="{escaped_href}"]').first
+                    except Exception:
+                        btn = page.locator(f'a[href*="{escaped_href}"]').first
+                if btn is None:
+                    btn = page.locator(
+                        f'button:has-text("{escaped_text}"), a:has-text("{escaped_text}"), [role="button"]:has-text("{escaped_text}")'
+                    ).first
+
+                # Actively wait for a GA4 collect request after click (more reliable than passive logging)
+                def _is_ga4_req(req) -> bool:
+                    try:
+                        pu = urlparse(req.url)
+                        return self._is_ga4_collect(pu.hostname or "", pu.path)
+                    except Exception:
+                        return False
+
+                try:
+                    # Some sites load GTM/GA4 late (5–6s+). Give enough buffer.
+                    async with page.expect_request(_is_ga4_req, timeout=12000):
+                        await btn.click(timeout=5000, force=True)
+                except Exception:
+                    # If no GA4 request is observed within timeout, still perform the click
+                    # and fall back to passive capture.
+                    await btn.click(timeout=5000, force=True)
+                actually_clicked += 1
+                # Adaptive post-click observation window:
+                # - detect delayed GA4 collect hits
+                # - also detect queued GTM/gtag events when network collection is delayed
+                try:
+                    click_t0 = await page.evaluate(
+                        "() => (typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now())"
+                    )
+                except Exception:
+                    click_t0 = 0
+
+                MAX_WAIT_MS = 15000
+                STEP_MS = 500
+                waited = 0
+                while waited < MAX_WAIT_MS:
+                    # New GA4 hit arrived
+                    if len(self.ga4_hits) > before_len:
+                        break
+
+                    # Check for queued events (dataLayer/gtag) after click
+                    try:
+                        queued_after_click = await page.evaluate(
+                            """(t0) => {
+                              try {
+                                const evs = Array.isArray(window.__xdrQueuedEvents) ? window.__xdrQueuedEvents : [];
+                                const t = (typeof t0 === 'number') ? t0 : 0;
+                                let n = 0;
+                                for (const e of evs) {
+                                  if (!e || typeof e.ts !== 'number') continue;
+                                  if (e.ts >= t) n++;
+                                }
+                                return n;
+                              } catch (e) { return 0; }
+                            }""",
+                            click_t0,
+                        )
+                    except Exception:
+                        queued_after_click = 0
+
+                    # If we saw a queued event, still keep waiting a bit for the collector call to appear.
+                    await page.wait_for_timeout(STEP_MS)
+                    waited += STEP_MS
+
+                # Best-effort: let the page settle; don't block long if it never reaches idle.
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=2000)
+                except Exception:
+                    pass
+            except Exception:
+                # If a specific CTA cannot be clicked, skip it and continue
+                try:
+                    await _restore_original_page(original_url)
+                except Exception:
+                    pass
+                continue
+
+            # If the CTA navigated / opened a new tab, restore original page before proceeding
+            try:
+                await _restore_original_page(original_url)
+            except Exception:
+                pass
+
+            new_events = self.ga4_hits[before_len:]
+            
+            # Filter out false positive events (scroll, page_view, page_scroll)
+            new_events = filter_false_positive_events(new_events)
+            
+            if not new_events:
+                # If GA4 hit is delayed/missed but we saw a queued push for THIS click, flag as WARN.
+                try:
+                    queued_after_click = await page.evaluate(
+                        """(t0) => {
+                          try {
+                            const evs = Array.isArray(window.__xdrQueuedEvents) ? window.__xdrQueuedEvents : [];
+                            const t = (typeof t0 === 'number') ? t0 : 0;
+                            let n = 0;
+                            for (const e of evs) {
+                              if (!e || typeof e.ts !== 'number') continue;
+                              if (e.ts >= t) n++;
+                            }
+                            return n;
+                          } catch (e) { return 0; }
+                        }""",
+                        click_t0,
+                    )
+                except Exception:
+                    queued_after_click = 0
+
+                if queued_after_click and int(queued_after_click) > 0:
+                    scenarios.append({
+                        "scenario_id": "gtm_cta_tracking_delayed_collect",
+                        "scenario_title": "GTM CTA tracking (queued, collect delayed)",
+                        "status": "WARN",
+                        "evidence": [f'CTA "{text}" on {url} queued a tracking push but no GA4 collect hit was detected within the audit window'],
+                        "details": f'CTA "{text}" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time',
+                        "recommendation": (
+                            "GA4/GTM may be loading late or blocked by consent/adblock. Verify GTM container load timing and consent gating; "
+                            "ensure the GA4 tag fires on this CTA. "
+                            + (
+                                f'Recommended GTM: Trigger=Click - Just Links (Some Link Clicks) where Click URL contains "{href}". '
+                                'GA4 Event name="cta_click" with params link_text={{Click Text}}, link_url={{Click URL}}, section, position.'
+                                if href
+                                else "Recommended GTM: Trigger=Click - Just Links / All Elements on this CTA; GA4 Event name=\"cta_click\" with link_text/link_url params."
+                            )
+                        ),
+                    })
+                else:
+                    scenarios.append({
+                        "scenario_id": "gtm_cta_tracking_missing",
+                        "scenario_title": "GTM CTA tracking not configured",
+                        "status": "FAIL",
+                        "evidence": [f'CTA "{text}" on {url} produced no GA4 event'],
+                        "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
+                        "recommendation": (
+                            "Configure a GTM tag to send a GA4 event with CTA context when this button is clicked. "
+                            + (
+                                f'Recommended GTM: Trigger=Click - Just Links (Some Link Clicks) where Click URL contains "{href}". '
+                                f'(CTA element class="{cls}" if you need a backup filter.) '
+                                'GA4 Event name="cta_click" with params link_text={{Click Text}}, link_url={{Click URL}}, section, position.'
+                                if href
+                                else "Recommended GTM: Trigger=Click - Just Links / All Elements on this CTA; GA4 Event name=\"cta_click\" with link_text/link_url params."
+                            )
+                        ),
+                    })
+                continue
+
+            first = new_events[0]
+            event_name = first.get("eventName") or "unknown_event"
+            params = first.get("parameters", {})
+
+            # Issue 3: Flag unknown_event as WARN
+            if event_name == "unknown_event" or not event_name or event_name.strip() == "":
+                scenarios.append({
+                    "scenario_id": "gtm_cta_tracking_unknown_event",
+                    "scenario_title": "GTM CTA tracking - unknown event name",
+                    "status": "WARN",
+                    "evidence": [f'CTA "{text}" on {url} triggered GA4 event but event name is not configured in GTM'],
+                    "details": f'CTA "{text}" click produced GA4 event but event name is unknown_event or blank',
+                    "recommendation": "GA4 event fired but event name is not configured in GTM",
+                })
+                continue
+
+            has_label = any(k in params for k in ("ep.link_text", "ep.section", "ep.position"))
+
+            # Relaxed PASS criteria: any GA4 event counts as PASS; missing context params becomes WARN
+            status = "PASS" if new_events else "FAIL"
+            if status == "PASS" and not has_label:
+                status = "WARN"
+            scenarios.append({
+                "scenario_id": "gtm_cta_tracking",
+                "scenario_title": "GTM CTA tracking via GA4",
+                "status": status,
+                "evidence": [
+                    f'CTA "{text}" on {url} triggered GA4 event "{event_name}" with params {params}'
+                ],
+                "details": f'CTA "{text}" click produced GA4 event "{event_name}"',
+                "recommendation": (
+                    "Add descriptive ep.* parameters (ep.link_text, ep.section, ep.position) to this CTA event for better reporting."
+                    if status == "WARN"
+                    else "CTA click is correctly tracked via GA4; verify reporting in GA4."
+                ),
+            })
+
+        # Summary logs so audit output explains filtering/click coverage clearly
+        logger.info("CTA audit complete:")
+        logger.info(f"  Total CTAs found in DOM: {total_found}")
+        logger.info(f"  Skipped (duplicate text): {skipped_duplicate}")
+        logger.info(f"  Skipped (hidden/cloned): {skipped_hidden}")
+        logger.info(f"  Actually clicked and audited: {actually_clicked}")
+
+        # Safety net: dedupe scenarios by CTA text in evidence, keep best outcome (PASS > WARN > FAIL > INFO)
+        status_rank = {"PASS": 3, "WARN": 2, "FAIL": 1, "INFO": 0}
+        scenario_rank = {
+            "gtm_cta_tracking": 3,
+            "gtm_cta_tracking_unknown_event": 2,
+            "gtm_cta_tracking_missing": 1,
+        }
+
+        def _extract_cta_text_from_scenario(s: Dict[str, Any]) -> str:
+            try:
+                ev0 = (s.get("evidence") or [""])[0]
+                m = re.search(r'CTA\\s+\\"([^\\"]+)\\"', ev0)
+                return (m.group(1) if m else "").strip()
+            except Exception:
+                return ""
+
+        def _score(x: Dict[str, Any]) -> Tuple[int, int]:
+            return (
+                status_rank.get((x.get("status") or "").upper(), -1),
+                scenario_rank.get(x.get("scenario_id") or "", 0),
+            )
+
+        best_by_text: Dict[str, Dict[str, Any]] = {}
+        for s in scenarios:
+            txt = _extract_cta_text_from_scenario(s)
+            key = (txt or "").strip().lower()
+            if not key:
+                key = f"{s.get('scenario_id','')}::{s.get('details','')}"
+            prev = best_by_text.get(key)
+            if prev is None or _score(s) > _score(prev):
+                best_by_text[key] = s
+
+        return list(best_by_text.values())
+
+    async def _run_gtm_form_checks(self, url: str) -> List[Dict[str, Any]]:
+        """Submit ALL visible forms and verify GA4 events fire with form context."""
+        scenarios: List[Dict[str, Any]] = []
+        page = self.page
+        if not page:
+            return scenarios
+
+        def _enrich_form_context_params(event_name: str, params: Dict[str, str]) -> Dict[str, str]:
+            """
+            Best-effort normalize various GA4/GTM payload conventions into the expected ep.form_* context keys.
+            This does NOT change the website's tracking; it only improves our audit/report interpretation.
+
+            Expected (ideal) keys:
+              - ep.form_id, ep.form_name, ep.step, ep.result
+
+            Common custom keys seen in the wild (incl. embedUR example):
+              - ep.event_action (e.g., "Form Start")
+              - ep.event_category (e.g., "Lead Form")
+              - ep.event_label (e.g., "Contact Us Form")
+            """
+            p = dict(params or {})
+            evn = (event_name or "").strip()
+            evn_l = evn.lower()
+
+            # Map label/category into form naming where the implementation uses UA-style semantics
+            form_name = p.get("ep.form_name") or p.get("ep.event_label") or ""
+            if form_name and "ep.form_name" not in p:
+                p["ep.form_name"] = form_name
+
+            # Some implementations do not provide a form_id; keep as "unknown" rather than failing the audit.
+            if "ep.form_id" not in p:
+                p["ep.form_id"] = p.get("ep.form_id") or ""
+
+            # Derive step/result when not explicitly provided
+            if "ep.step" not in p:
+                p["ep.step"] = p.get("ep.step") or "1"
+
+            if "ep.result" not in p:
+                # Prefer explicit event_action if present
+                action = (p.get("ep.event_action") or "").lower()
+                if "submit" in evn_l or "submitted" in action:
+                    p["ep.result"] = "submitted"
+                elif "start" in evn_l or "start" in action or "begin" in evn_l:
+                    p["ep.result"] = "started"
+                else:
+                    p["ep.result"] = "tracked"
+
+            return p
+
+        # Best-effort: open common lead-form popups/modals so their forms become visible to the scanner.
+        # Many modern sites keep the lead form hidden behind a CTA (e.g., "Talk to Us", "Book a Discovery Call").
+        try:
+            openers = [
+                'text=/\\bTalk\\s*to\\s*Us\\b/i',
+                'text=/\\bContact\\s*Us\\b/i',
+                'text=/\\bBook\\s*a\\s*Discovery\\s*Call\\b/i',
+                'text=/\\bStart\\s*the\\s*Conversation\\b/i',
+                'text=/\\bDiscovery\\s*Call\\b/i',
+            ]
+            for sel in openers:
+                try:
+                    el = page.locator(sel).first
+                    if await el.is_visible(timeout=800):
+                        await el.click(timeout=2500, force=True)
+                        await page.wait_for_timeout(1500)
+                        # Don't spam clicks; one opener is usually enough
+                        break
+                except Exception:
+                    continue
+        except Exception:
+            pass
+
+        # Broaden form detection for modals / dynamic UIs (some flows use role-based or data attributes)
+        forms = page.locator("form, [role='form'], [data-form], [data-testid*='form']")
+        count = await forms.count()
+        if count == 0:
+            return scenarios
+
+        # Aggregate form-start coverage across all visible forms on the page.
+        # This avoids confusing reports where one form is correctly tracked but another isn't.
+        visible_forms = 0
+        forms_with_start = 0
+        start_missing_forms: List[int] = []
+        start_mismatch_forms: List[Dict[str, Any]] = []
+        # Track per-form start detection so we can reconcile later phases (some sites emit "form_start" on submit)
+        start_detected_forms: set = set()
+
+        def _drop_start_flags(form_index_1_based: int) -> None:
+            """Remove a form from start-missing/mismatch lists (used when we skip non-submittable forms)."""
+            nonlocal start_missing_forms, start_mismatch_forms
+            try:
+                if form_index_1_based in start_missing_forms:
+                    start_missing_forms = [x for x in start_missing_forms if x != form_index_1_based]
+            except Exception:
+                pass
+            try:
+                if start_mismatch_forms:
+                    start_mismatch_forms = [
+                        m for m in start_mismatch_forms if m.get("form_index") != form_index_1_based
+                    ]
+            except Exception:
+                pass
+
+        # Iterate over all visible forms
+        for fi in range(count):
+            form = forms.nth(fi)
+            if not await form.is_visible():
+                continue
+            visible_forms += 1
+
+            # ========== FORM START DETECTION ==========
+            # Check for form start events before submission
+            before_start_len = len(self.ga4_hits)
+            
+            try:
+                # Find first interactive field to simulate form start
+                first_field = form.locator(
+                    "input:not([type='hidden']):not([type='submit']):not([type='button']), "
+                    "textarea, select"
+                ).first
+                
+                if await first_field.is_visible() and not await first_field.is_disabled():
+                    # Simulate form start interaction
+                    # Use click + type (vs fill) to better mimic real user interaction and
+                    # trigger GTM setups that rely on key events / input listeners.
+                    try:
+                        await first_field.click(timeout=2000)
+                    except Exception:
+                        # Click can fail for covered/animated elements; focus is best-effort fallback.
+                        await first_field.focus()
+                    # For non-text controls, try an interaction that triggers change/input events.
+                    try:
+                        tag = ((await first_field.evaluate("el => el.tagName")) or "").lower()
+                    except Exception:
+                        tag = ""
+                    ftype = ""
+                    try:
+                        ftype = ((await first_field.get_attribute("type")) or "").lower()
+                    except Exception:
+                        ftype = ""
+
+                    try:
+                        if tag == "select":
+                            # Trigger change on selects
+                            try:
+                                await first_field.select_option(index=1)
+                            except Exception:
+                                await first_field.select_option(index=0)
+                        elif ftype in {"checkbox", "radio"}:
+                            # Trigger input/change for checkbox/radio
+                            try:
+                                if not await first_field.is_checked():
+                                    await first_field.check()
+                                else:
+                                    await first_field.uncheck()
+                                    await first_field.check()
+                            except Exception:
+                                # Fall back to click toggle
+                                await first_field.click()
+                        else:
+                            # Default: type text to trigger key/input listeners
+                            await first_field.type("test", delay=80)
+                    except Exception:
+                        # Best-effort only — if interaction fails, proceed with wait and detection.
+                        pass
+
+                    # Wait for debounced/batched GA4 beacons
+                    await page.wait_for_timeout(3000)
+                    try:
+                        await page.wait_for_load_state("networkidle", timeout=2000)
+                    except Exception:
+                        pass
+                    
+                    # Check if any GA4 events were triggered
+                    start_events = self.ga4_hits[before_start_len:]
+                    form_start_detected = False
+                    
+                    # Check for form start related events
+                    for event in start_events:
+                        event_name = (event.get("eventName") or "").lower()
+                        if any(
+                            keyword in event_name
+                            for keyword in [
+                                "form_start",
+                                "form start",
+                                "formstart",
+                                "form_begin",
+                                "form begin",
+                                "formbegin",
+                                "form_interact",
+                                "form interact",
+                            ]
+                        ):
+                            form_start_detected = True
+                            break
+
+                        # Fallback: some implementations send a generic GA4 event name but store "Form Start"
+                        # in custom parameters (e.g., ep.event_action / ep.event_name).
+                        params = event.get("parameters") or {}
+                        try:
+                            ev_action = (params.get("ep.event_action") or "").lower()
+                            ev_name = (params.get("ep.event_name") or "").lower()
+                            ev_cat = (params.get("ep.event_category") or "").lower()
+                            if (
+                                "form start" in ev_action
+                                or "form start" in ev_name
+                                or ("lead form" in ev_cat and "start" in ev_action)
+                            ):
+                                form_start_detected = True
+                                break
+                        except Exception:
+                            pass
+                    
+                    if not form_start_detected:
+                        if len(start_events) == 0:
+                            # Track missing start for this form; we will summarize after checking all forms.
+                            start_missing_forms.append(fi + 1)
+                        else:
+                            # GA4 events fired, but none match expected form start naming patterns
+                            observed = []
+                            try:
+                                for e in start_events:
+                                    observed.append(e.get("eventName") or "unknown_event")
+                            except Exception:
+                                observed = ["unknown_event"]
+                            start_mismatch_forms.append({"form_index": fi + 1, "observed_events": observed})
+                    else:
+                        forms_with_start += 1
+                        start_detected_forms.add(fi + 1)
+            except Exception:
+                # If form start simulation fails, continue to form submission check
+                pass
+
+            # ========== FORM SUBMISSION DETECTION ==========
+            # Fill ALL required fields within this form/container (best-effort)
+            required_fields = form.locator(
+                "input[required], textarea[required], select[required], "
+                "input[aria-required='true'], textarea[aria-required='true'], select[aria-required='true']"
+            )
+            req_count = await required_fields.count()
+            for ri in range(req_count):
+                field = required_fields.nth(ri)
+                try:
+                    if not await field.is_visible():
+                        continue
+                    if await field.is_disabled():
+                        continue
+                except Exception:
+                    continue
+
+                try:
+                    tag = (await field.evaluate("el => el.tagName")) or ""
+                except Exception:
+                    tag = ""
+                tag = tag.lower()
+
+                ftype = ""
+                try:
+                    ftype = ((await field.get_attribute("type")) or "").lower()
+                except Exception:
+                    ftype = ""
+
+                # Avoid filling hidden tokens / non-user inputs
+                if ftype in {"hidden", "file"}:
+                    continue
+
+                try:
+                    if tag == "select":
+                        # Choose first non-empty option
+                        try:
+                            await field.select_option(index=1)
+                        except Exception:
+                            # fallback to first option
+                            await field.select_option(index=0)
+                    elif ftype in {"checkbox", "radio"}:
+                        if not await field.is_checked():
+                            await field.check()
+                    elif ftype == "email":
+                        await field.fill("test@example.com")
+                    elif ftype == "tel":
+                        await field.fill("9999999999")
+                    elif ftype == "number":
+                        await field.fill("1")
+                    elif ftype == "date":
+                        await field.fill("2026-01-01")
+                    elif tag == "textarea":
+                        await field.fill("test")
+                    else:
+                        await field.fill("test")
+                except Exception:
+                    # Best-effort only; continue to next required field
+                    continue
+
+            before_len = len(self.ga4_hits)
+
+            try:
+                # Always click a submit control; do NOT call form.submit() (bypasses GTM triggers)
+                submit_btn = form.locator("button[type='submit'], input[type='submit'], [data-submit], [data-testid*='submit']").first
+                if await submit_btn.is_visible() and not await submit_btn.is_disabled():
+                    await submit_btn.click(timeout=5000, force=True)
+                else:
+                    # As a fallback, try clicking a button-like element inside the container
+                    fallback_btn = form.locator("[role='button'], button").first
+                    if await fallback_btn.is_visible() and not await fallback_btn.is_disabled():
+                        await fallback_btn.click(timeout=5000, force=True)
+                    else:
+                        # If we cannot find a clickable submit, skip this form
+                        _drop_start_flags(fi + 1)
+                        continue
+
+                # Increased wait after submit; best-effort network idle to capture delayed GA4 hits
+                await page.wait_for_timeout(4000)
+                try:
+                    await page.wait_for_load_state("networkidle", timeout=4000)
+                except Exception:
+                    pass
+            except Exception:
+                # If this form cannot be submitted safely, skip to the next one
+                _drop_start_flags(fi + 1)
+                continue
+
+            new_events = self.ga4_hits[before_len:]
+            if not new_events:
+                scenarios.append({
+                    "scenario_id": "gtm_form_submit_missing",
+                    "scenario_title": "GTM form submission not tracked in GA4",
+                    "status": "FAIL",
+                    "evidence": [f"Form #{fi + 1} on {url} submitted but no GA4 event detected"],
+                    "details": "Form submission did not trigger any GA4 collect hit in the observed window.",
+                    "recommendation": "Configure a GTM tag to send a GA4 event on form submission with form context.",
+                })
+                continue
+
+            # If start wasn't detected during the "start" interaction phase, but a form_start-like event appears
+            # during submission, count it as start coverage to avoid false negatives (common in custom setups).
+            if (fi + 1) not in start_detected_forms:
+                try:
+                    submission_has_start = False
+                    for ev in new_events:
+                        evn = (ev.get("eventName") or "").lower()
+                        if "form_start" in evn or "form start" in evn or "formstart" in evn:
+                            submission_has_start = True
+                            break
+                        params = ev.get("parameters") or {}
+                        ev_action = (params.get("ep.event_action") or "").lower()
+                        ev_name = (params.get("ep.event_name") or "").lower()
+                        if "form start" in ev_action or "form start" in ev_name:
+                            submission_has_start = True
+                            break
+
+                    if submission_has_start:
+                        # Remove from missing/mismatch lists if previously recorded
+                        if (fi + 1) in start_missing_forms:
+                            start_missing_forms = [x for x in start_missing_forms if x != (fi + 1)]
+                        if start_mismatch_forms:
+                            start_mismatch_forms = [
+                                m for m in start_mismatch_forms if m.get("form_index") != (fi + 1)
+                            ]
+                        forms_with_start += 1
+                        start_detected_forms.add(fi + 1)
+                except Exception:
+                    pass
+
+            first = new_events[0]
+            event_name = first.get("eventName") or "unknown_event"
+            params = first.get("parameters", {}) or {}
+            params = _enrich_form_context_params(event_name, params)
+            has_form_context = all(
+                bool(params.get(k))
+                for k in ("ep.form_name", "ep.step", "ep.result")
+            )
+
+            # PASS = any GA4 event; WARN if missing context params
+            status = "PASS"
+            if not has_form_context:
+                status = "WARN"
+            scenarios.append({
+                "scenario_id": "gtm_form_tracking",
+                "scenario_title": "GTM form tracking via GA4",
+                "status": status,
+                "evidence": [f'Form #{fi + 1} submit on {url} triggered GA4 event "{event_name}" with params {params}'],
+                "details": f'Form submit produced GA4 event "{event_name}"',
+                "recommendation": (
+                    "Add ep.form_id, ep.form_name, ep.step and ep.result to form submit events for richer reporting."
+                    if status == "WARN"
+                    else "Form submission is correctly tracked via GA4; verify mapping in GA4."
+                ),
+            })
+
+        # Summarize form-start coverage once per page
+        if visible_forms > 0 and (start_missing_forms or start_mismatch_forms):
+            # If at least one form is tracked, this is partial coverage (WARN). If none are tracked, INFO.
+            start_status = "WARN" if forms_with_start > 0 else "INFO"
+            evidence: List[str] = [f"Forms detected: {visible_forms}", f"Forms with GA4 form_start: {forms_with_start}"]
+            if start_missing_forms:
+                evidence.append(f"Forms with no GA4 events on start: {start_missing_forms}")
+            if start_mismatch_forms:
+                evidence.append(f"Forms with non-matching start events: {start_mismatch_forms}")
+
+            scenarios.append({
+                "scenario_id": "gtm_form_start_missing",
+                "scenario_title": (
+                    "Some forms missing GA4 form start tracking"
+                    if start_status == "WARN"
+                    else "GTM form start not tracked in GA4"
+                ),
+                "status": start_status,
+                "evidence": evidence,
+                "details": (
+                    "At least one form start interaction did not produce a GA4 collect hit within the observed window."
+                    if start_status == "INFO"
+                    else "Some forms are tracked for form_start in GA4, but others are not (partial coverage)."
+                ),
+                "recommendation": (
+                    "Ensure every lead/important form fires a GA4 form_start event (recommended name: form_start) on first interaction."
+                    if start_status == "WARN"
+                    else "Configure a GTM tag to send a GA4 event on form start (e.g., field focus/input) with form context."
+                ),
+            })
+
+        return scenarios
     
     async def _detect_adobe_analytics(self, url: str) -> Dict[str, Any]:
         """Detect Adobe Analytics implementation using the analytics_code.py logic"""
@@ -500,6 +2044,28 @@ class AdvancedAnalyticsAuditEngine:
             # Check for DTM (Dynamic Tag Management)
             if re.search(r'satelliteLib-[a-zA-Z0-9]+(?:\.min)?\.js', url_str):
                 dtm_scripts.append(url_str)
+
+            # GA4 via GTM - capture all GA4 collect hits (regional hosts, /g/collect and /mp/collect)
+            try:
+                parsed = urlparse(url_str)
+                if self._is_ga4_collect(parsed.hostname or "", parsed.path):
+                    try:
+                        post_data = ""
+                        if request.method and request.method.upper() == "POST":
+                            post_data = request.post_data or ""
+                    except Exception:
+                        post_data = ""
+
+                    events = self._parse_ga4_collect_events(
+                        query=parsed.query,
+                        post_data=post_data,
+                        fallback_url=url,
+                    )
+                    if events:
+                        self.ga4_hits.extend(events)
+            except Exception:
+                # GA4 parsing is best-effort; ignore failures
+                pass
         
         async def handle_response(response):
             """
@@ -796,8 +2362,26 @@ class AdvancedAnalyticsAuditEngine:
         title_lower = scenario_title.lower()
         
         # Tag Presence Audit (1.5×)
-        if id_lower in ['adobe_analytics_beacons', 'adobe_analytics_js', 'adobe_launch']:
+        if id_lower in ['adobe_analytics_beacons', 'adobe_analytics_js', 'adobe_launch', 'gtm_tag_presence']:
             return 'Tag Presence Audit'
+
+        # GTM / GA4 mappings
+        if id_lower == 'ga4_page_view_coverage' or id_lower == 'gtm_library_validation':
+            return 'Library Validation'
+        if id_lower == 'ga4_duplicate_events':
+            return 'Tag Firing Behavior'
+        if id_lower == 'ga4_business_events_presence':
+            return 'Interaction Tracking Audit'
+        if id_lower == 'ga4_events_without_parameters':
+            return 'Tracking Stability Audit'
+        if id_lower == 'ga4_multiple_properties':
+            return 'Library Validation'
+        if id_lower == 'gtm_error_detection':
+            return 'Error Detection'
+        if id_lower.startswith('gtm_cta_') or id_lower == 'gtm_cta_tracking':
+            return 'Interaction Tracking Audit'
+        if id_lower.startswith('gtm_form_') or id_lower == 'gtm_form_tracking':
+            return 'Form & Engagement Tracking Audit'
         
         # Library Validation (1.4×)
         if id_lower in ['adobe_dtm', 'rsid_detection', 'pagename_detection']:
@@ -923,6 +2507,122 @@ class AdvancedAnalyticsAuditEngine:
             'total_weight': total_weight,
             'weighted_sum': weighted_sum
         }
+
+    def _generate_ga4_scenarios(self, ga4_events: List[Dict[str, Any]], current_url: str) -> List[Dict[str, Any]]:
+        """
+        Generate GA4 / GTM scenarios from captured GA4 hits for the current page.
+        """
+        scenarios: List[Dict[str, Any]] = []
+
+        def _normalize(u: str) -> str:
+            try:
+                parsed = urlparse(u)
+                host = (parsed.hostname or "").lower().lstrip("www.")
+                path = parsed.path or "/"
+                if path != "/" and path.endswith("/"):
+                    path = path[:-1]
+                return f"{host}{path}"
+            except Exception:
+                return u.strip().lower().lstrip("www/")
+
+        normalized_current = _normalize(current_url)
+
+        events_for_page: List[Dict[str, Any]] = []
+        measurement_ids: set[str] = set()
+
+        for e in ga4_events:
+            mid = e.get("measurementId")
+            if mid and mid != "unknown":
+                measurement_ids.add(mid)
+
+            page_url = e.get("pageUrl") or current_url
+            if _normalize(page_url) == normalized_current:
+                events_for_page.append(e)
+
+        # page_view coverage
+        has_page_view = any(ev.get("eventName") == "page_view" for ev in events_for_page)
+        scenarios.append({
+            "scenario_id": "ga4_page_view_coverage",
+            "scenario_title": "GA4 page_view coverage",
+            "status": "PASS" if has_page_view else "FAIL",
+            "evidence": [] if has_page_view else [f"Missing GA4 page_view on {current_url}"],
+            "details": "GA4 page_view detected on this page" if has_page_view else "GA4 page_view event is not detected on this page",
+            "recommendation": (
+                "Ensure GA4 page_view fires for this template via GTM triggers."
+                if not has_page_view
+                else "Keep GA4 page_view firing consistently on this page."
+            ),
+        })
+
+        # duplicate events
+        dup_evidence: List[str] = []
+        counts: Dict[Tuple[str, str], int] = {}
+        for e in events_for_page:
+            key = (e.get("eventName", ""), e.get("measurementId", ""))
+            counts[key] = counts.get(key, 0) + e.get("count", 1)
+        for (name, mid), c in counts.items():
+            if c > 1:
+                dup_evidence.append(f'Duplicate GA4 event "{name}" ({mid}) on {current_url} - count={c}')
+        if dup_evidence:
+            scenarios.append({
+                "scenario_id": "ga4_duplicate_events",
+                "scenario_title": "Duplicate GA4 events via GTM",
+                "status": "WARN",
+                "evidence": dup_evidence,
+                "details": "Some GA4 events are firing more than once per page load.",
+                "recommendation": "Review GTM triggers for the reported events and ensure each event fires only once per page load unless intentional.",
+            })
+
+        # business events
+        biz_hits = [e for e in events_for_page if e.get("eventName") in BUSINESS_EVENTS]
+        scenarios.append({
+            "scenario_id": "ga4_business_events_presence",
+            "scenario_title": "Business events tracked via GA4 & GTM",
+            "status": "PASS" if biz_hits else "INFO",
+            "evidence": [
+                f'{e.get("eventName")} on {e.get("pageUrl")} params={json.dumps(e.get("parameters", {}))}'
+                for e in biz_hits
+            ][:10],
+            "details": "Business events (e.g., purchase, add_to_cart, form_submit) detected on this page"
+            if biz_hits
+            else "No business events detected in GA4 on this page",
+            "recommendation": (
+                "Configure GTM to send key business events (e.g., add_to_cart, purchase, form_submit) to GA4 from this page."
+                if not biz_hits
+                else "Verify that all key conversion and engagement events for this page are mapped correctly to GA4."
+            ),
+        })
+
+        # events without ep.* parameters
+        bare_events = [
+            e for e in events_for_page
+            if e.get("eventName") != "page_view" and not e.get("parameters")
+        ]
+        if bare_events:
+            scenarios.append({
+                "scenario_id": "ga4_events_without_parameters",
+                "scenario_title": "GA4 events missing custom parameters",
+                "status": "WARN",
+                "evidence": [
+                    f'{e.get("eventName")} on {e.get("pageUrl")} (no ep.* parameters)'
+                    for e in bare_events
+                ][:10],
+                "details": "Some GA4 events fire without custom event parameters (ep.*), limiting reporting detail.",
+                "recommendation": "Add meaningful ep.* parameters (e.g., ep.value, ep.item_id, ep.form_id) to non-page_view events so GA4 reports have useful context.",
+            })
+
+        # multiple GA4 properties
+        if len(measurement_ids) > 1:
+            scenarios.append({
+                "scenario_id": "ga4_multiple_properties",
+                "scenario_title": "Multiple GA4 properties via GTM",
+                "status": "WARN",
+                "evidence": [f"Measurement IDs: {', '.join(sorted(measurement_ids))}"],
+                "details": "Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
+                "recommendation": "Confirm that using multiple GA4 properties is intentional. If not, consolidate to a single property or scope each property to specific domains/environments.",
+            })
+
+        return scenarios
     
     def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, scroll_results: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """Generate scenario results based on detection results"""
@@ -1008,7 +2708,12 @@ class AdvancedAnalyticsAuditEngine:
                 else "Single (or no) report suite detected"
             )
             # normalize url: ensure https, strip fragments/query
-            normalized_url = page_url or ""
+            normalized_url = (
+                detection_results.get("url")
+                or detection_results.get("page_url")
+                or detection_results.get("final_url")
+                or ""
+            )
             if normalized_url and not normalized_url.startswith(("http://", "https://")):
                 normalized_url = f"https://{normalized_url}"
             mrs_evidence = [
@@ -1099,6 +2804,8 @@ class AdvancedAnalyticsAuditEngine:
             scroll_events = scroll_results.get('scroll_events_count', 0)
             aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
             websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
+            ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
+            ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
 
             status = "PASS" if scroll_result == 'PASS' else "FAIL"
 
@@ -1112,6 +2819,7 @@ class AdvancedAnalyticsAuditEngine:
                     f"Scroll events captured={scroll_events}, "
                     f"Adobe Analytics scroll calls={aa_scroll}, "
                     f"Web SDK scroll calls={websdk_scroll}."
+                    f" GA4 scroll calls={ga4_scroll}."
                 )
 
             scenarios.append({
@@ -1122,6 +2830,8 @@ class AdvancedAnalyticsAuditEngine:
                     f"Scroll events: {scroll_events}",
                     f"Adobe Analytics: {aa_scroll}",
                     f"WebSDK: {websdk_scroll}",
+                    f"GA4: {ga4_scroll}",
+                    f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
                 ],
                 "details": details,
                 "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
@@ -1378,9 +3088,13 @@ class AdvancedAnalyticsAuditEngine:
     
     def _is_audit_cancelled(self, audit_session_id: str) -> bool:
         """Check if the audit has been cancelled"""
-        from .comprehensive_audit_service import ComprehensiveAuditService
-        is_cancelled = ComprehensiveAuditService.is_audit_cancelled(audit_session_id)
-        return is_cancelled
+        try:
+            from .comprehensive_audit_service import ComprehensiveAuditService
+            return ComprehensiveAuditService.is_audit_cancelled(audit_session_id)
+        except Exception:
+            # In lightweight/local contexts, optional backend deps (DB models, etc.) may be unavailable.
+            # Cancellation is a best-effort safety check; default to "not cancelled".
+            return False
     
     def _create_cancelled_result(self, url: str) -> Dict[str, Any]:
         """Create a cancelled audit result"""

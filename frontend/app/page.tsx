@@ -657,15 +657,29 @@ export default function Dashboard() {
       });
       return;
     }
-    
-    // Ensure default audit type aligns with how the project was created
-    const prefersWebSdk =
-      selectedAnalyticsType === "aep_websdk" ||
-      (createdProject.analyticsTool || "")
-        .toLowerCase()
-        .includes("web sdk");
 
-    setDetectedAuditType(prefersWebSdk ? "aep_websdk" : "adobe_launch");
+    // Ensure default audit type aligns with how the project was created
+    const tool = (createdProject.analyticsTool || "").toLowerCase();
+
+    const isWebSdk =
+      selectedAnalyticsType === "aep_websdk" ||
+      tool.includes("web sdk") ||
+      tool.includes("aep websdk") ||
+      tool.includes("aep_websdk");
+
+    const isGtm =
+      tool.includes("google tag manager") ||
+      tool.includes("gtm");
+
+    let defaultType: "adobe_launch" | "aep_websdk" | "gtm" = "adobe_launch";
+
+    if (isGtm) {
+      defaultType = "gtm";
+    } else if (isWebSdk) {
+      defaultType = "aep_websdk";
+    }
+
+    setDetectedAuditType(defaultType);
 
     setShowAuditDepthDialog(true);
   };
@@ -738,7 +752,16 @@ export default function Dashboard() {
       return;
     }
 
-    const cleanAuditType = auditType === "aep_websdk" ? "aep_websdk" : "launch";
+    // Map dialog auditType to backend audit_type
+    // - "adobe_launch" or undefined -> "launch"
+    // - "aep_websdk" -> "aep_websdk"
+    // - "gtm" -> "gtm"
+    const cleanAuditType =
+      auditType === "aep_websdk"
+        ? "aep_websdk"
+        : auditType === "gtm"
+          ? "gtm"
+          : "launch";
 
     try {
       let auditUrl = createdProject.url;

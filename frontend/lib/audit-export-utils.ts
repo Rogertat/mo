@@ -133,6 +133,38 @@ export function transformAuditData(
     throw new Error('No audit data available');
   }
 
+  // Determine which platform was audited so we only export relevant scenarios/issues
+  const rawAuditType = (auditData.technical_details as any)?.audit_type as string | undefined;
+  const auditType = (rawAuditType || 'launch').toLowerCase();
+
+  const isScenarioForAuditType = (scenarioId: string | undefined, type: string): boolean => {
+    const id = (scenarioId || '').toLowerCase();
+
+    if (type === 'gtm') {
+      // GTM/GA4 audits: only GA4 / GTM-related scenarios
+      if (!id) return false;
+      return id.startsWith('ga4_') || id.includes('gtm');
+    }
+
+    if (type === 'aep_websdk') {
+      // AEP Web SDK audits: only AEP-specific scenarios
+      return id.startsWith('aep_');
+    }
+
+    // Default (launch / adobe): exclude GA4 and AEP-only scenarios
+    if (!id) return true;
+    if (id.startsWith('ga4_')) return false;
+    if (id.startsWith('aep_')) return false;
+    return true;
+  };
+
+  const filteredScenarios = scenarios.filter((s) =>
+    isScenarioForAuditType(s.scenario_id, auditType)
+  );
+  const filteredCategoryIssues = categoryIssues.filter((issue: any) =>
+    isScenarioForAuditType(issue.scenarioId, auditType)
+  );
+
   // Get URL from audit data
   const getUrl = (scenario: AnalyticsPresenceScenario, index: number): string => {
     if (getSourceUrlForScenario) {
@@ -148,8 +180,8 @@ export function transformAuditData(
     return SCENARIO_BUSINESS_IMPACT[sid] ?? DEFAULT_IMPACT;
   };
 
-  // Transform pages/scenarios
-  const pages = scenarios.map((scenario, index) => ({
+  // Transform pages/scenarios - only for the current audit platform
+  const pages = filteredScenarios.map((scenario, index) => ({
     url: getUrl(scenario, index),
     scenarioId: scenario.scenario_id || 'N/A',
     scenarioTitle: scenario.scenario_title || '',
@@ -160,8 +192,8 @@ export function transformAuditData(
     evidenceCount: Array.isArray(scenario.evidence) ? scenario.evidence.length : 0,
   }));
 
-  // Transform issues
-  const issues = categoryIssues.map((issue: any) => ({
+  // Transform issues - only for the current audit platform
+  const issues = filteredCategoryIssues.map((issue: any) => ({
     category: issue.tag || 'Other',
     description: issue.issue || '',
     status: issue.status || 'Issue',
@@ -173,7 +205,7 @@ export function transformAuditData(
 
   // Transform evidence
   const evidence: AuditExportData['evidence'] = [];
-  scenarios.forEach((scenario) => {
+  filteredScenarios.forEach((scenario) => {
     const scenarioId = scenario.scenario_id || 'N/A';
     const scenarioTitle = scenario.scenario_title || '';
     const status = scenario.status || 'UNKNOWN';

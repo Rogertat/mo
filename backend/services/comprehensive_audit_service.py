@@ -491,7 +491,9 @@ class ComprehensiveAuditService:
                     "multi_url_analysis": True,
                     "total_urls_analyzed": total_urls,
                     "per_url_details": all_technical_details,
-                    "scenario_url_mapping": scenario_url_mapping  # Map scenarios to their source URLs
+                    "scenario_url_mapping": scenario_url_mapping,  # Map scenarios to their source URLs
+                    # Persist audit_type so exports can filter by platform (launch / aep_websdk / gtm)
+                    "audit_type": audit_type_normalized,
                 }
                 if failed_urls:
                     technical_details_calc["failed_url_details"] = failed_urls
@@ -1000,8 +1002,8 @@ class ComprehensiveAuditService:
                         audit_logger.info("Using AEP Web SDK audit engine")
                     else:
                         from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-                        engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context)
-                        audit_logger.info("Using Adobe Launch audit engine")
+                        engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context, audit_type=audit_type_val)
+                        audit_logger.info("Using GTM audit engine (GA4-only mode)" if audit_type_val == "gtm" else "Using Adobe Launch audit engine")
 
                     # Run comprehensive audit for this URL
                     audit_data = await engine.run_comprehensive_audit(
