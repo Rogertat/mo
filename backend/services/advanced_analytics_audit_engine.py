@@ -1004,6 +1004,40 @@ class AdvancedAnalyticsAuditEngine:
         skipped_hidden = 0
         actually_clicked = 0
 
+        async def _restore_original_page(original_url: str) -> None:
+            """
+            After clicking a CTA, the page may navigate or open a new tab.
+            Restore to original_url so subsequent CTAs can still be audited.
+            """
+            try:
+                ctx = page.context
+                # Close any popup/new tabs (keep the main page)
+                try:
+                    for p in list(getattr(ctx, "pages", []) or []):
+                        if p is not page:
+                            try:
+                                await p.close()
+                            except Exception:
+                                pass
+                except Exception:
+                    pass
+
+                # Navigate back if URL changed; otherwise no-op
+                try:
+                    if page.url != original_url:
+                        try:
+                            await page.go_back(timeout=8000)
+                        except Exception:
+                            await page.goto(original_url, wait_until="domcontentloaded", timeout=60000)
+                        try:
+                            await page.wait_for_load_state("networkidle", timeout=8000)
+                        except Exception:
+                            pass
+                except Exception:
+                    pass
+            except Exception:
+                pass
+
         async def _safe_button_text(button) -> str:
             """
             Avoid Locator.inner_text() timeouts on dynamic/detached nodes by pulling text via JS.
@@ -1107,7 +1141,7 @@ class AdvancedAnalyticsAuditEngine:
             ]
 
         # Split buttons into business CTAs and UI controls
-        business_ctas = []
+        business_ctas: List[Dict[str, str]] = []
         ui_controls = []
         seen_texts: set = set()
         
@@ -1145,28 +1179,51 @@ class AdvancedAnalyticsAuditEngine:
             
             # Categorize buttons
             if await is_business_cta(button):
-                business_ctas.append((i, button))
+                # Store stable descriptors so we can re-locate after navigation.
+                href = ""
+                cls = ""
+                try:
+                    href = (await button.get_attribute("href")) or ""
+                except Exception:
+                    href = ""
+                try:
+                    cls = (await button.get_attribute("class")) or ""
+                except Exception:
+                    cls = ""
+                business_ctas.append({"text": button_text, "href": href, "class": cls})
             else:
                 ui_controls.append((i, button))
 
         # Only audit business CTAs
-        for i, button in business_ctas:
-            text = (await _safe_button_text(button)).strip() or "<no text>"
+        original_url = page.url
+        for cta in business_ctas:
+            text = (cta.get("text") or "").strip() or "<no text>"
             before_len = len(self.ga4_hits)
             click_t0 = 0
             queued_after_click = 0
             href = ""
             cls = ""
-            try:
-                href = (await button.get_attribute("href")) or ""
-            except Exception:
-                href = ""
-            try:
-                cls = (await button.get_attribute("class")) or ""
-            except Exception:
-                cls = ""
+            href = (cta.get("href") or "").strip()
+            cls = (cta.get("class") or "").strip()
 
             try:
+                # Re-locate the CTA fresh on the current page
+                btn = None
+                escaped_text = text.replace('"', '\\"')
+                if href:
+                    # Prefer href match (most stable), fall back to text match.
+                    escaped_href = href.replace('"', '\\"')
+                    btn = page.locator(f'a[href="{escaped_href}"]').first
+                    try:
+                        if not await btn.is_visible(timeout=800):
+                            btn = page.locator(f'a[href*="{escaped_href}"]').first
+                    except Exception:
+                        btn = page.locator(f'a[href*="{escaped_href}"]').first
+                if btn is None:
+                    btn = page.locator(
+                        f'button:has-text("{escaped_text}"), a:has-text("{escaped_text}"), [role="button"]:has-text("{escaped_text}")'
+                    ).first
+
                 # Actively wait for a GA4 collect request after click (more reliable than passive logging)
                 def _is_ga4_req(req) -> bool:
                     try:
@@ -1178,11 +1235,11 @@ class AdvancedAnalyticsAuditEngine:
                 try:
                     # Some sites load GTM/GA4 late (5–6s+). Give enough buffer.
                     async with page.expect_request(_is_ga4_req, timeout=12000):
-                        await button.click(timeout=5000, force=True)
+                        await btn.click(timeout=5000, force=True)
                 except Exception:
                     # If no GA4 request is observed within timeout, still perform the click
                     # and fall back to passive capture.
-                    await button.click(timeout=5000, force=True)
+                    await btn.click(timeout=5000, force=True)
                 actually_clicked += 1
                 # Adaptive post-click observation window:
                 # - detect delayed GA4 collect hits
@@ -1233,7 +1290,17 @@ class AdvancedAnalyticsAuditEngine:
                     pass
             except Exception:
                 # If a specific CTA cannot be clicked, skip it and continue
+                try:
+                    await _restore_original_page(original_url)
+                except Exception:
+                    pass
                 continue
+
+            # If the CTA navigated / opened a new tab, restore original page before proceeding
+            try:
+                await _restore_original_page(original_url)
+            except Exception:
+                pass
 
             new_events = self.ga4_hits[before_len:]
             
