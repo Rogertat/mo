@@ -18,8 +18,9 @@ if [ -f /usr/share/nginx/html/.env ]; then
   done < /usr/share/nginx/html/.env
 fi
 
-# Default API_URL for containers that don't set it (e.g. local docker run without -e)
-export API_URL="${API_URL:-http://localhost:8000/api}"
+# Allow compose/runtime to pass either API_URL or VITE_API_URL.
+# Priority: API_URL > VITE_API_URL > default.
+export API_URL="${API_URL:-${VITE_API_URL:-http://localhost:8000/api}}"
 
 # Generate runtime env.js from template using container environment variables
 envsubst < /usr/share/nginx/html/env.template.js > /usr/share/nginx/html/env.js
