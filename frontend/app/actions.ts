@@ -410,6 +410,7 @@ export async function getProps() {
 // Keep all KPI functions
 export async function getGoals(industryId: number) {
   try {
+    // Backend now handles fallback curation when an industry has no mappings.
     return await KpiApi.getGoals(industryId)
   } catch (error) {
     console.error('Error fetching goals:', error)

@@ -201,6 +201,24 @@ const nextConfig = {
         ],
       },
       {
+        // Strict Content Security Policy for login page
+        // Note: connect-src allows calls to the known backend API domains
+        source: '/login',
+        headers: [
+          {
+            key: 'Content-Security-Policy',
+            value:
+              "default-src 'self'; " +
+              "script-src 'self'; " +
+              "style-src 'self'; " +
+              "img-src 'self' data:; " +
+              "font-src 'self'; " +
+              "connect-src 'self' https://tagkpidev-api.xerago.com https://tagkpitest-api.xerago.com https://xelera-api.xerago.com; " +
+              "frame-ancestors 'none';",
+          },
+        ],
+      },
+      {
         // All _next/* files - environment-aware caching
         // Production: no-store to prevent stale chunks
         // Development: short cache for HMR compatibility
