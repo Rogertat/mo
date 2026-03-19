@@ -92,6 +92,11 @@ const FormErrorMessage = ({ error }: { error?: string }) => {
 // Get API URL
 const getApiUrl = (): string => {
   if (typeof window === 'undefined') return '/api';
+
+  const runtimeApiUrl = (window as any).__ENV__?.API_URL as string | undefined;
+  if (runtimeApiUrl) {
+    return runtimeApiUrl.endsWith('/api') ? runtimeApiUrl : `${runtimeApiUrl}/api`;
+  }
   
   const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
   if (envApiUrl) {
