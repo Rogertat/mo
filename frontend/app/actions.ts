@@ -39,6 +39,15 @@ export interface Project {
     reportSuiteName2?: string // Changed from property2
     reportSuiteName3?: string // New field
     dataLayerName?: string
+    // GTM-specific fields
+    gtmAccountId?: string
+    gtmContainerId?: string
+    gtmWorkspaceId?: string
+    gtmWorkspaceName?: string
+    gtmClientId?: string
+    gtmClientSecret?: string
+    gtmRefreshToken?: string
+    gtmMeasurementId?: string
   }
   // Analytics Tool Credentials
   analyticsToolCredentials?: {
