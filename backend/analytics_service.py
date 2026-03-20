@@ -81,6 +81,11 @@ DEFAULT_TIMEOUT = 30000
 FORM_INTERACTION_TIMEOUT = 10000
 BUTTON_INTERACTION_TIMEOUT = 10000
 
+# GA4 / GTM constants
+GA4_HOSTS = {"www.google-analytics.com", "analytics.google.com"}
+GA4_PATH = "/g/collect"
+BUSINESS_EVENTS = {"purchase", "add_to_cart", "form_submit"}
+
 # ============================================================================
 # CUSTOM EXCEPTIONS - Addressing generic exception issue
 # ============================================================================
@@ -564,6 +569,8 @@ class AsyncAnalyticsCollector:
         self.form_handler = FormInteractionHandler(job_id, debug_mode)
         self.button_handler = ButtonInteractionHandler(job_id, debug_mode)
         self.data_processor = AnalyticsDataProcessor()
+        # GA4 / GTM tracking
+        self.ga4_hits: list[dict] = []
     
     async def inject_validation_fixes(self, page):
         """Inject JavaScript fixes for better validation"""
@@ -664,6 +671,38 @@ class AsyncAnalyticsCollector:
             except Exception as exc:
                 if self.debug_mode:
                     add_job_log(self.job_id, "WARNING", f"Screenshot failed: {str(exc)}")
+
+    # ---------------- GA4 / GTM helpers ----------------
+    def _parse_ga4_hit(self, url: str) -> dict | None:
+        """Parse a GA4 collect hit into a normalized event dict."""
+        parsed = urlparse(url)
+        if parsed.hostname not in GA4_HOSTS or parsed.path != GA4_PATH:
+            return None
+
+        qs = parse_qs(parsed.query)
+
+        def first(key: str, default: str = "") -> str:
+            return qs.get(key, [default])[0]
+
+        event_name = first("en", "unknown_event")
+        measurement_id = first("tid", "unknown")
+        page_url = first("dl", "")
+        protocol_version = first("v", "")
+
+        params: dict[str, str] = {}
+        for k, v in qs.items():
+            if k.startswith("ep.") and v:
+                params[k] = v[0]
+
+        return {
+            "eventName": event_name,
+            "measurementId": measurement_id,
+            "pageUrl": page_url,
+            "parameters": params,
+            "timestamp": datetime.utcnow().isoformat() + "Z",
+            "v": protocol_version,
+            "count": 1,
+        }
     
     def log_adobe_request_sync(self, request):
         """Log Adobe request synchronously"""
@@ -701,8 +740,19 @@ class AsyncAnalyticsCollector:
             # Inject validation fixes
             await self.inject_validation_fixes(page)
             
-            # Set up request listener
-            page.on("request", self.log_adobe_request_sync)
+            # Set up request listener for Adobe + GA4
+            def _on_request(request):
+                url1 = request.url
+                # Existing Adobe logging
+                self.log_adobe_request_sync(request)
+                # GA4 logging
+                ga4_hit = self._parse_ga4_hit(url1)
+                if ga4_hit:
+                    if not ga4_hit.get("pageUrl"):
+                        ga4_hit["pageUrl"] = self.url_url
+                    self.ga4_hits.append(ga4_hit)
+
+            page.on("request", _on_request)
             
             # Load page
             await page.goto(url, timeout=DEFAULT_TIMEOUT)
@@ -808,6 +858,7 @@ class AsyncAnalyticsCollector:
                 use_gui = False
         
         self.console = []
+        self.ga4_hits = []
         
         try:
             # Extract URLs
@@ -834,7 +885,23 @@ class AsyncAnalyticsCollector:
             if self.job_id:
                 add_job_log(self.job_id, "INFO", "Processing collected data...")
             
-            return self.data_processor.process_collected_data(self.console)
+            grouped = self.data_processor.process_collected_data(self.console)
+
+            # Build GA4 event log from captured hits
+            def _build_ga4_event_log(raw_hits: list[dict]) -> list[dict]:
+                aggregated: dict[str, dict] = {}
+                for hit in raw_hits:
+                    key = f"{hit['eventName']}|{hit['measurementId']}|{hit['pageUrl']}|" + \
+                          json.dumps(hit.get("parameters", {}), sort_keys=True)
+                    if key in aggregated:
+                        aggregated[key]["count"] = aggregated[key].get("count", 1) + hit.get("count", 1)
+                    else:
+                        aggregated[key] = dict(hit)
+                return list(aggregated.values())
+
+            self.ga4_events = _build_ga4_event_log(self.ga4_hits)
+
+            return grouped
             
         except Exception as exc:
             if self.job_id:
@@ -1319,14 +1386,116 @@ class AnalyticsTestRunner:
             "platform": platform.system(),
             "config_path_used": "auto-detected"
         }
+
+    def _run_ga4_audit(self, ga4_events: list[dict], scanned_pages: list[str]) -> dict:
+        """Run GA4 / GTM audit rules on captured GA4 events."""
+        scenarios: list[dict] = []
+        events_by_page: dict[str, list[dict]] = defaultdict(list)
+        measurement_ids: set[str] = set()
+
+        for e in ga4_events:
+            url = e.get("pageUrl") or ""
+            events_by_page[url].append(e)
+            mid = e.get("measurementId")
+            if mid and mid != "unknown":
+                measurement_ids.add(mid)
+
+        # page_view coverage
+        missing = [
+            u for u in scanned_pages
+            if not any(ev.get("eventName") == "page_view" for ev in events_by_page.get(u, []))
+        ]
+        scenarios.append({
+            "scenario_id": "ga4_page_view_coverage",
+            "scenario_title": "GA4 page_view coverage",
+            "status": "PASS" if not missing else "FAIL",
+            "evidence": [f"Missing page_view on {u}" for u in missing][:20],
+            "recommendation": (
+                "Ensure GA4 page_view fires on every template via GTM triggers."
+                if missing else
+                "page_view fires correctly on all scanned pages."
+            ),
+        })
+
+        # duplicate events per page
+        dup_ev: list[str] = []
+        for url, events in events_by_page.items():
+            counts: dict[tuple[str, str], int] = defaultdict(int)
+            for e in events:
+                key = (e.get("eventName", ""), e.get("measurementId", ""))
+                counts[key] += e.get("count", 1)
+            for (name, mid), c in counts.items():
+                if c > 1:
+                    dup_ev.append(f'Duplicate "{name}" ({mid}) on {url} - count={c}')
+        if dup_ev:
+            scenarios.append({
+                "scenario_id": "ga4_duplicate_events",
+                "scenario_title": "Duplicate GA4 events via GTM",
+                "status": "WARN",
+                "evidence": dup_ev[:30],
+                "recommendation": "Review GTM triggers to avoid firing the same GA4 event multiple times per page load.",
+            })
+
+        # business events presence
+        business_hits = [e for e in ga4_events if e.get("eventName") in BUSINESS_EVENTS]
+        scenarios.append({
+            "scenario_id": "ga4_business_events_presence",
+            "scenario_title": "Business events tracked via GA4 & GTM",
+            "status": "PASS" if business_hits else "FAIL",
+            "evidence": [
+                f'{e.get("eventName")} on {e.get("pageUrl")} params={json.dumps(e.get("parameters", {}))}'
+                for e in business_hits[:20]
+            ],
+            "recommendation": (
+                "Configure GTM to send purchase / add_to_cart / form_submit events to GA4."
+                if not business_hits else
+                "Business events are being tracked; confirm coverage for all key conversions."
+            ),
+        })
+
+        # events without ep.* parameters
+        bare = [
+            e for e in ga4_events
+            if e.get("eventName") != "page_view" and not e.get("parameters")
+        ]
+        if bare:
+            scenarios.append({
+                "scenario_id": "ga4_events_without_parameters",
+                "scenario_title": "GA4 events missing custom parameters",
+                "status": "WARN",
+                "evidence": [
+                    f'{e.get("eventName")} on {e.get("pageUrl")} (no ep.* parameters)'
+                    for e in bare[:20]
+                ],
+                "recommendation": "Add meaningful ep.* parameters (e.g., ep.value, ep.item_id, ep.form_id) to non-page_view events.",
+            })
+
+        # multiple GA4 properties
+        if len(measurement_ids) > 1:
+            scenarios.append({
+                "scenario_id": "ga4_multiple_properties",
+                "scenario_title": "Multiple GA4 properties via GTM",
+                "status": "WARN",
+                "evidence": [f"Measurement IDs: {', '.join(sorted(measurement_ids))}"],
+                "recommendation": "Confirm multiple GA4 properties are intentional; otherwise consolidate or scope per domain/environment.",
+            })
+
+        return {
+            "scenarios": scenarios,
+            "measurementIds": list(sorted(measurement_ids)),
+        }
     
     def _store_results(self, raw_data: Dict, validation_errors: Dict, summary: Dict, collector):
         """Store test results"""
+        ga4_events = getattr(collector, "ga4_events", [])
+        ga4_audit = self._run_ga4_audit(ga4_events, list(raw_data.keys())) if ga4_events else None
+
         job_results[self.job_id] = {
             "raw_data": raw_data,
             "validation_errors": validation_errors,
             "summary": summary,
-            "screenshots": getattr(collector, 'screenshots', [])
+            "screenshots": getattr(collector, 'screenshots', []),
+            "ga4_audit": ga4_audit,
         }
         
         add_job_log(self.job_id, "INFO", f"Validation completed: {summary['total_pages_tested']} pages tested, {summary['pages_with_errors']} pages with errors")

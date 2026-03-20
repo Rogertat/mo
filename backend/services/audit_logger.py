@@ -111,7 +111,8 @@ class AuditLogger:
                     project_id=self.project_id,
                     level=level.upper(),
                     message=message,
-                    url=self.current_url
+                    url=self.current_url,
+                    data=data or None,
                 )
                 db.add(audit_log)
                 # Session will be committed and closed automatically by context manager
@@ -346,7 +347,8 @@ class AuditLogManager:
                         "timestamp": ts_str,
                         "level": log.level,
                         "message": log.message,
-                        "url": log.url
+                        "url": log.url,
+                        "data": getattr(log, "data", None) or None,
                     })
                 
                 return logs

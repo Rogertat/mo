@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { QuickScanResponse } from "@/lib/audit-api"
@@ -127,7 +127,20 @@ function calculateScanStatus(
   const passedCount = scenarios.filter(Boolean).length
   const totalCount = scenarios.length
 
+  // If GTM or GA is present, do not show a hard FAIL just because Adobe/AEP signals are missing.
+  // This prevents messages like "Google Tag Manager Not Detected" when GTM is actually present.
+  const hasGtmOrGa =
+    !!scanResults.gtm_detected ||
+    !!scanResults.ga_detected ||
+    !!scanResults.js_objects?.hasDataLayer ||
+    !!scanResults.js_objects?.hasGoogleTagManager ||
+    !!scanResults.js_objects?.hasGtag
+
   if (passedCount === totalCount) return 'PASS'
+
+  // No Adobe/AEP signals, but GTM/GA exists → treat as at least PARTIALLY PASSED
+  if (passedCount === 0 && hasGtmOrGa) return 'PARTIALLY PASSED'
+
   if (passedCount === 0) return 'FAIL'
   return 'PARTIALLY PASSED'
 }
@@ -136,8 +149,33 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
   const hasTealium = !!scanResults.tealium_detected || !!scanResults.js_objects?.hasUtag
   const hasLaunch = !!scanResults.launch_container_detected || !!scanResults.js_objects?.hasSatellite
   const hasWebSdk = !!scanResults.websdk_detected || !!scanResults.js_objects?.hasAlloy
+  const hasGtm = !!scanResults.gtm_detected || !!scanResults.js_objects?.hasDataLayer || !!scanResults.js_objects?.hasGoogleTagManager
+  const hasGa = !!scanResults.ga_detected || !!scanResults.js_objects?.hasGtag
 
-  // Check for all three first (most specific)
+  // Check for combinations with GTM/GA first (most specific)
+  if (hasGtm && hasLaunch && hasWebSdk) {
+    return "Google Tag Manager + Adobe Launch + AEP Web SDK Detected."
+  }
+  if (hasGtm && hasTealium && hasLaunch) {
+    return "Google Tag Manager + Tealium iQ + Adobe Launch Detected."
+  }
+  if (hasGtm && hasTealium) {
+    return "Google Tag Manager + Tealium iQ Detected."
+  }
+  if (hasGtm && hasLaunch) {
+    return "Google Tag Manager + Adobe Launch Detected."
+  }
+  if (hasGtm && hasWebSdk) {
+    return "Google Tag Manager + AEP Web SDK Detected."
+  }
+  if (hasGa && hasLaunch) {
+    return "Google Analytics + Adobe Launch Detected."
+  }
+  if (hasGa && hasGtm) {
+    return "Google Tag Manager with Google Analytics Detected."
+  }
+
+  // Check for all three first (most specific) - existing combinations
   if (hasTealium && hasLaunch && hasWebSdk) {
     return "Tealium iQ + Adobe Launch + AEP Web SDK Detected."
   }
@@ -154,6 +192,12 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
   }
 
   // Then individual
+  if (hasGtm) {
+    return "Google Tag Manager Detected."
+  }
+  if (hasGa) {
+    return "Google Analytics Detected."
+  }
   if (hasWebSdk) {
     return "AEP Web SDK Detected."
   }
@@ -164,7 +208,7 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
     return "Adobe Launch Detected."
   }
 
-  return "No Adobe / Tealium implementation detected."
+  return "No analytics implementation detected."
 }
 
 /**
@@ -174,22 +218,39 @@ function getDetectedTools(scanResults: QuickScanResponse): {
   hasTealium: boolean
   hasLaunch: boolean
   hasWebSdk: boolean
+  hasGtm: boolean
+  hasGa: boolean
   count: number
   tools: Array<{ id: string; label: string; value: string }>
 } {
   const hasTealium = !!scanResults.tealium_detected || !!scanResults.js_objects?.hasUtag
   const hasLaunch = !!scanResults.launch_container_detected || !!scanResults.js_objects?.hasSatellite
   const hasWebSdk = !!scanResults.websdk_detected || !!scanResults.js_objects?.hasAlloy
+  const hasGtm = !!scanResults.gtm_detected || !!scanResults.js_objects?.hasDataLayer || !!scanResults.js_objects?.hasGoogleTagManager
+  const hasGa = !!scanResults.ga_detected || !!scanResults.js_objects?.hasGtag
 
   const tools: Array<{ id: string; label: string; value: string }> = []
   if (hasTealium) tools.push({ id: "tealium", label: "Tealium iQ", value: "Tealium iQ" })
   if (hasLaunch) tools.push({ id: "launch", label: "Adobe Launch", value: "Adobe Analytics" })
   if (hasWebSdk) tools.push({ id: "websdk", label: "AEP Web SDK", value: "Adobe Experience Platform Web SDK" })
+  // GTM and GA are usually one stack (container + measurement); one option, store as GTM for downstream checks.
+  if (hasGtm && hasGa) {
+    tools.push({
+      id: "google-stack",
+      label: "Google Tag Manager / Google Analytics",
+      value: "Google Tag Manager",
+    })
+  } else {
+    if (hasGtm) tools.push({ id: "gtm", label: "Google Tag Manager", value: "Google Tag Manager" })
+    if (hasGa) tools.push({ id: "ga", label: "Google Analytics", value: "Google Analytics" })
+  }
 
   return {
     hasTealium,
     hasLaunch,
     hasWebSdk,
+    hasGtm,
+    hasGa,
     count: tools.length,
     tools
   }
@@ -198,6 +259,31 @@ function getDetectedTools(scanResults: QuickScanResponse): {
 export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analyticsImplementationType, projectId, onToolSelected }: ScanResultStepProps) {
   const [selectedTool, setSelectedTool] = useState<string | null>(null)
   const [isUpdating, setIsUpdating] = useState(false)
+  const onToolSelectedRef = useRef(onToolSelected)
+  onToolSelectedRef.current = onToolSelected
+
+  // When scan finds only the combined Google stack, persist GTM as project tool (no radio step).
+  useEffect(() => {
+    if (!scanResults || !projectId || !onToolSelectedRef.current) return
+    const dt = getDetectedTools(scanResults)
+    if (dt.count !== 1 || dt.tools[0]?.id !== "google-stack") return
+    const value = dt.tools[0].value
+    let cancelled = false
+    ;(async () => {
+      setIsUpdating(true)
+      try {
+        await onToolSelectedRef.current!(value)
+        if (!cancelled) setSelectedTool(value)
+      } catch {
+        if (!cancelled) setSelectedTool(null)
+      } finally {
+        setIsUpdating(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [scanResults, projectId])
 
   if (!scanResults) {
     return (

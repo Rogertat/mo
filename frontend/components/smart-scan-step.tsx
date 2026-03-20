@@ -109,6 +109,10 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       websdk_edge_requests: [],
       tealium_detected: false,
       tealium_requests: [],
+      gtm_detected: false,
+      gtm_requests: [],
+      ga_detected: false,
+      ga_requests: [],
       scan_duration_seconds: 0,
       scan_duration_formatted: "0s",
       js_objects: {
@@ -116,7 +120,10 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
         hasSatellite: false,
         hasAppMeasurement: false,
         hasAlloy: false,
-        hasUtag: false
+        hasUtag: false,
+        hasDataLayer: false,
+        hasGoogleTagManager: false,
+        hasGtag: false
       },
       error: error || "Unknown error"
     })

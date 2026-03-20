@@ -13,22 +13,27 @@ from playwright.async_api import async_playwright
 
 logger = logging.getLogger(__name__)
 
-# Network patterns (Adobe only; GTM detection disabled)
+# Network patterns
+# Adobe Launch / Adobe Analytics
 ADOBE_LAUNCH_PATTERNS = [
     re.compile(r"launch-[a-zA-Z0-9]+\.min\.js", re.I),
     re.compile(r"satelliteLib-[a-zA-Z0-9]+", re.I),
     re.compile(r"adobedtm\.com", re.I),
     re.compile(r"/b/ss/", re.I),
 ]
-GTM_PATTERNS: list = []  # kept for backward-compatibility but unused
+# Google Tag Manager (supports gtm.js from default and custom hosts)
+GTM_PATTERNS = [
+    # Standard GTM script
+    re.compile(r"gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
+    # Common alternate host patterns (e.g. metrics.unionbankph.com/gtm.js?id=GTM-XXXX)
+    re.compile(r"/gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
+    re.compile(r"metrics\.unionbankph\.com/gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
+]
 
 
 async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
     """
-    Load the URL with Playwright and detect Adobe Launch presence.
-
-    GTM detection has been disabled; \"gtm\" in the response is always False to
-    preserve the API shape without performing GTM-specific checks.
+    Load the URL with Playwright and detect Adobe Launch and GTM presence.
     """
     if not url or not url.strip():
         return {"adobe": False, "error": "URL is required", "detection_method": "none"}
@@ -75,27 +80,39 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
         await asyncio.sleep(1)
 
         for req_url in request_urls:
+            # Adobe patterns
             for pattern in ADOBE_LAUNCH_PATTERNS:
                 if pattern.search(req_url):
                     adobe_from_network = True
                     break
+            # GTM patterns
+            if not gtm_from_network:
+                for pattern in GTM_PATTERNS:
+                    if pattern.search(req_url):
+                        gtm_from_network = True
+                        break
 
         js_check = await page.evaluate(
             """
             () => {
                 return {
                     adobe: typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || typeof window.AppMeasurement !== 'undefined',
+                    gtm: (Array.isArray(window.dataLayer) && window.dataLayer.length > 0) ||
+                         typeof window.google_tag_manager !== 'undefined',
                 };
             }
             """
         )
         adobe_from_js = js_check.get("adobe", False)
+        gtm_from_js = js_check.get("gtm", False)
 
         adobe = adobe_from_network or adobe_from_js
+        gtm = gtm_from_network or gtm_from_js
 
         method = "both" if (request_urls and js_check) else ("network" if request_urls else "js")
         return {
             "adobe": bool(adobe),
+            "gtm": bool(gtm),
             "error": None,
             "detection_method": method,
         }
@@ -103,6 +120,7 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
         logger.exception("Launcher detection failed: %s", e)
         return {
             "adobe": False,
+            "gtm": False,
             "error": str(e),
             "detection_method": "none",
         }

@@ -1,13 +1,13 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2026-03-09T12:36:21.322383+00:00
+# Generated on: 2026-03-19T11:44:31.076155+00:00
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 1152,
-    "created_date": "2026-03-09T12:36:21.338Z",
-    "updated_date": "2026-03-09T12:36:21.338Z",
-    "project_title": "Kotak Project",
-    "project_domain": "kotak.bank.in/en/home.html",
+    "project_id": 1422,
+    "created_date": "2026-03-19T11:44:31.071Z",
+    "updated_date": "2026-03-19T11:44:31.071Z",
+    "project_title": "Xerabank Project",
+    "project_domain": "xerabank.xerago.com/",
     "project_platform": "Web",
     "details": {
         "goals": [
@@ -422,8 +422,8 @@ SAMPLE_XDR_CONFIG = {
                 ]
             }
         ],
-        "project_title": "Kotak Project",
-        "project_domain": "kotak.bank.in/en/home.html",
+        "project_title": "Xerabank Project",
+        "project_domain": "xerabank.xerago.com/",
         "project_details": null,
         "project_platform": "Web"
     },
@@ -433,11 +433,11 @@ SAMPLE_XDR_CONFIG = {
 
 # Sample Autotag Form Fields (from frontend autotag configuration)
 SAMPLE_CREDENTIALS = {
-    "client_secret": "p8e-gFEJ3oP4Rcr4YnkYwMI3usR1BxG-fQDB",
-    "api_key": "e6658088e43947e1a735fb03d55a22bc",
+    "client_secret": "p8e-sszKPbMJBvPY1M3Hvknxg2hIr_E_z8Oq",
+    "api_key": "118e977afaa746a0ab52d4121eeb2eb6",
     "ims_org": "71A2F92C57DB73627F000101@AdobeOrg",
     "technical_account_id": "COb1810b6d6b6e44b396ec27f59817a292",
     "ims": "ims-na1.adobelogin.com",
-    "scopes": "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles",
+    "scopes": "AdobeID, openid, read_organizations, additional_info.job_function, additional_info.projectedProductContext, additional_info.roles",
     "company_id": "COb1810b6d6b6e44b396ec27f59817a292"
 }

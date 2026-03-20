@@ -302,6 +302,13 @@ async def run_404_tracking_analysis(base_url: str, audit_logger=None) -> Optiona
     try:
         if audit_logger:
             audit_logger.info(f"Starting 404 error page tagging analysis for {base_url}")
+            audit_logger.info(
+                "404 analysis: preparing junk URL navigation",
+                {
+                    "event": "page404_start",
+                    "base_url": base_url,
+                },
+            )
         
         finder = FourOhFourFinder()
         result = await finder.find_404_page(base_url)
@@ -312,6 +319,17 @@ async def run_404_tracking_analysis(base_url: str, audit_logger=None) -> Optiona
         if audit_logger:
             validation = result.get('validation', {})
             audit_logger.info(f"404 tracking analysis completed: {validation.get('message', 'Unknown')}")
+            audit_logger.info(
+                "404 analysis: completed",
+                {
+                    "event": "page404_done",
+                    "base_url": base_url,
+                    "http_status": result.get("http_status"),
+                    "has_landing_page": result.get("has_landing_page"),
+                    "analytics_detected": result.get("analytics_detected"),
+                    "validation_status": (result.get("validation") or {}).get("status"),
+                },
+            )
         
         return scenario
         
