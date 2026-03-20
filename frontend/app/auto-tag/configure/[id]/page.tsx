@@ -263,11 +263,11 @@ export default function AutoTagConfigurePage() {
                   />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="gtmWorkspaceId">GTM Workspace ID (Optional)</Label>
+                  <Label htmlFor="gtmWorkspaceId">GTM Workspace ID (Use Existing)</Label>
                   <Input
                     id="gtmWorkspaceId"
                     name="gtmWorkspaceId"
-                    placeholder="Enter GTM Workspace ID"
+                    placeholder="Enter Existing GTM Workspace ID"
                     value={gtmWorkspaceId}
                     onChange={(e) => setGtmWorkspaceId(e.target.value)}
                   />
@@ -277,7 +277,7 @@ export default function AutoTagConfigurePage() {
                   <Input
                     id="gtmWorkspaceName"
                     name="gtmWorkspaceName"
-                    placeholder="Enter GTM Workspace Name"
+                    placeholder="Enter GTM Workspace Name (for create/reuse)"
                     value={gtmWorkspaceName}
                     onChange={(e) => setGtmWorkspaceName(e.target.value)}
                   />
