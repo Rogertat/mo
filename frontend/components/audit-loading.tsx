@@ -152,12 +152,25 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       })
     }
 
-    // Helper: Format logs with timestamps
+  // Helper: Format logs with timestamps (include level/url, keep JSON details for optional display)
     const formatLogs = (logs: any[]): string[] => {
       return logs.map((log: any) => {
         const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
-        return `[${timestamp}] ${log.message}`
+        const level = (log.level || '').toString().toUpperCase()
+        const lvl = level ? `${level} ` : ''
+        const url = log.url ? ` (${log.url})` : ''
+        const data = log.data ? ` | data=${safeStringify(log.data)}` : ''
+        return `[${timestamp}] ${lvl}${log.message}${url}${data}`
       })
+    }
+
+    // Helper: stringify without crashing on circular values
+    const safeStringify = (val: any) => {
+      try {
+        return JSON.stringify(val)
+      } catch {
+        return String(val)
+      }
     }
 
     // Helper: Update progress from formatted logs
@@ -331,10 +344,20 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
   // Helper: Calculate progress when total URLs unknown
   const calculateProgressWithoutTotal = (completedUrls: number, logs: string[]): number => {
-    if (completedUrls > 0) {
-      return 5
+    // If we see explicit completion keywords, jump near the end and let
+    // handleCompletionStatus() push to 100.
+    if (hasCompletionKeywords(logs)) {
+      return 99
     }
-    return hasCompletionKeywords(logs) ? 99 : 5
+
+    // For single-page audits (no URL counts), use log growth itself to drive
+    // a smooth progress curve instead of sitting at 5%.
+    const safeLogCount = Math.max(0, logs.length)
+    // Start at 5 and grow by ~2% per log line, capped below 99 so that
+    // completion handling can still create a visible final jump.
+    const dynamicProgress = 5 + safeLogCount * 2
+
+    return clampToWorkRange(Math.min(dynamicProgress, 95))
   }
 
   // Helper: Calculate progress when total URLs known

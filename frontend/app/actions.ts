@@ -39,6 +39,15 @@ export interface Project {
     reportSuiteName2?: string // Changed from property2
     reportSuiteName3?: string // New field
     dataLayerName?: string
+    // GTM-specific fields
+    gtmAccountId?: string
+    gtmContainerId?: string
+    gtmWorkspaceId?: string
+    gtmWorkspaceName?: string
+    gtmClientId?: string
+    gtmClientSecret?: string
+    gtmRefreshToken?: string
+    gtmMeasurementId?: string
   }
   // Analytics Tool Credentials
   analyticsToolCredentials?: {
@@ -410,6 +419,7 @@ export async function getProps() {
 // Keep all KPI functions
 export async function getGoals(industryId: number) {
   try {
+    // Backend now handles fallback curation when an industry has no mappings.
     return await KpiApi.getGoals(industryId)
   } catch (error) {
     console.error('Error fetching goals:', error)

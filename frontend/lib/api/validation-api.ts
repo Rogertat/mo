@@ -5,6 +5,7 @@ export interface ValidationRequest {
   project_id?: number;
   website_url?: string;
   headless?: boolean;
+  validation_type?: "adobe" | "gtm";
 }
 
 export interface ValidationResponse {

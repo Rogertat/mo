@@ -718,6 +718,8 @@ class AuditSessionLogDB(SQLModel, table=True):
     level: str = Field(max_length=20)  # INFO, WARN, ERROR, SUCCESS
     message: str = Field(max_length=1000)
     url: Optional[str] = Field(max_length=500, default=None)
+    # Optional structured payload for richer UI logs (stored as JSON in DB)
+    data: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     created_date: datetime = Field(default_factory=utc_now)
     
     # Relationship

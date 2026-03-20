@@ -37,6 +37,7 @@ import { ValidationApi, type ValidationResponse, type ValidationResults, type Va
 import { useValidationApi } from "@/hooks/use-api-config"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 
 
 const getStatusIcon = (status: string) => {
@@ -98,6 +99,7 @@ export default function XrapperPage() {
   const [isRunXrapperModalOpen, setIsRunXrapperModalOpen] = useState(false) // State for the new dialog
   const [dataLayerFile, setDataLayerFile] = useState<File | null>(null)
   const [domainInput, setDomainInput] = useState("")
+  const [validationType, setValidationType] = useState<"adobe" | "gtm">("adobe")
   const navigate = useNavigate()
 
   const [searchTerm, setSearchTerm] = useState("")
@@ -362,7 +364,8 @@ export default function XrapperPage() {
         const validationPayload = {
           project_id: defaultProjectId,
           website_url: normalizedUrl || undefined,
-          headless: true
+          headless: true,
+          validation_type: validationType
         }
         ValidationApi.validateSync(validationPayload)
         navigate('/xrapper/results')
@@ -447,6 +450,33 @@ export default function XrapperPage() {
                         Will validate: <span className="font-mono text-blue-600">{getUrlPreview(domainInput)}</span>
                       </p>
                     )}
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Validation Type</Label>
+                    <div className="flex gap-4">
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="validationType"
+                          value="adobe"
+                          checked={validationType === "adobe"}
+                          onChange={() => setValidationType("adobe")}
+                          className="rounded"
+                        />
+                        <span className="text-sm">Adobe Analytics</span>
+                      </label>
+                      <label className="flex items-center gap-2 cursor-pointer">
+                        <input
+                          type="radio"
+                          name="validationType"
+                          value="gtm"
+                          checked={validationType === "gtm"}
+                          onChange={() => setValidationType("gtm")}
+                          className="rounded"
+                        />
+                        <span className="text-sm">GTM / GA4</span>
+                      </label>
+                    </div>
                   </div>
                 </div>
                 <div className="flex justify-end">

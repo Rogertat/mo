@@ -254,7 +254,10 @@ class QuickAnalyticsScanService:
                     "hasSatellite": False,
                     "hasAppMeasurement": False,
                     "hasAlloy": False,
-                    "hasUtag": False
+                    "hasUtag": False,
+                    "hasDataLayer": False,
+                    "hasGoogleTagManager": False,
+                    "hasGtag": False
                 }
             }
         finally:
@@ -388,10 +391,14 @@ class QuickAnalyticsScanService:
         rsids_found = set()
         tealium_requests = []
         tealium_seen = False
+        gtm_requests = []
+        gtm_seen = False
+        ga_requests = []
+        ga_seen = False
 
         # Network request handler - capture ALL requests
         async def handle_request(request):
-            nonlocal tealium_seen
+            nonlocal tealium_seen, gtm_seen, ga_seen
             url_str = request.url
             resource_type = request.resource_type
             all_requests.append({'url': url_str, 'type': resource_type})
@@ -430,6 +437,21 @@ class QuickAnalyticsScanService:
                 tealium_seen = True
                 if url_str not in tealium_requests:
                     tealium_requests.append(url_str)
+
+            # Detect Google Tag Manager (GTM) - gtm.js
+            # - googletagmanager.com domain (common GTM host)
+            # - gtm.js in path or query parameters
+            if ("googletagmanager.com" in url_str and "gtm.js" in url_str) or \
+               ("gtm.js" in url_str.lower()):
+                gtm_seen = True
+                if url_str not in gtm_requests:
+                    gtm_requests.append(url_str)
+
+            # Detect Google Analytics (GA4) - /gtag/js?id=G-
+            if "/gtag/js" in url_str and "?id=G-" in url_str:
+                ga_seen = True
+                if url_str not in ga_requests:
+                    ga_requests.append(url_str)
         
         self.page.on("request", handle_request)
         
@@ -517,7 +539,10 @@ class QuickAnalyticsScanService:
                     hasSatellite: typeof window._satellite !== 'undefined',
                     hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
                     hasAlloy: typeof window.alloy !== 'undefined',
-                    hasUtag: typeof window.utag !== 'undefined'
+                    hasUtag: typeof window.utag !== 'undefined',
+                    hasDataLayer: typeof window.dataLayer !== 'undefined',
+                    hasGoogleTagManager: typeof window.google_tag_manager !== 'undefined',
+                    hasGtag: typeof window.gtag !== 'undefined'
                 })
             """)
             analytics_already_detected = analytics_already_detected or (
@@ -525,7 +550,10 @@ class QuickAnalyticsScanService:
                 js_check_early.get('hasSatellite') or 
                 js_check_early.get('hasAppMeasurement') or
                 js_check_early.get('hasAlloy') or
-                js_check_early.get('hasUtag')
+                js_check_early.get('hasUtag') or
+                js_check_early.get('hasDataLayer') or
+                js_check_early.get('hasGoogleTagManager') or
+                js_check_early.get('hasGtag')
             )
         except Exception:
             pass
@@ -540,9 +568,9 @@ class QuickAnalyticsScanService:
             
             logger.debug("No analytics detected yet, waiting for scripts to load...")
             try:
-                # Wait for Launch, AppMeasurement, or Web SDK (window.alloy)
+                # Wait for Launch, AppMeasurement, Web SDK (window.alloy), GTM, or GA
                 await self.page.wait_for_function(
-                    "typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || typeof window.AppMeasurement !== 'undefined' || typeof window.alloy !== 'undefined'",
+                    "typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || typeof window.AppMeasurement !== 'undefined' || typeof window.alloy !== 'undefined' || typeof window.dataLayer !== 'undefined' || typeof window.google_tag_manager !== 'undefined' || typeof window.gtag !== 'undefined'",
                     timeout=5000
                 )
                 logger.debug("Analytics scripts detected after wait")
@@ -608,6 +636,14 @@ class QuickAnalyticsScanService:
             if any(p in req_url for p in AEP_WEBSDK_PATHS):
                 if req_url not in websdk_edge_requests:
                     websdk_edge_requests.append(req_url)
+            # Catch GTM from second pass
+            if (("googletagmanager.com" in req_url and "gtm.js" in req_url) or \
+                ("gtm.js" in req_url.lower())) and req_url not in gtm_requests:
+                gtm_requests.append(req_url)
+                gtm_seen = True
+            # Catch GA from second pass
+            if "/gtag/js" in req_url and "?id=G-" in req_url and req_url not in ga_requests:
+                ga_requests.append(req_url)
 
         # Phase 2 complete - end at 70%
         if scan_session_id:
@@ -628,11 +664,14 @@ class QuickAnalyticsScanService:
         websdk_detected = has_launch_or_alloy and has_interact_ee
 
         tealium_detected = bool(tealium_seen) or bool(js_check.get("hasUtag", False))
+        gtm_detected = bool(gtm_seen) or bool(js_check.get("hasDataLayer", False)) or bool(js_check.get("hasGoogleTagManager", False))
+        ga_detected = bool(ga_seen) or bool(js_check.get("hasGtag", False))
 
         logger.info(
             f"AEP Web SDK scan result: launch_or_alloy={has_launch_or_alloy} "
             f"(Launch={len(launch_scripts)}, _satellite={js_check.get('hasSatellite')}, window.alloy={js_check.get('hasAlloy')}), "
-            f"interact_ee={has_interact_ee} (count={len(websdk_edge_requests)}), websdk_detected={websdk_detected}"
+            f"interact_ee={has_interact_ee} (count={len(websdk_edge_requests)}), websdk_detected={websdk_detected}, "
+            f"GTM detected={gtm_detected}, GA detected={ga_detected}"
         )
 
         # Compile results
@@ -653,6 +692,10 @@ class QuickAnalyticsScanService:
             "websdk_edge_requests": websdk_edge_requests,
             "tealium_detected": tealium_detected,
             "tealium_requests": tealium_requests,
+            "gtm_detected": gtm_detected,
+            "gtm_requests": gtm_requests,
+            "ga_detected": ga_detected,
+            "ga_requests": ga_requests,
             "js_objects": js_check,
             "scan_timestamp": datetime.now().isoformat()
         }
@@ -683,7 +726,7 @@ class QuickAnalyticsScanService:
         
         logger.debug("Phase 3: Checking JavaScript objects for Adobe Analytics...")
         
-        # Evaluate JavaScript objects (Adobe Analytics + AEP Web SDK window.alloy)
+        # Evaluate JavaScript objects (Adobe Analytics + AEP Web SDK window.alloy + GTM + GA)
         js_check = await self.page.evaluate("""
             () => {
                 return {
@@ -692,8 +735,12 @@ class QuickAnalyticsScanService:
                     hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
                     hasAlloy: typeof window.alloy !== 'undefined',
                     hasUtag: typeof window.utag !== 'undefined',
+                    hasDataLayer: typeof window.dataLayer !== 'undefined',
+                    hasGoogleTagManager: typeof window.google_tag_manager !== 'undefined',
+                    hasGtag: typeof window.gtag !== 'undefined',
                     sVersion: window.s && window.s.version ? window.s.version : null,
-                    satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null
+                    satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null,
+                    dataLayerLength: window.dataLayer ? window.dataLayer.length : 0
                 }
             }
         """)
@@ -713,14 +760,29 @@ class QuickAnalyticsScanService:
         logger.debug("Handling cookie consent...")
         
         cookie_selectors = [
+            # Common generic buttons
             'button:has-text("Accept")',
+            'button:has-text("ACCEPT")',
             'button:has-text("accept")',
             'button:has-text("Agree")',
             'button:has-text("I agree")',
+            'button:has-text("Allow")',
+            'button:has-text("Allow all")',
+            'button:has-text("Allow All")',
+            'button:has-text("Allow all cookies")',
+            'button:has-text("Allow All Cookies")',
+            # Attribute based
             '[id*="accept"]',
+            '[id*="Accept"]',
             '[class*="accept"]',
+            '[class*="Accept"]',
+            '[aria-label*="accept"]',
+            '[aria-label*="Accept"]',
+            # Generic cookie containers
             '.cookie-accept',
-            '#cookie-accept'
+            '#cookie-accept',
+            '[class*="cookie"] button',
+            '[id*="cookie"] button'
         ]
         
         for selector in cookie_selectors:

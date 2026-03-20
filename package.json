@@ -12,7 +12,8 @@
     "test:environments": "node test-environments.js",
     "check:backend": "cd backend && python start_backend.py --check-only",
     "setup": "cd frontend && npm install && cd ../backend && pip install -r requirements.txt",
-    "build": "cd frontend && npm run build"
+    "build": "cd frontend && npm run build",
+    "build--run": "npm run build"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
