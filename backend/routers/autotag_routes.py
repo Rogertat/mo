@@ -2613,6 +2613,14 @@ def _sanitize_key(value: str) -> str:
     return sanitized or "na"
 
 
+def _sanitize_dlv_path(value: str) -> str:
+    """Allow dot notation in DLV display names, sanitize other chars."""
+    sanitized = re.sub(r"[^a-z0-9.]+", "_", (value or "").strip().lower())
+    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
+    sanitized = re.sub(r"\.+", ".", sanitized).strip(".")
+    return sanitized or "na"
+
+
 def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional[ProjectDB] = None) -> str:
     # Preferred naming: project-based key for readability
     # Example target: embedur_ai_web
@@ -2694,9 +2702,9 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     "parameters": {
                         "formName": "form.name",
                         "formCategory": "form.category",
-                        "applicationStatus": "form.applicationStatus",
-                        "fieldAbandonment": "form.fieldAbandonment",
-                        "validationError": "form.validationError",
+                        "applicationStatus": "form.applicationstatus",
+                        "fieldAbandonment": "form.fieldabandonment",
+                        "validationError": "form.validationerror",
                     },
                 },
                 {
@@ -2704,9 +2712,9 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     "parameters": {
                         "formName": "form.name",
                         "formCategory": "form.category",
-                        "applicationStatus": "form.applicationStatus",
-                        "fieldAbandonment": "form.fieldAbandonment",
-                        "validationError": "form.validationError",
+                        "applicationStatus": "form.applicationstatus",
+                        "fieldAbandonment": "form.fieldabandonment",
+                        "validationError": "form.validationerror",
                     },
                 },
                 {
@@ -2714,9 +2722,9 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     "parameters": {
                         "formName": "form.name",
                         "formCategory": "form.category",
-                        "applicationStatus": "form.applicationStatus",
-                        "fieldAbandonment": "form.fieldAbandonment",
-                        "validationError": "form.validationError",
+                        "applicationStatus": "form.applicationstatus",
+                        "fieldAbandonment": "form.fieldabandonment",
+                        "validationError": "form.validationerror",
                     },
                 },
                 {
@@ -2724,9 +2732,9 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     "parameters": {
                         "formName": "form.name",
                         "formCategory": "form.category",
-                        "applicationStatus": "form.applicationStatus",
-                        "fieldAbandonment": "form.fieldAbandonment",
-                        "validationError": "form.validationError",
+                        "applicationStatus": "form.applicationstatus",
+                        "fieldAbandonment": "form.fieldabandonment",
+                        "validationError": "form.validationerror",
                     },
                 },
                 {
@@ -2734,9 +2742,9 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     "parameters": {
                         "formName": "form.name",
                         "formCategory": "form.category",
-                        "applicationStatus": "form.applicationStatus",
-                        "fieldAbandonment": "form.fieldAbandonment",
-                        "validationError": "form.validationError",
+                        "applicationStatus": "form.applicationstatus",
+                        "fieldAbandonment": "form.fieldabandonment",
+                        "validationError": "form.validationerror",
                     },
                 },
                 {
@@ -2744,9 +2752,9 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     "parameters": {
                         "formName": "form.name",
                         "formCategory": "form.category",
-                        "applicationStatus": "form.applicationStatus",
-                        "fieldAbandonment": "form.fieldAbandonment",
-                        "validationError": "form.validationError",
+                        "applicationStatus": "form.applicationstatus",
+                        "fieldAbandonment": "form.fieldabandonment",
+                        "validationError": "form.validationerror",
                     },
                 },
                 {
@@ -2754,36 +2762,36 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     "parameters": {
                         "formName": "form.name",
                         "formCategory": "form.category",
-                        "applicationStatus": "form.applicationStatus",
-                        "fieldAbandonment": "form.fieldAbandonment",
-                        "validationError": "form.validationError",
+                        "applicationStatus": "form.applicationstatus",
+                        "fieldAbandonment": "form.fieldabandonment",
+                        "validationError": "form.validationerror",
                     },
                 },
                 {
                     "event_name": "internalcampaignclick",
                     "parameters": {
-                        "internalCampaignCategory": "internalCampaignCategory",
-                        "internalCampaignTitle": "internalCampaignTitle",
-                        "internalCampaignCtaText": "internalCampaignCtaText",
-                        "internalCampaignSlot": "internalCampaignSlot",
+                        "internalCampaignCategory": "internalcampaign.category",
+                        "internalCampaignTitle": "internalcampaign.title",
+                        "internalCampaignCtaText": "internalcampaign.ctatext",
+                        "internalCampaignSlot": "internalcampaign.slot",
                     },
                 },
                 {
                     "event_name": "searcheswithresult",
                     "parameters": {
-                        "keyword": "keyword",
+                        "keyword": "searches.withresult",
                     },
                 },
                 {
                     "event_name": "searcheswithoutresult",
                     "parameters": {
-                        "keyword": "keyword",
+                        "keyword": "searches.withoutresult",
                     },
                 },
                 {
                     "event_name": "searchresultclick",
                     "parameters": {
-                        "keyword": "keyword",
+                        "keyword": "search.resultclick",
                     },
                 },
             ]
@@ -2835,7 +2843,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             created_variables = 0
             updated_variables = 0
             for path in unique_paths:
-                var_name = f"AA|DLV|{project_key}|{_sanitize_key(path)}"
+                var_name = f"AA|DLV|{project_key}|{_sanitize_dlv_path(path)}"
                 variable_payload = {
                     "name": var_name,
                     "type": "v",
