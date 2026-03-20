@@ -332,14 +332,14 @@ export default function AutoTagProcessPage() {
       implementationId.toLowerCase().startsWith("gtm_impl_");
 
     if (isGtmImplementation) {
-      const tagsCount = Number(
-        (implementationStatus as any)?.results?.tags_count ??
-          pollData?.rules_count ??
-          (pollData as any)?.completion_details?.tags_count ??
-          0
-      );
-      const rulesCount =
-        implementationStatus?.results?.rules_count ?? pollData?.rules_count ?? 0;
+      const gtmResults = (implementationStatus as any)?.results || {};
+      const tagsCreated = Number(gtmResults?.tags_count ?? 0);
+      const tagsUpdated = Number(gtmResults?.tags_updated ?? 0);
+      const triggersCreated = Number(gtmResults?.rules_count ?? 0);
+      const triggersUpdated = Number(gtmResults?.triggers_updated ?? 0);
+      const variablesCreated = Number(gtmResults?.data_elements_count ?? 0);
+      const variablesUpdated = Number(gtmResults?.variables_updated ?? 0);
+      const eventsCovered = Number(gtmResults?.events_covered ?? 0);
 
       return (
         <div className="flex flex-col items-center justify-center space-y-8 py-12">
@@ -349,10 +349,10 @@ export default function AutoTagProcessPage() {
               GTM Deploy Completed Successfully
             </h2>
             <div className="text-gray-600 space-y-1">
-              <p className="text-lg">
-                {tagsCount > 0 ? tagsCount : "All configured"} GA4 Tags Processed
-              </p>
-              <p className="text-lg">{rulesCount} Triggers Processed</p>
+              <p className="text-lg">Events Covered: {eventsCovered}</p>
+              <p className="text-lg">GA4 Tags - Created: {tagsCreated}, Updated: {tagsUpdated}</p>
+              <p className="text-lg">Triggers - Created: {triggersCreated}, Updated: {triggersUpdated}</p>
+              <p className="text-lg">Variables - Created: {variablesCreated}, Updated: {variablesUpdated}</p>
             </div>
           </div>
 

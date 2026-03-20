@@ -2566,6 +2566,78 @@ def _token_from_refresh(client_id: str, client_secret: str, refresh_token: str) 
         return str(data["access_token"])
 
 
+def _gtm_request_with_retry(
+    client: httpx.Client,
+    method: str,
+    url: str,
+    *,
+    headers: Optional[Dict[str, str]] = None,
+    json_body: Optional[Dict[str, Any]] = None,
+    max_retries: int = 5,
+    base_backoff_seconds: float = 2.0,
+    min_pacing_seconds: float = 2.1,
+) -> httpx.Response:
+    """Make GTM API request with rate-limit retry and pacing."""
+    last_response: Optional[httpx.Response] = None
+
+    for attempt in range(max_retries + 1):
+        response = client.request(method, url, headers=headers, json=json_body)
+        last_response = response
+
+        if response.status_code != 429:
+            time.sleep(min_pacing_seconds)
+            return response
+
+        if attempt < max_retries:
+            sleep_seconds = base_backoff_seconds * (2 ** attempt)
+            retry_after = response.headers.get("Retry-After")
+            if retry_after:
+                try:
+                    sleep_seconds = max(sleep_seconds, float(retry_after))
+                except ValueError:
+                    pass
+            time.sleep(sleep_seconds)
+            continue
+
+        time.sleep(min_pacing_seconds)
+        return response
+
+    if last_response is None:
+        raise RuntimeError("No GTM response received")
+    return last_response
+
+
+def _sanitize_key(value: str) -> str:
+    sanitized = re.sub(r"[^a-z0-9]+", "_", (value or "").strip().lower())
+    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
+    return sanitized or "na"
+
+
+def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional[ProjectDB] = None) -> str:
+    # Preferred naming: project-based key for readability
+    # Example target: embedur_ai_web
+    if project:
+        raw_name = (
+            str(project.project_name or "").strip()
+            or str(project.title or "").strip()
+            or str(project.project_domain_url or "").strip()
+        )
+        platform = str(project.project_platform or "").strip()
+
+        name_key = _sanitize_key(raw_name)
+        platform_key = _sanitize_key(platform)
+
+        if name_key and platform_key and name_key != "na" and platform_key != "na":
+            return f"{name_key}_{platform_key}"
+        if name_key and name_key != "na":
+            return name_key
+
+    # Fallback to previous deterministic key if project info isn't available
+    account = _sanitize_key(str(schema.get("gtm_account_id", "")))
+    container = _sanitize_key(str(schema.get("gtm_container_id", "")))
+    return f"{account}_{container}_cfg{config_id}"
+
+
 def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id: int) -> None:
     db = Session(engine)
     logs: List[Dict[str, Any]] = []
@@ -2584,6 +2656,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             return
 
         schema = json.loads(config.auto_tag_schema_details or "{}")
+        project = db.get(ProjectDB, config.project_id) if config.project_id else None
         account_id = str(schema.get("gtm_account_id", "")).strip()
         container_id = str(schema.get("gtm_container_id", "")).strip()
         workspace_id = str(schema.get("gtm_workspace_id", "")).strip()
@@ -2591,6 +2664,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
         client_secret = str(schema.get("gtm_client_secret", "")).strip()
         refresh_token = str(schema.get("gtm_refresh_token", "")).strip()
         measurement_id = str(schema.get("gtm_measurement_id", "")).strip()
+        project_key = _build_project_key(schema, config_id, project)
 
         if not workspace_id:
             workspace_id = "1"
@@ -2717,7 +2791,12 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             # Step 2: workspace verification
             steps[1] = _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access", "running")
             _save_gtm_progress(db, config, status="running", current_step=2, total_steps=total_steps, steps=steps, logs=logs)
-            ws_resp = client.get(f"{base}", headers=headers)
+            ws_resp = _gtm_request_with_retry(
+                client,
+                "GET",
+                f"{base}",
+                headers=headers,
+            )
             if ws_resp.status_code != 200:
                 raise RuntimeError(f"Workspace verification failed: {ws_resp.status_code} {ws_resp.text}")
             logs.append(_gtm_log("SUCCESS", "Workspace verified successfully"))
@@ -2730,6 +2809,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
 
             # path -> variable name
             variable_map: Dict[str, str] = {}
+            variable_id_map: Dict[str, str] = {}
             unique_paths = sorted(
                 {
                     path
@@ -2737,9 +2817,25 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     for path in event_def["parameters"].values()
                 }
             )
+
+            # Existing variables by name (for deterministic upsert)
+            existing_variables_by_name: Dict[str, Dict[str, Any]] = {}
+            vars_list_resp = _gtm_request_with_retry(
+                client,
+                "GET",
+                f"{base}/variables",
+                headers=headers,
+            )
+            if vars_list_resp.status_code == 200:
+                for item in vars_list_resp.json().get("variable", []) or []:
+                    name = str(item.get("name", "")).strip()
+                    if name:
+                        existing_variables_by_name[name] = item
+
             created_variables = 0
+            updated_variables = 0
             for path in unique_paths:
-                var_name = f"AA DLV {path.replace('.', '_')}"
+                var_name = f"AA|DLV|{project_key}|{_sanitize_key(path)}"
                 variable_payload = {
                     "name": var_name,
                     "type": "v",
@@ -2749,29 +2845,46 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                         {"type": "template", "key": "name", "value": path},
                     ],
                 }
-                var_resp = client.post(f"{base}/variables", headers=headers, json=variable_payload)
+
+                existing_var = existing_variables_by_name.get(var_name)
+                if existing_var and existing_var.get("variableId"):
+                    variable_id = str(existing_var.get("variableId"))
+                    var_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/variables/{variable_id}",
+                        headers=headers,
+                        json_body=variable_payload,
+                    )
+                    if var_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Variable update failed for {path}: {var_resp.status_code} {var_resp.text}")
+                    updated_variables += 1
+                    variable_map[path] = var_name
+                    variable_id_map[path] = variable_id
+                    logs.append(_gtm_log("INFO", f"Variable updated for path '{path}'"))
+                    continue
+
+                var_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/variables",
+                    headers=headers,
+                    json_body=variable_payload,
+                )
                 if var_resp.status_code not in [200, 201]:
-                    response_text = var_resp.text or ""
-                    # Reuse existing GTM variable when the name already exists.
-                    if (
-                        var_resp.status_code == 400
-                        and "duplicate name" in response_text.lower()
-                    ):
-                        variable_map[path] = var_name
-                        logs.append(_gtm_log("INFO", f"Variable already exists, reusing '{var_name}'"))
-                        continue
-                    raise RuntimeError(f"Variable creation failed for {path}: {var_resp.status_code} {response_text}")
+                    raise RuntimeError(f"Variable creation failed for {path}: {var_resp.status_code} {var_resp.text}")
                 variable_map[path] = var_name
+                variable_id_map[path] = str(var_resp.json().get("variableId", ""))
                 created_variables += 1
                 logs.append(_gtm_log("INFO", f"Variable created for path '{path}'"))
 
-            logs.append(_gtm_log("SUCCESS", f"Created {created_variables} data layer variables"))
+            logs.append(_gtm_log("SUCCESS", f"Variables synced: created {created_variables}, updated {updated_variables}"))
             steps[2] = _gtm_step(
                 "create_variable",
                 "Create Data Layer Variables",
                 "Create required data layer variables in GTM",
                 "completed",
-                result={"variables_created": created_variables},
+                result={"variables_created": created_variables, "variables_updated": updated_variables},
             )
             _save_gtm_progress(db, config, status="running", current_step=3, total_steps=total_steps, steps=steps, logs=logs)
 
@@ -2779,10 +2892,26 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             steps[3] = _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM", "running")
             _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
             trigger_map: Dict[str, str] = {}
+
+            # Existing triggers by name (for deterministic upsert)
+            existing_triggers_by_name: Dict[str, Dict[str, Any]] = {}
+            trigs_list_resp = _gtm_request_with_retry(
+                client,
+                "GET",
+                f"{base}/triggers",
+                headers=headers,
+            )
+            if trigs_list_resp.status_code == 200:
+                for item in trigs_list_resp.json().get("trigger", []) or []:
+                    name = str(item.get("name", "")).strip()
+                    if name:
+                        existing_triggers_by_name[name] = item
+
             created_triggers = 0
+            updated_triggers = 0
             for event_def in event_definitions:
                 event_name = str(event_def["event_name"])
-                trigger_name = f"AA trigger {event_name} {int(time.time())}"
+                trigger_name = f"AA|TRG|{project_key}|{_sanitize_key(event_name)}"
                 trigger_payload = {
                     "name": trigger_name,
                     "type": "customEvent",
@@ -2796,7 +2925,31 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                         }
                     ],
                 }
-                trig_resp = client.post(f"{base}/triggers", headers=headers, json=trigger_payload)
+
+                existing_trigger = existing_triggers_by_name.get(trigger_name)
+                if existing_trigger and existing_trigger.get("triggerId"):
+                    trigger_id = str(existing_trigger.get("triggerId"))
+                    trig_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/triggers/{trigger_id}",
+                        headers=headers,
+                        json_body=trigger_payload,
+                    )
+                    if trig_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Trigger update failed for {event_name}: {trig_resp.status_code} {trig_resp.text}")
+                    updated_triggers += 1
+                    trigger_map[event_name] = trigger_id
+                    logs.append(_gtm_log("INFO", f"Trigger updated for event '{event_name}'"))
+                    continue
+
+                trig_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/triggers",
+                    headers=headers,
+                    json_body=trigger_payload,
+                )
                 if trig_resp.status_code not in [200, 201]:
                     raise RuntimeError(f"Trigger creation failed for {event_name}: {trig_resp.status_code} {trig_resp.text}")
                 trigger_id = str(trig_resp.json().get("triggerId", ""))
@@ -2804,20 +2957,36 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                 created_triggers += 1
                 logs.append(_gtm_log("INFO", f"Trigger created for event '{event_name}'"))
 
-            logs.append(_gtm_log("SUCCESS", f"Created {created_triggers} custom event triggers"))
+            logs.append(_gtm_log("SUCCESS", f"Triggers synced: created {created_triggers}, updated {updated_triggers}"))
             steps[3] = _gtm_step(
                 "create_trigger",
                 "Create Triggers",
                 "Create custom event triggers in GTM",
                 "completed",
-                result={"triggers_created": created_triggers},
+                result={"triggers_created": created_triggers, "triggers_updated": updated_triggers},
             )
             _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
 
             # Step 5: create GA4 tags for all events
             steps[4] = _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM", "running")
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Existing tags by name (for deterministic upsert)
+            existing_tags_by_name: Dict[str, Dict[str, Any]] = {}
+            tags_list_resp = _gtm_request_with_retry(
+                client,
+                "GET",
+                f"{base}/tags",
+                headers=headers,
+            )
+            if tags_list_resp.status_code == 200:
+                for item in tags_list_resp.json().get("tag", []) or []:
+                    name = str(item.get("name", "")).strip()
+                    if name:
+                        existing_tags_by_name[name] = item
+
             created_tags = 0
+            updated_tags = 0
             for event_def in event_definitions:
                 event_name = str(event_def["event_name"])
                 params: Dict[str, str] = event_def["parameters"]
@@ -2836,7 +3005,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                         }
                     )
 
-                tag_name = f"AA tag {event_name} {int(time.time())}"
+                tag_name = f"AA|TAG|{project_key}|{_sanitize_key(event_name)}|GA4"
                 tag_payload = {
                     "name": tag_name,
                     "type": "gaawe",
@@ -2849,19 +3018,42 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     "firingTriggerId": [trigger_map.get(event_name)] if trigger_map.get(event_name) else [],
                     "tagFiringOption": "oncePerEvent",
                 }
-                tag_resp = client.post(f"{base}/tags", headers=headers, json=tag_payload)
+
+                existing_tag = existing_tags_by_name.get(tag_name)
+                if existing_tag and existing_tag.get("tagId"):
+                    tag_id = str(existing_tag.get("tagId"))
+                    tag_resp = _gtm_request_with_retry(
+                        client,
+                        "PUT",
+                        f"{base}/tags/{tag_id}",
+                        headers=headers,
+                        json_body=tag_payload,
+                    )
+                    if tag_resp.status_code not in [200, 201]:
+                        raise RuntimeError(f"Tag update failed for {event_name}: {tag_resp.status_code} {tag_resp.text}")
+                    updated_tags += 1
+                    logs.append(_gtm_log("INFO", f"GA4 tag updated for event '{event_name}'"))
+                    continue
+
+                tag_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/tags",
+                    headers=headers,
+                    json_body=tag_payload,
+                )
                 if tag_resp.status_code not in [200, 201]:
                     raise RuntimeError(f"Tag creation failed for {event_name}: {tag_resp.status_code} {tag_resp.text}")
                 created_tags += 1
                 logs.append(_gtm_log("INFO", f"GA4 tag created for event '{event_name}'"))
 
-            logs.append(_gtm_log("SUCCESS", f"Created {created_tags} GA4 tags"))
+            logs.append(_gtm_log("SUCCESS", f"Tags synced: created {created_tags}, updated {updated_tags}"))
             steps[4] = _gtm_step(
                 "create_tag",
                 "Create GA4 Tags",
                 "Create GA4 event tags in GTM",
                 "completed",
-                result={"tags_created": created_tags},
+                result={"tags_created": created_tags, "tags_updated": updated_tags},
             )
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
 
@@ -2874,6 +3066,9 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                 "environments_count": 1,
                 "head_tag_scripts": {},
                 "tags_count": created_tags,
+                "tags_updated": updated_tags,
+                "triggers_updated": updated_triggers,
+                "variables_updated": updated_variables,
                 "events_covered": len(event_definitions),
                 "published_version_id": None,
             }
