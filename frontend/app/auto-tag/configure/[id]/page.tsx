@@ -48,6 +48,16 @@ export default function AutoTagConfigurePage() {
   const [reportSuiteName2, setReportSuiteName2] = useState("")
   const [dataLayerName, setDataLayerName] = useState("")
 
+  // GTM-specific fields
+  const [gtmAccountId, setGtmAccountId] = useState("")
+  const [gtmContainerId, setGtmContainerId] = useState("")
+  const [gtmWorkspaceId, setGtmWorkspaceId] = useState("")
+  const [gtmWorkspaceName, setGtmWorkspaceName] = useState("")
+  const [gtmClientId, setGtmClientId] = useState("")
+  const [gtmClientSecret, setGtmClientSecret] = useState("")
+  const [gtmRefreshToken, setGtmRefreshToken] = useState("")
+  const [gtmMeasurementId, setGtmMeasurementId] = useState("")
+
   const [state, setState] = useState<{ success?: boolean; message?: string } | null>(null)
   const [isPending, setIsPending] = useState(false)
 
@@ -82,6 +92,14 @@ export default function AutoTagConfigurePage() {
           setReportSuiteName1(fetchedProject.tagConfig?.reportSuiteName1 ?? "")
           setReportSuiteName2(fetchedProject.tagConfig?.reportSuiteName2 ?? "")
           setDataLayerName(fetchedProject.tagConfig?.dataLayerName ?? "")
+          setGtmAccountId(fetchedProject.tagConfig?.gtmAccountId ?? "")
+          setGtmContainerId(fetchedProject.tagConfig?.gtmContainerId ?? "")
+          setGtmWorkspaceId(fetchedProject.tagConfig?.gtmWorkspaceId ?? "")
+          setGtmWorkspaceName(fetchedProject.tagConfig?.gtmWorkspaceName ?? "")
+          setGtmClientId(fetchedProject.tagConfig?.gtmClientId ?? "")
+          setGtmClientSecret(fetchedProject.tagConfig?.gtmClientSecret ?? "")
+          setGtmRefreshToken(fetchedProject.tagConfig?.gtmRefreshToken ?? "")
+          setGtmMeasurementId(fetchedProject.tagConfig?.gtmMeasurementId ?? "")
         } else {
           setError("Project not found.")
         }
@@ -148,6 +166,7 @@ export default function AutoTagConfigurePage() {
 
   const isGA4 = project.analyticsTool === "GA4"
   const isMatomo = project.analyticsTool === "Matomo"
+  const isGtm = (project.analyticsTool || "").toLowerCase().includes("google tag manager")
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
@@ -220,6 +239,82 @@ export default function AutoTagConfigurePage() {
                   onChange={(e) => setBearerToken(e.target.value)}
                 />
               </div>
+            )}
+            {isGtm && (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="gtmAccountId">GTM Account ID</Label>
+                  <Input
+                    id="gtmAccountId"
+                    name="gtmAccountId"
+                    placeholder="Enter GTM Account ID"
+                    value={gtmAccountId}
+                    onChange={(e) => setGtmAccountId(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="gtmContainerId">GTM Container ID</Label>
+                  <Input
+                    id="gtmContainerId"
+                    name="gtmContainerId"
+                    placeholder="Enter GTM Container ID"
+                    value={gtmContainerId}
+                    onChange={(e) => setGtmContainerId(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="gtmWorkspaceId">GTM Workspace ID (Optional)</Label>
+                  <Input
+                    id="gtmWorkspaceId"
+                    name="gtmWorkspaceId"
+                    placeholder="Enter GTM Workspace ID"
+                    value={gtmWorkspaceId}
+                    onChange={(e) => setGtmWorkspaceId(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="gtmWorkspaceName">GTM Workspace Name</Label>
+                  <Input
+                    id="gtmWorkspaceName"
+                    name="gtmWorkspaceName"
+                    placeholder="Enter GTM Workspace Name"
+                    value={gtmWorkspaceName}
+                    onChange={(e) => setGtmWorkspaceName(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="gtmClientId">GTM Client ID</Label>
+                  <Input
+                    id="gtmClientId"
+                    name="gtmClientId"
+                    placeholder="Google OAuth Client ID"
+                    value={gtmClientId}
+                    onChange={(e) => setGtmClientId(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="gtmClientSecret">GTM Client Secret</Label>
+                  <Input
+                    id="gtmClientSecret"
+                    name="gtmClientSecret"
+                    type="password"
+                    placeholder="Google OAuth Client Secret"
+                    value={gtmClientSecret}
+                    onChange={(e) => setGtmClientSecret(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="gtmRefreshToken">GTM Refresh Token</Label>
+                  <Input
+                    id="gtmRefreshToken"
+                    name="gtmRefreshToken"
+                    type="password"
+                    placeholder="Enter OAuth Refresh Token"
+                    value={gtmRefreshToken}
+                    onChange={(e) => setGtmRefreshToken(e.target.value)}
+                  />
+                </div>
+              </>
             )}
             <div className="space-y-2">
               <Label htmlFor="organizationId">Organization ID</Label>
@@ -305,6 +400,18 @@ export default function AutoTagConfigurePage() {
                 onChange={(e) => setDataLayerName(e.target.value)}
               />
             </div>
+            {isGtm && (
+              <div className="space-y-2">
+                <Label htmlFor="gtmMeasurementId">Measurement ID</Label>
+                <Input
+                  id="gtmMeasurementId"
+                  name="gtmMeasurementId"
+                  placeholder="G-12345"
+                  value={gtmMeasurementId}
+                  onChange={(e) => setGtmMeasurementId(e.target.value)}
+                />
+              </div>
+            )}
           </CardContent>
         </Card>
 
