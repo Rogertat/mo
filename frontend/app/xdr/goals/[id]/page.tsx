@@ -3750,6 +3750,9 @@ const generateSdrExcel = (
 
     const eventWorksheetData: any[][] = [headers];
     const processedEvents = new Set<string>();
+    // GTM sheet needs one row per metric. Don't rely on per-event dedupe/output
+    // because some metrics (e.g., Form Start) can have events that get filtered to null.
+    const processedMetrics = new Set<string>();
 
     // Process data with enhanced error handling
     data.forEach((kpiData) => {
@@ -3782,23 +3785,31 @@ const generateSdrExcel = (
       kpiData.metrics.forEach((metric) => {
         const metricName = metric.metric_name || "Unknown Metric";
 
+        // GTM: one row per metric (column 4 = metricName)
+        if (isGtm) {
+          const metricKey = `${metric.metric_id ?? metricName}`;
+          if (!processedMetrics.has(metricKey)) {
+            eventWorksheetData.push([goalName, categoryName, kpiName, metricName]);
+            processedMetrics.add(metricKey);
+          }
+          return;
+        }
+
         // Handle case where no events exist
         if (!metric.events || metric.events.length === 0) {
           eventWorksheetData.push(
-            isGtm
-              ? [goalName, categoryName, kpiName, metricName]
-              : [
-                  goalName,
-                  categoryName,
-                  kpiName,
-                  metricName,
-                  "No events available",
-                  "",
-                  "",
-                  "",
-                  "",
-                  "",
-                ]
+            [
+              goalName,
+              categoryName,
+              kpiName,
+              metricName,
+              "No events available",
+              "",
+              "",
+              "",
+              "",
+              "",
+            ]
           );
           return;
         }

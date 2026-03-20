@@ -11,7 +11,7 @@ import re
 import random
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional, Tuple
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, urlparse, unquote, urljoin
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
@@ -115,11 +115,15 @@ class AdvancedAnalyticsAuditEngine:
                                     else ""
                                 ) or fallback_url
 
+                                _dr_vals = qs.get("dr") or []
+                                dr_q = _dr_vals[0] if isinstance(_dr_vals, list) and _dr_vals else ""
+                                document_referrer = unquote(str(dr_q or "").strip())
                                 out.append(
                                     {
                                         "eventName": name,
                                         "measurementId": measurement_id,
                                         "pageUrl": page_url,
+                                        "documentReferrer": document_referrer,
                                         "parameters": params,
                                         "timestamp": datetime.utcnow()
                                         .isoformat()
@@ -159,6 +163,9 @@ class AdvancedAnalyticsAuditEngine:
             )
             page_url = (qs.get("dl") or [fallback_url])[0] or fallback_url
             protocol_version = (qs.get("v") or [""])[0]
+            _dr_list = qs.get("dr") or [""]
+            dr_raw = _dr_list[0] if isinstance(_dr_list, list) else _dr_list
+            document_referrer = unquote(str(dr_raw or "").strip())
 
             out: List[Dict[str, Any]] = []
             for idx, raw_name in enumerate(en_values):
@@ -178,6 +185,7 @@ class AdvancedAnalyticsAuditEngine:
                         "eventName": event_name,
                         "measurementId": measurement_id,
                         "pageUrl": page_url,
+                        "documentReferrer": document_referrer,
                         "parameters": params,
                         "timestamp": datetime.utcnow()
                         .isoformat()
@@ -189,6 +197,108 @@ class AdvancedAnalyticsAuditEngine:
             return out
         except Exception:
             return []
+
+    def _normalize_url_for_cta_dr_match(self, u: str) -> str:
+        """Normalize URL for comparing dl/dr/origin (scheme, www, trailing slash, no query)."""
+        try:
+            raw = unquote((u or "").strip())
+            if not raw:
+                return ""
+            if not raw.startswith(("http://", "https://")):
+                raw = "https://" + raw
+            p = urlparse(raw)
+            host = (p.hostname or "").lower()
+            if host.startswith("www."):
+                host = host[4:]
+            path = p.path or "/"
+            if path != "/" and path.endswith("/"):
+                path = path.rstrip("/")
+            return f"{host}{path}"
+        except Exception:
+            s = (u or "").lower()
+            return (
+                s.replace("https://", "")
+                .replace("http://", "")
+                .replace("www.", "", 1)
+                .split("?")[0]
+                .rstrip("/")
+            )
+
+    def _paths_equivalent(self, url_a: str, url_b: str) -> bool:
+        """True if URL paths match (ignoring trailing slashes)."""
+        try:
+            pa = (urlparse(url_a).path or "/").rstrip("/") or "/"
+            pb = (urlparse(url_b).path or "/").rstrip("/") or "/"
+            return pa == pb
+        except Exception:
+            return False
+
+    def _resolved_href_for_cta(self, original_url: str, href: str) -> str:
+        """Resolve relative link against the page URL."""
+        h = (href or "").strip()
+        if not h:
+            return ""
+        low = h.lower()
+        if low.startswith(("http://", "https://")):
+            return h
+        base = (original_url or "").strip()
+        if not base.endswith("/"):
+            base = base + "/"
+        return urljoin(base, h)
+
+    def _ga4_navigation_page_view_matches_link_cta(
+        self,
+        original_url: str,
+        href: str,
+        raw_events: List[Dict[str, Any]],
+    ) -> bool:
+        """
+        True when user followed a link and GA4 sent page_view on the destination with
+        document referrer = previous page (dr). This is treated as acceptable CTA
+        attribution when no separate click event is sent.
+        """
+        h = (href or "").strip()
+        if not h:
+            return False
+        low = h.lower()
+        if low.startswith(("mailto:", "tel:", "javascript:", "#")):
+            return False
+
+        norm_orig = self._normalize_url_for_cta_dr_match(original_url)
+        if not norm_orig:
+            return False
+
+        resolved = self._resolved_href_for_cta(original_url, h)
+        norm_resolved = self._normalize_url_for_cta_dr_match(resolved) if resolved else ""
+
+        for ev in raw_events or []:
+            if (ev.get("eventName") or "").strip().lower() != "page_view":
+                continue
+            dr = (ev.get("documentReferrer") or "").strip()
+            dl = (ev.get("pageUrl") or "").strip()
+            if not dl:
+                continue
+
+            norm_dl = self._normalize_url_for_cta_dr_match(dl)
+            if not norm_dl or norm_dl == norm_orig:
+                continue
+
+            # Best attribution: documentReferrer must match the original page.
+            # Fallback: some SPA implementations may omit documentReferrer/dr even
+            # though navigation page_view is captured. In that case, accept if
+            # pageUrl/dl matches the clicked CTA destination.
+            if dr:
+                if self._normalize_url_for_cta_dr_match(dr) != norm_orig:
+                    continue
+
+            if norm_resolved:
+                if norm_dl == norm_resolved:
+                    return True
+                if self._paths_equivalent(dl, resolved):
+                    return True
+
+            continue
+        return False
     
     async def run_comprehensive_audit(self, url: str, audit_logger: AuditLogger, audit_session_id: str = None, base_url: str = None) -> Dict[str, Any]:
         """
@@ -1322,11 +1432,33 @@ class AdvancedAnalyticsAuditEngine:
             except Exception:
                 pass
 
-            new_events = self.ga4_hits[before_len:]
-            
+            new_events_raw = self.ga4_hits[before_len:]
+
             # Filter out false positive events (scroll, page_view, page_scroll)
-            new_events = filter_false_positive_events(new_events)
-            
+            new_events = filter_false_positive_events(list(new_events_raw))
+
+            # Link CTAs: pass if navigation produced GA4 page_view on destination with dr = prior page
+            if not new_events and href and self._ga4_navigation_page_view_matches_link_cta(
+                original_url, href, new_events_raw
+            ):
+                scenarios.append({
+                    "scenario_id": "gtm_cta_tracking",
+                    "scenario_title": "GTM CTA tracking via GA4",
+                    "status": "PASS",
+                    "evidence": [
+                        f'CTA "{text}" navigated; destination page_view with document referrer matching this page (GA4 dr/dl)'
+                    ],
+                    "details": (
+                        f'CTA "{text}" link navigation followed by GA4 page_view on destination where '
+                        f'document referrer indicates this page — accepted as CTA attribution'
+                    ),
+                    "recommendation": (
+                        "Optional: add a dedicated GA4 click event (e.g. cta_click) on link click for richer funnel reporting; "
+                        "current setup already attributes the navigation via enhanced measurement / default page_view."
+                    ),
+                })
+                continue
+
             if not new_events:
                 # If GA4 hit is delayed/missed but we saw a queued push for THIS click, flag as WARN.
                 try:
@@ -1353,7 +1485,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_delayed_collect",
                         "scenario_title": "GTM CTA tracking (queued, collect delayed)",
                         "status": "WARN",
-                        "evidence": [f'CTA "{text}" on {url} queued a tracking push but no GA4 collect hit was detected within the audit window'],
+                        "evidence": [f'CTA "{text}" click queued tracking but no GA4 collect hit was detected within the audit window'],
                         "details": f'CTA "{text}" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time',
                         "recommendation": (
                             "GA4/GTM may be loading late or blocked by consent/adblock. Verify GTM container load timing and consent gating; "
@@ -1371,7 +1503,7 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
-                        "evidence": [f'CTA "{text}" on {url} produced no GA4 event'],
+                        "evidence": [f'CTA "{text}" click produced no GA4 event'],
                         "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
                         "recommendation": (
                             "Configure a GTM tag to send a GA4 event with CTA context when this button is clicked. "
@@ -1396,7 +1528,7 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_id": "gtm_cta_tracking_unknown_event",
                     "scenario_title": "GTM CTA tracking - unknown event name",
                     "status": "WARN",
-                    "evidence": [f'CTA "{text}" on {url} triggered GA4 event but event name is not configured in GTM'],
+                    "evidence": [f'CTA "{text}" click produced GA4 event but event name is unknown or blank'],
                     "details": f'CTA "{text}" click produced GA4 event but event name is unknown_event or blank',
                     "recommendation": "GA4 event fired but event name is not configured in GTM",
                 })
@@ -1412,7 +1544,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_title": "GTM CTA tracking via GA4",
                 "status": status,
                 "evidence": [
-                    f'CTA "{text}" on {url} triggered GA4 event "{event_name}" with params {params}'
+                    f'CTA "{text}" click produced GA4 event "{event_name}"'
                 ],
                 "details": f'CTA "{text}" click produced GA4 event "{event_name}"',
                 "recommendation": (

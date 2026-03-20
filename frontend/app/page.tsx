@@ -669,7 +669,8 @@ export default function Dashboard() {
 
     const isGtm =
       tool.includes("google tag manager") ||
-      tool.includes("gtm");
+      tool.includes("gtm") ||
+      tool.includes("google analytics");
 
     let defaultType: "adobe_launch" | "aep_websdk" | "gtm" = "adobe_launch";
 
@@ -682,53 +683,6 @@ export default function Dashboard() {
     setDetectedAuditType(defaultType);
 
     setShowAuditDepthDialog(true);
-  };
-
-  // Handle Tool Selection when multiple tools detected
-  const handleToolSelected = async (toolValue: string) => {
-    if (!createdProject) return;
-    
-    try {
-      // Update project in database
-      const updatedProject = await ProjectsApi.updateProject(createdProject.id, {
-        analyticsTool: toolValue
-      });
-      
-      // Update local state immediately
-      setCreatedProject({
-        ...createdProject,
-        analyticsTool: toolValue
-      });
-      
-      // Optimistically update the projects list immediately for instant UI feedback
-      setProjects(prevProjects => 
-        prevProjects.map(p => 
-          p.id === createdProject.id 
-            ? { ...p, analyticsTool: toolValue }
-            : p
-        )
-      );
-      
-      // Then refresh from server to ensure consistency (with small delay to ensure commit)
-      setTimeout(async () => {
-        await refreshProjectsList();
-      }, 500);
-      
-      toast({
-        title: "Tool Selected",
-        description: `Project updated to use ${toolValue}`,
-      });
-    } catch (error: any) {
-      console.error("Failed to update project:", error);
-      // Revert optimistic update on error
-      await refreshProjectsList();
-      toast({
-        title: "Error",
-        description: error?.message || "Failed to update project. Please try again.",
-        variant: "destructive",
-      });
-      throw error;
-    }
   };
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
@@ -877,6 +831,50 @@ export default function Dashboard() {
     const updatedProjects = await getProjects();
     setProjects(updatedProjects);
   }, []);
+
+  // After refreshProjectsList: used by scan step for multi-tool pick or implicit Google stack resolution
+  const handleToolSelected = useCallback(async (toolValue: string) => {
+    if (!createdProject) return;
+
+    if (createdProject.analyticsTool === toolValue) {
+      return;
+    }
+
+    try {
+      await ProjectsApi.updateProject(createdProject.id, {
+        analyticsTool: toolValue
+      });
+
+      setCreatedProject({
+        ...createdProject,
+        analyticsTool: toolValue
+      });
+
+      setProjects(prevProjects =>
+        prevProjects.map(p =>
+          p.id === createdProject.id ? { ...p, analyticsTool: toolValue } : p
+        )
+      );
+
+      setTimeout(async () => {
+        await refreshProjectsList();
+      }, 500);
+
+      toast({
+        title: "Tool Selected",
+        description: `Project updated to use ${toolValue}`,
+      });
+    } catch (error: any) {
+      console.error("Failed to update project:", error);
+      await refreshProjectsList();
+      toast({
+        title: "Error",
+        description: error?.message || "Failed to update project. Please try again.",
+        variant: "destructive",
+      });
+      throw error;
+    }
+  }, [createdProject, toast, refreshProjectsList]);
 
   const handleViewProject = useCallback(async (projectId: number) => {
     setLoadingDetails(true);

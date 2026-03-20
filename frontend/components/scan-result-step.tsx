@@ -1,6 +1,6 @@
 "use client"
 
-import { useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { QuickScanResponse } from "@/lib/audit-api"
@@ -172,7 +172,7 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
     return "Google Analytics + Adobe Launch Detected."
   }
   if (hasGa && hasGtm) {
-    return "Google Analytics + Google Tag Manager Detected."
+    return "Google Tag Manager with Google Analytics Detected."
   }
 
   // Check for all three first (most specific) - existing combinations
@@ -233,8 +233,17 @@ function getDetectedTools(scanResults: QuickScanResponse): {
   if (hasTealium) tools.push({ id: "tealium", label: "Tealium iQ", value: "Tealium iQ" })
   if (hasLaunch) tools.push({ id: "launch", label: "Adobe Launch", value: "Adobe Analytics" })
   if (hasWebSdk) tools.push({ id: "websdk", label: "AEP Web SDK", value: "Adobe Experience Platform Web SDK" })
-  if (hasGtm) tools.push({ id: "gtm", label: "Google Tag Manager", value: "Google Tag Manager" })
-  if (hasGa) tools.push({ id: "ga", label: "Google Analytics", value: "Google Analytics" })
+  // GTM and GA are usually one stack (container + measurement); one option, store as GTM for downstream checks.
+  if (hasGtm && hasGa) {
+    tools.push({
+      id: "google-stack",
+      label: "Google Tag Manager / Google Analytics",
+      value: "Google Tag Manager",
+    })
+  } else {
+    if (hasGtm) tools.push({ id: "gtm", label: "Google Tag Manager", value: "Google Tag Manager" })
+    if (hasGa) tools.push({ id: "ga", label: "Google Analytics", value: "Google Analytics" })
+  }
 
   return {
     hasTealium,
@@ -250,6 +259,31 @@ function getDetectedTools(scanResults: QuickScanResponse): {
 export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analyticsImplementationType, projectId, onToolSelected }: ScanResultStepProps) {
   const [selectedTool, setSelectedTool] = useState<string | null>(null)
   const [isUpdating, setIsUpdating] = useState(false)
+  const onToolSelectedRef = useRef(onToolSelected)
+  onToolSelectedRef.current = onToolSelected
+
+  // When scan finds only the combined Google stack, persist GTM as project tool (no radio step).
+  useEffect(() => {
+    if (!scanResults || !projectId || !onToolSelectedRef.current) return
+    const dt = getDetectedTools(scanResults)
+    if (dt.count !== 1 || dt.tools[0]?.id !== "google-stack") return
+    const value = dt.tools[0].value
+    let cancelled = false
+    ;(async () => {
+      setIsUpdating(true)
+      try {
+        await onToolSelectedRef.current!(value)
+        if (!cancelled) setSelectedTool(value)
+      } catch {
+        if (!cancelled) setSelectedTool(null)
+      } finally {
+        setIsUpdating(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [scanResults, projectId])
 
   if (!scanResults) {
     return (
