@@ -205,7 +205,18 @@ export default function XrapperResultsPage() {
 
   const fetchResults = async () => {
     try {
-      const resultsResponse = await ValidationApi.getResults()
+      let projId: number | undefined
+      let domain: string | undefined
+      if (typeof window !== "undefined") {
+        const sid = sessionStorage.getItem("xrapper_project_id")
+        projId = sid ? Number(sid) : undefined
+        domain = sessionStorage.getItem("xrapper_project_domain") ?? sessionStorage.getItem("xrapper_project_name") ?? undefined
+      }
+      const normalizedUrl = domain ? normalizeUrl(domain) : undefined
+      const params = projId || normalizedUrl
+        ? { project_id: projId, website_url: normalizedUrl }
+        : undefined
+      const resultsResponse = await ValidationApi.getResults(params)
       // Now the response directly contains summary and errors (no wrapper)
       const summaryArr = (resultsResponse as any).summary || []
       const summary = summaryArr[0] || {}
