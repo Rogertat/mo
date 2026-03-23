@@ -854,70 +854,30 @@ export function AutoTagConfigureForm({
                       <span className="text-lg font-semibold text-foreground">
                         Integration
                       </span>
-                      <div className="flex flex-col sm:flex-row gap-4 w-full sm:w-auto">
-                        {/* Adobe Launch Dropdown */}
-                        <div className="flex-1 sm:flex-initial min-w-[200px]">
-                          <Label htmlFor="adobe-launch-select" className="text-sm text-muted-foreground mb-2 block">
-                            Adobe Launch
-                          </Label>
-                          <Select
-                            value={deployOption === "adobe" || deployOption === "websdk" ? deployOption : ""}
-                            onValueChange={(value) => {
-                              setDeployOption(value as "adobe" | "websdk");
-                            }}
-                            disabled={step !== 1}
-                          >
-                            <SelectTrigger id="adobe-launch-select" className="w-full">
-                              <SelectValue placeholder="Select analytics" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="adobe">Adobe Analytics</SelectItem>
-                              <SelectItem value="websdk">Web SDK</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-                        
-                        {/* Tealium Option */}
-                        <div className="flex-1 sm:flex-initial min-w-[200px]">
-                          <Label htmlFor="tealium-select" className="text-sm text-muted-foreground mb-2 block">
-                            Tealium
-                          </Label>
-                          <Select
-                            value={deployOption === "tealium" ? "tealium" : ""}
-                            onValueChange={(value) => {
-                              setDeployOption(value as "tealium");
-                            }}
-                            disabled={step !== 1}
-                          >
-                            <SelectTrigger id="tealium-select" className="w-full">
-                              <SelectValue placeholder="Select Tealium" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="tealium">Tealium</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
-
-                        {/* GTM Option */}
-                        <div className="flex-1 sm:flex-initial min-w-[200px]">
-                          <Label htmlFor="gtm-select" className="text-sm text-muted-foreground mb-2 block">
-                            Google Tag Manager
-                          </Label>
-                          <Select
-                            value={deployOption === "gtm" ? "gtm" : ""}
-                            onValueChange={(value) => {
-                              setDeployOption(value as "gtm");
-                            }}
-                            disabled={step !== 1}
-                          >
-                            <SelectTrigger id="gtm-select" className="w-full">
-                              <SelectValue placeholder="Select GTM" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="gtm">Google Tag Manager</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        </div>
+                      <div className="w-full sm:w-auto sm:min-w-[280px]">
+                        <Label
+                          htmlFor="analytical-platform-select"
+                          className="text-sm text-muted-foreground mb-2 block"
+                        >
+                          Analytical Platform
+                        </Label>
+                        <Select
+                          value={deployOption}
+                          onValueChange={(value) => {
+                            setDeployOption(value as "adobe" | "websdk" | "tealium" | "gtm");
+                          }}
+                          disabled={step !== 1}
+                        >
+                          <SelectTrigger id="analytical-platform-select" className="w-full">
+                            <SelectValue placeholder="Select platform" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="adobe">Adobe Analytics</SelectItem>
+                            <SelectItem value="websdk">Web SDK</SelectItem>
+                            <SelectItem value="tealium">Tealium</SelectItem>
+                            <SelectItem value="gtm">GTM</SelectItem>
+                          </SelectContent>
+                        </Select>
                       </div>
                     </div>
                   </div>
