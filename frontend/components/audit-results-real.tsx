@@ -990,6 +990,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   // Group by URL first, then category
   const urlGroups = React.useMemo(() => {
     const byUrl: Record<string, AnalyticsPresenceScenario[]> = {};
+    const technicalDetails = (auditData as any)?.technical_details || {};
+    const requestedUrls = Array.isArray(technicalDetails.requested_urls)
+      ? technicalDetails.requested_urls
+      : [];
+
+    // Seed all requested/discovered URLs so UI shows all attempted pages,
+    // including URLs that failed and produced no scenario rows.
+    requestedUrls.forEach((rawUrl: string) => {
+      const normalized = normalizeUrl(rawUrl);
+      if (!byUrl[normalized]) {
+        byUrl[normalized] = [];
+      }
+    });
     
     (scenarios || []).forEach((s, index) => {
       const url = normalizeUrl(getSourceUrlForScenario(s, index));
@@ -1349,7 +1362,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const totalIssuesCount = countTotalIssues();
     
     return {
-      totalPagesScanned: evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
+      totalPagesScanned: evidenceSummary.requested_pages || evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
       scanningTime: evidenceSummary.scanning_time || 'N/A',
       totalIssuesFound: totalIssuesCount || categoryIssues.length || auditData?.failed_scenarios || 0,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,

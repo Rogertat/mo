@@ -92,6 +92,7 @@ export interface AnalyticsPresenceScenario {
   scenario_id: string
   scenario_title: string
   status: string
+  source_url?: string
   evidence: string[]
   details: string
   recommendation: string

@@ -884,6 +884,7 @@ class AnalyticsPresenceScenarioBase(BaseModel):
     scenario_id: str = Field(..., max_length=100, description="Scenario identifier (e.g., scenario_1)")
     scenario_title: str = Field(..., max_length=255, description="Human-readable scenario title")
     status: str = Field(..., max_length=20, description="Scenario status (PASS, WARN, FAIL, INFO, UNKNOWN)")
+    source_url: Optional[str] = Field(default=None, max_length=500, description="Normalized URL where this scenario was evaluated")
     evidence: Optional[List[str]] = Field(None, description="List of evidence items found")
     details: Optional[str] = Field(None, max_length=1000, description="Detailed description of findings")
     recommendation: Optional[str] = Field(None, max_length=1000, description="Recommendation for improvement")
