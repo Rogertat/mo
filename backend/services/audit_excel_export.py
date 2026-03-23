@@ -39,6 +39,17 @@ DEFAULT_IMPACT = "Incomplete analytics leads to unreliable reporting and weaker 
 PASS_IMPACT = "No business impact; tracking is in place."
 
 
+class _FailedUrlPlaceholder:
+    """Placeholder for failed URL rows in Excel export (has scenario-like attributes)."""
+    scenario_id = "analysis_failed"
+    scenario_title = "Analysis failed"
+    status = "FAIL"
+    recommendation = "Check network connectivity and URL accessibility"
+
+    def __init__(self, details: str):
+        self.details = details or "Page could not be analyzed"
+
+
 def _get_impact(scenario_id: str, status: str) -> str:
     """Return business impact for a scenario (PASS = no impact, else mapped or default)."""
     if status == "PASS":
@@ -100,6 +111,24 @@ def build_export_data(
     total_issues_found = evidence_summary.get("total_issues_found") or 0
 
     pages_by_url = _get_pages_by_url(scenarios, audit.url or "")
+    analyzed_urls = sorted(pages_by_url.keys())
+
+    # Add failed URLs to pages_by_url so all attempted URLs appear in report
+    technical_details = audit.technical_details or {}
+    failed_url_details = technical_details.get("failed_url_details") or []
+    if isinstance(failed_url_details, list):
+        for failed in failed_url_details:
+            if isinstance(failed, dict):
+                failed_url = (failed.get("url") or "").strip()
+                if failed_url:
+                    normalized_failed = _normalize_url(failed_url)
+                    if normalized_failed not in pages_by_url:
+                        # Create placeholder scenario for failed URL (object with required attrs)
+                        placeholder = _FailedUrlPlaceholder(
+                            failed.get("error") or "Page could not be analyzed"
+                        )
+                        pages_by_url[normalized_failed] = [(placeholder, 0)]
+    # Rebuild analyzed_urls to include failed URLs
     analyzed_urls = sorted(pages_by_url.keys())
 
     # Summary rows for Excel

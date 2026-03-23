@@ -192,6 +192,26 @@ export function transformAuditData(
     evidenceCount: Array.isArray(scenario.evidence) ? scenario.evidence.length : 0,
   }));
 
+  // Add failed URLs so all attempted URLs appear in report (successful first, then failed)
+  const failedUrlDetails = (auditData.technical_details as any)?.failed_url_details as Array<{ url: string; error?: string }> | undefined;
+  if (failedUrlDetails && Array.isArray(failedUrlDetails)) {
+    failedUrlDetails.forEach((failed: { url: string; error?: string }) => {
+      const failedUrl = failed?.url?.trim();
+      if (failedUrl) {
+        pages.push({
+          url: failedUrl,
+          scenarioId: 'analysis_failed',
+          scenarioTitle: 'Analysis failed',
+          status: 'FAIL',
+          details: failed.error || 'Page could not be analyzed',
+          recommendation: 'Check network connectivity and URL accessibility',
+          impact: 'Page could not be analyzed; no audit data available.',
+          evidenceCount: 0,
+        });
+      }
+    });
+  }
+
   // Transform issues - only for the current audit platform
   const issues = filteredCategoryIssues.map((issue: any) => ({
     category: issue.tag || 'Other',
