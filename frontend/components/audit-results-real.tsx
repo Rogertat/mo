@@ -1154,6 +1154,37 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       };
     });
 
+    // Append failed URLs so all attempted URLs appear in Issue List
+    const failedUrlDetails = (auditData as any)?.technical_details?.failed_url_details as Array<{ url: string; error?: string }> | undefined;
+    if (failedUrlDetails && Array.isArray(failedUrlDetails)) {
+      failedUrlDetails.forEach((failed: { url: string; error?: string }) => {
+        const failedUrl = normalizeUrl(failed?.url?.trim() || '');
+        if (failedUrl && !groups.some((g) => normalizeUrl(g.url) === failedUrl)) {
+          groups.push({
+            url: failedUrl,
+            categories: [
+              {
+                category: 'Analysis',
+                displayTitle: 'Analysis failed',
+                groupStatus: 'FAIL',
+                iterations: [
+                  {
+                    scenario_id: 'analysis_failed',
+                    scenario_title: 'Analysis failed',
+                    status: 'FAIL',
+                    source_url: failedUrl,
+                    details: failed.error || 'Page could not be analyzed',
+                    recommendation: 'Check network connectivity and URL accessibility',
+                  },
+                ],
+              },
+            ],
+            allCategories: [],
+          });
+        }
+      });
+    }
+
     return groups;
   }, [scenarios, auditData, mapScenarioToCategory]);
 

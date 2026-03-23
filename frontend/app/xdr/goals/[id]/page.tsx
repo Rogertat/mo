@@ -2948,14 +2948,14 @@ export default function GoalDefinition() {
         </Card>
       )}
 
-      <div className="flex justify-between">
-        <div className="space-x-2">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2">
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button variant="outline" disabled={isResetting}>
                 {isResetting ? (
                   <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                     Resetting...
                   </>
                 ) : (
@@ -3011,7 +3011,7 @@ export default function GoalDefinition() {
           )}
         </div>
 
-        <div className="space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           {currentStep === 2 && (
             <>
               <Button variant="outline" onClick={() => setCurrentStep(1)}>
@@ -3024,12 +3024,12 @@ export default function GoalDefinition() {
               >
                 {isDownloading ? (
                   <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                     Generating...
                   </>
                 ) : (
                   <>
-                    <Download className="mr-2 h-4 w-4" />
+                    <Download className="h-4 w-4" />
                     Download Design
                   </>
                 )}

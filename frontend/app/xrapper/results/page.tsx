@@ -171,7 +171,6 @@ export default function XrapperResultsPage() {
 
       if (isValidationComplete(logLines)) {
         setValidationCompleted(true)
-        setIsProcessRunning(false)
         if (pollingRef.current) clearInterval(pollingRef.current)
         
         console.log(' Validation completed, waiting for logs to finish before fetching results')
@@ -206,7 +205,18 @@ export default function XrapperResultsPage() {
 
   const fetchResults = async () => {
     try {
-      const resultsResponse = await ValidationApi.getResults()
+      let projId: number | undefined
+      let domain: string | undefined
+      if (typeof window !== "undefined") {
+        const sid = sessionStorage.getItem("xrapper_project_id")
+        projId = sid ? Number(sid) : undefined
+        domain = sessionStorage.getItem("xrapper_project_domain") ?? sessionStorage.getItem("xrapper_project_name") ?? undefined
+      }
+      const normalizedUrl = domain ? normalizeUrl(domain) : undefined
+      const params = projId || normalizedUrl
+        ? { project_id: projId, website_url: normalizedUrl }
+        : undefined
+      const resultsResponse = await ValidationApi.getResults(params)
       // Now the response directly contains summary and errors (no wrapper)
       const summaryArr = (resultsResponse as any).summary || []
       const summary = summaryArr[0] || {}
@@ -227,13 +237,14 @@ export default function XrapperResultsPage() {
         }
       }
       
-      // Since we're calling fetchResults after logs are completed, show results immediately
-      console.log('📊 Logs completed, showing results immediately')
+      console.log('Logs completed, showing results')
       setResults(resultsData)
       setShowCTAs(true)
+      setIsProcessRunning(false)
     } catch (error) {
       setShowCTAs(false)
       setResults(null)
+      setIsProcessRunning(false)
       console.error('Failed to fetch results:', error)
     }
   }
@@ -405,21 +416,21 @@ export default function XrapperResultsPage() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    <div className="grid grid-cols-4 gap-4">
-                      <div>
-                        <p className="text-sm text-muted-foreground">Total Pages</p>
+                    <div className="grid grid-cols-4 gap-4 place-items-center">
+                      <div className="flex flex-col items-center gap-1 min-w-0">
+                        <p className="text-sm text-muted-foreground text-center whitespace-nowrap">Total Pages</p>
                         <p className="font-medium">{results.total_pages}</p>
                       </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Scanned Pages</p>
+                      <div className="flex flex-col items-center gap-1 min-w-0">
+                        <p className="text-sm text-muted-foreground text-center whitespace-nowrap">Scanned Pages</p>
                         <p className="font-medium">{results.scanned_pages}</p>
                       </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Failed Pages</p>
+                      <div className="flex flex-col items-center gap-1 min-w-0">
+                        <p className="text-sm text-muted-foreground text-center whitespace-nowrap">Failed Pages</p>
                         <p className="font-medium text-red-600">{results.failed_pages}</p>
                       </div>
-                      <div>
-                        <p className="text-sm text-muted-foreground">Passed Pages</p>
+                      <div className="flex flex-col items-center gap-1 min-w-0">
+                        <p className="text-sm text-muted-foreground text-center whitespace-nowrap">Passed Pages</p>
                         <p className="font-medium text-green-600">{results.passed_pages}</p>
                       </div>
                     </div>
