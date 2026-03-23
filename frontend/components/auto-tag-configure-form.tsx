@@ -1030,12 +1030,14 @@ export function AutoTagConfigureForm({
                         <Input id="gtmContainerId" placeholder="Enter GTM Container ID" value={gtmContainerId} onChange={(e) => setGtmContainerId(e.target.value)} required />
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmWorkspaceId">Workspace ID (Optional)</Label>
-                        <Input id="gtmWorkspaceId" placeholder="Enter GTM Workspace ID" value={gtmWorkspaceId} onChange={(e) => setGtmWorkspaceId(e.target.value)} />
+                        <Label htmlFor="gtmWorkspaceId">Workspace ID (Use Existing)</Label>
+                        <Input id="gtmWorkspaceId" placeholder="Enter Existing GTM Workspace ID" value={gtmWorkspaceId} onChange={(e) => setGtmWorkspaceId(e.target.value)} />
+                        <p className="text-xs text-muted-foreground">If provided, this workspace ID will be used directly.</p>
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="gtmWorkspaceName">Workspace Name</Label>
-                        <Input id="gtmWorkspaceName" placeholder="Enter GTM Workspace Name" value={gtmWorkspaceName} onChange={(e) => setGtmWorkspaceName(e.target.value)} />
+                        <Input id="gtmWorkspaceName" placeholder="Enter GTM Workspace Name (for create/reuse)" value={gtmWorkspaceName} onChange={(e) => setGtmWorkspaceName(e.target.value)} />
+                        <p className="text-xs text-muted-foreground">Used only when workspace ID is not provided.</p>
                       </div>
                     </div>
                     <div className="space-y-2">
@@ -1281,6 +1283,7 @@ export function AutoTagConfigureForm({
                         (isGtm(selectedAnalyticsTool)
                           ? (!gtmAccountId.trim() ||
                              !gtmContainerId.trim() ||
+                             (!gtmWorkspaceId.trim() && !gtmWorkspaceName.trim()) ||
                              !gtmMeasurementId.trim())
                           : (!propertyName.trim() ||
                              !reportSuiteName1.trim() ||
