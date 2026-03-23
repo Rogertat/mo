@@ -143,7 +143,7 @@ export function transformAuditData(
     if (type === 'gtm') {
       // GTM/GA4 audits: only GA4 / GTM-related scenarios
       if (!id) return false;
-      return id.startsWith('ga4_') || id.includes('gtm');
+      return id.startsWith('ga4_') || id.includes('gtm') || id === 'scroll_depth_tracking' || id.includes('scroll');
     }
 
     if (type === 'aep_websdk') {

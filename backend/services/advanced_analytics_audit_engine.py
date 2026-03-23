@@ -358,6 +358,8 @@ class AdvancedAnalyticsAuditEngine:
                 # GTM interaction scenarios (CTA & forms)
                 cta_scenarios = await self._run_gtm_cta_checks(url)
                 form_scenarios = await self._run_gtm_form_checks(url)
+                # Scroll depth analysis (shared analyzer)
+                scroll_results = await self._run_scroll_depth_analysis(url)
                 # GTM config scenarios (snippet presence, library validation)
                 tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
                 library_validation_scenarios = await self._run_gtm_library_validation(url)
@@ -372,6 +374,13 @@ class AdvancedAnalyticsAuditEngine:
                     + library_validation_scenarios
                     + error_scenarios
                 )
+                scenario_results.append(self._build_scroll_depth_scenario(scroll_results))
+
+                # Check for cancellation after scroll depth analysis
+                if audit_session_id and self._is_audit_cancelled(audit_session_id):
+                    audit_logger.info("Audit cancelled after scroll depth analysis")
+                    await self._cleanup_browser()
+                    return self._create_cancelled_result(url)
 
                 # Run 404 tracking analysis for GTM audits (base URL only)
                 # In GTM mode, callers may not pass base_url; default to the audited URL.
@@ -413,6 +422,15 @@ class AdvancedAnalyticsAuditEngine:
                     "category_breakdown": category_scores,
                     "audit_type": "gtm",
                 }
+                if scroll_results:
+                    technical_details["scroll_depth_analysis"] = {
+                        "result": scroll_results.get('result'),
+                        "scroll_events_count": scroll_results.get('scroll_events_count', 0),
+                        "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
+                        "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
+                        "ga4_scroll_count": scroll_results.get('ga4_scroll_count', 0),
+                        "ga4_scroll_percents": scroll_results.get('ga4_scroll_percents', []),
+                    }
                 recommendations = []
                 recommendation_counts: Dict[str, int] = {}
                 
@@ -646,6 +664,8 @@ class AdvancedAnalyticsAuditEngine:
                     "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                     "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
                     "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
+                    "ga4_scroll_count": scroll_results.get('ga4_scroll_count', 0),
+                    "ga4_scroll_percents": scroll_results.get('ga4_scroll_percents', []),
                 }
             
             audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
@@ -2007,8 +2027,49 @@ class AdvancedAnalyticsAuditEngine:
 
         # Summarize form-start coverage once per page
         if visible_forms > 0 and (start_missing_forms or start_mismatch_forms):
+            # If GA4 collected a form_start anywhere during the audit run, downgrade
+            # the summary from "not tracked at all" (INFO) to "partial coverage" (WARN).
+            # This prevents false negatives when the site fires form_start slightly
+            # outside the narrow per-form detection window.
+            def _is_form_start_hit(ev: Dict[str, Any]) -> bool:
+                event_name = (ev.get("eventName") or "").lower()
+                if any(
+                    keyword in event_name
+                    for keyword in [
+                        "form_start",
+                        "form start",
+                        "formstart",
+                        "form_begin",
+                        "form begin",
+                        "formbegin",
+                    ]
+                ):
+                    return True
+
+                params = ev.get("parameters") or {}
+                try:
+                    ev_action = (params.get("ep.event_action") or "").lower()
+                    ev_name = (params.get("ep.event_name") or "").lower()
+                    ev_cat = (params.get("ep.event_category") or "").lower()
+                    if (
+                        "form start" in ev_action
+                        or "form start" in ev_name
+                        or ("lead form" in ev_cat and "start" in ev_action)
+                    ):
+                        return True
+                except Exception:
+                    pass
+
+                return False
+
+            page_has_form_start_anywhere = any(
+                _is_form_start_hit(ev) for ev in (self.ga4_hits or [])
+            )
+
             # If at least one form is tracked, this is partial coverage (WARN). If none are tracked, INFO.
             start_status = "WARN" if forms_with_start > 0 else "INFO"
+            if start_status == "INFO" and page_has_form_start_anywhere:
+                start_status = "WARN"
             evidence: List[str] = [f"Forms detected: {visible_forms}", f"Forms with GA4 form_start: {forms_with_start}"]
             if start_missing_forms:
                 evidence.append(f"Forms with no GA4 events on start: {start_missing_forms}")
@@ -2972,54 +3033,56 @@ class AdvancedAnalyticsAuditEngine:
             })
         
         # Scroll Depth Tracking
-        if scroll_results:
-            scroll_result = scroll_results.get('result')
-            scroll_events = scroll_results.get('scroll_events_count', 0)
-            aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
-            websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
-            ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
-            ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
+        scenarios.append(self._build_scroll_depth_scenario(scroll_results))
+        
+        return scenarios
 
-            status = "PASS" if scroll_result == 'PASS' else "FAIL"
-
-            if status == "PASS":
-                details = "Scroll depth analysis completed"
-            else:
-                # Provide a descriptive failure reason using the captured metrics
-                details = (
-                    "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
-                    "after automated scrolling. "
-                    f"Scroll events captured={scroll_events}, "
-                    f"Adobe Analytics scroll calls={aa_scroll}, "
-                    f"Web SDK scroll calls={websdk_scroll}."
-                    f" GA4 scroll calls={ga4_scroll}."
-                )
-
-            scenarios.append({
-                "scenario_id": "scroll_depth_tracking",
-                "scenario_title": "Scroll Depth Tracking",
-                "status": status,
-                "evidence": [
-                    f"Scroll events: {scroll_events}",
-                    f"Adobe Analytics: {aa_scroll}",
-                    f"WebSDK: {websdk_scroll}",
-                    f"GA4: {ga4_scroll}",
-                    f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
-                ],
-                "details": details,
-                "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
-            })
-        else:
-            scenarios.append({
+    def _build_scroll_depth_scenario(self, scroll_results: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Build a normalized scroll depth scenario from analyzer output."""
+        if not scroll_results:
+            return {
                 "scenario_id": "scroll_depth_tracking",
                 "scenario_title": "Scroll Depth Tracking",
                 "status": "WARN",
                 "evidence": ["Scroll depth analysis returned no results (engine did not run or failed silently)"],
                 "details": "Scroll depth analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
                 "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate scroll tracking manually for this page."
-            })
-        
-        return scenarios
+            }
+
+        scroll_result = scroll_results.get('result')
+        scroll_events = scroll_results.get('scroll_events_count', 0)
+        aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
+        websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
+        ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
+        ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
+        status = "PASS" if scroll_result == 'PASS' else "FAIL"
+
+        if status == "PASS":
+            details = "Scroll depth analysis completed"
+        else:
+            details = (
+                "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
+                "after automated scrolling. "
+                f"Scroll events captured={scroll_events}, "
+                f"Adobe Analytics scroll calls={aa_scroll}, "
+                f"Web SDK scroll calls={websdk_scroll}."
+                f" GA4 scroll calls={ga4_scroll}."
+            )
+
+        return {
+            "scenario_id": "scroll_depth_tracking",
+            "scenario_title": "Scroll Depth Tracking",
+            "status": status,
+            "evidence": [
+                f"Scroll events: {scroll_events}",
+                f"Adobe Analytics: {aa_scroll}",
+                f"WebSDK: {websdk_scroll}",
+                f"GA4: {ga4_scroll}",
+                f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
+            ],
+            "details": details,
+            "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
+        }
     
     def _generate_evidence_summary(self, detection_results: Dict[str, Any], url: str) -> Dict[str, Any]:
         """Generate evidence summary"""
