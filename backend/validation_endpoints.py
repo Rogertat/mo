@@ -602,16 +602,21 @@ async def _perform_auto_validation(project_id, website_url, db_connected):
 @router.get("/results")
 async def get_latest_results(
     auto_validate: bool = True,
-    project_id: int = 1,
-    website_url: str = "https://xerabank.xerago.com"
+    project_id: Optional[int] = None,
+    website_url: Optional[str] = None
 ):
-    """Get the latest validation results with optional auto-validation
+    """Get the latest validation results with optional auto-validation.
     
-    Updated: 2024-12-19 - Fixed race conditions and added auto-validation
-    This ensures dev environment matches local behavior exactly
+    Pass project_id and website_url from the current validation context
+    so auto-validation uses the correct URL (avoids wrong-domain validation).
     """
+    _project_id = project_id if project_id is not None else 1
+    _website_url = (website_url or "").strip() or "https://xerabank.xerago.com"
+    _is_default_url = (
+        not website_url or not str(website_url).strip() or
+        "xerabank.xerago.com" in (_website_url or "").lower()
+    )
     try:
-        # Get the current working directory and construct absolute paths
         current_dir = os.getcwd()
         print(f"DEBUG: Current working directory: {current_dir}")
         
@@ -626,15 +631,17 @@ async def get_latest_results(
         print(f"DEBUG: Summary file exists: {os.path.exists(summary_path)}")
         print(f"DEBUG: Error log file exists: {os.path.exists(error_log_path)}")
         
-        # Check if we need to run validation
         need_validation = auto_validate and (
             _is_file_empty_or_invalid(summary_path) or 
             _is_file_empty_or_invalid(error_log_path)
         )
-        
-        # Perform auto-validation if needed
+        if need_validation and _is_default_url:
+            logger.info("Skipping auto-validation: no explicit website_url from client")
+            need_validation = False
         if need_validation:
-            validation_error_response = await _perform_auto_validation(project_id, website_url, db_connected)
+            validation_error_response = await _perform_auto_validation(
+                _project_id, _website_url, db_connected
+            )
             if validation_error_response:
                 return validation_error_response
         

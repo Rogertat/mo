@@ -173,11 +173,14 @@ export class ValidationApi {
     return response;
   }
 
-  // Get validation results - direct to Python
-  static async getResults(): Promise<ValidationResults> {
-    console.log(`📊 Fetching validation results from Python API (${API_CONFIG.ENVIRONMENT})`);
-    const response = await PythonApiClient.get<ValidationResults>('/api/validation/results');
-    console.log('📋 Python results response:', response);
+  // Get validation results - pass project context to avoid wrong-domain auto-validation
+  static async getResults(params?: { project_id?: number; website_url?: string }): Promise<ValidationResults> {
+    const q = new URLSearchParams();
+    if (params?.project_id != null) q.set('project_id', String(params.project_id));
+    if (params?.website_url) q.set('website_url', params.website_url);
+    const query = q.toString();
+    const endpoint = query ? `/api/validation/results?${query}` : '/api/validation/results';
+    const response = await PythonApiClient.get<ValidationResults>(endpoint);
     return response;
   }
 

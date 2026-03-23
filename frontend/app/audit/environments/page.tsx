@@ -40,6 +40,15 @@ interface EnvironmentRow {
   latest_health_score?: number
 }
 
+const isNoAnalyticsImplemented = (analyticsTool?: string): boolean => {
+  const tool = (analyticsTool || "").trim().toLowerCase()
+  return (
+    tool.includes("no analytics") ||
+    tool.includes("not detected") ||
+    tool === "none"
+  )
+}
+
 export default function EnvironmentDetailsPage() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -552,15 +561,39 @@ export default function EnvironmentDetailsPage() {
                         })()}
                       </TableCell>
                       <TableCell>
-                        <Badge 
-                          className={getStatusColor((env.latest_status || 'Yet to start').toString())} 
-                          variant="secondary"
-                        >
-                          {(env.latest_status || 'Yet to start').toString()}
-                        </Badge>
+                        {isNoAnalyticsImplemented(env.projectAnalyticsTool) ? (
+                          <Badge
+                            className="bg-red-100 text-red-700 border border-red-200"
+                            variant="secondary"
+                          >
+                            No analytics implemented
+                          </Badge>
+                        ) : (
+                          <Badge 
+                            className={getStatusColor((env.latest_status || 'Yet to start').toString())} 
+                            variant="secondary"
+                          >
+                            {(env.latest_status || 'Yet to start').toString()}
+                          </Badge>
+                        )}
                       </TableCell>
                       <TableCell>
                         <div className="flex gap-2">
+                          {(() => {
+                            const noAnalytics = isNoAnalyticsImplemented(env.projectAnalyticsTool)
+                            const isAuditDisabled = noAnalytics || (env.id === 'prod' && !env.url)
+                            const isDownloadDisabled = noAnalytics || env.latest_status === 'Yet to start'
+                            const downloadTitle = noAnalytics
+                              ? 'No analytics implementation detected for this site'
+                              : env.latest_status === 'Yet to start'
+                                ? 'No audit data available to download'
+                                : 'Download audit report'
+                            const auditTitle = noAnalytics
+                              ? 'No analytics implementation detected for this site'
+                              : undefined
+
+                            return (
+                              <>
                           <Button 
                             size="sm" 
                             variant="outline" 
@@ -568,7 +601,8 @@ export default function EnvironmentDetailsPage() {
                             onClick={() => handleStartAudit(env)}
                             // Enable button for Dev/QA even without URL (they can enter custom URLs)
                             // Disable only for Prod if no URL
-                            disabled={env.id === 'prod' && !env.url}
+                            disabled={isAuditDisabled}
+                            title={auditTitle}
                           >
                             <RefreshCw className="h-4 w-4 mr-1" />
                             {env.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
@@ -579,12 +613,12 @@ export default function EnvironmentDetailsPage() {
                                 size="sm" 
                                 variant="outline"
                                 className={`w-[120px] justify-center gap-1 ${
-                                  env.latest_status === 'Yet to start' 
+                                  isDownloadDisabled
                                     ? 'opacity-50 cursor-not-allowed' 
                                     : 'hover:bg-gray-50'
                                 }`}
-                                disabled={env.latest_status === 'Yet to start'}
-                                title={env.latest_status === 'Yet to start' ? 'No audit data available to download' : 'Download audit report'}
+                                disabled={isDownloadDisabled}
+                                title={downloadTitle}
                               >
                                 <FileDown className="h-4 w-4" />
                                 Download
@@ -606,6 +640,9 @@ export default function EnvironmentDetailsPage() {
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
+                              </>
+                            )
+                          })()}
                         </div>
                       </TableCell>
                     </TableRow>

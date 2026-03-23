@@ -57,6 +57,18 @@ router = APIRouter(
 # Set up logging
 logger = logging.getLogger(__name__)
 
+
+def _normalize_form_start_metric_events(metric_name: Optional[str], events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Define Goals / KPI relationships: "Form Start" should expose a single Adobe event — event41.
+    Older DB rows may still map event8 to this metric; strip non-event41 entries for API consumers.
+    """
+    if not metric_name or str(metric_name).strip().lower() != "form start":
+        return events
+    filtered = [e for e in events if str(e.get("name") or "").strip().lower() == "event41"]
+    return filtered
+
+
 # Utility function for field name normalization
 def normalize_field_names(data):
     """
@@ -1043,6 +1055,8 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                                     logger.error(f"Error processing event properties for event {event.id}: {str(e)}")
                 
             event_list.append(event_dict)
+
+        event_list = _normalize_form_start_metric_events(metric.name, event_list)
         
         # Include all columns from the metric table
         metric_dict = {
@@ -1693,6 +1707,9 @@ def get_events_by_metric(
                 "is_event_active": event_info["is_active"]
             }
             result.append(mapping_info)
+
+    if metric.name and str(metric.name).strip().lower() == "form start":
+        result = [r for r in result if str(r.get("event_name") or "").strip().lower() == "event41"]
     
     return {
         "metric_id": metric_id,
@@ -2444,6 +2461,8 @@ def get_kpis_hierarchical_relationships(
                         event_data["event_trigger_type"] = event.event_trigger_type
                         
                         events.append(event_data)
+
+                events = _normalize_form_start_metric_events(metric.name, events)
                 
                 metrics_with_events.append({
                     "id": metric.id,
