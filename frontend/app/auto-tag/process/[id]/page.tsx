@@ -552,6 +552,8 @@ export default function AutoTagProcessPage() {
       "Data Layer Variables Created",
       "Triggers Created",
       "GA4 Tags Created",
+      "Version Created",
+      "Version Published",
     ];
 
     return (
