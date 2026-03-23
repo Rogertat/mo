@@ -51,6 +51,18 @@ class AdvancedAnalyticsAuditEngine:
         self.gtm_console_issues: List[Dict[str, Any]] = []
         self.audit_type = (audit_type or "launch").strip().lower()
 
+    def _page_label(self, url: str) -> str:
+        """Return a compact, human-readable page label for details text."""
+        try:
+            parsed = urlparse(url or "")
+            host = (parsed.hostname or "").lower()
+            path = parsed.path or "/"
+            if path != "/" and path.endswith("/"):
+                path = path[:-1]
+            return f"{host}{path}"
+        except Exception:
+            return str(url or "/")
+
     def _is_ga4_collect(self, host: str, path: str) -> bool:
         """Return True if the request host/path looks like a GA4 collect endpoint."""
         h = (host or "").lower()
@@ -315,7 +327,8 @@ class AdvancedAnalyticsAuditEngine:
         """
         self.audit_logger = audit_logger
         self.audit_session_id = audit_session_id  # Store for use in helper methods
-        audit_logger.info(f"Starting Adobe Analytics audit for {url}")
+        mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
+        audit_logger.info(f"Starting {mode_label} audit for {url}")
         
         try:
             # Check for cancellation before starting
@@ -673,7 +686,8 @@ class AdvancedAnalyticsAuditEngine:
             }
             
         except Exception as e:
-            audit_logger.error(f"Adobe Analytics audit failed: {str(e)}")
+            mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
+            audit_logger.error(f"{mode_label} audit failed: {str(e)}")
             raise
         finally:
             await self._cleanup()
@@ -681,8 +695,18 @@ class AdvancedAnalyticsAuditEngine:
     async def _initialize_browser(self):
         """Initialize Playwright browser or reuse shared browser"""
         if self.browser and self.context:
-            # Using shared browser - just create a new page
+            # Shared browser+context path (legacy / explicit)
             self.audit_logger.info("Using shared browser instance")
+            self.page = await self.context.new_page()
+        elif self.browser and not self.context:
+            # Shared browser only: create an isolated context per URL run.
+            # This avoids cross-page interference and context-wide detach/close issues.
+            self.audit_logger.info("Using shared browser with isolated context")
+            self.context = await self.browser.new_context(
+                ignore_https_errors=True,
+                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                viewport={'width': 1920, 'height': 1080}
+            )
             self.page = await self.context.new_page()
         else:
             # Launch our own browser
@@ -771,18 +795,14 @@ class AdvancedAnalyticsAuditEngine:
                 pass
 
         # Attach listener (safe if attached multiple times — play only for this run)
-        # Prefer context-level capture so requests from popups/new tabs are also observed.
-        # Guard so we don't attach duplicates across multiple audit steps.
+        # In multi-URL mode with shared context, context-level listeners can become
+        # noisy/racy across concurrent pages. Prefer page-level request listeners.
         if getattr(self, "_ga4_request_listener_attached", False) is False:
             try:
-                if self.context:
-                    self.context.on("request", handle_request)
-                    self._ga4_request_listener_attached = True
-                else:
-                    self.page.on("request", handle_request)
-                    self._ga4_request_listener_attached = True
+                self.page.on("request", handle_request)
+                self._ga4_request_listener_attached = True
             except Exception:
-                # Fall back to page-level capture
+                # Best-effort capture: continue if listener attach fails
                 self.page.on("request", handle_request)
                 self._ga4_request_listener_attached = True
         else:
@@ -1087,6 +1107,7 @@ class AdvancedAnalyticsAuditEngine:
         FAIL  -> at least one error from GTM/GA/GA4 runtime
         """
         scenarios: List[Dict[str, Any]] = []
+        page_label = self._page_label(url)
 
         issues = getattr(self, "gtm_console_issues", []) or []
         if not issues:
@@ -1096,7 +1117,7 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_title": "GTM / GA4 Error Detection",
                     "status": "PASS",
                     "evidence": ["No GTM/GA4-related console errors or warnings detected during the audit window."],
-                    "details": "Console is clean of GTM/GA4-related errors and warnings.",
+                    "details": f"[{page_label}] Console is clean of GTM/GA4-related errors and warnings.",
                     "recommendation": "Keep monitoring browser console for GTM/GA4 errors during deployments.",
                 }
             )
@@ -1108,10 +1129,10 @@ class AdvancedAnalyticsAuditEngine:
 
         if errors:
             status = "FAIL"
-            details = "One or more GTM/GA4-related console errors were detected; these may break tracking."
+            details = f"[{page_label}] One or more GTM/GA4-related console errors were detected; these may break tracking."
         else:
             status = "WARN"
-            details = "Only GTM/GA4-related console warnings were detected; tracking may still function but should be reviewed."
+            details = f"[{page_label}] Only GTM/GA4-related console warnings were detected; tracking may still function but should be reviewed."
 
         evidence_lines: List[str] = []
         for item in issues[:20]:
@@ -1943,7 +1964,7 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_title": "GTM form submission not tracked in GA4",
                     "status": "FAIL",
                     "evidence": [f"Form #{fi + 1} on {url} submitted but no GA4 event detected"],
-                    "details": "Form submission did not trigger any GA4 collect hit in the observed window.",
+                    "details": f"[{self._page_label(url)}] Form #{fi + 1} submission did not trigger any GA4 collect hit in the observed window.",
                     "recommendation": "Configure a GTM tag to send a GA4 event on form submission with form context.",
                 })
                 continue
@@ -1996,7 +2017,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_title": "GTM form tracking via GA4",
                 "status": status,
                 "evidence": [f'Form #{fi + 1} submit on {url} triggered GA4 event "{event_name}" with params {params}'],
-                "details": f'Form submit produced GA4 event "{event_name}"',
+                "details": f'[{self._page_label(url)}] Form #{fi + 1} submit produced GA4 event "{event_name}"',
                 "recommendation": (
                     "Add ep.form_id, ep.form_name, ep.step and ep.result to form submit events for richer reporting."
                     if status == "WARN"
@@ -2065,9 +2086,9 @@ class AdvancedAnalyticsAuditEngine:
                 "status": start_status,
                 "evidence": evidence,
                 "details": (
-                    "At least one form start interaction did not produce a GA4 collect hit within the observed window."
+                    f"[{self._page_label(url)}] At least one form start interaction did not produce a GA4 collect hit within the observed window."
                     if start_status == "INFO"
-                    else "Some forms are tracked for form_start in GA4, but others are not (partial coverage)."
+                    else f"[{self._page_label(url)}] Some forms are tracked for form_start in GA4, but others are not (partial coverage)."
                 ),
                 "recommendation": (
                     "Ensure every lead/important form fires a GA4 form_start event (recommended name: form_start) on first interaction."
@@ -2738,6 +2759,7 @@ class AdvancedAnalyticsAuditEngine:
                 return u.strip().lower().lstrip("www/")
 
         normalized_current = _normalize(current_url)
+        page_label = self._page_label(current_url)
 
         events_for_page: List[Dict[str, Any]] = []
         measurement_ids: set[str] = set()
@@ -2758,7 +2780,7 @@ class AdvancedAnalyticsAuditEngine:
             "scenario_title": "GA4 page_view coverage",
             "status": "PASS" if has_page_view else "FAIL",
             "evidence": [] if has_page_view else [f"Missing GA4 page_view on {current_url}"],
-            "details": "GA4 page_view detected on this page" if has_page_view else "GA4 page_view event is not detected on this page",
+            "details": f"[{page_label}] GA4 page_view detected on this page" if has_page_view else f"[{page_label}] GA4 page_view event is not detected on this page",
             "recommendation": (
                 "Ensure GA4 page_view fires for this template via GTM triggers."
                 if not has_page_view
@@ -2781,7 +2803,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_title": "Duplicate GA4 events via GTM",
                 "status": "WARN",
                 "evidence": dup_evidence,
-                "details": "Some GA4 events are firing more than once per page load.",
+                "details": f"[{page_label}] Some GA4 events are firing more than once per page load.",
                 "recommendation": "Review GTM triggers for the reported events and ensure each event fires only once per page load unless intentional.",
             })
 
@@ -2795,9 +2817,9 @@ class AdvancedAnalyticsAuditEngine:
                 f'{e.get("eventName")} on {e.get("pageUrl")} params={json.dumps(e.get("parameters", {}))}'
                 for e in biz_hits
             ][:10],
-            "details": "Business events (e.g., purchase, add_to_cart, form_submit) detected on this page"
+            "details": f"[{page_label}] Business events (e.g., purchase, add_to_cart, form_submit) detected on this page"
             if biz_hits
-            else "No business events detected in GA4 on this page",
+            else f"[{page_label}] No business events detected in GA4 on this page",
             "recommendation": (
                 "Configure GTM to send key business events (e.g., add_to_cart, purchase, form_submit) to GA4 from this page."
                 if not biz_hits
@@ -2819,7 +2841,7 @@ class AdvancedAnalyticsAuditEngine:
                     f'{e.get("eventName")} on {e.get("pageUrl")} (no ep.* parameters)'
                     for e in bare_events
                 ][:10],
-                "details": "Some GA4 events fire without custom event parameters (ep.*), limiting reporting detail.",
+                "details": f"[{page_label}] Some GA4 events fire without custom event parameters (ep.*), limiting reporting detail.",
                 "recommendation": "Add meaningful ep.* parameters (e.g., ep.value, ep.item_id, ep.form_id) to non-page_view events so GA4 reports have useful context.",
             })
 
@@ -2830,7 +2852,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_title": "Multiple GA4 properties via GTM",
                 "status": "WARN",
                 "evidence": [f"Measurement IDs: {', '.join(sorted(measurement_ids))}"],
-                "details": "Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
+                "details": f"[{page_label}] Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
                 "recommendation": "Confirm that using multiple GA4 properties is intentional. If not, consolidate to a single property or scope each property to specific domains/environments.",
             })
 
