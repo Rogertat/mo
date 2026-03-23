@@ -2428,7 +2428,7 @@ async def save_gtm_configuration(
         if not credentials_valid:
             raise HTTPException(status_code=401, detail=credential_validation_detail)
 
-        # Step 2: Connectivity probe with authenticated GTM API call.
+        # Step 2: Get access token for GTM-authenticated operations.
         probe_url = (
             f"https://tagmanager.googleapis.com/tagmanager/v2/"
             f"accounts/{schema.gtm_account_id}/containers/{schema.gtm_container_id}"
@@ -2438,6 +2438,30 @@ async def save_gtm_configuration(
         authenticated = False
         probe_message = "Probe not executed"
 
+        access_token: Optional[str] = None
+        try:
+            token_payload = {
+                "client_id": schema.gtm_client_id,
+                "client_secret": schema.gtm_client_secret,
+                "refresh_token": schema.gtm_refresh_token,
+                "grant_type": "refresh_token",
+            }
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                token_resp = await client.post(
+                    "https://oauth2.googleapis.com/token",
+                    data=token_payload,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                )
+                token_data = token_resp.json() if token_resp.headers.get("content-type", "").startswith("application/json") else {}
+                if token_resp.status_code != 200 or not token_data.get("access_token"):
+                    raise RuntimeError(f"Access token generation failed: {token_data.get('error', token_resp.text)}")
+                access_token = str(token_data.get("access_token"))
+        except Exception as token_error:
+            raise HTTPException(status_code=401, detail=f"Failed to generate GTM access token: {str(token_error)}")
+
+        # Step 3: Connectivity probe with authenticated GTM API call.
+        resolved_workspace_id: Optional[str] = None
+        workspace_limit_message: Optional[str] = None
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 probe_response = await client.get(
@@ -2454,15 +2478,80 @@ async def save_gtm_configuration(
                     probe_message = "GTM API reachable, but account/container access is unauthorized"
                 else:
                     probe_message = f"GTM API reachable with status {probe_status}"
+                # Workspace resolution:
+                # 1) If workspace_id provided -> verify and use it
+                # 2) Else use workspace_name (reuse existing or create new up to limit 3)
+                requested_workspace_id = (schema.gtm_workspace_id or "").strip()
+                workspace_name = (schema.gtm_workspace_name or "").strip()
+
+                ws_url = (
+                    f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{schema.gtm_account_id}"
+                    f"/containers/{schema.gtm_container_id}/workspaces"
+                )
+                ws_resp = await client.get(ws_url, headers={"Authorization": f"Bearer {access_token}"})
+                if ws_resp.status_code != 200:
+                    raise RuntimeError(f"Failed to fetch workspaces: {ws_resp.status_code} {ws_resp.text}")
+
+                workspaces = ws_resp.json().get("workspace", []) or []
+                if requested_workspace_id:
+                    existing_by_id = next(
+                        (w for w in workspaces if str(w.get("workspaceId", "")).strip() == requested_workspace_id),
+                        None
+                    )
+                    if not existing_by_id:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Provided workspace ID '{requested_workspace_id}' not found in the selected container."
+                        )
+                    resolved_workspace_id = requested_workspace_id
+                else:
+                    if not workspace_name:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Either workspace ID or workspace name is required for GTM configuration"
+                        )
+                    existing = next((w for w in workspaces if str(w.get("name", "")).strip().lower() == workspace_name.lower()), None)
+                    if existing and existing.get("workspaceId"):
+                        resolved_workspace_id = str(existing.get("workspaceId"))
+                    else:
+                        if len(workspaces) >= 3:
+                            workspace_limit_message = (
+                                "Workspace limit exceeded (maximum 3). "
+                                "Please delete any workspace from GTM and try again."
+                            )
+                            raise HTTPException(status_code=400, detail=workspace_limit_message)
+
+                        create_payload = {"name": workspace_name, "description": "Created by Auto Analytics GTM deploy"}
+                        create_resp = await client.post(
+                            ws_url,
+                            headers={
+                                "Authorization": f"Bearer {access_token}",
+                                "Content-Type": "application/json",
+                            },
+                            json=create_payload,
+                        )
+                        if create_resp.status_code not in (200, 201):
+                            raise RuntimeError(f"Workspace creation failed: {create_resp.status_code} {create_resp.text}")
+                        resolved_workspace_id = str(create_resp.json().get("workspaceId", ""))
+                        if not resolved_workspace_id:
+                            raise RuntimeError("Workspace created but workspaceId missing in response")
+
+        except HTTPException:
+            raise
         except Exception as probe_error:
             reachable = False
             authenticated = False
             probe_message = f"GTM API probe failed: {str(probe_error)}"
 
+        # Persist resolved workspace id so deploy implementation always uses created/reused workspace.
+        schema_dict = request.auto_tag_schema_details.model_dump()
+        if resolved_workspace_id:
+            schema_dict["gtm_workspace_id"] = resolved_workspace_id
+
         # Persist GTM configuration for this project
         autotag_config = AutotagConfigureDB(
             project_id=request.project_id,
-            auto_tag_schema_details=json.dumps(request.auto_tag_schema_details.model_dump()),
+            auto_tag_schema_details=json.dumps(schema_dict),
             auto_tag_project_details=json.dumps(request.auto_tag_project_details or {}),
             auto_tag_status="configured",
             created_at=datetime.now(timezone.utc),
@@ -2483,7 +2572,8 @@ async def save_gtm_configuration(
                 "reachable": reachable,
                 "authenticated": authenticated,
                 "http_status": probe_status,
-                "details": probe_message
+                "details": probe_message,
+                "workspace_id": resolved_workspace_id,
             },
             "created_at": autotag_config.created_at.isoformat(),
             "updated_at": autotag_config.updated_at.isoformat()
@@ -2649,13 +2739,15 @@ def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional
 def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id: int) -> None:
     db = Session(engine)
     logs: List[Dict[str, Any]] = []
-    total_steps = 5
+    total_steps = 7
     steps = [
         _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow"),
         _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access"),
         _gtm_step("create_variable", "Create Data Layer Variables", "Create required data layer variables in GTM"),
         _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM"),
         _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM"),
+        _gtm_step("create_version", "Create Version", "Create GTM container version"),
+        _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
     ]
 
     try:
@@ -3065,6 +3157,58 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             )
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
 
+            # Step 6: create container version
+            steps[5] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
+            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
+            version_resp = _gtm_request_with_retry(
+                client,
+                "POST",
+                f"{base}:create_version",
+                headers=headers,
+                json_body={"name": f"Auto Analytics GTM Deploy {int(time.time())}"},
+            )
+            if version_resp.status_code not in [200, 201]:
+                raise RuntimeError(f"Version creation failed: {version_resp.status_code} {version_resp.text}")
+            version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith("application/json") else {}
+            container_version = version_data.get("containerVersion", {}) if isinstance(version_data, dict) else {}
+            version_id = str(container_version.get("containerVersionId", "")).strip()
+            if not version_id:
+                version_path = str(container_version.get("path", "")).strip()
+                if version_path:
+                    version_id = version_path.split("/")[-1]
+            if not version_id:
+                raise RuntimeError("Version creation succeeded but version id not found in response")
+            logs.append(_gtm_log("SUCCESS", f"Container version created: {version_id}"))
+            steps[5] = _gtm_step(
+                "create_version",
+                "Create Version",
+                "Create GTM container version",
+                "completed",
+                result={"version_id": version_id},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 7: publish version
+            steps[6] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
+            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+            publish_resp = _gtm_request_with_retry(
+                client,
+                "POST",
+                f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}/versions/{version_id}:publish",
+                headers=headers,
+            )
+            if publish_resp.status_code not in [200, 201]:
+                raise RuntimeError(f"Publish failed: {publish_resp.status_code} {publish_resp.text}")
+            logs.append(_gtm_log("SUCCESS", f"Published container version: {version_id}"))
+            steps[6] = _gtm_step(
+                "publish_version",
+                "Publish Version",
+                "Publish GTM container version",
+                "completed",
+                result={"published_version_id": version_id},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+
             results = {
                 "property_name": "GTM Container",
                 "property_id": container_id,
@@ -3078,9 +3222,9 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                 "triggers_updated": updated_triggers,
                 "variables_updated": updated_variables,
                 "events_covered": len(event_definitions),
-                "published_version_id": None,
+                "published_version_id": version_id,
             }
-            logs.append(_gtm_log("SUCCESS", "GTM deploy implementation completed successfully (without versioning/publish)"))
+            logs.append(_gtm_log("SUCCESS", "GTM deploy implementation completed successfully"))
             _save_gtm_progress(
                 db, config,
                 status="completed",
