@@ -503,8 +503,41 @@ export default function Dashboard() {
             
             setScanResults(results);
             const isWebSdk = !!results?.websdk_detected;
+            const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
+            const hasAnyAnalytics = isWebSdk || hasAdobe || !!results?.tealium_detected;
+            const resolvedAnalyticsTool = isWebSdk
+              ? "Adobe Experience Platform Web SDK"
+              : hasAdobe
+                ? "Adobe Analytics"
+                : "No analytics implemented";
+
             setDetectedAuditType(isWebSdk ? "aep_websdk" : "adobe_launch");
             setSelectedAnalyticsType(isWebSdk ? "aep_websdk" : "adobe_analytics");
+
+            // Persist detected analytics tool so downstream screens can enforce correct actions.
+            try {
+              await ProjectsApi.updateProject(projectId, {
+                analyticsTool: resolvedAnalyticsTool,
+              });
+              setCreatedProject((prev) =>
+                prev ? { ...prev, analyticsTool: resolvedAnalyticsTool } : prev
+              );
+              setProjects((prev) =>
+                prev.map((p) =>
+                  p.id === projectId ? { ...p, analyticsTool: resolvedAnalyticsTool } : p
+                )
+              );
+            } catch (toolUpdateError) {
+              console.warn("Failed to persist detected analytics tool:", toolUpdateError);
+            }
+
+            if (!hasAnyAnalytics) {
+              toast({
+                title: "No analytics detected",
+                description:
+                  "This site has no analytics implementation. You can continue with Design, but Audit/Download will stay disabled until analytics is implemented.",
+              });
+            }
             setIsCreatingProject(false);
             setContainerStep(2); // Move to Step 2 (Scan Results)
             return;
@@ -1347,7 +1380,7 @@ export default function Dashboard() {
       <AlertDialogCancel>Cancel</AlertDialogCancel>
       <AlertDialogAction
         onClick={confirmDeleteProject}
-        className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+        className="min-w-[110px] bg-red-600 text-white hover:bg-red-700 focus-visible:ring-red-500"
       >
         <Trash2 className="mr-2 h-4 w-4" />
         Delete
