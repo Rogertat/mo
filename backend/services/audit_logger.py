@@ -26,6 +26,71 @@ class AuditLogger:
         # Setup file logging
         self.setup_file_logging()
     
+    def _sanitize_message_for_db(self, message: Any, *, max_len: int = 1000) -> str:
+        """
+        Ensure the DB column constraints are respected.
+        AuditSessionLogDB.message is limited (see models.py max_length=1000).
+        """
+        try:
+            msg = "" if message is None else str(message)
+            if len(msg) <= max_len:
+                return msg
+            # Keep a small suffix so it's obvious we truncated.
+            return msg[: max_len - 3] + "..."
+        except Exception:
+            return "Unserializable log message"
+
+    def _trim_data_for_db(self, value: Any, *, depth: int = 4, max_str_len: int = 300, max_list_items: int = 50) -> Any:
+        """
+        Trim oversized structured payloads so JSON inserts don't fail silently.
+        This is defensive because we log network/crawler details that can get large.
+        """
+        if depth <= 0:
+            try:
+                return str(value)[:max_str_len]
+            except Exception:
+                return "<value-truncated>"
+
+        if value is None:
+            return None
+
+        if isinstance(value, (str, bytes)):
+            s = value.decode("utf-8", errors="replace") if isinstance(value, bytes) else value
+            return s[:max_str_len]
+
+        if isinstance(value, (int, float, bool)):
+            return value
+
+        if isinstance(value, dict):
+            out: Dict[str, Any] = {}
+            # Cap number of keys to prevent pathological payloads.
+            keys = list(value.keys())
+            for k in keys[:200]:
+                try:
+                    out[str(k)] = self._trim_data_for_db(value[k], depth=depth - 1, max_str_len=max_str_len, max_list_items=max_list_items)
+                except Exception:
+                    out[str(k)] = "<value-trim-failed>"
+            return out
+
+        if isinstance(value, (list, tuple, set)):
+            seq = list(value)
+            trimmed = []
+            for item in seq[:max_list_items]:
+                try:
+                    trimmed.append(self._trim_data_for_db(item, depth=depth - 1, max_str_len=max_str_len, max_list_items=max_list_items))
+                except Exception:
+                    trimmed.append("<item-trim-failed>")
+            # If we truncated, keep a breadcrumb.
+            if len(seq) > max_list_items:
+                trimmed.append(f"<truncated {len(seq) - max_list_items} item(s)>")
+            return trimmed
+
+        # Fallback: make it string and trim
+        try:
+            return str(value)[:max_str_len]
+        except Exception:
+            return "<value-trim-failed>"
+
     def setup_file_logging(self):
         """Setup file logging for audit operations"""
         # Create logs directory if it doesn't exist
@@ -105,14 +170,27 @@ class AuditLogger:
             from models import AuditSessionLogDB
             from database import get_db_session
             
+            safe_message = self._sanitize_message_for_db(message, max_len=1000)
+            safe_data = data
+            if safe_data is not None:
+                try:
+                    # AuditSessionLogDB.data is stored as JSON; keep it reasonably sized.
+                    if isinstance(safe_data, dict):
+                        safe_data = self._trim_data_for_db(safe_data)
+                    else:
+                        # Some call sites might pass non-dict payloads; normalize defensively.
+                        safe_data = self._trim_data_for_db({"value": safe_data})
+                except Exception:
+                    safe_data = None
+
             with get_db_session() as db:
                 audit_log = AuditSessionLogDB(
                     audit_session_id=self.audit_session_id,
                     project_id=self.project_id,
                     level=level.upper(),
-                    message=message,
+                    message=safe_message,
                     url=self.current_url,
-                    data=data or None,
+                    data=safe_data or None,
                 )
                 db.add(audit_log)
                 # Session will be committed and closed automatically by context manager
@@ -122,7 +200,13 @@ class AuditLogger:
             
         except Exception as e:
             # Don't fail the audit if database logging fails
+            # We intentionally avoid raising here; failures would otherwise break the audit run.
             logging.error(f"Database logging failed: {e}")
+            try:
+                # Also record the failure in the audit's own file logger for easier debugging.
+                self.logger.error(f"Database logging failed: {e}")
+            except Exception:
+                pass
     
     def send_websocket_update(self, level: str, message: str, data: Dict[str, Any] = None):
         """Send real-time update via WebSocket"""
