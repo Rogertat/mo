@@ -143,7 +143,7 @@ export function transformAuditData(
     if (type === 'gtm') {
       // GTM/GA4 audits: only GA4 / GTM-related scenarios
       if (!id) return false;
-      return id.startsWith('ga4_') || id.includes('gtm');
+      return id.startsWith('ga4_') || id.includes('gtm') || id === 'scroll_depth_tracking' || id.includes('scroll');
     }
 
     if (type === 'aep_websdk') {
@@ -191,6 +191,31 @@ export function transformAuditData(
     impact: getImpact(scenario.scenario_id || '', scenario.status || 'UNKNOWN'),
     evidenceCount: Array.isArray(scenario.evidence) ? scenario.evidence.length : 0,
   }));
+
+  // Ensure all requested URLs appear in exports, even when audit failed on some URLs.
+  const requestedUrlsRaw = ((auditData.technical_details as any)?.requested_urls ?? []) as string[];
+  const requestedUrlsNormalized = Array.from(
+    new Set(
+      requestedUrlsRaw
+        .map((u) => normalizeUrl(String(u || '').trim()))
+        .filter((u) => !!u && u !== '/')
+    )
+  );
+  const existingPageUrls = new Set(pages.map((p) => normalizeUrl(p.url)));
+  requestedUrlsNormalized.forEach((url, idx) => {
+    if (!existingPageUrls.has(url)) {
+      pages.push({
+        url,
+        scenarioId: `url_audit_status_${idx + 1}`,
+        scenarioTitle: 'URL Audit Status',
+        status: 'FAIL',
+        details: 'URL was discovered but audit did not complete for this page.',
+        recommendation: 'Retry audit for this URL or run at lower concurrency.',
+        impact: 'Page-level analytics status unavailable for this URL due to failed scan.',
+        evidenceCount: 0,
+      });
+    }
+  });
 
   // Transform issues - only for the current audit platform
   const issues = filteredCategoryIssues.map((issue: any) => ({
@@ -285,7 +310,7 @@ export function transformAuditData(
       statusDescription: auditData.status_description ?? auditData.recommendations?.[0] ?? 'N/A',
     },
     summary: {
-      totalPagesScanned: totalPagesScanned ?? auditData.evidence_summary?.total_pages_scanned ?? 0,
+      totalPagesScanned: totalPagesScanned ?? (auditData.evidence_summary as any)?.requested_pages ?? auditData.evidence_summary?.total_pages_scanned ?? 0,
       totalIssuesFound: totalIssuesFound ?? auditData.evidence_summary?.total_issues_found ?? 0,
       totalScenarios: auditData.total_scenarios,
       passedScenarios: auditData.passed_scenarios,

@@ -52,8 +52,8 @@ class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
     # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 10  # Max parallel URL audits
-    MAX_CONCURRENT_PAGES = 10  # Max pages per browser instance (semaphore limit)
+    MAX_CONCURRENT_AUDITS = 2  # Max parallel URL audits
+    MAX_CONCURRENT_PAGES = 2  # Max pages per browser instance (semaphore limit)
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
@@ -380,7 +380,9 @@ class ComprehensiveAuditService:
                             audit_logger=audit_logger,
                             audit_session_id=audit_session_id,
                             shared_browser=shared_browser,
-                            shared_context=shared_context,
+                            # Pass shared browser only; each URL run should create an isolated
+                            # browser context to avoid cross-page frame/context interference.
+                            shared_context=None,
                             semaphore=semaphore if shared_browser else None,
                             base_url=normalized_base_url,
                             audit_type=audit_type_normalized,
@@ -467,8 +469,16 @@ class ComprehensiveAuditService:
                 else:
                     overall_status_calc = "FAIL"
 
+                failed_url_set = {f.get("url", "") for f in failed_urls if f.get("url")}
+                requested_urls = list(urls_to_process)
+                successful_urls = [u for u in requested_urls if u not in failed_url_set]
+
                 evidence_summary_calc = {
+                    # Keep this as requested count so UI/export can show the full crawl target.
                     "total_pages_scanned": total_urls,
+                    "requested_pages": total_urls,
+                    "successfully_analyzed_pages": len(successful_urls),
+                    "failed_pages": len(failed_urls),
                     "total_scenarios": total_scenarios_calc,
                     "passed_scenarios": passed_scenarios_calc,
                     "failed_scenarios": failed_scenarios_calc,
@@ -490,6 +500,9 @@ class ComprehensiveAuditService:
                 technical_details_calc = {
                     "multi_url_analysis": True,
                     "total_urls_analyzed": total_urls,
+                    "requested_urls": requested_urls,
+                    "successful_urls": successful_urls,
+                    "failed_urls": [f.get("url") for f in failed_urls if f.get("url")],
                     "per_url_details": all_technical_details,
                     "scenario_url_mapping": scenario_url_mapping,  # Map scenarios to their source URLs
                     # Persist audit_type so exports can filter by platform (launch / aep_websdk / gtm)
@@ -1044,13 +1057,34 @@ class ComprehensiveAuditService:
                     "scenario_results": [],
                     "technical_details": {}
                 }
+
+        async def _run_with_single_retry_for_closed_target():
+            """Retry once for transient Playwright shared-context closure errors."""
+            first_result = await _process_with_semaphore()
+            if first_result.get("success", False):
+                return first_result
+
+            err = str(first_result.get("error", "") or "")
+            is_transient_closed = (
+                "Target page, context or browser has been closed" in err
+                or "Target closed" in err
+                or "Page closed" in err
+            )
+            if not is_transient_closed:
+                return first_result
+
+            audit_logger.warning(
+                f"Transient browser closure detected for URL {url_index}/{total_urls}; retrying once: {normalized_url}"
+            )
+            await asyncio.sleep(2)
+            return await _process_with_semaphore()
         
         # Apply semaphore if provided, otherwise run directly
         if semaphore:
             async with semaphore:
-                return await _process_with_semaphore()
+                return await _run_with_single_retry_for_closed_target()
         else:
-            return await _process_with_semaphore()
+            return await _run_with_single_retry_for_closed_target()
     
     def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """

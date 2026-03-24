@@ -2732,10 +2732,20 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
                         # Continue if activity extraction fails
                         pass
                 
-                # Check for completion
-                if "completed" in message.lower() or "finished" in message.lower():
+                # Check for completion ONLY on explicit audit-completion markers.
+                # We intentionally do NOT match generic words like "completed"/"finished"
+                # because the crawler has log lines such as "URL discovery completed"
+                # which caused premature completion (and UI displayed score=0).
+                completion_markers = (
+                    "analytics presence audit completed",
+                    "audit completed successfully",
+                    "all analysis complete",
+                )
+                msg_lower = str(message).lower()
+                if any(marker in msg_lower for marker in completion_markers):
                     real_time_status["status"] = "COMPLETED"
                     real_time_status["progress_percentage"] = 100
+                    real_time_status["current_activity"] = "Audit completed"
                     break
         
         # If audit exists in database, update status

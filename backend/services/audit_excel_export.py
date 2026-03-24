@@ -39,6 +39,17 @@ DEFAULT_IMPACT = "Incomplete analytics leads to unreliable reporting and weaker 
 PASS_IMPACT = "No business impact; tracking is in place."
 
 
+class _FailedUrlPlaceholder:
+    """Placeholder for failed URL rows in Excel export (has scenario-like attributes)."""
+    scenario_id = "analysis_failed"
+    scenario_title = "Analysis failed"
+    status = "FAIL"
+    recommendation = "Check network connectivity and URL accessibility"
+
+    def __init__(self, details: str):
+        self.details = details or "Page could not be analyzed"
+
+
 def _get_impact(scenario_id: str, status: str) -> str:
     """Return business impact for a scenario (PASS = no impact, else mapped or default)."""
     if status == "PASS":
@@ -102,6 +113,24 @@ def build_export_data(
     pages_by_url = _get_pages_by_url(scenarios, audit.url or "")
     analyzed_urls = sorted(pages_by_url.keys())
 
+    # Add failed URLs to pages_by_url so all attempted URLs appear in report
+    technical_details = audit.technical_details or {}
+    failed_url_details = technical_details.get("failed_url_details") or []
+    if isinstance(failed_url_details, list):
+        for failed in failed_url_details:
+            if isinstance(failed, dict):
+                failed_url = (failed.get("url") or "").strip()
+                if failed_url:
+                    normalized_failed = _normalize_url(failed_url)
+                    if normalized_failed not in pages_by_url:
+                        # Create placeholder scenario for failed URL (object with required attrs)
+                        placeholder = _FailedUrlPlaceholder(
+                            failed.get("error") or "Page could not be analyzed"
+                        )
+                        pages_by_url[normalized_failed] = [(placeholder, 0)]
+    # Rebuild analyzed_urls to include failed URLs
+    analyzed_urls = sorted(pages_by_url.keys())
+
     # Summary rows for Excel
     generated = datetime.utcnow().strftime("%Y-%m-%d %H:%M:%S UTC")
     header = {
@@ -120,6 +149,8 @@ def build_export_data(
         "failed_scenarios": audit.failed_scenarios,
         "warning_scenarios": audit.warning_scenarios,
     }
+    technical_details = audit.technical_details or {}
+    scroll_depth_metrics = technical_details.get("scroll_depth_analysis") or {}
 
     # Page-based rows: by URL, then scenario rows
     page_rows: List[Dict[str, Any]] = []
@@ -140,6 +171,7 @@ def build_export_data(
         "page_rows": page_rows,
         "pages_by_url": pages_by_url,
         "analyzed_urls": analyzed_urls,
+        "scroll_depth_metrics": scroll_depth_metrics,
     }
 
 
@@ -153,6 +185,7 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
     summary = export_data["summary"]
     pages_by_url = export_data["pages_by_url"]
     analyzed_urls = export_data["analyzed_urls"]
+    scroll_depth_metrics = export_data.get("scroll_depth_metrics") or {}
 
     # ----- Sheet 1: Summary -----
     ws_summary = wb.active
@@ -180,7 +213,20 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
 
     # ----- Sheet 2: Page Results -----
     ws_pages = wb.create_sheet("Page Results", index=1)
-    page_headers = ["Page URL", "Scenario ID", "Scenario Title", "Status", "Details", "Recommendation", "Impact"]
+    page_headers = [
+        "Page URL",
+        "Scenario ID",
+        "Scenario Title",
+        "Status",
+        "Details",
+        "Recommendation",
+        "Impact",
+        "Scroll Events",
+        "Adobe Scroll Calls",
+        "WebSDK Scroll Calls",
+        "GA4 Scroll Calls",
+        "GA4 Scroll Percents",
+    ]
     row_num = 1
     for col_idx, h in enumerate(page_headers, start=1):
         ws_pages.cell(row=row_num, column=col_idx, value=h)
@@ -199,6 +245,21 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             ws_pages.cell(row=row_num, column=5, value=(scenario.details or "")[:1000])
             ws_pages.cell(row=row_num, column=6, value=(scenario.recommendation or "")[:1000])
             ws_pages.cell(row=row_num, column=7, value=impact[:1000])
+            # Populate structured scroll-depth metrics only for scroll scenario rows.
+            if (scenario.scenario_id or "") == "scroll_depth_tracking":
+                ga4_percents = scroll_depth_metrics.get("ga4_scroll_percents") or []
+                ga4_percents_text = ", ".join([str(p) for p in ga4_percents]) if ga4_percents else "N/A"
+                ws_pages.cell(row=row_num, column=8, value=scroll_depth_metrics.get("scroll_events_count", 0))
+                ws_pages.cell(row=row_num, column=9, value=scroll_depth_metrics.get("adobe_analytics_scroll_count", 0))
+                ws_pages.cell(row=row_num, column=10, value=scroll_depth_metrics.get("websdk_scroll_count", 0))
+                ws_pages.cell(row=row_num, column=11, value=scroll_depth_metrics.get("ga4_scroll_count", 0))
+                ws_pages.cell(row=row_num, column=12, value=ga4_percents_text[:1000])
+            else:
+                ws_pages.cell(row=row_num, column=8, value="")
+                ws_pages.cell(row=row_num, column=9, value="")
+                ws_pages.cell(row=row_num, column=10, value="")
+                ws_pages.cell(row=row_num, column=11, value="")
+                ws_pages.cell(row=row_num, column=12, value="")
             row_num += 1
         row_num += 1  # empty row between URL groups
 

@@ -50,6 +50,7 @@ export interface AnalyticsPresenceAudit {
   technical_details?: {
     audit_type?: string  // "launch" | "aep_websdk"
     config_id?: string
+    failed_url_details?: Array<{ url: string; error?: string; url_index?: number; error_type?: string }>
     interact_ee_requests?: string[]
     issues_by_category?: Record<string, number>
     tag_performance?: any
@@ -92,6 +93,7 @@ export interface AnalyticsPresenceScenario {
   scenario_id: string
   scenario_title: string
   status: string
+  source_url?: string
   evidence: string[]
   details: string
   recommendation: string

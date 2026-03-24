@@ -1,5 +1,6 @@
 import asyncio
 import json
+import re
 from urllib.parse import urlparse, parse_qs
 from playwright.async_api import async_playwright
 from .cta_tracking_engine import handle_cookie_consent
@@ -25,30 +26,80 @@ def _is_ga4_collect_url(u: str) -> bool:
         ("/g/collect" in u_low or "/collect" in u_low)
     )
 
-def _parse_ga4_event_from_url(u: str) -> dict:
-    """Best-effort parse of GA4 event name, tracking id, and scroll percent from URL query params."""
-    try:
-        parsed = urlparse(u)
-        qs = parse_qs(parsed.query)
+def _first(qs: dict, key: str):
+    values = qs.get(key)
+    return values[0] if values else None
 
-        def first(key: str):
-            v = qs.get(key)
-            return v[0] if v else None
+def _extract_percent(value: str):
+    """Extract numeric scroll percent from a free-form label/value."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    # Handles values like 25, 25%, "Scrolled 50%".
+    m = re.search(r"(\d{1,3})(?:\.\d+)?\s*%?", text)
+    if not m:
+        return None
+    return m.group(1)
+
+def _merge_qs_from_url_and_post_data(u: str, post_data: str = None) -> dict:
+    """Merge GA4 query params with form-encoded POST payload when available."""
+    parsed = urlparse(u)
+    merged = parse_qs(parsed.query or "")
+    if isinstance(post_data, str) and post_data.strip():
+        body_qs = parse_qs(post_data.strip())
+        for k, vals in body_qs.items():
+            merged.setdefault(k, []).extend(vals if isinstance(vals, list) else [vals])
+    return merged
+
+def _parse_ga4_event_from_request(u: str, post_data: str = None) -> dict:
+    """Best-effort parse of GA4 event details from URL query and POST data."""
+    try:
+        qs = _merge_qs_from_url_and_post_data(u, post_data)
 
         # GA4 generally uses `en=<event_name>` for v=2 beacons
-        event_name = first("en") or first("t")
-        tracking_id = first("tid")
+        event_name = _first(qs, "en") or _first(qs, "t")
+        tracking_id = _first(qs, "tid")
+        category = _first(qs, "ep.category") or _first(qs, "category")
+        action = _first(qs, "ep.action") or _first(qs, "action")
+        label = _first(qs, "ep.label") or _first(qs, "ep.event_label")
 
         # Common ways scroll depth may be encoded by implementations/templates
-        percent = (
-            first("epn.percent_scrolled") or first("ep.percent_scrolled") or
-            first("epn.scroll_percent") or first("ep.scroll_percent") or
-            first("ep.event_label") or first("ep.label")
+        raw_percent = (
+            _first(qs, "epn.percent_scrolled") or _first(qs, "ep.percent_scrolled") or
+            _first(qs, "epn.scroll_percent") or _first(qs, "ep.scroll_percent") or
+            label
         )
+        percent = _extract_percent(raw_percent) if raw_percent else None
 
-        return {"event_name": event_name, "tracking_id": tracking_id, "percent": percent}
+        return {
+            "event_name": event_name,
+            "tracking_id": tracking_id,
+            "category": category,
+            "action": action,
+            "label": label,
+            "percent": percent,
+        }
     except Exception:
-        return {"event_name": None, "tracking_id": None, "percent": None}
+        return {
+            "event_name": None,
+            "tracking_id": None,
+            "category": None,
+            "action": None,
+            "label": None,
+            "percent": None,
+        }
+
+def _is_ga4_scroll_event(event: dict) -> bool:
+    """Return True when GA4 payload semantics indicate a scroll event."""
+    name = str(event.get("event_name") or "").strip().lower()
+    category = str(event.get("category") or "").strip().lower()
+    action = str(event.get("action") or "").strip().lower()
+    scroll_names = {"scroll", "scroll depth", "page_scroll"}
+    if name in scroll_names:
+        return True
+    return "scroll" in category and "scroll" in action
 
 class ScrollDepthAnalyzer:
     def __init__(self, url):
@@ -90,13 +141,17 @@ class ScrollDepthAnalyzer:
 
         # GA4 detection (NEW)
         elif _is_ga4_collect_url(url):
-            ga4 = _parse_ga4_event_from_url(url)
+            ga4 = _parse_ga4_event_from_request(url, getattr(request, "post_data", None))
             event_data = {
                 'type': GA4_TYPE,
                 'url': url,
                 'event_name': ga4.get('event_name'),
                 'tracking_id': ga4.get('tracking_id'),
+                'category': ga4.get('category'),
+                'action': ga4.get('action'),
+                'label': ga4.get('label'),
                 'percent': ga4.get('percent'),
+                'is_scroll_event': _is_ga4_scroll_event(ga4),
                 'during_scroll': not self.page_loaded
             }
 
@@ -238,14 +293,19 @@ async def _perform_scroll_sequence(page) -> None:
 
 def _build_analysis_result(page_load_events: list, scroll_events: list) -> dict:
     """Build analysis result dictionary"""
-    result = "PASS" if len(scroll_events) > 0 else "FAIL"
+    # Only count GA4 hits that are semantically scroll events.
+    effective_scroll_events = [
+        e for e in scroll_events
+        if e.get('type') != GA4_TYPE or e.get('is_scroll_event')
+    ]
+    result = "PASS" if len(effective_scroll_events) > 0 else "FAIL"
     adobe_scroll = sum(1 for e in scroll_events if e['type'] == ADOBE_ANALYTICS_TYPE)
     websdk_scroll = sum(1 for e in scroll_events if e['type'] == WEBSDK_TYPE)
-    ga4_scroll = sum(1 for e in scroll_events if e.get('type') == GA4_TYPE)
+    ga4_scroll = sum(1 for e in scroll_events if e.get('type') == GA4_TYPE and e.get('is_scroll_event'))
 
     ga4_percents = []
     for e in scroll_events:
-        if e.get('type') == GA4_TYPE and e.get('percent'):
+        if e.get('type') == GA4_TYPE and e.get('is_scroll_event') and e.get('percent'):
             ga4_percents.append(str(e.get('percent')))
     
     return {
@@ -296,13 +356,17 @@ async def run_scroll_depth_analysis(page, url, logger=None):
             else:
                 page_load_events.append(event)
         elif _is_ga4(req_url):
-            ga4 = _parse_ga4_event_from_url(req_url)
+            ga4 = _parse_ga4_event_from_request(req_url, getattr(request, "post_data", None))
             event = {
                 'type': GA4_TYPE,
                 'url': req_url,
                 'event_name': ga4.get('event_name'),
                 'tracking_id': ga4.get('tracking_id'),
+                'category': ga4.get('category'),
+                'action': ga4.get('action'),
+                'label': ga4.get('label'),
                 'percent': ga4.get('percent'),
+                'is_scroll_event': _is_ga4_scroll_event(ga4),
             }
             if page_loaded:
                 scroll_events.append(event)
