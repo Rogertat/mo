@@ -50,6 +50,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
+  const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
 
   const handleCancelClick = () => {
     if (!auditSessionId || isCancelling || isCancelled) return
@@ -122,6 +123,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   }
 
   useEffect(() => {
+    // Reset per-session incremental state to avoid skipping logs from new audits.
+    lastLogIndexRef.current = 0
+    currentProgressRef.current = 5
+    delayedLogTimersRef.current.forEach((timerId) => clearTimeout(timerId))
+    delayedLogTimersRef.current = []
+
     const isMultiUrl = depth !== "single"
     const auditMode = isMultiUrl ? 'multi-URL' : 'single-page'
     const pageCount = isMultiUrl ? ` (${depth} pages)` : ''
@@ -138,9 +145,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
   // Helper function to create delayed log update
     const createDelayedLogUpdate = (logLine: string, delay: number) => {
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
       setLogs(prevLogs => [...prevLogs, logLine])
       }, delay)
+      delayedLogTimersRef.current.push(timerId)
     }
 
   // Helper function to add logs with streaming effect
@@ -506,6 +514,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
       // Check for explicit completion status first
       if (statusData.status === 'COMPLETED') {
+        // Ensure the latest server logs are pulled before final completion handling.
+        await fetchLogs()
         handleCompletionStatus(logs)
         return
       }
@@ -561,6 +571,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       if (pollingRef.current) {
         clearInterval(pollingRef.current)
       }
+      delayedLogTimersRef.current.forEach((timerId) => clearTimeout(timerId))
+      delayedLogTimersRef.current = []
     }
   }, [auditSessionId, depth])
 

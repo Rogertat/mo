@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback } from "react"
+import { useState, useEffect, useCallback, useRef } from "react"
 import { useSearchParams, useNavigate } from "react-router-dom"
 import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
@@ -21,9 +21,9 @@ export default function AuditPage() {
   const initialDepth = searchParams.get('auditDepth') // Get depth from URL
   const skipLoading = searchParams.get('skipLoading') === 'true' // Skip loading view for completed audits
   
-  const [view, setView] = useState<"dashboard" | "loading" | "results">(
-    isOpenedInNewTab && initialAuditSessionId 
-      ? (skipLoading ? "results" : "loading") 
+  const [view, setView] = useState<"dashboard" | "checking" | "loading" | "results">(
+    isOpenedInNewTab && initialAuditSessionId
+      ? (skipLoading ? "results" : "checking")
       : "dashboard"
   )
   const [isCheckingAuditStatus, setIsCheckingAuditStatus] = useState(false)
@@ -43,6 +43,17 @@ export default function AuditPage() {
     initialAuditSessionId || null
   )
   const [projects, setProjects] = useState<any[]>([])
+  const hasCheckedInitialAuditStatusRef = useRef(false)
+  const hasSwitchedToResultsRef = useRef(false)
+
+  const switchToResultsOnce = useCallback((auditId?: number | null) => {
+    if (hasSwitchedToResultsRef.current) return
+    hasSwitchedToResultsRef.current = true
+    if (auditId && auditId !== currentAuditId) {
+      setCurrentAuditId(auditId)
+    }
+    setView("results")
+  }, [currentAuditId])
 
   // Load projects on component mount
   useEffect(() => {
@@ -77,14 +88,16 @@ export default function AuditPage() {
 
   // Check audit status when opened from new tab (e.g., via eye icon) to skip loading if already completed
   useEffect(() => {
-    if (isOpenedInNewTab && initialAuditSessionId && !isCheckingAuditStatus) {
+    if (isOpenedInNewTab && initialAuditSessionId && !hasCheckedInitialAuditStatusRef.current) {
+      hasCheckedInitialAuditStatusRef.current = true
+
       // If skipLoading is true, we already know it's completed, just set the IDs and go to results
       if (skipLoading) {
         if (initialAuditId) {
           setCurrentAuditId(parseInt(initialAuditId))
         }
         setCurrentAuditSessionId(initialAuditSessionId)
-        setView("results")
+        switchToResultsOnce(initialAuditId ? parseInt(initialAuditId) : null)
         return
       }
       
@@ -127,14 +140,14 @@ export default function AuditPage() {
               setCurrentAuditId(audit.id)
             }
             setCurrentAuditSessionId(initialAuditSessionId)
-            setView("results")
+            switchToResultsOnce(audit?.id ?? null)
           } else {
             // Audit is still in progress, show loading view
             if (audit?.id) {
               setCurrentAuditId(audit.id)
             }
             setCurrentAuditSessionId(initialAuditSessionId)
-            // View is already set to "loading" by default
+            setView("loading")
           }
         } catch (error) {
           console.error('Error checking audit status:', error)
@@ -143,6 +156,7 @@ export default function AuditPage() {
           if (initialAuditId) {
             setCurrentAuditId(parseInt(initialAuditId))
           }
+          setView("loading")
         } finally {
           setIsCheckingAuditStatus(false)
         }
@@ -150,7 +164,7 @@ export default function AuditPage() {
       
       checkAuditStatus()
     }
-  }, [isOpenedInNewTab, initialAuditSessionId, initialAuditId, isCheckingAuditStatus, skipLoading])
+  }, [isOpenedInNewTab, initialAuditSessionId, initialAuditId, skipLoading, switchToResultsOnce])
 
   // Auto-show results if auditId or auditSessionId is in URL (for saved audit results)
   useEffect(() => {
@@ -164,10 +178,10 @@ export default function AuditPage() {
       }
       // Switch to results view after a brief delay to ensure state is set
       setTimeout(() => {
-        setView("results")
+        switchToResultsOnce(initialAuditId ? parseInt(initialAuditId) : null)
       }, 100)
     }
-  }, [initialAuditId, initialAuditSessionId, isOpenedInNewTab, view])
+  }, [initialAuditId, initialAuditSessionId, isOpenedInNewTab, view, switchToResultsOnce])
 
   // Helper: Map database status to clean UI status
   const getCleanStatus = (dbStatus: string): string => {
@@ -359,6 +373,7 @@ export default function AuditPage() {
       loadProjects()
       setTimeout(() => loadProjects(), 1000)
       setChosenAuditType(auditType)
+      hasSwitchedToResultsRef.current = false
       setView("loading")
       const auditPageUrl =
         `/audit?fromNewTab=true&projectId=${selectedProject.id}` +
@@ -488,11 +503,11 @@ export default function AuditPage() {
     // Switch to results view - ensure we have either auditId or auditSessionId
     if (finalAuditId || currentAuditSessionId) {
       console.log('Switching to results view. AuditId:', finalAuditId, 'SessionId:', currentAuditSessionId)
-      setView("results")
+      switchToResultsOnce(finalAuditId ?? null)
     } else {
       console.error('Cannot switch to results: missing both auditId and auditSessionId')
     }
-  }, [currentAuditId, currentAuditSessionId])
+  }, [currentAuditId, currentAuditSessionId, switchToResultsOnce])
   
   useAuditStatusPolling(view, currentAuditSessionId, handleAuditCompleted)
   
@@ -506,7 +521,7 @@ export default function AuditPage() {
       if (finalResults?.audit_id && finalResults.audit_id !== currentAuditId) {
         setCurrentAuditId(finalResults.audit_id)
       }
-      setView("results")
+      switchToResultsOnce(finalResults?.audit_id ?? currentAuditId)
     }
 
     auditWebSocket.onComplete(handleWebSocketComplete)
@@ -515,7 +530,7 @@ export default function AuditPage() {
     return () => {
       auditWebSocket.disconnect()
     }
-  }, [view, currentAuditSessionId, currentAuditId])
+  }, [view, currentAuditSessionId, currentAuditId, switchToResultsOnce])
   
   // Listen for completion and cancellation messages from audit loading component
   useEffect(() => {
@@ -526,7 +541,7 @@ export default function AuditPage() {
         if (event.data?.auditId && event.data.auditId !== currentAuditId) {
           setCurrentAuditId(event.data.auditId)
         }
-        setView("results")
+        switchToResultsOnce(event.data?.auditId ?? currentAuditId)
       } else if (event.data?.type === 'audit_cancelled') {
         console.log('Received audit cancellation message, returning to dashboard')
         setView("dashboard")
@@ -545,7 +560,7 @@ export default function AuditPage() {
         if (event.detail?.auditId && event.detail.auditId !== currentAuditId) {
           setCurrentAuditId(event.detail.auditId)
         }
-        setView("results")
+        switchToResultsOnce(event.detail?.auditId ?? currentAuditId)
       }
     }
     
@@ -570,7 +585,7 @@ export default function AuditPage() {
       window.removeEventListener('auditCompleted', handleCustomEvent as EventListener)
       window.removeEventListener('auditCancelled', handleCancellationEvent as EventListener)
     }
-  }, [currentAuditId])
+  }, [currentAuditId, switchToResultsOnce])
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -584,6 +599,14 @@ export default function AuditPage() {
                    onProjectRefresh={loadProjects}
                  />
                )}
+        {view === "checking" && (
+          <div className="flex min-h-screen items-center justify-center p-8">
+            <div className="text-center">
+              <h2 className="text-xl font-semibold text-gray-900">Loading audit...</h2>
+              <p className="mt-2 text-sm text-gray-600">Checking latest audit status</p>
+            </div>
+          </div>
+        )}
         {view === "loading" && (
           <AuditLoading
             depth={auditDepth}
@@ -712,7 +735,7 @@ function useAuditStatusPolling(
 
     let active = true
     let timer: any = null
-    let backoffMs = 1500
+    let backoffMs = 800
     let disableStatusEndpoint = false
 
     // Define completed statuses that indicate audit is finished
@@ -752,13 +775,13 @@ function useAuditStatusPolling(
         backoffMs = newBackoff
       }
       
-      // Continue polling with exponential backoff
+      // Continue polling with a tighter backoff so completion is detected faster.
       timer = setTimeout(poll, backoffMs)
-      backoffMs = Math.min(backoffMs * 1.2, 5000) // Slower growth, max 5s
+      backoffMs = Math.min(backoffMs * 1.2, 2500)
     }
 
-    // Start polling immediately (reduced from 8 seconds to give faster feedback)
-    timer = setTimeout(poll, 2000)
+    // Start polling almost immediately so completed audits switch to results quickly.
+    timer = setTimeout(poll, 300)
 
     return () => {
       active = false
