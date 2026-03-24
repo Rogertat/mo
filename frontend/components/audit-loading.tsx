@@ -500,7 +500,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       if (statusData.status === 'COMPLETED') {
         // Ensure the latest server logs are pulled before final completion handling.
         await fetchLogs()
-        handleCompletionStatus(logs)
+        handleCompletionStatus()
         return
       }
 
