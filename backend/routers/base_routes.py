@@ -2642,14 +2642,28 @@ def get_audit_logs(audit_session_id: str):
 @router.get("/api/analytics-presence-audit/{audit_session_id}/status", tags=["AnalyticsPresenceAudit"])
 def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
     """Get real-time audit status and progress"""
-    from services.audit_logger import AuditLogManager
     from sqlmodel import select
+    from models import AuditSessionLogDB
     
     try:
-        # Get audit logs for real-time status (non-blocking)
+        # Read only a recent window of logs to keep status endpoint fast under heavy sessions.
         logs = []
         try:
-            logs = AuditLogManager.get_audit_logs(audit_session_id)
+            recent_logs_stmt = (
+                select(AuditSessionLogDB)
+                .where(AuditSessionLogDB.audit_session_id == audit_session_id)
+                .order_by(AuditSessionLogDB.created_date.desc())
+                .limit(50)
+            )
+            db_logs = db.exec(recent_logs_stmt).all()
+            # Reverse to maintain chronological processing order expected below.
+            db_logs = list(reversed(db_logs))
+            logs = [{
+                "timestamp": log.created_date.isoformat() if getattr(log, "created_date", None) else None,
+                "level": log.level,
+                "message": log.message,
+                "data": getattr(log, "data", None) or None,
+            } for log in db_logs]
         except Exception as log_error:
             logger.warning(f"Could not fetch audit logs for {audit_session_id}: {log_error}")
         
