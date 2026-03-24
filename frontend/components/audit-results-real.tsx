@@ -500,7 +500,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const fetchAuditData = async (id: number) => {
     try {
       setLoading(true)
-      // Fetch audit by ID directly
+      // Fetch core audit record first so the page can render quickly.
       const audit = await AuditApiService.getAuditById(id)
       
       if (audit) {
@@ -509,18 +509,25 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           ...audit,
           recommendations: Array.isArray(audit.recommendations) ? audit.recommendations : []
         })
-        
-        if (audit.id) {
-          const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
-          setScenarios(scenariosData)
-        }
       }
       
       setError(null)
+      // Unblock UI immediately after core audit payload is available.
+      setLoading(false)
+
+      // Load scenarios in background to avoid blocking initial results render.
+      if (audit?.id) {
+        try {
+          const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
+          setScenarios(scenariosData)
+        } catch (scenarioErr) {
+          console.error("Error fetching audit scenarios:", scenarioErr)
+          setScenarios([])
+        }
+      }
     } catch (err) {
       console.error("Error fetching audit data:", err)
       setError("Failed to load audit results")
-    } finally {
       setLoading(false)
     }
   }
@@ -542,7 +549,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
     
     try {
-      setLoading(true)
+      // Keep loading state only for the first attempt; retries should not hard-reset UI repeatedly.
+      if (retryCount === 0) {
+        setLoading(true)
+      }
       const audit = await AuditApiService.getAuditBySessionId(sessionId)
       if (audit && audit.id) {
         // Normalize recommendations to ensure it's always an array
@@ -550,9 +560,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           ...audit,
           recommendations: Array.isArray(audit.recommendations) ? audit.recommendations : []
         })
-        const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
-        setScenarios(scenariosData)
         setLoading(false)
+
+        // Load scenarios in background to reduce time on full-screen spinner.
+        try {
+          const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
+          setScenarios(scenariosData)
+        } catch (scenarioErr) {
+          console.error("Error fetching audit scenarios:", scenarioErr)
+          setScenarios([])
+        }
         
         // If audit is completed, stop any further retries
         if (isAuditCompleted(audit.overall_status)) {
