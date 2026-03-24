@@ -7,6 +7,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 from collections import defaultdict
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -14,7 +15,7 @@ from urllib.parse import parse_qs, urlparse
 
 from playwright.async_api import async_playwright
 
-from core_services import AsyncXrapper
+from core_services import AsyncXrapper, ValidationCancelledError
 
 logger = logging.getLogger(__name__)
 
@@ -129,11 +130,16 @@ class GtmDataLayerService:
     No snippet injection; reads window.dataLayer and observes GA4 beacons.
     """
 
-    def __init__(self, headless: bool = True, log_capture=None):
+    def __init__(self, headless: bool = True, log_capture=None, cancel_event: threading.Event | None = None):
         self.console: List[Dict[str, Any]] = []
         self.url_url = ""
         self.headless = headless
         self.log_capture = log_capture
+        self._cancel_event = cancel_event
+
+    def _raise_if_cancelled(self) -> None:
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            raise ValidationCancelledError("Validation cancelled by user request")
 
     def _log(self, msg: str) -> None:
         if self.log_capture:
@@ -149,15 +155,24 @@ class GtmDataLayerService:
         self._log(f"Target URL: {website_url}")
         self._log(f"Headless: {self.headless}")
         self._ga4_events_for_url = defaultdict(list)
+        self._raise_if_cancelled()
 
-        xr = AsyncXrapper(base_url=f"{website_url}/", headless=self.headless)
+        xr = AsyncXrapper(
+            base_url=f"{website_url}/",
+            headless=self.headless,
+            cancel_event=self._cancel_event,
+        )
         url_list = await xr.run(website_url)
+        self._raise_if_cancelled()
         total_url = len(url_list)
         self._log(f"Found {total_url} URLs to test")
+        self._raise_if_cancelled()
 
         for countt, url in enumerate(url_list, 1):
+            self._raise_if_cancelled()
             await self._process_single_url(url, countt, total_url)
 
+        self._raise_if_cancelled()
         self._log(f"Data collection completed. Processed {total_url} pages")
         final_output = self._process_console_data()
         return total_url, total_url, final_output

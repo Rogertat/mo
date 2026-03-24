@@ -33,7 +33,14 @@ import {
 
 import { useProgress } from "@/context/progress-context"
 import { ProjectPagination } from "@/components/project-pagination"
-import { ValidationApi, type ValidationResponse, type ValidationResults, type ValidationLogs } from "@/lib/api/validation-api"
+import {
+  beginValidateSyncRequest,
+  ValidationApi,
+  type ValidationRequest,
+  type ValidationResponse,
+  type ValidationResults,
+  type ValidationLogs,
+} from "@/lib/api/validation-api"
 import { useValidationApi } from "@/hooks/use-api-config"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -129,6 +136,30 @@ export default function XrapperPage() {
   const [refreshInterval, setRefreshInterval] = useState<NodeJS.Timeout | null>(null)
   const [pythonServiceConnected, setPythonServiceConnected] = useState<boolean | null>(null)
   const validationApi = useValidationApi()
+
+  const isValidationConflictError = (err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err)
+    return msg.includes("409") || msg.toLowerCase().includes("already in progress")
+  }
+
+  const startValidationRequest = (payload: ValidationRequest) => {
+    const pending = beginValidateSyncRequest(payload)
+    if (pending === null) {
+      setValidationError("A validation is already running. Please wait until it finishes.")
+      return false
+    }
+    setValidationError(null)
+    pending.catch((err: unknown) => {
+      if (isValidationConflictError(err)) {
+        setValidationError(
+          "A validation run is already in progress. Wait for it to finish before starting another.",
+        )
+      } else {
+        setValidationError(err instanceof Error ? err.message : "Validation failed")
+      }
+    })
+    return true
+  }
 
   // Helper function to normalize URL input
   const normalizeUrl = (input: string): string => {
@@ -367,7 +398,7 @@ export default function XrapperPage() {
           headless: true,
           validation_type: validationType
         }
-        ValidationApi.validateSync(validationPayload)
+        if (!startValidationRequest(validationPayload)) return
         navigate('/xrapper/results')
         setIsRunXrapperModalOpen(false)
       } catch (error) {
@@ -755,7 +786,11 @@ export default function XrapperPage() {
             <Button 
               className="mt-4" 
               variant="outline"
-              onClick={() => setValidationError(null)}
+              onClick={() => {
+                console.info("Validation error dismiss: redirecting to validate log page")
+                setValidationError(null)
+                navigate("/xrapper/results")
+              }}
             >
               Dismiss
             </Button>
@@ -973,7 +1008,7 @@ export default function XrapperPage() {
                               website_url: normalizedProjectUrl || undefined,
                               headless: true
                             }
-                            ValidationApi.validateSync(validationPayload)
+                            if (!startValidationRequest(validationPayload)) return
                             navigate('/xrapper/results')
                           } catch (error) {
                             setValidationError(error instanceof Error ? error.message : 'Validation failed')
