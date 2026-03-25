@@ -81,6 +81,37 @@ export interface ImplementationStep {
   error?: string | null;
 }
 
+/** In-flight deploy job for a project (resume process UI). */
+export interface ActiveImplementation {
+  project_id: number;
+  implementation_id: string;
+  config_id: number | null;
+}
+
+/**
+ * List deploy processes still running on the server (auto_tag_status = implementing).
+ */
+export async function fetchActiveImplementations(): Promise<
+  ActiveImplementation[]
+> {
+  const response = await fetch(
+    `${API_CONFIG.BASE_URL}/autotag/active-implementations`,
+    {
+      method: "GET",
+      headers: {
+        "Cache-Control": "no-cache",
+        Pragma: "no-cache",
+      },
+    }
+  );
+  if (!response.ok) {
+    throw new Error(
+      `Failed to fetch active implementations: ${response.statusText}`
+    );
+  }
+  return response.json();
+}
+
 export interface ImplementationStatus {
   implementation_id: string;
   status: "pending" | "running" | "completed" | "error";

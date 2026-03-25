@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { useParams, useSearchParams } from "react-router-dom";
+import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import {
   Card,
   CardContent,
@@ -26,6 +26,7 @@ import {
   ImplementationStatus,
   pollImplementationStatus,
   PollImplementationResponse,
+  fetchActiveImplementations,
 } from "@/lib/api/autotag-api";
 import { Link } from "react-router-dom";
 import { Label } from "@/components/ui/label";
@@ -70,6 +71,7 @@ interface Log {
 export default function AutoTagProcessPage() {
   const { id } = useParams();
   const [searchParams] = useSearchParams();
+  const navigate = useNavigate();
   const implementationId = searchParams.get("implementationId");
 
   const projectId = useMemo(() => {
@@ -108,6 +110,29 @@ export default function AutoTagProcessPage() {
     setCurrentMainStep("auto-tag");
     setCurrentSubStep(isCompleted ? "paste-code" : "configure");
   }, [setCurrentMainStep, setCurrentSubStep, isCompleted]);
+
+  // Restore ?implementationId when user returns via /auto-tag/process/:id (e.g. configure "Create Deploy" or stale bookmark).
+  useEffect(() => {
+    if (implementationId || projectId == null) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const list = await fetchActiveImplementations();
+        const found = list.find((a) => a.project_id === projectId);
+        if (!cancelled && found) {
+          navigate(
+            `/auto-tag/process/${projectId}?implementationId=${encodeURIComponent(found.implementation_id)}`,
+            { replace: true }
+          );
+        }
+      } catch {
+        /* no-op: mock / empty flow below */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [implementationId, projectId, navigate]);
 
   // Function to add logs
   const addLog = (level: string, message: string) => {

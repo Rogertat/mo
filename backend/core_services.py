@@ -18,6 +18,13 @@ import platform
 import threading
 import uuid
 
+
+class ValidationCancelledError(Exception):
+    """Raised when the user aborts validation via the API cancel signal."""
+
+    pass
+
+
 class TimestampFormatter(logging.Formatter):
     def format(self, record):
         # Create timestamp in [HH:MM:SS AM/PM] format
@@ -51,10 +58,11 @@ class LogCapture:
 class AsyncXrapper:
     """Async version that replicates xrapper_module.py exactly"""
     
-    def __init__(self, base_url, headless=True):
+    def __init__(self, base_url, headless=True, cancel_event: threading.Event | None = None):
         self.base_url = base_url
         self.collected_urls = []
         self.headless = headless
+        self._cancel_event = cancel_event
 
     async def extract_links(self, entry_url):
         urls = []
@@ -104,6 +112,10 @@ class AsyncXrapper:
                 print(f"📊 XRAPPER: Found {url_count} anchor tags")
                 
                 for i in range(url_count):
+                    if self._cancel_event is not None and self._cancel_event.is_set():
+                        logging.info("XRAPPER: link extraction stopped (validation abort)")
+                        await browser.close()
+                        raise ValidationCancelledError("Validation cancelled by user request")
                     try:
                         a_tag = page.locator("a").nth(i)
                         if await a_tag.is_visible():
@@ -120,6 +132,8 @@ class AsyncXrapper:
                 print(f" XRAPPER: Successfully extracted {len(urls)} URLs")
                 await browser.close()
         
+        except ValidationCancelledError:
+            raise
         except Exception as e:
             print(f"❌ XRAPPER: Browser error: {str(e)}")
             logging.error("Error in extract_links: %s", e)
@@ -139,12 +153,17 @@ class AsyncXrapper:
 class AsyncDataLayerService:
     """Async version that replicates data_layer.py exactly"""
     
-    def __init__(self, headless=True, log_capture=None):
+    def __init__(self, headless=True, log_capture=None, cancel_event: threading.Event | None = None):
         self.console = []
         self.total_url = 0
         self.url_url = ""
         self.headless = headless
         self.log_capture = log_capture
+        self._cancel_event = cancel_event
+
+    def _raise_if_cancelled(self) -> None:
+        if self._cancel_event is not None and self._cancel_event.is_set():
+            raise ValidationCancelledError("Validation cancelled by user request")
 
     def _log_initialization(self, website_url: str):
         """Log initialization information"""
@@ -167,7 +186,11 @@ class AsyncDataLayerService:
             self.log_capture.add_log("INFO: Validating URLs...")
         
         # Get URL list using async xrapper
-        xr = AsyncXrapper(base_url="%s/" % website_url, headless=self.headless)
+        xr = AsyncXrapper(
+            base_url="%s/" % website_url,
+            headless=self.headless,
+            cancel_event=self._cancel_event,
+        )
         return xr.run(website_url)
 
     def _log_url_processing(self, total_url: int, url_list):
@@ -344,20 +367,24 @@ class AsyncDataLayerService:
     async def extract_data_layers(self, website_url: str):
         try:
             self._log_initialization(website_url)
-            
+            self._raise_if_cancelled()
+
             # Get URL list using async xrapper
             url_list = await self._process_url_list(website_url)
+            self._raise_if_cancelled()
             total_url = len(url_list)
             countt = 0
             
             self._log_url_processing(total_url, url_list)
             
             for url in url_list:
+                self._raise_if_cancelled()
                 countt = countt + 1
                 await self._process_single_url(url, countt, total_url)
             
             if self.log_capture:
                 self.log_capture.add_log("INFO: Processing collected data...")
+            self._raise_if_cancelled()
             
             # Process and group the data
             final_output = self._process_console_data()
@@ -371,7 +398,9 @@ class AsyncDataLayerService:
             print(final_output)
             
             return total_url, countt, final_output
-            
+
+        except ValidationCancelledError:
+            raise
         except Exception as e:
             logging.error("Error in data layer extraction: %s", e)
             raise
@@ -605,7 +634,9 @@ class ExactValidationService:
     PAGELOAD_MISSING_ERROR = "PageLoad is missing in the Url"
     FORMLOAD_MISSING_ERROR = "Formload is missing since it is form page"
     FORMSTART_MISSING_ERROR = "FormStart is missing since it is form page"
-    
+    # Synthetic URL when no per-page payload exists (aligns with GTM validation service)
+    GLOBAL_ISSUE_URL = "__global__"
+
     def __init__(self, log_capture=None):
         self.summary = []
         self.negative_log = []
@@ -658,7 +689,8 @@ class ExactValidationService:
             if row is None:
                 print("ERROR: No project found with ID: %s" % project_id)
                 connection.close()
-                return None, self._generate_default_summary(total_pages, scanned_pages)
+                msg = "No project found for id %s" % project_id
+                return None, self._generate_failure_summary(total_pages, scanned_pages, msg)
 
             print("SUCCESS: Project found. Row length: %s" % len(row))
             
@@ -675,8 +707,9 @@ class ExactValidationService:
 
         except Exception as db_error:
             print("DATABASE ERROR: %s" % str(db_error))
-            print("DEBUG: Database connection failed, will use _generate_default_summary")
-            return None, self._generate_default_summary(total_pages, scanned_pages)
+            print("DEBUG: Database connection failed, returning failure summary")
+            msg = "Database error while loading project: %s" % str(db_error)
+            return None, self._generate_failure_summary(total_pages, scanned_pages, msg)
 
     def _parse_validation_data(self, res_output: str, res_output1: str, total_pages: int, scanned_pages: int):
         """Parse JSON data with error handling"""
@@ -691,7 +724,17 @@ class ExactValidationService:
 
         except json.JSONDecodeError as json_error:
             print("JSON PARSE ERROR: %s" % str(json_error))
-            return None, None, self._generate_default_summary(total_pages, scanned_pages)
+            msg = "Invalid project configuration JSON: %s" % str(json_error)
+            return None, None, self._generate_failure_summary(total_pages, scanned_pages, msg)
+
+    def _effective_summary_page_total(self, web_data: str, total_pages: int) -> int:
+        try:
+            wdl = json.loads(web_data.replace("'", '"'))
+            if isinstance(wdl, dict) and len(wdl) > 0:
+                return len(wdl)
+        except (json.JSONDecodeError, TypeError, ValueError):
+            pass
+        return total_pages
 
     def _log_web_data_info(self, web_data: str, data_layer, excel_layer):
         """Log web data processing information"""
@@ -744,11 +787,18 @@ class ExactValidationService:
             else:
                 print("⚠️ WARNING: No web data found, skipping validation")
                 print(f"🔍 web_data_layers content: {web_data_layers}")
+                self.negative_log.append({
+                    "url": self.GLOBAL_ISSUE_URL,
+                    "issue": "No page data collected for validation.",
+                })
 
         except json.JSONDecodeError as web_data_error:
             print("❌ WEB DATA PARSE ERROR: %s" % str(web_data_error))
             print(f"🔍 Failed to parse web_data: {web_data[:200]}...")
-            # Continue with empty validation
+            self.negative_log.append({
+                "url": self.GLOBAL_ISSUE_URL,
+                "issue": "Web capture data is not valid JSON: %s" % str(web_data_error),
+            })
     
     def _check_pageload_event(self, value):
         """Check if pageLoad event exists in console data"""
@@ -844,6 +894,8 @@ class ExactValidationService:
 
     async def validate_data(self, total_pages: int, scanned_pages: int, web_data: str, project_id: int):
         try:
+            self.summary = []
+            self.negative_log = []
             print(f"🚀 VALIDATION START: project_id={project_id}, total_pages={total_pages}, scanned_pages={scanned_pages}")
             print(f"🔍 WEB_DATA received: {web_data[:200]}..." if len(str(web_data)) > 200 else f"🔍 WEB_DATA received: {web_data}")
             
@@ -891,12 +943,19 @@ class ExactValidationService:
             else:
                 print("⚠️ WARNING: negative_log is empty - no validation errors found!")
             
+            summary_total = self._effective_summary_page_total(web_data, total_pages)
+            if self.log_capture:
+                self.log_capture.add_log(
+                    "INFO: Summary page total=%s (from capture keys or crawl count=%s)"
+                    % (summary_total, total_pages)
+                )
+
             # Log completion
-            self._log_completion(total_pages)
+            self._log_completion(summary_total)
 
             # Generate summary
             print("📋 STEP 4: Generating summary...")
-            results = self._generate_exact_summary(total_pages, scanned_pages)
+            results = self._generate_exact_summary(total_pages, scanned_pages, summary_total)
             print(f" VALIDATION COMPLETE: Generated summary with {results.get('failed_pages', 0)} failed pages")
             print(f"🔍 DEBUG [ENV]: validate_data returning: {results}")
             return results
@@ -910,8 +969,7 @@ class ExactValidationService:
             import traceback
             traceback.print_exc()
             logging.error("Error in validation: %s", e)
-            # Return default validation results instead of raising error
-            return self._generate_default_summary(total_pages, scanned_pages)
+            return self._generate_failure_summary(total_pages, scanned_pages, str(e))
 
     def _validate_form_load(self, key, value, data_layer, excel_layer, console_data_value):
         """Validate form load events"""
@@ -1100,45 +1158,39 @@ class ExactValidationService:
                 data = {"url": key, "issue": self.PAGELOAD_MISSING_ERROR}
                 self.negative_log.append(data)
 
-    def _generate_default_summary(self, total_pages: int, scanned_pages: int):
-        """Generate default summary when validation fails or no data is found"""
-        print("INFO: Generating default validation summary")
-        
-        # Clean up previous files right before generating new ones (prevents race conditions)
+    def _generate_failure_summary(self, total_pages: int, scanned_pages: int, issue: str) -> dict:
+        self.summary = []
         self._cleanup_previous_results()
-        
-        # Create default summary
+        count = total_pages if total_pages > 0 else 1
+        logging.error("Validation aborted: %s", issue)
+        if self.log_capture:
+            self.log_capture.add_log("ERROR: Validation could not complete: %s" % issue)
+        os.makedirs("output", exist_ok=True)
+        grouped = {"__validation__": [{"issue": issue}]}
+        with open("output/final_Error_log1.json", "w", encoding="utf-8") as f:
+            json.dump(grouped, f, indent=2, ensure_ascii=False)
         data = {
-            self.TOTAL_PAGES_KEY: str(total_pages),
-            self.FAILED_PAGES_KEY: "0",
-            self.PASSED_PAGES_KEY: str(total_pages)
+            self.TOTAL_PAGES_KEY: str(count),
+            self.FAILED_PAGES_KEY: str(count),
+            self.PASSED_PAGES_KEY: "0",
         }
         self.summary.append(data)
-        
-        # Ensure output directory exists
-        os.makedirs('output', exist_ok=True)
-        
-        # Write empty error log
-        with open("output/final_Error_log1.json", "w", encoding="utf-8") as f:
-            json.dump({}, f, indent=2, ensure_ascii=False)
-        
-        # Write summary report
         with open("output/summary_report.json", "w", encoding="utf-8") as f:
             json.dump(self.summary, f, indent=2, ensure_ascii=False)
-        
-        print("SUCCESS: Default summary report saved")
-        
         return {
-            "total_pages": total_pages,
+            "total_pages": count,
             "scanned_pages": scanned_pages,
-            "failed_pages": 0,
-            "passed_pages": total_pages,
-            "issues_count": 0
+            "failed_pages": count,
+            "passed_pages": 0,
+            "issues_count": 1,
         }
 
-    def _generate_exact_summary(self, total_pages: int, scanned_pages: int):
+    def _generate_exact_summary(
+        self, total_pages: int, scanned_pages: int, summary_page_total: int | None = None
+    ):
         """Generate exact summary like original"""
-        
+        denom = summary_page_total if summary_page_total is not None else total_pages
+
         print("SUCCESS: Validation completed. Found %s issues" % len(self.negative_log))
         print(f"🔍 DEBUG [ENV]: negative_log contents: {self.negative_log[:5]}...")  # Show first 5 errors
         print(f"🔍 DEBUG [ENV]: negative_log length: {len(self.negative_log)}")
@@ -1146,6 +1198,9 @@ class ExactValidationService:
         
         # Clean up previous files right before generating new ones (prevents race conditions)
         self._cleanup_previous_results()
+
+        failed_pages = 0
+        passed_pages = denom
 
         if len(self.negative_log) != 0:
             grouped_data = defaultdict(list)
@@ -1160,7 +1215,13 @@ class ExactValidationService:
 
             # Convert to normal dict and write to JSON
             grouped_output = dict(grouped_data)
-            failed_pages = len(grouped_output)
+            urls_with_issues = set(grouped_output.keys())
+            if urls_with_issues == {self.GLOBAL_ISSUE_URL}:
+                failed_pages = denom if denom > 0 else 1
+                passed_pages = 0
+            else:
+                failed_pages = len(grouped_output)
+                passed_pages = max(0, denom - failed_pages)
 
             # Ensure output directory exists
             os.makedirs('output', exist_ok=True)
@@ -1169,11 +1230,8 @@ class ExactValidationService:
 
             print("SUCCESS: Grouped data saved to final_Error_log1.json")
 
-            # Calculate passed pages: Total pages - Failed pages
-            passed_pages = total_pages - failed_pages
-
             data = {
-                self.TOTAL_PAGES_KEY: str(total_pages),
+                self.TOTAL_PAGES_KEY: str(denom),
                 self.FAILED_PAGES_KEY: str(failed_pages),
                 self.PASSED_PAGES_KEY: str(passed_pages)
             }
@@ -1181,9 +1239,9 @@ class ExactValidationService:
         else:
             # No errors found, all pages passed
             data = {
-                self.TOTAL_PAGES_KEY: str(total_pages),
+                self.TOTAL_PAGES_KEY: str(denom),
                 self.FAILED_PAGES_KEY: "0",
-                self.PASSED_PAGES_KEY: str(total_pages)
+                self.PASSED_PAGES_KEY: str(denom)
             }
             self.summary.append(data)
 
@@ -1193,10 +1251,10 @@ class ExactValidationService:
         print("SUCCESS: Summary report saved to summary_report.json")
 
         result = {
-            "total_pages": total_pages,
+            "total_pages": denom,
             "scanned_pages": scanned_pages,
             "failed_pages": failed_pages if len(self.negative_log) != 0 else 0,
-            "passed_pages": passed_pages if len(self.negative_log) != 0 else total_pages,
+            "passed_pages": passed_pages if len(self.negative_log) != 0 else denom,
             "issues_count": len(self.negative_log)
         }
         print(f"🔍 DEBUG [ENV]: _generate_exact_summary returning: {result}")
