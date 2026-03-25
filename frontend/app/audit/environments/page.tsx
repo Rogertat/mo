@@ -319,11 +319,12 @@ export default function EnvironmentDetailsPage() {
     setShowCustomUrlDialog(false)
 
     try {
-      // Run audit for the first URL (or all URLs in sequence)
+      // Run a single audit session across all provided URLs (backend supports urls[])
       const firstUrl = urls[0]
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: selectedEnvironment.projectId,
         url: firstUrl,
+        urls,
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: 'single',
@@ -344,8 +345,7 @@ export default function EnvironmentDetailsPage() {
       const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent('single')}&auditType=${encodeURIComponent("launch")}`
       navigate(auditUrl)
 
-      // If multiple URLs, they will be queued/handled by the audit system
-      // For now, we open the tab for the first URL
+      // The backend will audit all provided URLs under the same session.
 
       // Reload data after starting audit
       setTimeout(() => {
