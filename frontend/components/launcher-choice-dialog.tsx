@@ -37,6 +37,7 @@ interface LauncherChoiceDialogProps {
 
 const AUDIT_TYPE_LABELS: Record<AuditType, string> = {
   adobe_launch: "Adobe Launch",
+  aep_websdk: "AEP Web SDK",
   gtm: "Google Tag Manager (GTM)",
 }
 

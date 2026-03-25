@@ -1,11 +1,12 @@
 import { ApiClient, API_CONFIG } from './api-config'
 
 // Types for audit data
-export type AuditType = 'adobe_launch' | 'gtm'
+export type AuditType = 'adobe_launch' | 'aep_websdk' | 'gtm'
 
 export interface AuditRequest {
   project_id: number
   url: string
+  urls?: string[]
   enable_proxy_rotation?: boolean
   max_concurrent?: number
   audit_depth?: string
