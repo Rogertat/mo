@@ -44,6 +44,7 @@ import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
 import { ScanResultStep } from "@/components/scan-result-step";
 import { AuditDepthDialog } from "@/components/audit-depth-dialog";
 import { AuditApiService } from "@/lib/audit-api";
+import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
 import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
@@ -769,6 +770,16 @@ export default function Dashboard() {
         title: "Audit Started!",
         description: "Your audit has been started successfully. Redirecting...",
       });
+
+      if (result.audit_session_id) {
+        saveActiveAuditSession({
+          auditSessionId: result.audit_session_id,
+          auditId: result.audit_id ?? null,
+          projectId: createdProject.id,
+          auditDepth: cleanDepth,
+          auditType: String(cleanAuditType),
+        })
+      }
 
       setTimeout(() => {
         const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;

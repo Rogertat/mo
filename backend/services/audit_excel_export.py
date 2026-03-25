@@ -55,6 +55,11 @@ def _get_impact(scenario_id: str, status: str) -> str:
     if status == "PASS":
         return PASS_IMPACT
     sid = (scenario_id or "").strip()
+    if status == "INFO" and (sid == "gtm_cta_tracking" or sid.startswith("gtm_cta_")):
+        return (
+            "Informational: submit-style CTA was tested without full form submission; "
+            "GA4 activity was observed — confirm production form-submit tracking separately."
+        )
     if sid in SCENARIO_BUSINESS_IMPACT:
         return SCENARIO_BUSINESS_IMPACT[sid]
     for key in SCENARIO_BUSINESS_IMPACT:

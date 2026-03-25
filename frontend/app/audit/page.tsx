@@ -10,6 +10,12 @@ import { LauncherChoiceDialog } from "@/components/launcher-choice-dialog"
 import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { AuditApiService, type AuditType } from "@/lib/audit-api"
+import {
+  saveActiveAuditSession,
+  readActiveAuditSession,
+  clearActiveAuditSession,
+  buildAuditPageSearchParams,
+} from "@/lib/active-audit-session"
 
 export default function AuditPage() {
   const navigate = useNavigate()
@@ -45,10 +51,12 @@ export default function AuditPage() {
   const [projects, setProjects] = useState<any[]>([])
   const hasCheckedInitialAuditStatusRef = useRef(false)
   const hasSwitchedToResultsRef = useRef(false)
+  const hasRestoredFromStorageRef = useRef(false)
 
   const switchToResultsOnce = useCallback((auditId?: number | null) => {
     if (hasSwitchedToResultsRef.current) return
     hasSwitchedToResultsRef.current = true
+    clearActiveAuditSession()
     if (auditId && auditId !== currentAuditId) {
       setCurrentAuditId(auditId)
     }
@@ -85,6 +93,87 @@ export default function AuditPage() {
       console.log('📊 Depth loaded from URL:', initialDepth)
     }
   }, [projects, initialProjectId, initialDepth])
+
+  // Restore in-progress (or just-finished) audit when returning to bare /audit after navigating away
+  useEffect(() => {
+    if (hasRestoredFromStorageRef.current) return
+    if (isOpenedInNewTab && initialAuditSessionId) return
+    if (initialAuditSessionId || initialAuditId) return
+
+    const stored = readActiveAuditSession()
+    if (!stored?.auditSessionId) return
+
+    // Only mark restored once we actually have a stored session.
+    hasRestoredFromStorageRef.current = true
+
+    const completedStatuses = [
+      "COMPLETED",
+      "PASS",
+      "WARN",
+      "FAIL",
+      "POOR",
+      "EXCELLENT",
+      "GOOD",
+      "FAIR",
+      "CRITICAL",
+    ]
+
+    hasCheckedInitialAuditStatusRef.current = true
+
+    ;(async () => {
+      // Optimistically restore UI immediately so we don't flash the dashboard while awaiting the backend.
+      setCurrentAuditId(stored.auditId ?? null)
+      setCurrentAuditSessionId(stored.auditSessionId)
+      setAuditDepth(stored.auditDepth)
+      setChosenAuditType((stored.auditType as AuditType) || "adobe_launch")
+      hasSwitchedToResultsRef.current = false
+      setView("loading")
+      navigate(`/audit?${buildAuditPageSearchParams(stored)}`, { replace: true })
+
+      try {
+        const audit = await AuditApiService.getAuditBySessionId(stored.auditSessionId)
+        const status = (audit?.overall_status ?? "").toUpperCase()
+
+        if (status === "CANCELLED" || status === "FAILED") {
+          clearActiveAuditSession()
+          setView("dashboard")
+          setSelectedProject(null)
+          setCurrentAuditId(null)
+          setCurrentAuditSessionId(null)
+          navigate("/audit", { replace: true })
+          return
+        }
+
+        if (audit && completedStatuses.includes(status)) {
+          clearActiveAuditSession()
+          if (audit.id) setCurrentAuditId(audit.id)
+          setCurrentAuditSessionId(stored.auditSessionId)
+          setAuditDepth(stored.auditDepth)
+          setChosenAuditType((stored.auditType as AuditType) || "adobe_launch")
+          const synced: Parameters<typeof buildAuditPageSearchParams>[0] = {
+            ...stored,
+            auditId: audit.id ?? stored.auditId,
+          }
+          navigate(`/audit?${buildAuditPageSearchParams(synced)}&skipLoading=true`, { replace: true })
+          switchToResultsOnce(audit.id ?? null)
+          return
+        }
+
+        // Still running; if backend has an audit id, keep it in state.
+        if (audit?.id) {
+          setCurrentAuditId(audit.id)
+        }
+      } catch {
+        // If backend lookup fails temporarily, keep showing loading view using stored session id.
+      }
+    })()
+  }, [
+    isOpenedInNewTab,
+    initialAuditSessionId,
+    initialAuditId,
+    navigate,
+    switchToResultsOnce,
+  ])
 
   // Check audit status when opened from new tab (e.g., via eye icon) to skip loading if already completed
   useEffect(() => {
@@ -367,6 +456,16 @@ export default function AuditPage() {
       if (result.audit_session_id) {
         setCurrentAuditSessionId(result.audit_session_id)
       }
+
+      if (result.audit_session_id) {
+        saveActiveAuditSession({
+          auditSessionId: result.audit_session_id,
+          auditId: result.audit_id ?? null,
+          projectId: selectedProject.id,
+          auditDepth: cleanDepth,
+          auditType: String(auditType),
+        })
+      }
       
       // Refresh projects list to show "In Progress" status.
       // The backend creates the audit record immediately with "RUNNING" status.
@@ -544,6 +643,7 @@ export default function AuditPage() {
         switchToResultsOnce(event.data?.auditId ?? currentAuditId)
       } else if (event.data?.type === 'audit_cancelled') {
         console.log('Received audit cancellation message, returning to dashboard')
+        clearActiveAuditSession()
         setView("dashboard")
         setSelectedProject(null)
         setCurrentAuditId(null)
@@ -567,6 +667,7 @@ export default function AuditPage() {
     const handleCancellationEvent = (event: CustomEvent) => {
       if (event.detail?.auditSessionId) {
         console.log('Received audit cancellation custom event, returning to dashboard')
+        clearActiveAuditSession()
         setView("dashboard")
         setSelectedProject(null)
         setCurrentAuditId(null)
