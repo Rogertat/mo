@@ -29,7 +29,9 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState, useMemo, useCallback } from "react";
+import { useNavigate } from "react-router-dom";
+import { fetchActiveImplementations } from "@/lib/api/autotag-api";
 import {
   getProjects,
   type Project,
@@ -184,6 +186,12 @@ export default function AutoTagPage() {
   });
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress();
+  const navigate = useNavigate();
+
+  /** Deploy jobs still running server-side (for resume / redirect). */
+  const [activeImplementations, setActiveImplementations] = useState<
+    { project_id: number; implementation_id: string; config_id: number | null }[]
+  >([]);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -214,6 +222,38 @@ export default function AutoTagPage() {
     setCurrentSubStep("configure");
   }, []);
 
+  const refreshActiveImplementations = useCallback(async () => {
+    try {
+      const active = await fetchActiveImplementations();
+      setActiveImplementations(active);
+    } catch (e) {
+      console.warn("Could not load active implementations:", e);
+      setActiveImplementations([]);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshActiveImplementations();
+  }, [refreshActiveImplementations]);
+
+  // If exactly one eligible project has an in-flight deploy, open its process page (sidebar "Deploy" after navigating away).
+  useEffect(() => {
+    if (allProjects.length === 0 || activeImplementations.length === 0) {
+      return;
+    }
+    const eligibleIds = new Set(allProjects.map((p) => p.id));
+    const matches = activeImplementations.filter((a) =>
+      eligibleIds.has(a.project_id)
+    );
+    if (matches.length === 1) {
+      const m = matches[0];
+      navigate(
+        `/auto-tag/process/${m.project_id}?implementationId=${encodeURIComponent(m.implementation_id)}`,
+        { replace: true }
+      );
+    }
+  }, [allProjects, activeImplementations, navigate]);
+
   // Listen for project status updates
   useEffect(() => {
     const channel = new BroadcastChannel("project-updates");
@@ -242,13 +282,14 @@ export default function AutoTagPage() {
 
         fetchProjects();
         fetchAutotagStats();
+        void refreshActiveImplementations();
       }
     };
 
     return () => {
       channel.close();
     };
-  }, []);
+  }, [refreshActiveImplementations]);
 
   const filteredAndSortedProjects = useMemo(() => {
     let currentProjects = [...allProjects];
@@ -355,6 +396,15 @@ export default function AutoTagPage() {
   );
 
   const handleOpenConfigureModal = async (project: Project) => {
+    const active = activeImplementations.find(
+      (a) => a.project_id === project.id
+    );
+    if (active) {
+      navigate(
+        `/auto-tag/process/${project.id}?implementationId=${encodeURIComponent(active.implementation_id)}`
+      );
+      return;
+    }
     try {
       // Use the ProjectsApi method instead of direct fetch
       const { ProjectsApi } = await import("@/lib/api/projects-api");
@@ -669,7 +719,27 @@ export default function AutoTagPage() {
                   </TableCell>
                   <TableCell className="text-center">{project.createdDate}</TableCell>
                   <TableCell className="text-center">
-                    <div className="flex items-center justify-center space-x-2">
+                    <div className="flex items-center justify-center flex-wrap gap-2">
+                      {activeImplementations.some(
+                        (a) => a.project_id === project.id
+                      ) && (
+                        <Button
+                          variant="default"
+                          size="sm"
+                          onClick={() => {
+                            const a = activeImplementations.find(
+                              (x) => x.project_id === project.id
+                            );
+                            if (a) {
+                              navigate(
+                                `/auto-tag/process/${project.id}?implementationId=${encodeURIComponent(a.implementation_id)}`
+                              );
+                            }
+                          }}
+                        >
+                          Resume deploy
+                        </Button>
+                      )}
                       <Button
                         variant="ghost"
                         size="sm"

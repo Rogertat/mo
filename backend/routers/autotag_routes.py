@@ -713,6 +713,39 @@ def get_autotag_configs(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving autotag configurations: {str(e)}")
 
+
+@router.get("/active-implementations", response_model=List[Dict[str, Any]])
+def get_active_implementations(db: Session = Depends(get_db)):
+    """Configs with an in-flight deploy (GTM or Adobe). Used to resume the process page after navigation."""
+    try:
+        statement = (
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.auto_tag_status == "implementing")
+            .order_by(desc(AutotagConfigureDB.updated_at))
+        )
+        rows = db.exec(statement).all()
+        seen_projects: set[int] = set()
+        out: List[Dict[str, Any]] = []
+        for config in rows:
+            if not config.implementation_id or config.project_id in seen_projects:
+                continue
+            seen_projects.add(config.project_id)
+            out.append(
+                {
+                    "project_id": config.project_id,
+                    "implementation_id": config.implementation_id,
+                    "config_id": config.id,
+                }
+            )
+        return out
+    except Exception as e:
+        logger.error(f"Error listing active implementations: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error listing active implementations: {str(e)}",
+        ) from e
+
+
 @router.get("/{autotag_id}", response_model=Autotag)
 def get_autotag_config(autotag_id: int, db: Session = Depends(get_db)):
     """Get a specific autotag configuration by ID"""
