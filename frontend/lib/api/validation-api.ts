@@ -212,8 +212,15 @@ export function beginValidateSyncRequest(
     const w = window as unknown as Window & Record<string, AbortController>;
     w[WINDOW_ABORT_KEY] = ac;
   }
+
+  // Option A: For GTM, hit the dedicated endpoint so the backend uses GTM services end-to-end.
+  const endpoint =
+    (payload.validation_type || "adobe").toLowerCase() === "gtm"
+      ? "/api/validation/validate-gtm"
+      : "/api/validation/validate-sync";
+
   return PythonApiClient.post<ValidationResponse>(
-    "/api/validation/validate-sync",
+    endpoint,
     payload,
     { signal: ac.signal },
   ).finally(() => {
