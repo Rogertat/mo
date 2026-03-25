@@ -4,6 +4,7 @@ Contains all validation-related FastAPI endpoints
 """
 
 import logging
+import threading
 from fastapi import APIRouter, HTTPException
 
 logger = logging.getLogger(__name__)
@@ -12,15 +13,156 @@ from typing import Optional, List, Dict, Any
 import requests
 import json
 import os
-from datetime import datetime
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 import pymysql
+from dotenv import load_dotenv
+
+# Ensure validation endpoints see backend/.env consistently (dev + prod)
+_ENV_PATH = Path(__file__).resolve().parent / ".env"
+if _ENV_PATH.exists():
+    load_dotenv(dotenv_path=_ENV_PATH)
+else:
+    # Fallback to default dotenv discovery (current working directory)
+    load_dotenv()
+
+try:
+    # Reuse the same DB settings the backend uses everywhere else
+    from database import MYSQL_CONFIG
+except Exception:
+    MYSQL_CONFIG = None  # type: ignore[assignment]
+
+_VALIDATION_REDIS_KEY = "xdr:validate_sync:lock"
+_VALIDATION_REDIS_TTL_SEC = 7200
+_redis_validation_lock_token: Optional[str] = None
+
+# Single-flight: one validate-sync run per process (avoids overlapping jobs and shared log corruption)
+_validation_run_lock = threading.Lock()
+_validation_run_active = False
+_validation_cancel_event = threading.Event()
+
+_SINGLEFLIGHT_AUDIT_PATH = Path(__file__).resolve().parent / "logs" / "validation_singleflight.ndjson"
+
+
+def _append_singleflight_audit(event: str, extra: Optional[Dict[str, Any]] = None) -> None:
+    try:
+        _SINGLEFLIGHT_AUDIT_PATH.parent.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "ts": datetime.now(timezone.utc).isoformat(),
+            "event": event,
+            "pid": os.getpid(),
+            "data": extra or {},
+        }
+        with open(_SINGLEFLIGHT_AUDIT_PATH, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, default=str) + "\n")
+    except Exception as exc:
+        logger.debug("singleflight audit append failed: %s", exc)
+
+
+def _redis_url_for_validation_lock() -> Optional[str]:
+    for var in ("REDIS_URL", "CELERY_BROKER_URL", "BROKER_URL"):
+        v = (os.environ.get(var) or "").strip()
+        if v.startswith("redis://"):
+            return v.split("?", 1)[0]
+    return None
+
+
+def _begin_redis_validation_lock() -> bool:
+    global _redis_validation_lock_token
+    url = _redis_url_for_validation_lock()
+    if not url:
+        return True
+    try:
+        import redis as redis_mod
+
+        client = redis_mod.from_url(
+            url,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=5,
+        )
+        token = f"{os.getpid()}:{uuid.uuid4().hex}"
+        if client.set(_VALIDATION_REDIS_KEY, token, nx=True, ex=_VALIDATION_REDIS_TTL_SEC):
+            _redis_validation_lock_token = token
+            logger.info("validation Redis lock acquired")
+            _append_singleflight_audit("redis_acquired")
+            return True
+        logger.warning("validation Redis lock denied second validate-sync")
+        _append_singleflight_audit("rejected_redis")
+        return False
+    except Exception as exc:
+        logger.warning("validation Redis lock skipped, using in-process only: %s", exc)
+        return True
+
+
+def _release_redis_validation_lock() -> None:
+    global _redis_validation_lock_token
+    token = _redis_validation_lock_token
+    _redis_validation_lock_token = None
+    if not token:
+        return
+    url = _redis_url_for_validation_lock()
+    if not url:
+        return
+    try:
+        import redis as redis_mod
+
+        client = redis_mod.from_url(
+            url,
+            decode_responses=True,
+            socket_connect_timeout=2,
+            socket_timeout=5,
+        )
+        lua = (
+            "if redis.call('get', KEYS[1]) == ARGV[1] then "
+            "return redis.call('del', KEYS[1]) else return 0 end"
+        )
+        client.eval(lua, 1, _VALIDATION_REDIS_KEY, token)
+        logger.info("validation Redis lock released")
+    except Exception as exc:
+        logger.warning("validation Redis lock release failed: %s", exc)
+
+
+def _begin_validation_run() -> bool:
+    global _validation_run_active
+    with _validation_run_lock:
+        if _validation_run_active:
+            logger.warning("validation single-flight: rejected second run")
+            _append_singleflight_audit("rejected")
+            return False
+        _validation_run_active = True
+    logger.info("validation single-flight: acquired")
+    _append_singleflight_audit("acquired")
+    return True
+
+
+def _end_validation_run() -> None:
+    global _validation_run_active
+    with _validation_run_lock:
+        _validation_run_active = False
+    logger.info("validation single-flight: released")
+    _append_singleflight_audit("released")
+
+
+def _is_validation_run_active() -> bool:
+    with _validation_run_lock:
+        return _validation_run_active
+
 
 # Import core services
 from core_services import (
-    AsyncDataLayerService, 
-    ExactValidationService, 
-    log_capture
+    AsyncDataLayerService,
+    ExactValidationService,
+    ValidationCancelledError,
+    log_capture,
 )
+
+
+def _raise_if_validation_cancelled() -> None:
+    if _validation_cancel_event.is_set():
+        raise ValidationCancelledError("Validation cancelled by user request")
+
 
 # Compound domain suffixes for apex domain detection
 _COMPOUND_SUFFIXES = {
@@ -113,9 +255,9 @@ async def validation_health():
         from services.gtm_data_layer_service import GtmDataLayerService
         from services.gtm_validation_service import GtmValidationService
 
-        log_capture.clear_logs()
-        log_capture.add_log("Health check test log")
-        logs = log_capture.get_logs()
+        # Read-only: health runs while validate-sync may be active; never clear the live buffer.
+        log_line_count = len(log_capture.get_logs())
+        logger.debug("validation health ok, log buffer lines=%s", log_line_count)
 
         return {
             "status": "healthy",
@@ -128,7 +270,7 @@ async def validation_health():
                 "GtmValidationService": "available",
                 "log_capture": "working"
             },
-            "test_logs": len(logs)
+            "log_buffer_lines": log_line_count,
         }
     except Exception as e:
         logger.error(f"Health check failed: {str(e)}")
@@ -165,22 +307,30 @@ async def _fetch_configuration_from_api() -> tuple[int, str]:
     except requests.exceptions.RequestException as e:
         raise HTTPException(status_code=500, detail=f"Failed to fetch configuration: {str(e)}")
 
-async def _initialize_validation_services(headless_mode: bool) -> tuple:
+async def _initialize_validation_services(headless_mode: bool, cancel_event: threading.Event) -> tuple:
     """Initialize Adobe validation services"""
     try:
-        data_layer_service = AsyncDataLayerService(headless=headless_mode, log_capture=log_capture)
+        data_layer_service = AsyncDataLayerService(
+            headless=headless_mode,
+            log_capture=log_capture,
+            cancel_event=cancel_event,
+        )
         validation_service = ExactValidationService(log_capture=log_capture)
         return data_layer_service, validation_service
     except Exception as service_error:
         logger.error(f"Failed to initialize services: {str(service_error)}")
         raise HTTPException(status_code=500, detail=f"Service initialization failed: {str(service_error)}")
 
-async def _initialize_gtm_validation_services(headless_mode: bool) -> tuple:
+async def _initialize_gtm_validation_services(headless_mode: bool, cancel_event: threading.Event) -> tuple:
     """Initialize GTM validation services"""
     try:
         from services.gtm_data_layer_service import GtmDataLayerService
         from services.gtm_validation_service import GtmValidationService
-        data_layer_service = GtmDataLayerService(headless=headless_mode, log_capture=log_capture)
+        data_layer_service = GtmDataLayerService(
+            headless=headless_mode,
+            log_capture=log_capture,
+            cancel_event=cancel_event,
+        )
         validation_service = GtmValidationService(log_capture=log_capture)
         return data_layer_service, validation_service
     except Exception as service_error:
@@ -334,14 +484,28 @@ def _fetch_project_data_from_db(project_id: int) -> tuple[str, str, list]:
     events_data = []
     
     try:
-        db_host = os.environ.get("DB_HOST", "localhost")
-        db_user = os.environ.get("DB_USER", "francis")
-        db_password = os.environ.get("DB_PASSWORD", "")
-        db_name = os.environ.get("DB_NAME", "acc_xdr")
+        # Prefer the shared backend DB config (database.py loads dotenv too).
+        # This avoids validation accidentally falling back to hardcoded defaults.
+        if MYSQL_CONFIG:
+            db_host = (MYSQL_CONFIG.get("host") or "").strip()
+            db_user = (MYSQL_CONFIG.get("user") or "").strip()
+            db_password = (MYSQL_CONFIG.get("password") or "")
+            db_name = (MYSQL_CONFIG.get("database") or "").strip()
+        else:
+            db_host = (os.environ.get("DB_HOST") or "").strip()
+            db_user = (os.environ.get("DB_USER") or "").strip()
+            db_password = os.environ.get("DB_PASSWORD") or ""
+            db_name = (os.environ.get("DB_NAME") or "acc_xdr").strip()
+
+        # Normalize quoted passwords (e.g. DB_PASSWORD='pass' in .env)
+        if isinstance(db_password, str):
+            db_password = db_password.strip().strip('"').strip("'")
         
-        if not db_password:
-            logger.warning("DB_PASSWORD environment variable not set, skipping database fetch")
-            raise ValueError("Database password not configured")
+        if not db_host or not db_user or not db_password:
+            logger.warning(
+                "Database env not configured for validation fetch (DB_HOST/DB_USER/DB_PASSWORD)."
+            )
+            raise ValueError("Database credentials not configured")
         
         connection = pymysql.connect(
             host=db_host,
@@ -414,16 +578,44 @@ def _build_validation_response(
         }
     }
 
+
+@router.post("/abort")
+async def validation_abort_request():
+    """Cooperative cancel: active validate-sync stops between Playwright pages or after link crawl."""
+    active = _is_validation_run_active()
+    if active:
+        _validation_cancel_event.set()
+        log_capture.add_log("INFO: Validation abort requested; stopping after current step completes.")
+        logger.info("validation abort: cancel event set")
+    else:
+        logger.info("validation abort: no active run")
+    return {"status": "abort_requested" if active else "idle", "run_active": active}
+
+
 @router.post("/validate-sync", response_model=ValidationResponse)
 async def validate_synchronous(request: ValidationRequest):
     """
     Synchronous validation that replicates exact main.py behavior
     """
-    start_time = datetime.now()
-    
+    if not _begin_redis_validation_lock():
+        logger.warning("validate-sync rejected: validation already in progress (Redis)")
+        raise HTTPException(
+            status_code=409,
+            detail="A validation run is already in progress. Wait for it to finish before starting another.",
+        )
+    local_acquired = False
     try:
+        if not _begin_validation_run():
+            logger.warning("validate-sync rejected: validation already in progress")
+            raise HTTPException(
+                status_code=409,
+                detail="A validation run is already in progress. Wait for it to finish before starting another.",
+            )
+        local_acquired = True
+        start_time = datetime.now()
+        _validation_cancel_event.clear()
         log_capture.clear_logs()
-        
+
         # Get configuration
         if not request.project_id and not request.website_url:
             project_id, url = await _fetch_configuration_from_api()
@@ -438,17 +630,27 @@ async def validate_synchronous(request: ValidationRequest):
 
         # Initialize services based on validation_type
         if validation_type == "gtm":
-            data_layer_service, validation_service = await _initialize_gtm_validation_services(headless_mode)
+            data_layer_service, validation_service = await _initialize_gtm_validation_services(
+                headless_mode, _validation_cancel_event
+            )
             print("\nRunning GTM data layer extraction...")
         else:
-            data_layer_service, validation_service = await _initialize_validation_services(headless_mode)
+            data_layer_service, validation_service = await _initialize_validation_services(
+                headless_mode, _validation_cancel_event
+            )
 
         # Run data layer extraction
         try:
             total_pages, scanned_pages, web_data = await _extract_data_layers(data_layer_service, url)
+        except ValidationCancelledError:
+            logger.info("validate-sync: extraction cancelled by user")
+            log_capture.add_log("INFO: Validation stopped by user (abort).")
+            raise HTTPException(status_code=400, detail="Validation cancelled by user")
         except Exception as extraction_error:
             logger.error(f"Data layer extraction failed: {str(extraction_error)}")
             raise HTTPException(status_code=500, detail=f"Data extraction failed: {str(extraction_error)}")
+
+        _raise_if_validation_cancelled()
 
         # Early exit: skip validation when analytics not integrated
         has_analytics, analytics_msg = _has_analytics_presence(web_data, validation_type)
@@ -456,7 +658,9 @@ async def validate_synchronous(request: ValidationRequest):
             log_capture.add_log(f"INFO: Analytics not detected. Skipping validation: {analytics_msg}")
             logger.info(f"Analytics not detected. Skipping validation: {analytics_msg}")
             raise HTTPException(status_code=400, detail=analytics_msg)
-        
+
+        _raise_if_validation_cancelled()
+
         # Run validation - use json.dumps for dict (GTM/Adobe both return dict)
         try:
             web_data_str = json.dumps(web_data) if isinstance(web_data, dict) else str(web_data)
@@ -484,17 +688,24 @@ async def validate_synchronous(request: ValidationRequest):
         print("INFO: Check the 'output' directory for results:")
         print(f"   - output/{ERROR_LOG_FILENAME}")
         print(f"   - output/{SUMMARY_REPORT_FILENAME}")
-        
+
         return _build_validation_response(
             events_data, project_title, project_domain_url,
             total_pages, scanned_pages, failed_pages, passed_pages, execution_time
         )
-        
     except HTTPException:
         raise
+    except ValidationCancelledError:
+        logger.info("validate-sync: cancelled by user")
+        log_capture.add_log("INFO: Validation stopped by user (abort).")
+        raise HTTPException(status_code=400, detail="Validation cancelled by user")
     except Exception as e:
         logging.error(f"Validation failed: {str(e)}")
         raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        if local_acquired:
+            _end_validation_run()
+        _release_redis_validation_lock()
 
 # Helper functions to reduce cognitive complexity
 def _is_file_empty_or_invalid(file_path):
@@ -579,12 +790,17 @@ async def _perform_auto_validation(project_id, website_url, db_connected):
         
         # Run validation
         await validate_synchronous(validation_request)
-        print(" AUTO-VALIDATION: Validation completed successfully")
+        logger.info("AUTO-VALIDATION: Validation completed successfully")
         
         # Add small delay to ensure files are fully written to disk
         import asyncio
         await asyncio.sleep(0.5)  # 500ms delay to ensure file I/O completion
         
+    except HTTPException as he:
+        if he.status_code == 409:
+            logger.info("AUTO-VALIDATION: Skipped, validation already in progress")
+            return None
+        raise
     except Exception as validation_error:
         print(f"❌ AUTO-VALIDATION: Validation failed: {validation_error}")
         return {
@@ -711,6 +927,7 @@ async def get_validation_status():
     return {
         "service": SERVICE_NAME,
         "status": "active",
+        "validation_in_progress": _is_validation_run_active(),
         "features": {
             "sync_validation": True,
             "headless_mode": True,
@@ -722,9 +939,10 @@ async def get_validation_status():
         },
         "endpoints": {
             "validate": "/api/validation/validate-sync",
-            "results": "/api/validation/results", 
+            "abort": "/api/validation/abort",
+            "results": "/api/validation/results",
             "logs": "/api/validation/logs",
-            "status": "/api/validation/status"
+            "status": "/api/validation/status",
         },
         "output_files": [f"output/{SUMMARY_REPORT_FILENAME}", f"output/{ERROR_LOG_FILENAME}"],
         "timestamp": datetime.now().isoformat()

@@ -31,6 +31,7 @@ import {
   getStatusColor
 } from "@/lib/audit-api"
 import type { AnalyticsPresenceAudit } from "@/lib/audit-api"
+import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import { auditWebSocket } from '@/services/audit-websocket';
 
 // Types are now imported from audit-api.ts
@@ -95,6 +96,16 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
         max_concurrent: 3,
         audit_type: "launch",
       })
+
+      if (result.audit_session_id) {
+        saveActiveAuditSession({
+          auditSessionId: result.audit_session_id,
+          auditId: result.audit_id ?? null,
+          projectId,
+          auditDepth: "single",
+          auditType: "launch",
+        })
+      }
 
       setNewAuditUrl("")
       
