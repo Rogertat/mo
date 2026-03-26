@@ -147,7 +147,21 @@ class AepWebSdkAuditEngine:
                 "interact_ee_requests": detection_results.get("interact_ee_requests", []),
                 "launch_scripts_detected": detection_results.get("launch_scripts", []),
                 "category_scores": weighted_result.get("category_scores", {}),
+                # Per-page evidence to reduce "everything looks the same" in multi-URL exports
+                "event_type_counts": detection_results.get("event_type_counts") or {},
+                "page_names_found": detection_results.get("page_names_found") or [],
+                "page_urls_found": detection_results.get("page_urls_found") or [],
+                "site_sections_found": detection_results.get("site_sections_found") or [],
             }
+            # Store per-URL scroll depth metrics so exports can show different values per page
+            if scroll_results:
+                technical_details["scroll_depth_analysis"] = {
+                    "scroll_events_count": scroll_results.get("scroll_events_count", 0),
+                    "adobe_analytics_scroll_count": scroll_results.get("adobe_analytics_scroll_count", 0),
+                    "websdk_scroll_count": scroll_results.get("websdk_scroll_count", 0),
+                    "ga4_scroll_count": scroll_results.get("ga4_scroll_count", 0),
+                    "ga4_scroll_percents": scroll_results.get("ga4_scroll_percents", []),
+                }
 
             recommendations = self._generate_recommendations(detection_results, health_score)
             if cta_results:
@@ -294,6 +308,45 @@ class AepWebSdkAuditEngine:
         console_errors = []  # Track JavaScript console errors
         request_timestamps = []  # Track request timestamps for duplicate/excessive firing detection
         page_view_evidence = []  # Valid page view: web.webPageDetails.pageViews.value=1 or eventType
+        event_type_counts: Dict[str, int] = {}
+        page_names_found: List[str] = []
+        page_urls_found: List[str] = []
+        site_sections_found: List[str] = []
+
+        def _bump_event_type(et: Optional[str]) -> None:
+            try:
+                key = (et or "unknown").strip()
+                if not key:
+                    key = "unknown"
+                event_type_counts[key] = event_type_counts.get(key, 0) + 1
+            except Exception:
+                pass
+
+        def _extract_page_fields_from_xdm(xdm: Any) -> None:
+            """
+            Best-effort extraction of page-identifying fields to make per-URL results more distinct.
+            Looks for xdm.web.webPageDetails.name / URL / siteSection.
+            """
+            try:
+                if not isinstance(xdm, dict):
+                    return
+                web = xdm.get("web")
+                if not isinstance(web, dict):
+                    return
+                wpd = web.get("webPageDetails")
+                if not isinstance(wpd, dict):
+                    return
+                name = wpd.get("name")
+                if isinstance(name, str) and name.strip():
+                    page_names_found.append(name.strip())
+                page_url = wpd.get("URL") or wpd.get("url")
+                if isinstance(page_url, str) and page_url.strip():
+                    page_urls_found.append(page_url.strip())
+                section = wpd.get("siteSection")
+                if isinstance(section, str) and section.strip():
+                    site_sections_found.append(section.strip())
+            except Exception:
+                pass
 
         async def handle_request(request):
             url_str = request.url
@@ -374,6 +427,8 @@ class AepWebSdkAuditEngine:
                                     if et and not event_type:
                                         event_type = et
                                     event_records.append({"event_type": et, "event_ts": ts})
+                                    _bump_event_type(et)
+                                    _extract_page_fields_from_xdm(xdm)
 
                             # Fallback format: payload.xdm
                             if not event_records and isinstance(payload.get("xdm"), dict):
@@ -383,6 +438,8 @@ class AepWebSdkAuditEngine:
                                 if et and not event_type:
                                     event_type = et
                                 event_records.append({"event_type": et, "event_ts": ts})
+                                _bump_event_type(et)
+                                _extract_page_fields_from_xdm(xdm)
 
                             # Last-resort: payload.eventType
                             if not event_type and payload.get("eventType"):
@@ -420,6 +477,16 @@ class AepWebSdkAuditEngine:
                             found, ev_list = AepWebSdkAuditEngine._has_valid_page_view_in_xdm(payload)
                             if found:
                                 page_view_evidence.extend(ev_list)
+                            # Extract page-identifying fields for per-URL distinct evidence
+                            try:
+                                if isinstance(payload.get("events"), list):
+                                    for ev in payload.get("events") or []:
+                                        if isinstance(ev, dict):
+                                            _extract_page_fields_from_xdm(ev.get("xdm"))
+                                elif isinstance(payload.get("xdm"), dict):
+                                    _extract_page_fields_from_xdm(payload.get("xdm"))
+                            except Exception:
+                                pass
                             # Extract Config ID from POST body if not found in URL
                             if not config_ids:
                                 # Check common Config ID field names in AEP payloads
@@ -566,6 +633,10 @@ class AepWebSdkAuditEngine:
                 "console_errors": console_errors,
                 "has_valid_page_view": has_valid_page_view,
                 "page_view_evidence": page_view_evidence,
+                "event_type_counts": event_type_counts,
+                "page_names_found": list(dict.fromkeys(page_names_found))[:10],
+                "page_urls_found": list(dict.fromkeys(page_urls_found))[:10],
+                "site_sections_found": list(dict.fromkeys(site_sections_found))[:10],
             }
 
         except Exception as e:
@@ -594,6 +665,10 @@ class AepWebSdkAuditEngine:
                 "console_errors": [],
                 "has_valid_page_view": False,
                 "page_view_evidence": [],
+                "event_type_counts": {},
+                "page_names_found": [],
+                "page_urls_found": [],
+                "site_sections_found": [],
             }
 
     async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict]:

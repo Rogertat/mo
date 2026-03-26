@@ -192,6 +192,7 @@ class ComprehensiveAuditService:
         self,
         project_id: int,
         url: str,
+        urls: List[str] = None,
         audit_depth: str = "single",
         audit_session_id: str = None,
         audit_id: int = None,
@@ -226,9 +227,29 @@ class ComprehensiveAuditService:
             # Normalize the base URL first to ensure consistent deduplication
             normalized_base_url = self._normalize_url(url)
             
-            # Discover URLs if multi-URL audit
-            urls_to_process = [normalized_base_url]  # Start with normalized base URL
-            if audit_depth_normalized != "single":
+            # Decide URL set:
+            # - If an explicit list is provided (urls[]), audit exactly those pages (deduped/normalized),
+            #   optionally capped by audit_depth (10/50/100/all). If audit_depth is "single", we still
+            #   honor the explicit list because the user intentionally selected multiple pages.
+            # - Otherwise, use crawl/discovery based on audit_depth.
+            urls_to_process = [normalized_base_url]  # default
+            explicit_urls = [u for u in (urls or []) if isinstance(u, str) and u.strip()]
+            if explicit_urls:
+                audit_logger.info(f"Explicit URL list provided: {len(explicit_urls)} URL(s)")
+                normalized_explicit = [self._normalize_url(u) for u in explicit_urls]
+                urls_to_process = list(OrderedDict.fromkeys(normalized_explicit))
+
+                # Apply depth cap only when it meaningfully restricts (10/50/100/all).
+                # If depth was "single" but user provided multiple explicit URLs, do NOT collapse to 1.
+                if audit_depth_normalized != "single" and len(urls_to_process) > url_limit:
+                    urls_to_process = urls_to_process[:url_limit]
+                    audit_logger.info(f"Limited explicit URL list to {url_limit} URLs as per audit depth")
+
+                audit_logger.info(
+                    f"Will process {len(urls_to_process)} explicit URL(s): "
+                    f"{[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}"
+                )
+            elif audit_depth_normalized != "single":
                 audit_logger.info(f"Multi-URL audit mode enabled (depth: '{audit_depth_normalized}', limit: {url_limit})")
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
