@@ -19,6 +19,7 @@ from websocket_manager import websocket_manager
 from database import get_db_session, DatabaseSessionManager, engine
 # AdvancedAnalyticsAuditEngine is the only audit engine now
 from services.url_crawler import crawl_page  # Import the URL crawler
+from services.audit_issue_counting import count_ui_aligned_total_issues
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 
 logger = logging.getLogger(__name__)
@@ -503,8 +504,15 @@ class ComprehensiveAuditService:
                     "total_scenarios": total_scenarios_calc,
                     "passed_scenarios": passed_scenarios_calc,
                     "failed_scenarios": failed_scenarios_calc,
-                    "warning_scenarios": warning_scenarios_calc
+                    "warning_scenarios": warning_scenarios_calc,
                 }
+                # Persist issue count aligned with Audit UI / Excel Summary (category-based, not raw rows)
+                evidence_summary_calc["total_issues_found"] = count_ui_aligned_total_issues(
+                    all_scenario_results,
+                    audit_root_url=normalized_base_url,
+                    requested_urls=requested_urls,
+                    failed_url_details=failed_urls or None,
+                )
 
                 # Build scenario-to-URL mapping for frontend display
                 scenario_url_mapping = []
