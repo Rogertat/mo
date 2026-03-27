@@ -55,6 +55,11 @@ def _get_impact(scenario_id: str, status: str) -> str:
     if status == "PASS":
         return PASS_IMPACT
     sid = (scenario_id or "").strip()
+    if status == "INFO" and (sid == "gtm_cta_tracking" or sid.startswith("gtm_cta_")):
+        return (
+            "Informational: submit-style CTA was tested without full form submission; "
+            "GA4 activity was observed — confirm production form-submit tracking separately."
+        )
     if sid in SCENARIO_BUSINESS_IMPACT:
         return SCENARIO_BUSINESS_IMPACT[sid]
     for key in SCENARIO_BUSINESS_IMPACT:
@@ -151,6 +156,22 @@ def build_export_data(
     }
     technical_details = audit.technical_details or {}
     scroll_depth_metrics = technical_details.get("scroll_depth_analysis") or {}
+    per_url_scroll_depth_metrics: Dict[str, Dict[str, Any]] = {}
+    try:
+        per_url_details = technical_details.get("per_url_details") or []
+        if isinstance(per_url_details, list):
+            for entry in per_url_details:
+                if not isinstance(entry, dict):
+                    continue
+                raw_url = (entry.get("url") or "").strip()
+                details = entry.get("details") or {}
+                if not raw_url or not isinstance(details, dict):
+                    continue
+                per_url_scroll = details.get("scroll_depth_analysis") or {}
+                if isinstance(per_url_scroll, dict) and per_url_scroll:
+                    per_url_scroll_depth_metrics[_normalize_url(raw_url)] = per_url_scroll
+    except Exception:
+        per_url_scroll_depth_metrics = {}
 
     # Page-based rows: by URL, then scenario rows
     page_rows: List[Dict[str, Any]] = []
@@ -172,6 +193,7 @@ def build_export_data(
         "pages_by_url": pages_by_url,
         "analyzed_urls": analyzed_urls,
         "scroll_depth_metrics": scroll_depth_metrics,
+        "per_url_scroll_depth_metrics": per_url_scroll_depth_metrics,
     }
 
 
@@ -186,6 +208,7 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
     pages_by_url = export_data["pages_by_url"]
     analyzed_urls = export_data["analyzed_urls"]
     scroll_depth_metrics = export_data.get("scroll_depth_metrics") or {}
+    per_url_scroll_depth_metrics = export_data.get("per_url_scroll_depth_metrics") or {}
 
     # ----- Sheet 1: Summary -----
     ws_summary = wb.active
@@ -234,6 +257,11 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
 
     for url_index, url in enumerate(analyzed_urls):
         scenarios_list = pages_by_url[url]
+        url_scroll_depth = (
+            per_url_scroll_depth_metrics.get(url)
+            if isinstance(per_url_scroll_depth_metrics, dict)
+            else None
+        ) or scroll_depth_metrics
         ws_pages.cell(row=row_num, column=1, value=f"URL {url_index + 1}: {url}")
         row_num += 1
         for scenario, _ in scenarios_list:
@@ -246,13 +274,14 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             ws_pages.cell(row=row_num, column=6, value=(scenario.recommendation or "")[:1000])
             ws_pages.cell(row=row_num, column=7, value=impact[:1000])
             # Populate structured scroll-depth metrics only for scroll scenario rows.
-            if (scenario.scenario_id or "") == "scroll_depth_tracking":
-                ga4_percents = scroll_depth_metrics.get("ga4_scroll_percents") or []
+            scenario_id = (scenario.scenario_id or "")
+            if scenario_id in ("scroll_depth_tracking", "aep_scroll_depth"):
+                ga4_percents = url_scroll_depth.get("ga4_scroll_percents") or []
                 ga4_percents_text = ", ".join([str(p) for p in ga4_percents]) if ga4_percents else "N/A"
-                ws_pages.cell(row=row_num, column=8, value=scroll_depth_metrics.get("scroll_events_count", 0))
-                ws_pages.cell(row=row_num, column=9, value=scroll_depth_metrics.get("adobe_analytics_scroll_count", 0))
-                ws_pages.cell(row=row_num, column=10, value=scroll_depth_metrics.get("websdk_scroll_count", 0))
-                ws_pages.cell(row=row_num, column=11, value=scroll_depth_metrics.get("ga4_scroll_count", 0))
+                ws_pages.cell(row=row_num, column=8, value=url_scroll_depth.get("scroll_events_count", 0))
+                ws_pages.cell(row=row_num, column=9, value=url_scroll_depth.get("adobe_analytics_scroll_count", 0))
+                ws_pages.cell(row=row_num, column=10, value=url_scroll_depth.get("websdk_scroll_count", 0))
+                ws_pages.cell(row=row_num, column=11, value=url_scroll_depth.get("ga4_scroll_count", 0))
                 ws_pages.cell(row=row_num, column=12, value=ga4_percents_text[:1000])
             else:
                 ws_pages.cell(row=row_num, column=8, value="")

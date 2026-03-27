@@ -965,6 +965,13 @@ class DetectLaunchersResponse(BaseModel):
 class AnalyticsPresenceAuditRequest(BaseModel):
     project_id: int = Field(..., description="Project ID to audit")
     url: str = Field(..., max_length=500, description="URL to audit")
+    urls: Optional[List[str]] = Field(
+        None,
+        description=(
+            "Optional explicit list of page URLs to audit. "
+            "When provided, backend will audit these URLs (deduped/normalized) instead of crawling from `url`."
+        ),
+    )
     enable_proxy_rotation: bool = Field(True, description="Whether to use proxy rotation")
     max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
     audit_depth: str = Field("single", description="Audit depth (single, 10, 50, 100, all)")

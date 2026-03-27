@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ProjectsApi, Project } from "@/lib/api/projects-api"
 import { AuditApiService } from "@/lib/audit-api"
+import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import { AuditDepthDialog } from "@/components/audit-depth-dialog"
 import { CustomUrlAuditDialog } from "@/components/custom-url-audit-dialog"
 import { EditProjectUrlsDialog } from "@/components/edit-project-urls-dialog"
@@ -288,8 +289,18 @@ export default function EnvironmentDetailsPage() {
       
       console.log('✅ Audit request sent with audit_depth:', cleanDepth)
 
+      if (result.audit_session_id) {
+        saveActiveAuditSession({
+          auditSessionId: result.audit_session_id,
+          auditId: result.audit_id ?? null,
+          projectId: selectedEnvironment.projectId,
+          auditDepth: cleanDepth,
+          auditType: "launch",
+        })
+      }
+
       // Redirect in same tab to audit loading view (avoids popup blockers)
-      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent("launch")}`
       navigate(auditUrl)
 
       // Reload will happen when/if user returns to this page
@@ -308,23 +319,33 @@ export default function EnvironmentDetailsPage() {
     setShowCustomUrlDialog(false)
 
     try {
-      // Run audit for the first URL (or all URLs in sequence)
+      // Run a single audit session across all provided URLs (backend supports urls[])
       const firstUrl = urls[0]
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: selectedEnvironment.projectId,
         url: firstUrl,
+        urls,
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: 'single',
         audit_type: "launch",
       })
 
+      if (result.audit_session_id) {
+        saveActiveAuditSession({
+          auditSessionId: result.audit_session_id,
+          auditId: result.audit_id ?? null,
+          projectId: selectedEnvironment.projectId,
+          auditDepth: "single",
+          auditType: "launch",
+        })
+      }
+
       // Redirect in same tab to audit loading view (custom URLs always use 'single' depth)
-      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent('single')}`
+      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent('single')}&auditType=${encodeURIComponent("launch")}`
       navigate(auditUrl)
 
-      // If multiple URLs, they will be queued/handled by the audit system
-      // For now, we open the tab for the first URL
+      // The backend will audit all provided URLs under the same session.
 
       // Reload data after starting audit
       setTimeout(() => {

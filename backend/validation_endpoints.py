@@ -17,6 +17,21 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 import pymysql
+from dotenv import load_dotenv
+
+# Ensure validation endpoints see backend/.env consistently (dev + prod)
+_ENV_PATH = Path(__file__).resolve().parent / ".env"
+if _ENV_PATH.exists():
+    load_dotenv(dotenv_path=_ENV_PATH)
+else:
+    # Fallback to default dotenv discovery (current working directory)
+    load_dotenv()
+
+try:
+    # Reuse the same DB settings the backend uses everywhere else
+    from database import MYSQL_CONFIG
+except Exception:
+    MYSQL_CONFIG = None  # type: ignore[assignment]
 
 _VALIDATION_REDIS_KEY = "xdr:validate_sync:lock"
 _VALIDATION_REDIS_TTL_SEC = 7200
@@ -469,14 +484,28 @@ def _fetch_project_data_from_db(project_id: int) -> tuple[str, str, list]:
     events_data = []
     
     try:
-        db_host = os.environ.get("DB_HOST", "localhost")
-        db_user = os.environ.get("DB_USER", "francis")
-        db_password = os.environ.get("DB_PASSWORD", "")
-        db_name = os.environ.get("DB_NAME", "acc_xdr")
+        # Prefer the shared backend DB config (database.py loads dotenv too).
+        # This avoids validation accidentally falling back to hardcoded defaults.
+        if MYSQL_CONFIG:
+            db_host = (MYSQL_CONFIG.get("host") or "").strip()
+            db_user = (MYSQL_CONFIG.get("user") or "").strip()
+            db_password = (MYSQL_CONFIG.get("password") or "")
+            db_name = (MYSQL_CONFIG.get("database") or "").strip()
+        else:
+            db_host = (os.environ.get("DB_HOST") or "").strip()
+            db_user = (os.environ.get("DB_USER") or "").strip()
+            db_password = os.environ.get("DB_PASSWORD") or ""
+            db_name = (os.environ.get("DB_NAME") or "acc_xdr").strip()
+
+        # Normalize quoted passwords (e.g. DB_PASSWORD='pass' in .env)
+        if isinstance(db_password, str):
+            db_password = db_password.strip().strip('"').strip("'")
         
-        if not db_password:
-            logger.warning("DB_PASSWORD environment variable not set, skipping database fetch")
-            raise ValueError("Database password not configured")
+        if not db_host or not db_user or not db_password:
+            logger.warning(
+                "Database env not configured for validation fetch (DB_HOST/DB_USER/DB_PASSWORD)."
+            )
+            raise ValueError("Database credentials not configured")
         
         connection = pymysql.connect(
             host=db_host,

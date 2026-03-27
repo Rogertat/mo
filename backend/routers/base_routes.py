@@ -2211,9 +2211,11 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
             passed_depth = audit_depth_value if audit_depth_value else "single"
             logger.info(f"Passing audit_depth to service: '{passed_depth}'")
             audit_type_val = getattr(request, "audit_type", None) or "launch"
+            urls_val = getattr(request, "urls", None)
             result = await service.create_comprehensive_audit(
                 project_id=request.project_id,
                 url=request.url,
+                urls=urls_val,
                 audit_depth=passed_depth,
                 audit_session_id=audit_session_id,
                 audit_id=audit_id,

@@ -179,7 +179,7 @@ const moduleFlightFallback: ValidateSyncFlightState = { inFlight: false };
 /** One flag per browser tab on window (avoids duplicate chunk/module copies each with its own closure). */
 function getValidateSyncFlightState(): ValidateSyncFlightState {
   if (typeof window !== "undefined") {
-    const w = window as Window & Record<string, unknown>;
+    const w = window as unknown as Window & Record<string, unknown>;
     if (!w[WINDOW_FLIGHT_KEY]) {
       w[WINDOW_FLIGHT_KEY] = { inFlight: false };
     }
@@ -191,7 +191,7 @@ function getValidateSyncFlightState(): ValidateSyncFlightState {
 /** Abort the browser fetch for validate-sync (same tab as beginValidateSyncRequest). */
 export function abortInflightValidateSyncFetch(): void {
   if (typeof window === "undefined") return;
-  const w = window as Window & Record<string, AbortController | undefined>;
+  const w = window as unknown as Window & Record<string, AbortController | undefined>;
   const ac = w[WINDOW_ABORT_KEY];
   if (ac) {
     ac.abort();
@@ -209,17 +209,24 @@ export function beginValidateSyncRequest(
   flight.inFlight = true;
   const ac = new AbortController();
   if (typeof window !== "undefined") {
-    const w = window as Window & Record<string, AbortController>;
+    const w = window as unknown as Window & Record<string, AbortController>;
     w[WINDOW_ABORT_KEY] = ac;
   }
+
+  // Option A: For GTM, hit the dedicated endpoint so the backend uses GTM services end-to-end.
+  const endpoint =
+    (payload.validation_type || "adobe").toLowerCase() === "gtm"
+      ? "/api/validation/validate-gtm"
+      : "/api/validation/validate-sync";
+
   return PythonApiClient.post<ValidationResponse>(
-    "/api/validation/validate-sync",
+    endpoint,
     payload,
     { signal: ac.signal },
   ).finally(() => {
     flight.inFlight = false;
     if (typeof window !== "undefined") {
-      const w = window as Window & Record<string, AbortController | undefined>;
+      const w = window as unknown as Window & Record<string, AbortController | undefined>;
       delete w[WINDOW_ABORT_KEY];
     }
   });

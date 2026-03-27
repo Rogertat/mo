@@ -1157,6 +1157,50 @@ class AdvancedAnalyticsAuditEngine:
 
         return scenarios
 
+    async def _prevent_default_next_submit_for_cta_click(self, button) -> None:
+        """
+        Block the browser's default form submission once for this element's form.
+        Click still fires so GTM/GA4 click triggers can be verified without a real POST/navigation.
+        Note: handlers that send Ajax on submit (e.g. Contact Form 7) may still run; this stops
+        the native submit action only.
+        """
+        try:
+            await button.evaluate(
+                """(el) => {
+                  const form = el.form || (el.closest && el.closest('form'));
+                  if (!form) return;
+                  form.addEventListener(
+                    'submit',
+                    (e) => { e.preventDefault(); },
+                    { capture: true, once: true }
+                  );
+                }"""
+            )
+        except Exception:
+            pass
+
+    async def _cta_element_triggers_form_submit(self, button) -> bool:
+        """True if this control is a submit button (including <button> with implicit submit type)."""
+        try:
+            return bool(
+                await button.evaluate(
+                    """(el) => {
+                      const tag = (el.tagName || '').toLowerCase();
+                      if (tag === 'input') {
+                        const t = (el.getAttribute('type') || '').toLowerCase();
+                        return t === 'submit' || t === 'image';
+                      }
+                      if (tag === 'button') {
+                        const t = (el.getAttribute('type') || 'submit').toLowerCase();
+                        return t === 'submit';
+                      }
+                      return false;
+                    }"""
+                )
+            )
+        except Exception:
+            return False
+
     async def _run_gtm_cta_checks(self, url: str) -> List[Dict[str, Any]]:
         """Click ALL CTAs and verify GA4 events fire via GTM."""
         scenarios: List[Dict[str, Any]] = []
@@ -1372,6 +1416,7 @@ class AdvancedAnalyticsAuditEngine:
             before_len = len(self.ga4_hits)
             click_t0 = 0
             queued_after_click = 0
+            was_submit_cta = False
             href = ""
             cls = ""
             href = (cta.get("href") or "").strip()
@@ -1394,6 +1439,14 @@ class AdvancedAnalyticsAuditEngine:
                     btn = page.locator(
                         f'button:has-text("{escaped_text}"), a:has-text("{escaped_text}"), [role="button"]:has-text("{escaped_text}")'
                     ).first
+
+                # Submit controls: verify click tracking without performing a real form submission.
+                try:
+                    if await self._cta_element_triggers_form_submit(btn):
+                        was_submit_cta = True
+                        await self._prevent_default_next_submit_for_cta_click(btn)
+                except Exception:
+                    pass
 
                 # Actively wait for a GA4 collect request after click (more reliable than passive logging)
                 def _is_ga4_req(req) -> bool:
@@ -1578,8 +1631,30 @@ class AdvancedAnalyticsAuditEngine:
             has_label = any(k in params for k in ("ep.link_text", "ep.section", "ep.position"))
 
             # PASS criteria: any non-false-positive GA4 event counts as PASS.
-            # Missing context params should be a recommendation, not a downgrade.
+            # Submit controls: INFO (Excel/report) — tracking verified without a real form submission.
             status = "PASS" if new_events else "FAIL"
+            if status == "PASS" and was_submit_cta:
+                status = "INFO"
+            if status == "INFO":
+                details = (
+                    f'CTA "{text}" is a form submit control; click produced GA4 event "{event_name}". '
+                    f"Native form submission was not performed during the audit."
+                )
+                recommendation = (
+                    "Submit-style CTA: GA4 activity observed on click. Confirm live form-submit tracking; "
+                    "consider a dedicated cta_click event or separate marketing button vs. send/submit for clearer reporting."
+                )
+                if not has_label:
+                    recommendation += (
+                        " Add descriptive event parameters (e.g., link_text/section/position) where possible."
+                    )
+            else:
+                details = f'CTA "{text}" click produced GA4 event "{event_name}"'
+                recommendation = (
+                    "Add descriptive event parameters (e.g., link_text/section/position) to improve reporting."
+                    if not has_label
+                    else "CTA click is correctly tracked via GA4; verify reporting in GA4."
+                )
             scenarios.append({
                 "scenario_id": "gtm_cta_tracking",
                 "scenario_title": "GTM CTA tracking via GA4",
@@ -1587,12 +1662,8 @@ class AdvancedAnalyticsAuditEngine:
                 "evidence": [
                     f'CTA "{text}" click produced GA4 event "{event_name}"'
                 ],
-                "details": f'CTA "{text}" click produced GA4 event "{event_name}"',
-                "recommendation": (
-                    "Add descriptive event parameters (e.g., link_text/section/position) to improve reporting."
-                    if not has_label
-                    else "CTA click is correctly tracked via GA4; verify reporting in GA4."
-                ),
+                "details": details,
+                "recommendation": recommendation,
             })
 
         # Summary logs so audit output explains filtering/click coverage clearly
@@ -1708,15 +1779,35 @@ class AdvancedAnalyticsAuditEngine:
         except Exception:
             pass
 
-        # Broaden form detection for modals / dynamic UIs (some flows use role-based or data attributes)
-        forms = page.locator("form, [role='form'], [data-form], [data-testid*='form']")
+        # Prefer real <form> tags. Fall back to broader detection only when no visible <form> is found.
+        # Also: number forms based on the visible forms we actually test (avoids confusing "Form #6" when
+        # the user sees only one form on the page).
+        forms = page.locator("form")
         count = await forms.count()
-        if count == 0:
+        visible_form_indices: List[int] = []
+        for fi in range(count):
+            try:
+                if await forms.nth(fi).is_visible():
+                    visible_form_indices.append(fi)
+            except Exception:
+                continue
+
+        if not visible_form_indices:
+            forms = page.locator("form, [role='form'], [data-form], [data-testid*='form']")
+            count = await forms.count()
+            for fi in range(count):
+                try:
+                    if await forms.nth(fi).is_visible():
+                        visible_form_indices.append(fi)
+                except Exception:
+                    continue
+
+        if not visible_form_indices:
             return scenarios
 
         # Aggregate form-start coverage across all visible forms on the page.
         # This avoids confusing reports where one form is correctly tracked but another isn't.
-        visible_forms = 0
+        visible_forms = len(visible_form_indices)
         forms_with_start = 0
         start_missing_forms: List[int] = []
         start_mismatch_forms: List[Dict[str, Any]] = []
@@ -1739,12 +1830,9 @@ class AdvancedAnalyticsAuditEngine:
             except Exception:
                 pass
 
-        # Iterate over all visible forms
-        for fi in range(count):
+        # Iterate over visible forms only (renumbered 1..N for reporting)
+        for display_index, fi in enumerate(visible_form_indices, start=1):
             form = forms.nth(fi)
-            if not await form.is_visible():
-                continue
-            visible_forms += 1
 
             # ========== FORM START DETECTION ==========
             # Check for form start events before submission
@@ -1852,7 +1940,7 @@ class AdvancedAnalyticsAuditEngine:
                     if not form_start_detected:
                         if len(start_events) == 0:
                             # Track missing start for this form; we will summarize after checking all forms.
-                            start_missing_forms.append(fi + 1)
+                            start_missing_forms.append(display_index)
                         else:
                             # GA4 events fired, but none match expected form start naming patterns
                             observed = []
@@ -1861,10 +1949,10 @@ class AdvancedAnalyticsAuditEngine:
                                     observed.append(e.get("eventName") or "unknown_event")
                             except Exception:
                                 observed = ["unknown_event"]
-                            start_mismatch_forms.append({"form_index": fi + 1, "observed_events": observed})
+                            start_mismatch_forms.append({"form_index": display_index, "observed_events": observed})
                     else:
                         forms_with_start += 1
-                        start_detected_forms.add(fi + 1)
+                        start_detected_forms.add(display_index)
             except Exception:
                 # If form start simulation fails, continue to form submission check
                 pass
@@ -1943,7 +2031,7 @@ class AdvancedAnalyticsAuditEngine:
                         await fallback_btn.click(timeout=5000, force=True)
                     else:
                         # If we cannot find a clickable submit, skip this form
-                        _drop_start_flags(fi + 1)
+                        _drop_start_flags(display_index)
                         continue
 
                 # Increased wait after submit; best-effort network idle to capture delayed GA4 hits
@@ -1954,7 +2042,7 @@ class AdvancedAnalyticsAuditEngine:
                     pass
             except Exception:
                 # If this form cannot be submitted safely, skip to the next one
-                _drop_start_flags(fi + 1)
+                _drop_start_flags(display_index)
                 continue
 
             new_events = self.ga4_hits[before_len:]
@@ -1963,15 +2051,15 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_id": "gtm_form_submit_missing",
                     "scenario_title": "GTM form submission not tracked in GA4",
                     "status": "FAIL",
-                    "evidence": [f"Form #{fi + 1} on {url} submitted but no GA4 event detected"],
-                    "details": f"[{self._page_label(url)}] Form #{fi + 1} submission did not trigger any GA4 collect hit in the observed window.",
+                    "evidence": [f"Form #{display_index} on {url} submitted but no GA4 event detected"],
+                    "details": f"[{self._page_label(url)}] Form #{display_index} submission did not trigger any GA4 collect hit in the observed window.",
                     "recommendation": "Configure a GTM tag to send a GA4 event on form submission with form context.",
                 })
                 continue
 
             # If start wasn't detected during the "start" interaction phase, but a form_start-like event appears
             # during submission, count it as start coverage to avoid false negatives (common in custom setups).
-            if (fi + 1) not in start_detected_forms:
+            if display_index not in start_detected_forms:
                 try:
                     submission_has_start = False
                     for ev in new_events:
@@ -1988,14 +2076,14 @@ class AdvancedAnalyticsAuditEngine:
 
                     if submission_has_start:
                         # Remove from missing/mismatch lists if previously recorded
-                        if (fi + 1) in start_missing_forms:
-                            start_missing_forms = [x for x in start_missing_forms if x != (fi + 1)]
+                        if display_index in start_missing_forms:
+                            start_missing_forms = [x for x in start_missing_forms if x != display_index]
                         if start_mismatch_forms:
                             start_mismatch_forms = [
-                                m for m in start_mismatch_forms if m.get("form_index") != (fi + 1)
+                                m for m in start_mismatch_forms if m.get("form_index") != display_index
                             ]
                         forms_with_start += 1
-                        start_detected_forms.add(fi + 1)
+                        start_detected_forms.add(display_index)
                 except Exception:
                     pass
 
@@ -2016,8 +2104,8 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_id": "gtm_form_tracking",
                 "scenario_title": "GTM form tracking via GA4",
                 "status": status,
-                "evidence": [f'Form #{fi + 1} submit on {url} triggered GA4 event "{event_name}" with params {params}'],
-                "details": f'[{self._page_label(url)}] Form #{fi + 1} submit produced GA4 event "{event_name}"',
+                "evidence": [f'Form #{display_index} submit on {url} triggered GA4 event "{event_name}" with params {params}'],
+                "details": f'[{self._page_label(url)}] Form #{display_index} submit produced GA4 event "{event_name}"',
                 "recommendation": (
                     "Add ep.form_id, ep.form_name, ep.step and ep.result to form submit events for richer reporting."
                     if status == "WARN"

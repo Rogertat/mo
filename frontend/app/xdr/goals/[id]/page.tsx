@@ -1436,7 +1436,8 @@ export default function GoalDefinition() {
     fetchGoals();
   }, [project]);
 
-  // Auto-select goals from audit categories (only when triggered by Fix Now button)
+  // Auto-select goals from audit categories (triggered by Fix Now button).
+  // This intentionally overrides saved selections for the current visit.
   useEffect(() => {
     const autoSelect = searchParams.get('autoSelect');
     const auditCategoriesParam = searchParams.get('auditCategories');
@@ -1445,12 +1446,10 @@ export default function GoalDefinition() {
     // 1. autoSelect is true (set by Fix Now button)
     // 2. We have audit categories in query params
     // 3. Goals are loaded
-    // 4. No saved completeDetails exists (to avoid conflicts with saved data)
     if (
       autoSelect === 'true' && 
       auditCategoriesParam && 
-      goals.length > 0 && 
-      !completeDetails
+      goals.length > 0
     ) {
       const auditCategories = auditCategoriesParam.split(',').map(cat => cat.trim());
       const goalNames = getGoalNamesFromAuditCategories(auditCategories);
@@ -1471,11 +1470,11 @@ export default function GoalDefinition() {
         console.warn('Available goals:', goals.map(g => g.name));
       }
     }
-  }, [searchParams, goals, completeDetails]);
+  }, [searchParams, goals]);
 
   // New useEffect to populate initial selections when details are loaded
   useEffect(() => {
-    if (completeDetails) {
+    if (completeDetails && searchParams.get('autoSelect') !== 'true') {
       console.log("Starting initialization process...");
       console.log("Complete details:", completeDetails);
 
@@ -1559,7 +1558,7 @@ export default function GoalDefinition() {
             setSelectedMappings(mappingsToSelect);
             setIsInitialized(true); // Mark initialization as complete
             console.log("Initialization complete!");
-          } else if (searchParams.get('autoSelect') === 'true' && !completeDetails) {
+          } else if (searchParams.get('autoSelect') === 'true') {
             // Auto-select all mappings for selected goals when coming from audit
             // This should run regardless of isInitialized state when in auto-select mode
             const allMappingsForSelectedGoals = categories
@@ -1617,7 +1616,7 @@ export default function GoalDefinition() {
           setKpis(fetchedKpis);
 
           // Auto-select all KPIs when coming from audit
-          if (searchParams.get('autoSelect') === 'true' && !completeDetails) {
+          if (searchParams.get('autoSelect') === 'true') {
             const allKpiIds = fetchedKpis.map(kpi => kpi.kpi_id);
             if (allKpiIds.length > 0) {
               console.log('Auto-selecting all KPIs:', allKpiIds);

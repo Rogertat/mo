@@ -19,6 +19,7 @@ import {
   ChevronDown,
   Settings,
   AlertTriangle,
+  Search,
 } from "lucide-react"
 import {
   DropdownMenu,
@@ -138,6 +139,7 @@ const issueCategories = [
   { name: "Library Validation", count: 0, icon: Settings, color: "bg-cyan-100 text-cyan-600" },
   { name: "Interaction Tracking Audit", count: 0, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
   { name: "Form & Engagement Tracking Audit", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
+  { name: "Internal Search Audit", count: 0, icon: Search, color: "bg-violet-100 text-violet-700" },
   { name: "Error Detection", count: 0, icon: AlertCircle, color: "bg-red-100 text-red-600" },
   { name: "Tracking Stability Audit", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-600" },
   { name: "Tag Firing Behavior", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
@@ -190,6 +192,7 @@ const CATEGORY_IMPACT: Record<string, string> = {
   'Library Validation': 'Implementation issues may cause data routing problems and inconsistent reporting.',
   'Interaction Tracking Audit': 'Cannot measure CTAs; conversion funnel and campaign effectiveness are invisible.',
   'Form & Engagement Tracking Audit': 'Form engagement and content interaction not measured; poor user behavior insights.',
+  'Internal Search Audit': 'Internal search behavior is not measurable; content discoverability and search optimization remain unclear.',
   'Error Detection': 'Error page visits not captured; broken UX and lost opportunities not visible.',
   'Tracking Stability Audit': 'Unstable tracking; data gaps and unreliable personalization.',
   'Tag Firing Behavior': 'Duplicate or excessive tracking; potential data inflation and cost.',
@@ -842,6 +845,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     
     // Interaction Tracking Audit - Check FIRST to catch CTA tracking scenarios
     if (
+      title.includes('search keyword') ||
+      title.includes('search result') ||
+      title.includes('searches with result') ||
+      title.includes('searches without result') ||
+      title.includes('internal search') ||
+      (title.includes('search') && title.includes('tracking')) ||
+      id.includes('search')
+    ) {
+      return 'Internal Search Audit';
+    }
+
+    if (
       title.includes('button click') || 
       title.includes('click tracking') ||
       title.includes('link tracking parameters') ||
@@ -960,6 +975,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           ? 'Interaction tracking not configured properly'
           : category === 'Form & Engagement Tracking Audit'
             ? 'Form and engagement tracking not configured properly'
+            : category === 'Internal Search Audit'
+              ? 'Internal search tracking not configured properly'
             : category === 'Error Detection'
               ? 'Error page tagging not configured properly'
               : category === 'Tag Firing Behavior'
@@ -1091,6 +1108,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         return 'Interaction tracking not configured properly';
       } else if (category === 'Form & Engagement Tracking Audit') {
         return 'Form and engagement tracking not configured properly';
+      } else if (category === 'Internal Search Audit') {
+        return 'Internal search tracking not configured properly';
       } else if (category === 'Error Detection') {
         return 'Error page tagging not configured properly';
       } else if (category === 'Tag Firing Behavior') {
@@ -1298,6 +1317,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     'library validation': 'Library Validation',
     'interaction tracking audit': 'Interaction Tracking Audit',
     'form & engagement tracking audit': 'Form & Engagement Tracking Audit',
+    'internal search audit': 'Internal Search Audit',
+    'internal search tracking': 'Internal Search Audit',
     'error detection': 'Error Detection',
     'tracking stability audit': 'Tracking Stability Audit',
     'tag firing behavior': 'Tag Firing Behavior',
@@ -1408,11 +1429,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     };
     
     const totalIssuesCount = countTotalIssues();
-    
+    const persistedIssues = evidenceSummary.total_issues_found;
+    const usePersistedIssueCount =
+      typeof persistedIssues === "number" && !Number.isNaN(persistedIssues);
+
     return {
       totalPagesScanned: evidenceSummary.requested_pages || evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
       scanningTime: evidenceSummary.scanning_time || 'N/A',
-      totalIssuesFound: totalIssuesCount || categoryIssues.length || auditData?.failed_scenarios || 0,
+      totalIssuesFound: usePersistedIssueCount
+        ? persistedIssues
+        : totalIssuesCount || categoryIssues.length || auditData?.failed_scenarios || 0,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,
       activeTags: evidenceSummary.active_tags || auditData?.passed_scenarios || 0,
       failedTags: evidenceSummary.failed_tags || auditData?.failed_scenarios || 0,

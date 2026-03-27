@@ -19,6 +19,7 @@ from websocket_manager import websocket_manager
 from database import get_db_session, DatabaseSessionManager, engine
 # AdvancedAnalyticsAuditEngine is the only audit engine now
 from services.url_crawler import crawl_page  # Import the URL crawler
+from services.audit_issue_counting import count_ui_aligned_total_issues
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 
 logger = logging.getLogger(__name__)
@@ -192,6 +193,7 @@ class ComprehensiveAuditService:
         self,
         project_id: int,
         url: str,
+        urls: List[str] = None,
         audit_depth: str = "single",
         audit_session_id: str = None,
         audit_id: int = None,
@@ -226,9 +228,29 @@ class ComprehensiveAuditService:
             # Normalize the base URL first to ensure consistent deduplication
             normalized_base_url = self._normalize_url(url)
             
-            # Discover URLs if multi-URL audit
-            urls_to_process = [normalized_base_url]  # Start with normalized base URL
-            if audit_depth_normalized != "single":
+            # Decide URL set:
+            # - If an explicit list is provided (urls[]), audit exactly those pages (deduped/normalized),
+            #   optionally capped by audit_depth (10/50/100/all). If audit_depth is "single", we still
+            #   honor the explicit list because the user intentionally selected multiple pages.
+            # - Otherwise, use crawl/discovery based on audit_depth.
+            urls_to_process = [normalized_base_url]  # default
+            explicit_urls = [u for u in (urls or []) if isinstance(u, str) and u.strip()]
+            if explicit_urls:
+                audit_logger.info(f"Explicit URL list provided: {len(explicit_urls)} URL(s)")
+                normalized_explicit = [self._normalize_url(u) for u in explicit_urls]
+                urls_to_process = list(OrderedDict.fromkeys(normalized_explicit))
+
+                # Apply depth cap only when it meaningfully restricts (10/50/100/all).
+                # If depth was "single" but user provided multiple explicit URLs, do NOT collapse to 1.
+                if audit_depth_normalized != "single" and len(urls_to_process) > url_limit:
+                    urls_to_process = urls_to_process[:url_limit]
+                    audit_logger.info(f"Limited explicit URL list to {url_limit} URLs as per audit depth")
+
+                audit_logger.info(
+                    f"Will process {len(urls_to_process)} explicit URL(s): "
+                    f"{[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}"
+                )
+            elif audit_depth_normalized != "single":
                 audit_logger.info(f"Multi-URL audit mode enabled (depth: '{audit_depth_normalized}', limit: {url_limit})")
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
@@ -482,8 +504,15 @@ class ComprehensiveAuditService:
                     "total_scenarios": total_scenarios_calc,
                     "passed_scenarios": passed_scenarios_calc,
                     "failed_scenarios": failed_scenarios_calc,
-                    "warning_scenarios": warning_scenarios_calc
+                    "warning_scenarios": warning_scenarios_calc,
                 }
+                # Persist issue count aligned with Audit UI / Excel Summary (category-based, not raw rows)
+                evidence_summary_calc["total_issues_found"] = count_ui_aligned_total_issues(
+                    all_scenario_results,
+                    audit_root_url=normalized_base_url,
+                    requested_urls=requested_urls,
+                    failed_url_details=failed_urls or None,
+                )
 
                 # Build scenario-to-URL mapping for frontend display
                 scenario_url_mapping = []
