@@ -147,8 +147,9 @@ export function transformAuditData(
     }
 
     if (type === 'aep_websdk') {
-      // AEP Web SDK audits: only AEP-specific scenarios
-      return id.startsWith('aep_');
+      // AEP Web SDK: aep_* scenarios plus 404/error-page tagging from page404_tracking_engine
+      // (scenario_id page404_error_tagging — not aep_-prefixed but part of AEP audit runs)
+      return id.startsWith('aep_') || id === 'page404_error_tagging';
     }
 
     // Default (launch / adobe): exclude GA4 and AEP-only scenarios
