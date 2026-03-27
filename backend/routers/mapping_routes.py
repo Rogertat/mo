@@ -1039,6 +1039,9 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 
                 if hasattr(event, 'datalayer_event_name') and event.datalayer_event_name is not None:
                     event_dict["datalayer_event_name"] = event.datalayer_event_name
+
+                if getattr(event, "aep_xdm_path", None) is not None:
+                    event_dict["aep_xdm_path"] = event.aep_xdm_path
                 
                 if hasattr(event, 'datalayer_path') and event.datalayer_path is not None:
                     event_dict["datalayer_path"] = event.datalayer_path
@@ -2451,6 +2454,8 @@ def get_kpis_hierarchical_relationships(
                             event_data["datalayer_trigger"] = event.datalayer_trigger
                         if event.datalayer_event_name:
                             event_data["datalayer_event_name"] = event.datalayer_event_name
+                        if getattr(event, "aep_xdm_path", None):
+                            event_data["aep_xdm_path"] = event.aep_xdm_path
                         if event.datalayer_path:
                             event_data["datalayer_path"] = event.datalayer_path
                         if event.unique_event_recording:

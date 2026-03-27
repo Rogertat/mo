@@ -31,6 +31,10 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form";
+import {
+  IdentityNamespaceSelector,
+  type IdentityNamespaceSelection,
+} from "@/components/identity-namespace-selector";
 import { useParams, useSearchParams, useNavigate } from "react-router-dom";
 import {
   getProjectById,
@@ -98,6 +102,10 @@ import { useToast } from "@/components/ui/use-toast";
 import { useProgress } from "@/context/progress-context";
 import { ProjectsApi } from "@/lib/api/projects-api";
 import { getGoalNamesFromAuditCategories } from "@/lib/constants/audit-to-goal-mapping";
+import {
+  getDefineGoalsTechnicalPathForDimension,
+  getDefineGoalsTechnicalPathForMetric,
+} from "@/lib/constants/aep-schema-fields";
 
 // This interface is a page-specific view model
 interface KpiRelationshipData {
@@ -140,6 +148,7 @@ interface EventDetailsCreate {
   event_trigger_type?: string;
   datalayer_path?: string[];
   datalayer_event_name?: string;
+  aep_xdm_path?: string | null;
 }
 interface EvarDetailsCreate {
   evar_id: number;
@@ -208,7 +217,8 @@ const transformMetricData = (metric: any, kpiId: number) => ({
     tech_spec_metric: "",
     tech_spec_dimension: "",
     datalayer_trigger: "",
-    datalayer_event_name: "",
+    datalayer_event_name: e.datalayer_event_name ?? "",
+    aep_xdm_path: e.aep_xdm_path ?? null,
     datalayer_path: e.datalayer_path || [],
     unique_event_recording: "",
     event_scope: e.event_scope || "Global",
@@ -566,6 +576,21 @@ const toCamelCase = (str: string): string => {
     .join("");
 };
 
+// True when project analytics tool targets AEP / Web SDK XDM (not Adobe Analytics-only or GTM).
+const isAepAnalyticsTool = (tool: string | undefined): boolean => {
+  const t = (tool || "").trim().toLowerCase();
+  if (!t) return false;
+  if (t.includes("google tag manager") || t === "gtm") return false;
+  if (t.includes("adobe analytics") && !t.includes("experience platform")) return false;
+  if (t === "aep") return true;
+  if (t.includes("aep web sdk")) return true;
+  if (t.includes("adobe experience platform")) return true;
+  if (t.includes("experience platform web sdk")) return true;
+  if (/^aep\b/.test(t)) return true;
+  if (/\(aep\)/.test(t)) return true;
+  return false;
+};
+
 // Helper function to process individual events for Excel data
 const processEventForExcel = (
   event: any,
@@ -707,6 +732,7 @@ const createKpiDetails = (
           event_trigger_type: e.event_trigger_type || "Pageload",
           datalayer_path: e.datalayer_path || [],
           datalayer_event_name: e.datalayer_event_name,
+          aep_xdm_path: e.aep_xdm_path ?? undefined,
         })),
       })) || [];
 
@@ -1245,6 +1271,8 @@ export default function GoalDefinition() {
   const [selectedGoals, setSelectedGoals] = useState<number[]>([]);
   const [selectedMappings, setSelectedMappings] = useState<number[]>([]);
   const [selectedKpis, setSelectedKpis] = useState<number[]>([]);
+  const [identityNamespaceSelections, setIdentityNamespaceSelections] =
+    useState<IdentityNamespaceSelection[]>([]);
 
   // New state for handling initialization from saved data
   const [completeDetails, setCompleteDetails] =
@@ -2471,6 +2499,7 @@ export default function GoalDefinition() {
   const isGtmProject =
     typeof project.analyticsTool === "string" &&
     project.analyticsTool.toLowerCase().includes("google tag manager");
+  const showAepFieldsColumn = isAepAnalyticsTool(project.analyticsTool);
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
@@ -2537,7 +2566,12 @@ export default function GoalDefinition() {
           </CardHeader>
 
           <CardContent>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-6">
+            <div
+              className={cn(
+                "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6",
+                "xl:grid-cols-5"
+              )}
+            >
               {/* Column 1: Goals */}
               <div className="space-y-4 border-r pr-4">
                 <h3 className="text-lg font-semibold">Goal</h3>
@@ -2667,6 +2701,12 @@ export default function GoalDefinition() {
                     {derivedMetrics.length > 0 ? (
                       derivedMetrics.map((metric) => {
                         const [bg, border] = getGoalColorForMetric(metric);
+                        const metricTech =
+                          showAepFieldsColumn
+                            ? getDefineGoalsTechnicalPathForMetric(
+                                metric.metric_name || ""
+                              )
+                            : undefined;
                         return (
                           <div
                             key={metric.metric_id}
@@ -2675,6 +2715,14 @@ export default function GoalDefinition() {
                             <p className="text-sm font-medium">
                               {metric.metric_name}
                             </p>
+                            {metricTech ? (
+                              <p
+                                className="text-xs font-mono break-all text-muted-foreground mt-1"
+                                title="Technical field path"
+                              >
+                                {metricTech}
+                              </p>
+                            ) : null}
                           </div>
                         );
                       })
@@ -2690,7 +2738,7 @@ export default function GoalDefinition() {
               </div>
 
               {/* Column 5: Dimensions */}
-              <div className="space-y-4">
+              <div className="space-y-4 border-r pr-4">
                 <h3 className="text-lg font-semibold">Dimensions</h3>
                 {selectedKpis.length > 0 ? (
                   <div className="space-y-2">
@@ -2698,6 +2746,12 @@ export default function GoalDefinition() {
                       derivedDimensions.map((dimension) => {
                         const [bg, border] =
                           getGoalColorForDimension(dimension);
+                        const dimTech =
+                          showAepFieldsColumn
+                            ? getDefineGoalsTechnicalPathForDimension(
+                                dimension.dimension_name || ""
+                              )
+                            : undefined;
                         return (
                           <div
                             key={dimension.dimension_id}
@@ -2706,6 +2760,14 @@ export default function GoalDefinition() {
                             <p className="text-sm font-medium">
                               {dimension.dimension_name}
                             </p>
+                            {dimTech ? (
+                              <p
+                                className="text-xs font-mono break-all text-muted-foreground mt-1"
+                                title="Technical field path"
+                              >
+                                {dimTech}
+                              </p>
+                            ) : null}
                           </div>
                         );
                       })
@@ -2719,7 +2781,62 @@ export default function GoalDefinition() {
                   <p className="text-sm text-muted-foreground">Select KPIs.</p>
                 )}
               </div>
+
             </div>
+          </CardContent>
+        </Card>
+      )}
+
+      {currentStep === 2 && showAepFieldsColumn && (
+        <Card>
+          <CardHeader className="pb-3">
+            <CardTitle className="text-lg">Identity namespace</CardTitle>
+            <CardDescription>
+              Choose standard or custom namespace, then set Primary / Secondary if needed.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            <IdentityNamespaceSelector
+              value={identityNamespaceSelections}
+              onChange={setIdentityNamespaceSelections}
+            />
+            {identityNamespaceSelections.length > 0 ? (
+              <div className="rounded-md border bg-muted/20 p-3">
+                <p className="text-sm font-medium text-muted-foreground mb-2">
+                  Selected namespaces
+                </p>
+                <ul className="space-y-2">
+                  {identityNamespaceSelections.map((ns) => (
+                    <li
+                      key={`${ns.group}-${ns.code}`}
+                      className="flex flex-wrap items-center gap-2 text-sm border-b border-border/60 pb-2 last:border-0 last:pb-0"
+                    >
+                      <span className="font-medium">{ns.name}</span>
+                      <code className="text-xs bg-muted px-1.5 py-0.5 rounded">
+                        {ns.code}
+                      </code>
+                      <span className="text-xs text-muted-foreground">
+                        ({ns.group === "standardNamespaces" ? "standard" : "custom"})
+                      </span>
+                      {ns.primary ? (
+                        <Badge variant="default" className="text-xs">
+                          Primary
+                        </Badge>
+                      ) : null}
+                      {ns.secondary ? (
+                        <Badge variant="secondary" className="text-xs">
+                          Secondary
+                        </Badge>
+                      ) : null}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">
+                Applied namespaces will appear here after you click Apply.
+              </p>
+            )}
           </CardContent>
         </Card>
       )}
@@ -2730,7 +2847,10 @@ export default function GoalDefinition() {
           <CardHeader>
             <CardTitle>Step 2: Preview</CardTitle>
             <CardDescription>
-              Review your selected goals, KPIs, metrics, and dimensions.
+              Review goals, KPIs, metrics, and dimensions
+              {showAepFieldsColumn
+                ? " Technical field paths appear under each metric and dimension when mapped."
+                : "."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-6">
@@ -2761,12 +2881,23 @@ export default function GoalDefinition() {
                     </div>
                   </CardHeader>
                   <CardContent className="p-2 mt-4">
-                    <div className="grid grid-cols-2 gap-10">
+                    <div
+                      className={cn(
+                        "grid grid-cols-1 gap-6 md:grid-cols-2"
+                      )}
+                    >
                       {/* Metrics Column */}
                       <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Metrics:</h4>
                         {data.metrics.length > 0 ? (
-                          data.metrics.map((metric) => (
+                          data.metrics.map((metric) => {
+                            const metricTech =
+                              showAepFieldsColumn
+                                ? getDefineGoalsTechnicalPathForMetric(
+                                    metric.metric_name || ""
+                                  )
+                                : undefined;
+                            return (
                             <div
                               key={metric.metric_id}
                               className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}
@@ -2775,7 +2906,12 @@ export default function GoalDefinition() {
                                 <p className="text-sm font-medium">
                                   {metric.metric_name}
                                 </p>
-                                {!isGtmProject && (
+                                {metricTech ? (
+                                  <p className="text-xs font-mono break-all text-muted-foreground mt-0.5">
+                                    {metricTech}
+                                  </p>
+                                ) : null}
+                                {!isGtmProject && !showAepFieldsColumn && (
                                   <p className="text-xs text-muted-foreground">
                                     Events:{" "}
                                     {metric.events
@@ -2843,7 +2979,8 @@ export default function GoalDefinition() {
                                 </AlertDialog>
                               </div>
                             </div>
-                          ))
+                            );
+                          })
                         ) : (
                           <p className="text-sm text-muted-foreground italic">
                             No metrics available for this KPI.
@@ -2855,7 +2992,14 @@ export default function GoalDefinition() {
                       <div className="space-y-2">
                         <h4 className="font-semibold mb-2">Dimensions:</h4>
                         {data.dimensions.length > 0 ? (
-                          data.dimensions.map((dimension) => (
+                          data.dimensions.map((dimension) => {
+                            const dimTech =
+                              showAepFieldsColumn
+                                ? getDefineGoalsTechnicalPathForDimension(
+                                    dimension.dimension_name || ""
+                                  )
+                                : undefined;
+                            return (
                             <div
                               key={dimension.dimension_id}
                               className={`flex items-center justify-between p-2 rounded border-2 ${bg} ${border}`}
@@ -2864,7 +3008,12 @@ export default function GoalDefinition() {
                                 <p className="text-sm font-medium">
                                   {dimension.dimension_name}
                                 </p>
-                                {!isGtmProject && (
+                                {dimTech ? (
+                                  <p className="text-xs font-mono break-all text-muted-foreground mt-0.5">
+                                    {dimTech}
+                                  </p>
+                                ) : null}
+                                {!isGtmProject && !showAepFieldsColumn && (
                                   <p className="text-xs text-muted-foreground">
                                     eVars:{" "}
                                     {dimension.evars
@@ -2932,7 +3081,8 @@ export default function GoalDefinition() {
                                 </AlertDialog>
                               </div>
                             </div>
-                          ))
+                            );
+                          })
                         ) : (
                           <p className="text-sm text-muted-foreground italic">
                             No dimensions available for this KPI.

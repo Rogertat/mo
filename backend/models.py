@@ -273,6 +273,8 @@ class EventDB(SQLModel, table=True):
     tech_spec_dimension: Optional[str] = Field(default=None, max_length=255)
     datalayer_trigger: Optional[str] = Field(default=None, max_length=255)
     datalayer_event_name: Optional[str] = Field(default=None, max_length=255)
+    # Optional Adobe Experience Platform / Web SDK XDM field path for this event (UI + docs).
+    aep_xdm_path: Optional[str] = Field(default=None, max_length=512)
     datalayer_path: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     unique_event_recording: Optional[str] = Field(default=None, max_length=255)
     event_scope: Optional[str] = Field(default=None, max_length=255)
