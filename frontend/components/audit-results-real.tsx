@@ -1429,11 +1429,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     };
     
     const totalIssuesCount = countTotalIssues();
-    
+    const persistedIssues = evidenceSummary.total_issues_found;
+    const usePersistedIssueCount =
+      typeof persistedIssues === "number" && !Number.isNaN(persistedIssues);
+
     return {
       totalPagesScanned: evidenceSummary.requested_pages || evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
       scanningTime: evidenceSummary.scanning_time || 'N/A',
-      totalIssuesFound: totalIssuesCount || categoryIssues.length || auditData?.failed_scenarios || 0,
+      totalIssuesFound: usePersistedIssueCount
+        ? persistedIssues
+        : totalIssuesCount || categoryIssues.length || auditData?.failed_scenarios || 0,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,
       activeTags: evidenceSummary.active_tags || auditData?.passed_scenarios || 0,
       failedTags: evidenceSummary.failed_tags || auditData?.failed_scenarios || 0,
