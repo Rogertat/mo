@@ -104,6 +104,21 @@ const isGtm = (analyticsTool: string | undefined): boolean => {
 // Default scope for Adobe API
 const defaultScope = "AdobeID,openid,read_organizations,additional_info.job_function,additional_info.projectedProductContext,additional_info.roles";
 
+/** Survives full page redirect to Google OAuth; restored with refresh token on return. */
+const GTM_OAUTH_DRAFT_CREDS_KEY = "gtm_oauth_draft_creds";
+
+interface GtmAccountOption {
+  account_id: string;
+  name: string;
+}
+
+interface GtmContainerOption {
+  container_id: string;
+  name: string;
+  public_id: string | null;
+  label: string;
+}
+
 export function AutoTagConfigureForm({
   projectId,
   onClose,
@@ -146,6 +161,13 @@ export function AutoTagConfigureForm({
   const [gtmClientSecret, setGtmClientSecret] = useState("");
   const [gtmRefreshToken, setGtmRefreshToken] = useState("");
   const [gtmMeasurementId, setGtmMeasurementId] = useState("");
+  const [isGtmOAuthLoading, setIsGtmOAuthLoading] = useState(false);
+  const [isGtmOAuthComplete, setIsGtmOAuthComplete] = useState(false);
+  const [gtmAccountOptions, setGtmAccountOptions] = useState<GtmAccountOption[]>([]);
+  const [gtmContainerOptions, setGtmContainerOptions] = useState<GtmContainerOption[]>([]);
+  const [gtmAccountsLoading, setGtmAccountsLoading] = useState(false);
+  const [gtmContainersLoading, setGtmContainersLoading] = useState(false);
+  const [gtmListError, setGtmListError] = useState<string | null>(null);
 
   // Form states for tag configuration (Step 2)
   const [propertyName, setPropertyName] = useState("");
@@ -192,6 +214,7 @@ export function AutoTagConfigureForm({
       setGtmClientSecret(schemaDetails.gtm_client_secret || '');
       setGtmRefreshToken(schemaDetails.gtm_refresh_token || '');
       setGtmMeasurementId(schemaDetails.gtm_measurement_id || '');
+      setIsGtmOAuthComplete(Boolean(schemaDetails.gtm_refresh_token));
     }
     
     // Load Adobe credentials if present
@@ -260,12 +283,69 @@ export function AutoTagConfigureForm({
     }
   };
 
+  /** After Google redirect: run after loadExistingConfiguration so DB hydrate does not wipe OAuth. */
+  const applyGtmOAuthReturnFromSession = () => {
+    const raw = sessionStorage.getItem("gtm_oauth_pending_result");
+    if (!raw) return;
+
+    let parsed: { project_id?: number; refresh_token?: string };
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      sessionStorage.removeItem("gtm_oauth_pending_result");
+      return;
+    }
+
+    if (
+      typeof parsed.project_id !== "number" ||
+      parsed.project_id !== projectId ||
+      !parsed.refresh_token
+    ) {
+      return;
+    }
+
+    const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
+    if (draftRaw) {
+      try {
+        const draft = JSON.parse(draftRaw) as {
+          project_id?: number;
+          client_id?: string;
+          client_secret?: string;
+        };
+        if (
+          draft.project_id === projectId &&
+          typeof draft.client_id === "string" &&
+          typeof draft.client_secret === "string"
+        ) {
+          setGtmClientId(draft.client_id);
+          setGtmClientSecret(draft.client_secret);
+        }
+      } catch {
+        /* ignore */
+      }
+      sessionStorage.removeItem(GTM_OAUTH_DRAFT_CREDS_KEY);
+    }
+
+    sessionStorage.removeItem("gtm_oauth_pending_result");
+    setDeployOption("gtm");
+    setGtmRefreshToken(parsed.refresh_token);
+    setIsGtmOAuthComplete(true);
+    setToken(`mock_access_token_${Date.now()}`);
+    setStep(2);
+    toast({
+      title: "Google Consent Completed",
+      description: "Opening Tag Configuration — enter account, container, and workspace details.",
+      variant: "default",
+    });
+  };
+
   // Initialize form and clean up old data
   const initializeForm = async () => {
     try {
       setLoading(true);
       await prepareNewAutotagProject(projectId);
       await loadExistingConfiguration();
+      applyGtmOAuthReturnFromSession();
     } catch (error) {
       // Only show error toast for unexpected errors (not 404s from missing config)
       const isExpectedError = error instanceof Error && 
@@ -324,10 +404,193 @@ export function AutoTagConfigureForm({
     }
   }, [projectId])
 
+  useEffect(() => {
+    if (step !== 2 || deployOption !== "gtm") {
+      return;
+    }
+    const cid = gtmClientId.trim();
+    const secret = gtmClientSecret.trim();
+    const rt = gtmRefreshToken.trim();
+    if (!cid || !secret || !rt) {
+      return;
+    }
+
+    let cancelled = false;
+    setGtmListError(null);
+    setGtmAccountsLoading(true);
+    (async () => {
+      try {
+        const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/list-accounts`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: cid,
+            client_secret: secret,
+            refresh_token: rt,
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          let msg =
+            typeof data.detail === "string" ? data.detail : "Failed to load GTM accounts.";
+          if (response.status === 404) {
+            msg =
+              'Could not find /api/autotag/gtm/list-accounts on the server (404). Restart the Python backend with the latest code, or set VITE_API_URL / env so the app calls the FastAPI host (see PYTHON_API_URL in api-config).';
+          }
+          throw new Error(msg);
+        }
+        const list = (data.accounts || []) as GtmAccountOption[];
+        if (!cancelled) {
+          setGtmAccountOptions(list);
+          setGtmListError(null);
+        }
+      } catch (e) {
+        if (!cancelled) {
+          const msg = e instanceof Error ? e.message : "Failed to load GTM accounts.";
+          setGtmListError(msg);
+          setGtmAccountOptions([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setGtmAccountsLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [step, deployOption, gtmClientId, gtmClientSecret, gtmRefreshToken]);
+
+  useEffect(() => {
+    if (step !== 2 || deployOption !== "gtm") {
+      return;
+    }
+    const accountId = gtmAccountId.trim();
+    if (!accountId) {
+      setGtmContainerOptions([]);
+      return;
+    }
+    const cid = gtmClientId.trim();
+    const secret = gtmClientSecret.trim();
+    const rt = gtmRefreshToken.trim();
+    if (!cid || !secret || !rt) {
+      return;
+    }
+
+    let cancelled = false;
+    setGtmContainersLoading(true);
+    (async () => {
+      try {
+        const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/list-containers`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: cid,
+            client_secret: secret,
+            refresh_token: rt,
+            account_id: accountId,
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string" ? data.detail : "Failed to load GTM containers."
+          );
+        }
+        const list = (data.containers || []) as GtmContainerOption[];
+        if (!cancelled) {
+          setGtmContainerOptions(list);
+          setGtmContainerId((prev) =>
+            prev && !list.some((c) => c.container_id === prev) ? "" : prev
+          );
+        }
+      } catch (e) {
+        if (!cancelled) {
+          const msg = e instanceof Error ? e.message : "Failed to load GTM containers.";
+          setGtmContainerOptions([]);
+          toast({
+            title: "Could not load GTM containers",
+            description: msg,
+            variant: "destructive",
+          });
+        }
+      } finally {
+        if (!cancelled) {
+          setGtmContainersLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [step, deployOption, gtmAccountId, gtmClientId, gtmClientSecret, gtmRefreshToken]);
+
+  /** Single fixed path so Google Cloud Console needs one redirect URI per environment, not per project. */
+  const getGtmOAuthRedirectUri = () =>
+    `${window.location.origin}/auto-tag/gtm-oauth-callback`;
+
+  const handleStartGtmOAuth = async () => {
+    if (!gtmClientId.trim() || !gtmClientSecret.trim()) {
+      toast({
+        title: "Missing Credentials",
+        description: "Enter GTM client ID and client secret before Google consent.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    setIsGtmOAuthLoading(true);
+    try {
+      sessionStorage.removeItem("gtm_oauth_pending_result");
+      sessionStorage.setItem("gtm_oauth_return_project_id", String(projectId));
+      sessionStorage.setItem(
+        GTM_OAUTH_DRAFT_CREDS_KEY,
+        JSON.stringify({
+          project_id: projectId,
+          client_id: gtmClientId.trim(),
+          client_secret: gtmClientSecret.trim(),
+        })
+      );
+
+      const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/oauth/start`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          client_id: gtmClientId.trim(),
+          client_secret: gtmClientSecret.trim(),
+          redirect_uri: getGtmOAuthRedirectUri(),
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || !data.auth_url) {
+        sessionStorage.removeItem("gtm_oauth_return_project_id");
+        sessionStorage.removeItem(GTM_OAUTH_DRAFT_CREDS_KEY);
+        throw new Error(data.detail || "Failed to start Google OAuth consent.");
+      }
+
+      window.location.assign(data.auth_url);
+    } catch (error) {
+      toast({
+        title: "OAuth Error",
+        description: error instanceof Error ? error.message : "Failed to start Google OAuth consent.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsGtmOAuthLoading(false);
+    }
+  };
+
   const handleNextStep = async () => {
     if (step === 1) {
       setIsSubmitting(true);
       try {
+        if (isGtm(selectedAnalyticsTool) && !gtmRefreshToken.trim()) {
+          throw new Error("Complete Google OAuth consent to generate refresh token before continuing.");
+        }
+
         // Store a mock token for session management (not making actual OAuth call)
         const mockToken = 'mock_access_token_' + Date.now();
         setToken(mockToken);
@@ -673,8 +936,8 @@ export function AutoTagConfigureForm({
       
       console.log('📤 Sending configuration payload:', payload);
       const configureEndpoint = isGtm(selectedAnalyticsTool)
-        ? `${API_CONFIG.BASE_URL}/autotag/gtm/configure`
-        : `${API_CONFIG.BASE_URL}/autotag/configure`;
+        ? `${API_CONFIG.AUTOTAG_API_BASE}/gtm/configure`
+        : `${API_CONFIG.AUTOTAG_API_BASE}/configure`;
       console.log('🌐 Making direct request to Python backend:', configureEndpoint);
       
       // Call the Python backend using environment-based URL
@@ -725,7 +988,7 @@ export function AutoTagConfigureForm({
 
       // GTM uses dedicated deploy trigger endpoint and the same process page/status polling.
       if (isGtm(selectedAnalyticsTool)) {
-        const triggerResp = await fetch(`${API_CONFIG.BASE_URL}/autotag/gtm/trigger-implementation`, {
+        const triggerResp = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -953,16 +1216,49 @@ export function AutoTagConfigureForm({
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label htmlFor="gtmClientId">Client ID</Label>
-                        <Input id="gtmClientId" placeholder="Google OAuth Client ID" value={gtmClientId} onChange={(e) => setGtmClientId(e.target.value)} required />
+                        <Input
+                          id="gtmClientId"
+                          placeholder="Google OAuth Client ID"
+                          value={gtmClientId}
+                          onChange={(e) => {
+                            setGtmClientId(e.target.value);
+                            setIsGtmOAuthComplete(false);
+                            setGtmRefreshToken("");
+                          }}
+                          required
+                        />
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="gtmClientSecret">Client Secret</Label>
-                        <Input id="gtmClientSecret" type="password" placeholder="Google OAuth Client Secret" value={gtmClientSecret} onChange={(e) => setGtmClientSecret(e.target.value)} required />
+                        <Input
+                          id="gtmClientSecret"
+                          type="password"
+                          placeholder="Google OAuth Client Secret"
+                          value={gtmClientSecret}
+                          onChange={(e) => {
+                            setGtmClientSecret(e.target.value);
+                            setIsGtmOAuthComplete(false);
+                            setGtmRefreshToken("");
+                          }}
+                          required
+                        />
                       </div>
                     </div>
                     <div className="space-y-2">
-                      <Label htmlFor="gtmRefreshToken">Refresh Token</Label>
-                      <Input id="gtmRefreshToken" type="password" placeholder="Enter OAuth Refresh Token" value={gtmRefreshToken} onChange={(e) => setGtmRefreshToken(e.target.value)} required />
+                      <Label>Google OAuth Consent</Label>
+                      <div className="flex flex-col md:flex-row md:items-center gap-3">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={handleStartGtmOAuth}
+                          disabled={isGtmOAuthLoading || !gtmClientId.trim() || !gtmClientSecret.trim()}
+                        >
+                          {isGtmOAuthLoading ? "Redirecting..." : "Authenticate with Google"}
+                        </Button>
+                        <span className={`text-sm ${isGtmOAuthComplete ? "text-green-700" : "text-muted-foreground"}`}>
+                          {isGtmOAuthComplete ? "OAuth completed, refresh token generated." : "Consent pending. Complete Google consent to continue."}
+                        </span>
+                      </div>
                     </div>
                   </>
                 ) : (
@@ -1020,7 +1316,7 @@ export function AutoTagConfigureForm({
                 <CardTitle>Tag Configuration</CardTitle>
                 <CardDescription>
                   {isGtm(selectedAnalyticsTool)
-                    ? "Configure Google Tag Manager container and measurement settings."
+                    ? "Together with OAuth from the previous step (client ID, secret, refresh token), these fields are everything the deploy needs: GTM account and container IDs, a workspace (existing ID or name to create/reuse), and your GA4 measurement ID."
                     : isTealium(selectedAnalyticsTool)
                     ? "Configure the Tealium iQ tag properties."
                     : isWebSdk(selectedAnalyticsTool)
@@ -1031,14 +1327,89 @@ export function AutoTagConfigureForm({
               <CardContent className="space-y-4">
                 {isGtm(selectedAnalyticsTool) && (
                   <>
+                    {gtmListError && (
+                      <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                        {gtmListError}
+                      </p>
+                    )}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <Label htmlFor="gtmAccountId">Account ID</Label>
-                        <Input id="gtmAccountId" placeholder="Enter GTM Account ID" value={gtmAccountId} onChange={(e) => setGtmAccountId(e.target.value)} required />
+                        <Label htmlFor="gtmAccountSelect">GTM account</Label>
+                        <Select
+                          value={gtmAccountId || undefined}
+                          onValueChange={(v) => {
+                            setGtmAccountId(v);
+                            setGtmContainerId("");
+                            setGtmWorkspaceId("");
+                            setGtmWorkspaceName("");
+                          }}
+                          disabled={
+                            gtmAccountsLoading ||
+                            gtmAccountOptions.length === 0 ||
+                            !gtmRefreshToken.trim()
+                          }
+                          required
+                        >
+                          <SelectTrigger id="gtmAccountSelect" className="w-full">
+                            <SelectValue
+                              placeholder={
+                                gtmAccountsLoading
+                                  ? "Loading accounts…"
+                                  : gtmAccountOptions.length === 0
+                                  ? "No accounts (check OAuth)"
+                                  : "Select account name"
+                              }
+                            />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {gtmAccountOptions.map((a) => (
+                              <SelectItem key={a.account_id} value={a.account_id}>
+                                {a.name} ({a.account_id})
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <p className="text-xs text-muted-foreground">
+                          Loaded from the Tag Manager API (same host as your Postman requests). The numeric account ID is set automatically.
+                        </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmContainerId">Container ID</Label>
-                        <Input id="gtmContainerId" placeholder="Enter GTM Container ID" value={gtmContainerId} onChange={(e) => setGtmContainerId(e.target.value)} required />
+                        <Label htmlFor="gtmContainerSelect">GTM container</Label>
+                        <Select
+                          value={gtmContainerId || undefined}
+                          onValueChange={setGtmContainerId}
+                          disabled={
+                            !gtmAccountId.trim() ||
+                            gtmContainersLoading ||
+                            gtmContainerOptions.length === 0 ||
+                            !gtmRefreshToken.trim()
+                          }
+                          required
+                        >
+                          <SelectTrigger id="gtmContainerSelect" className="w-full">
+                            <SelectValue
+                              placeholder={
+                                !gtmAccountId.trim()
+                                  ? "Select an account first"
+                                  : gtmContainersLoading
+                                  ? "Loading containers…"
+                                  : gtmContainerOptions.length === 0
+                                  ? "No containers in this account"
+                                  : "Select container"
+                              }
+                            />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {gtmContainerOptions.map((c) => (
+                              <SelectItem key={c.container_id} value={c.container_id}>
+                                {c.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                        <p className="text-xs text-muted-foreground">
+                          Container numeric ID is set when you choose a row (name and public ID shown).
+                        </p>
                       </div>
                       <div className="space-y-2">
                         <Label htmlFor="gtmWorkspaceId">Workspace ID (Use Existing)</Label>
@@ -1053,7 +1424,10 @@ export function AutoTagConfigureForm({
                     </div>
                     <div className="space-y-2">
                       <Label htmlFor="gtmMeasurementId">Measurement ID</Label>
-                      <Input id="gtmMeasurementId" placeholder="G-12345" value={gtmMeasurementId} onChange={(e) => setGtmMeasurementId(e.target.value)} required />
+                      <Input id="gtmMeasurementId" placeholder="G-XXXXXXXXXX" value={gtmMeasurementId} onChange={(e) => setGtmMeasurementId(e.target.value)} required />
+                      <p className="text-xs text-muted-foreground">
+                        GA4 measurement ID in the form G- followed by letters and digits. Required for GA4 event tags created in this workspace.
+                      </p>
                     </div>
                   </>
                 )}
@@ -1261,7 +1635,7 @@ export function AutoTagConfigureForm({
                     disabled={
                       isSubmitting ||
                       (isGtm(selectedAnalyticsTool)
-                        ? (!gtmClientId.trim() || !gtmClientSecret.trim() || !gtmRefreshToken.trim())
+                        ? (!gtmClientId.trim() || !gtmClientSecret.trim() || !isGtmOAuthComplete || !gtmRefreshToken.trim())
                         : (!clientId.trim() || !clientSecret.trim() || !scope.trim()))
                     }
                   >

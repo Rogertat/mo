@@ -95,7 +95,7 @@ export async function fetchActiveImplementations(): Promise<
   ActiveImplementation[]
 > {
   const response = await fetch(
-    `${API_CONFIG.BASE_URL}/autotag/active-implementations`,
+    `${API_CONFIG.AUTOTAG_API_BASE}/active-implementations`,
     {
       method: "GET",
       headers: {
@@ -266,7 +266,7 @@ export async function getImplementationStatus(
 ): Promise<ImplementationStatus> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/implementation-status/${implementationId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/implementation-status/${implementationId}`,
       {
         method: "GET",
         headers: {
@@ -320,7 +320,7 @@ export async function triggerDynamicImplementation(request: {
       production: request.report_suite_prod
     });
 
-    const url = `${API_CONFIG.BASE_URL}/autotag/dynamic-implementations`;
+    const url = `${API_CONFIG.AUTOTAG_API_BASE}/dynamic-implementations`;
     console.log(`📡 Making request to: ${url}`);
 
     const response = await fetch(url, {
@@ -359,7 +359,7 @@ export async function triggerDynamicImplementation(request: {
 export async function getAutotagByProject(projectId: number): Promise<any> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/by-project/${projectId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/by-project/${projectId}`,
       {
         method: "GET",
         headers: {
@@ -401,7 +401,7 @@ export async function updateConfigDirect(request: {
 }): Promise<any> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/update-config-direct`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/update-config-direct`,
       {
         method: "POST",
         headers: {
@@ -436,7 +436,7 @@ export async function saveAutotagConfiguration(request: {
   auto_tag_project_details: any;
 }): Promise<any> {
   try {
-    const response = await fetch(`${API_CONFIG.BASE_URL}/autotag/configure`, {
+    const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/configure`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
@@ -468,7 +468,7 @@ export async function getAutotagProcessStatus(
 ): Promise<AutotagProcessStatus> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/autotag/${autotagId}/status`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/autotag/${autotagId}/status`,
       {
         method: "GET",
         headers: {
@@ -512,7 +512,7 @@ export async function startAutotagProcess(
 ): Promise<any> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/${autotagId}/process`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/${autotagId}/process`,
       {
         method: "POST",
         headers: {
@@ -551,7 +551,7 @@ export async function prepareNewAutotagProject(
 
     // 2. Verify and clean up any existing configurations
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/verify/${projectId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/verify/${projectId}`,
       {
         method: "GET",
         headers: {
@@ -590,7 +590,7 @@ export async function getAutotagCompletionStatus(
 ): Promise<AutotagCompletionResponse> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/completion-status/${autotagId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/completion-status/${autotagId}`,
       {
         method: "GET",
         headers: {
@@ -622,7 +622,7 @@ export async function pollImplementationStatus(
 ): Promise<PollImplementationResponse> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/poll-implementation-status/${implementationId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/poll-implementation-status/${implementationId}`,
       {
         method: "POST",
         headers: {
@@ -656,7 +656,7 @@ export async function extractScriptData(
 ): Promise<any> {
   try {
     const response = await fetch(
-      `${API_CONFIG.BASE_URL}/autotag/extract-script-data/${autotagId}`,
+      `${API_CONFIG.AUTOTAG_API_BASE}/extract-script-data/${autotagId}`,
       {
         method: "POST",
         headers: {

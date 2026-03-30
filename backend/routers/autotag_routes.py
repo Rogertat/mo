@@ -14,6 +14,7 @@ import time
 import os
 import re
 import uuid
+import urllib.parse
 
 # Import from autotag_main for implementation
 from autotag_main import ImplementationRequest, AdobeCredentials
@@ -117,6 +118,17 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
+# GTM OAuth constants/session storage
+GTM_AUTH_URL = "https://accounts.google.com/o/oauth2/auth"
+GTM_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GTM_OAUTH_SCOPE = (
+    "https://www.googleapis.com/auth/tagmanager.edit.containerversions "
+    "https://www.googleapis.com/auth/tagmanager.edit.containers "
+    "https://www.googleapis.com/auth/tagmanager.publish"
+)
+GTM_OAUTH_SESSION_TTL_SECONDS = 1800
+gtm_oauth_sessions: Dict[str, Dict[str, Any]] = {}
+
 # OAuth request model
 class OAuthRequest(BaseModel):
     client_id: str
@@ -144,6 +156,66 @@ class GtmConfigureRequest(BaseModel):
 class GtmTriggerImplementationRequest(BaseModel):
     config_id: int
     project_id: int
+
+
+class GtmOAuthStartRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    redirect_uri: str
+
+
+class GtmOAuthExchangeRequest(BaseModel):
+    state: str
+    code: str
+    redirect_uri: str
+
+
+class GtmApiCredentialsBody(BaseModel):
+    client_id: str
+    client_secret: str
+    refresh_token: str
+
+
+class GtmListContainersRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    refresh_token: str
+    account_id: str
+
+
+async def _gtm_access_token_from_refresh(
+    client_id: str,
+    client_secret: str,
+    refresh_token: str,
+) -> str:
+    cid = (client_id or "").strip()
+    secret = (client_secret or "").strip()
+    rt = (refresh_token or "").strip()
+    if not cid or not secret or not rt:
+        raise HTTPException(
+            status_code=400,
+            detail="client_id, client_secret, and refresh_token are required for GTM API calls",
+        )
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            GTM_TOKEN_URL,
+            data={
+                "client_id": cid,
+                "client_secret": secret,
+                "refresh_token": rt,
+                "grant_type": "refresh_token",
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+    if resp.status_code != 200 or not data.get("access_token"):
+        err = data.get("error_description") or data.get("error") or resp.text
+        raise HTTPException(
+            status_code=401,
+            detail=f"Failed to obtain GTM access token: {err}",
+        )
+    return str(data["access_token"])
+
 
 # Property creation request model
 class PropertyCreateRequest(BaseModel):
@@ -2398,6 +2470,208 @@ async def save_autotag_configuration(
         db.rollback()
         logger.error(f"Error saving autotag configuration: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error saving autotag configuration: {str(e)}")
+
+
+def _cleanup_expired_gtm_oauth_sessions() -> None:
+    now = datetime.now(timezone.utc)
+    expired_states = []
+    for state, payload in gtm_oauth_sessions.items():
+        created_at = payload.get("created_at")
+        if not created_at or (now - created_at).total_seconds() > GTM_OAUTH_SESSION_TTL_SECONDS:
+            expired_states.append(state)
+    for state in expired_states:
+        gtm_oauth_sessions.pop(state, None)
+
+
+@router.post("/gtm/oauth/start", response_model=Dict[str, Any])
+async def gtm_oauth_start(request: GtmOAuthStartRequest):
+    """Create Google OAuth consent URL for GTM and store short-lived session state."""
+    try:
+        client_id = (request.client_id or "").strip()
+        client_secret = (request.client_secret or "").strip()
+        redirect_uri = (request.redirect_uri or "").strip()
+
+        if not client_id or not client_secret:
+            raise HTTPException(status_code=400, detail="GTM client ID and client secret are required")
+        if not redirect_uri:
+            raise HTTPException(status_code=400, detail="Redirect URI is required")
+
+        _cleanup_expired_gtm_oauth_sessions()
+
+        state = str(uuid.uuid4())
+        gtm_oauth_sessions[state] = {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": redirect_uri,
+            "created_at": datetime.now(timezone.utc),
+        }
+
+        auth_params = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": GTM_OAUTH_SCOPE,
+            "access_type": "offline",
+            "prompt": "consent",
+            "state": state,
+        }
+        auth_url = f"{GTM_AUTH_URL}?{urllib.parse.urlencode(auth_params)}"
+
+        return {
+            "auth_url": auth_url,
+            "state": state,
+            "expires_in_seconds": GTM_OAUTH_SESSION_TTL_SECONDS,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"GTM OAuth start failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"GTM OAuth start failed: {str(e)}")
+
+
+@router.post("/gtm/oauth/exchange", response_model=Dict[str, Any])
+async def gtm_oauth_exchange(request: GtmOAuthExchangeRequest):
+    """Exchange Google OAuth code for refresh token using previously stored state."""
+    try:
+        _cleanup_expired_gtm_oauth_sessions()
+        session = gtm_oauth_sessions.pop((request.state or "").strip(), None)
+        if not session:
+            raise HTTPException(status_code=400, detail="OAuth session is missing or expired. Please authenticate again.")
+
+        if session.get("redirect_uri") != (request.redirect_uri or "").strip():
+            raise HTTPException(status_code=400, detail="Redirect URI mismatch for OAuth exchange.")
+
+        payload = {
+            "client_id": session["client_id"],
+            "client_secret": session["client_secret"],
+            "code": (request.code or "").strip(),
+            "redirect_uri": session["redirect_uri"],
+            "grant_type": "authorization_code",
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            token_resp = await client.post(
+                GTM_TOKEN_URL,
+                data=payload,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            token_data = token_resp.json() if token_resp.headers.get("content-type", "").startswith("application/json") else {}
+
+        if token_resp.status_code != 200:
+            error_detail = token_data.get("error_description") or token_data.get("error") or token_resp.text
+            raise HTTPException(status_code=400, detail=f"Failed to complete Google OAuth consent: {error_detail}")
+
+        refresh_token = token_data.get("refresh_token")
+        access_token = token_data.get("access_token")
+        if not refresh_token:
+            raise HTTPException(
+                status_code=400,
+                detail="Google did not return a refresh token. Re-consent with the same account and ensure consent is accepted.",
+            )
+
+        return {
+            "refresh_token": refresh_token,
+            "access_token": access_token,
+            "token_type": token_data.get("token_type", "Bearer"),
+            "expires_in": token_data.get("expires_in"),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"GTM OAuth exchange failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"GTM OAuth exchange failed: {str(e)}")
+
+
+@router.post("/gtm/list-accounts", response_model=Dict[str, Any])
+async def gtm_list_accounts(body: GtmApiCredentialsBody):
+    """List Tag Manager accounts (same API as Postman OAuth → tagmanager.googleapis.com)."""
+    try:
+        access_token = await _gtm_access_token_from_refresh(
+            body.client_id,
+            body.client_secret,
+            body.refresh_token,
+        )
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(
+                "https://tagmanager.googleapis.com/tagmanager/v2/accounts",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code != 200:
+            err = payload.get("error", {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")
+            raise HTTPException(
+                status_code=resp.status_code if 400 <= resp.status_code < 600 else 502,
+                detail=err or resp.text or "Failed to list GTM accounts",
+            )
+        raw_list = payload.get("account", []) or []
+        accounts = []
+        for a in raw_list:
+            aid = str(a.get("accountId", "") or "").strip()
+            if not aid:
+                continue
+            accounts.append(
+                {
+                    "account_id": aid,
+                    "name": (a.get("name") or "").strip() or aid,
+                }
+            )
+        return {"accounts": accounts}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"gtm_list_accounts failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to list GTM accounts: {str(e)}")
+
+
+@router.post("/gtm/list-containers", response_model=Dict[str, Any])
+async def gtm_list_containers(body: GtmListContainersRequest):
+    """List containers for a GTM account."""
+    try:
+        account_id = (body.account_id or "").strip()
+        if not account_id:
+            raise HTTPException(status_code=400, detail="account_id is required")
+        access_token = await _gtm_access_token_from_refresh(
+            body.client_id,
+            body.client_secret,
+            body.refresh_token,
+        )
+        url = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers"
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(
+                url,
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code != 200:
+            err = payload.get("error", {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")
+            raise HTTPException(
+                status_code=resp.status_code if 400 <= resp.status_code < 600 else 502,
+                detail=err or resp.text or "Failed to list GTM containers",
+            )
+        raw_list = payload.get("container", []) or []
+        containers = []
+        for c in raw_list:
+            cid = str(c.get("containerId", "") or "").strip()
+            if not cid:
+                continue
+            public_id = (c.get("publicId") or "").strip()
+            cname = (c.get("name") or "").strip() or cid
+            label = f"{cname}"
+            if public_id:
+                label = f"{cname} ({public_id})"
+            containers.append(
+                {
+                    "container_id": cid,
+                    "name": cname,
+                    "public_id": public_id or None,
+                    "label": label,
+                }
+            )
+        return {"containers": containers}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"gtm_list_containers failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to list GTM containers: {str(e)}")
 
 
 @router.post("/gtm/configure", response_model=Dict[str, Any])
