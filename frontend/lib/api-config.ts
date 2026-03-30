@@ -166,7 +166,8 @@ const getApiConfig = () => ({
   PYTHON_API_URL: getPythonApiUrl(),
   ADMIN_URL: getAdminUrl(),
   ENVIRONMENT: detectEnvironment(),
-  TIMEOUT: 10000,
+  /** Default request timeout (ms). Large audit payloads can pass a higher `timeoutMs` on `ApiClient.get`. */
+  TIMEOUT: 30_000,
   HEADERS: {
     'Content-Type': 'application/json',
   }
@@ -214,11 +215,13 @@ export class ApiError extends Error {
   }
 }
 
+type RequestOptions = RequestInit & { timeoutMs?: number };
+
 // Base API client
 export class ApiClient {
   private static async request<T>(
     endpoint: string,
-    options: RequestInit = {}
+    options: RequestOptions = {}
   ): Promise<T> {
     // Ensure this only runs on the client side
     if (typeof window === 'undefined') {
@@ -228,16 +231,21 @@ export class ApiClient {
     // Get fresh config for each request
     const config = getApiConfig();
     const url = `${config.BASE_URL}${endpoint}`;
+    const timeoutMs = options.timeoutMs ?? config.TIMEOUT;
+    const { timeoutMs: _omitTimeout, ...fetchOptions } = options;
     
     if (import.meta.env.DEV && import.meta.env.VITE_DEBUG_API) {
       console.log(`[api] ${endpoint}`);
     }
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
     const requestConfig: RequestInit = {
       headers: {
         ...config.HEADERS,
-        ...options.headers,
+        ...fetchOptions.headers,
       },
-      ...options,
+      ...fetchOptions,
+      signal: controller.signal,
     };
 
     try {
@@ -284,35 +292,54 @@ export class ApiClient {
       if (error instanceof ApiError) {
         throw error;
       }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new ApiError('Request timed out', 408);
+      }
       throw new ApiError(
         error instanceof Error ? error.message : 'Network error',
         0
       );
+    } finally {
+      window.clearTimeout(timeoutId);
     }
   }
 
-  static get<T>(endpoint: string, params?: Record<string, any>): Promise<T> {
+  static get<T>(
+    endpoint: string,
+    params?: Record<string, any>,
+    fetchOptions?: { timeoutMs?: number }
+  ): Promise<T> {
     const url = params 
       ? `${endpoint}?${new URLSearchParams(params).toString()}`
       : endpoint;
-    return this.request<T>(url, { method: 'GET' });
+    return this.request<T>(url, { method: 'GET', ...fetchOptions });
   }
 
-  static post<T>(endpoint: string, data?: any): Promise<T> {
+  static post<T>(
+    endpoint: string,
+    data?: any,
+    fetchOptions?: { timeoutMs?: number }
+  ): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'POST',
       body: JSON.stringify(data),
+      ...fetchOptions,
     });
   }
 
-  static put<T>(endpoint: string, data?: any): Promise<T> {
+  static put<T>(
+    endpoint: string,
+    data?: any,
+    fetchOptions?: { timeoutMs?: number }
+  ): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'PUT',
       body: JSON.stringify(data),
+      ...fetchOptions,
     });
   }
 
-  static delete<T>(endpoint: string): Promise<T> {
-    return this.request<T>(endpoint, { method: 'DELETE' });
+  static delete<T>(endpoint: string, fetchOptions?: { timeoutMs?: number }): Promise<T> {
+    return this.request<T>(endpoint, { method: 'DELETE', ...fetchOptions });
   }
 } 
