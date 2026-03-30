@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { getProjectById, type Project, updateProjectStatus } from "@/app/actions";
 import {
   Card,
@@ -25,6 +25,7 @@ import {
   prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 
 // Interface for Adobe IMS OAuth response
 interface AdobeOAuthResponse {
@@ -77,6 +78,50 @@ const generatePropertyName = (domain: string, platform: string): string => {
   // Use the new naming convention: staticvalue|domain_name without www.|platform
   return `01|${cleanDomain}|${platform}`;
 };
+
+/** IMS host for client_credentials token (matches AEP Postman collection). */
+const ADOBE_IMS_ORIGIN = "https://ims-na1.adobelogin.com";
+
+/** Middle segment of `prefix|domain|platform` Launch property naming. */
+const extractDomainFromPropertyString = (propertyString: string): string => {
+  if (!propertyString?.trim()) return "";
+  const parts = propertyString.split("|");
+  return parts.length >= 2 ? parts[1].trim() : "";
+};
+
+/** Adobe Reactor API: property resource in JSON:API list responses. */
+interface AdobeReactorPropertyRow {
+  id: string;
+  name: string;
+  domains?: string[];
+}
+
+/** Normalize Reactor JSON:API `data` into selectable rows; drop invalid entries and sort by name. */
+function parseReactorPropertiesData(rawData: unknown): AdobeReactorPropertyRow[] {
+  const items: unknown[] = Array.isArray(rawData)
+    ? rawData
+    : rawData && typeof rawData === "object" && rawData !== null && "id" in (rawData as object)
+      ? [rawData]
+      : [];
+  const rows: AdobeReactorPropertyRow[] = [];
+  for (const item of items) {
+    if (!item || typeof item !== "object") continue;
+    const o = item as {
+      id?: unknown;
+      attributes?: { name?: unknown; domains?: unknown };
+    };
+    const id = String(o.id ?? "").trim();
+    const name = String(o.attributes?.name ?? "").trim();
+    const domRaw = o.attributes?.domains;
+    const domains = Array.isArray(domRaw)
+      ? domRaw.map((d) => String(d).trim()).filter(Boolean)
+      : undefined;
+    if (!id || !name) continue;
+    rows.push(domains?.length ? { id, name, domains } : { id, name });
+  }
+  rows.sort((a, b) => a.name.localeCompare(b.name));
+  return rows;
+}
 
 // Helper function to check if analytics tool is Adobe Web SDK
 const isWebSdk = (analyticsTool: string | undefined): boolean => {
@@ -173,11 +218,21 @@ export function AutoTagConfigureForm({
   const [propertyName, setPropertyName] = useState("");
   const [organizationId, setOrganizationId] = useState("");
   const [companyId, setCompanyId] = useState("");
-  const [xSandboxName, setXSandboxName] = useState("");
   const [domain, setDomain] = useState("");
   const [reportSuiteName1, setReportSuiteName1] = useState("");
   const [reportSuiteName2, setReportSuiteName2] = useState("");
   const [reportSuiteName3, setReportSuiteName3] = useState("");
+
+  const [propertyMode, setPropertyMode] = useState<"existing" | "new">("new");
+  const [selectedProperty, setSelectedProperty] = useState("");
+  const [existingProperties, setExistingProperties] = useState<
+    AdobeReactorPropertyRow[]
+  >([]);
+  const [loadingProperties, setLoadingProperties] = useState(false);
+  const [propertiesFetchError, setPropertiesFetchError] = useState<string | null>(
+    null
+  );
+  const [adobeStep2Hydrated, setAdobeStep2Hydrated] = useState(false);
 
   // Add new state for the toggle buttons
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
@@ -224,7 +279,35 @@ export function AutoTagConfigureForm({
       setScope(schemaDetails.scope || defaultScope);
       setOrganizationId(schemaDetails.organization_id || '');
       setCompanyId(schemaDetails.company_id || '');
-      setXSandboxName(schemaDetails.x_sandbox_name || '');
+      if (schemaDetails.property_mode === "existing") {
+        setPropertyMode("existing");
+        const storedId = schemaDetails.selected_existing_property || "";
+        const displayName = schemaDetails.property_name || "";
+        if (storedId.includes("|")) {
+          setSelectedProperty("");
+          setPropertyName(storedId);
+          setDomain(
+            schemaDetails.domain ||
+              extractDomainFromPropertyString(storedId) ||
+              ""
+          );
+        } else {
+          setSelectedProperty(storedId);
+          setPropertyName(displayName);
+          setDomain(
+            schemaDetails.domain ||
+              extractDomainFromPropertyString(displayName) ||
+              ""
+          );
+        }
+      } else {
+        setPropertyMode("new");
+        setSelectedProperty("");
+        if (schemaDetails.property_name)
+          setPropertyName(schemaDetails.property_name);
+        if (schemaDetails.domain != null && schemaDetails.domain !== "")
+          setDomain(schemaDetails.domain);
+      }
     }
   };
 
@@ -255,7 +338,6 @@ export function AutoTagConfigureForm({
       sessionStorage.setItem('autotag_step1_scope', schemaDetails.scope || defaultScope);
       sessionStorage.setItem('autotag_step1_organizationId', schemaDetails.organization_id || '');
       sessionStorage.setItem('autotag_step1_companyId', schemaDetails.company_id || '');
-      sessionStorage.setItem('autotag_step1_xSandboxName', schemaDetails.x_sandbox_name || '');
     }
   };
 
@@ -273,6 +355,9 @@ export function AutoTagConfigureForm({
       const schemaDetails = parseSchemaDetails(latestConfig.auto_tag_schema_details);
       
       setFormStateFromSchema(schemaDetails);
+      if (schemaDetails.client_id || schemaDetails.client_secret) {
+        setAdobeStep2Hydrated(true);
+      }
       storeSchemaInSession(schemaDetails);
     } catch (error) {
       // Only log unexpected errors (404s are handled gracefully by getAutotagByProject)
@@ -343,6 +428,7 @@ export function AutoTagConfigureForm({
   const initializeForm = async () => {
     try {
       setLoading(true);
+      setAdobeStep2Hydrated(false);
       await prepareNewAutotagProject(projectId);
       await loadExistingConfiguration();
       applyGtmOAuthReturnFromSession();
@@ -374,20 +460,6 @@ export function AutoTagConfigureForm({
       const fetchedProject = await getProjectById(projectId)
       if (fetchedProject) {
         setProject(fetchedProject)
-        
-        // Initialize domain from project data
-        const projectDomain = fetchedProject.domain || ""
-        setDomain(projectDomain)
-        
-        // Auto-generate property name using the new naming convention
-        if (projectDomain && fetchedProject?.platform) {
-          const generatedPropertyName = generatePropertyName(projectDomain, fetchedProject.platform)
-          setPropertyName(generatedPropertyName)
-          console.log(' Domain extracted from project:', projectDomain)
-          console.log(' Property name auto-generated:', generatedPropertyName)
-        } else {
-          console.log('⚠️ Missing domain or platform for property name generation:', { domain: projectDomain, platform: fetchedProject?.platform })
-        }
       } else {
         console.warn("Project not found.")
       }
@@ -403,6 +475,117 @@ export function AutoTagConfigureForm({
       fetchProject()
     }
   }, [projectId])
+
+  // Sync Launch property name + domain from project when creating a new property (skip if DB schema already applied).
+  useEffect(() => {
+    if (!project || propertyMode !== "new" || adobeStep2Hydrated) return;
+    const projectDomain = project.domain || "";
+    setDomain(projectDomain);
+    if (projectDomain && project.platform) {
+      const generated = generatePropertyName(projectDomain, project.platform);
+      setPropertyName(generated);
+      console.log(" Domain extracted from project:", projectDomain);
+      console.log(" Property name auto-generated:", generated);
+    } else {
+      console.log(" Missing domain or platform for property name generation:", {
+        domain: projectDomain,
+        platform: project.platform,
+      });
+    }
+  }, [project, propertyMode, adobeStep2Hydrated]);
+
+  const fetchExistingProperties = useCallback(async () => {
+    const cid = companyId.trim();
+    const org = organizationId.trim();
+    const apiKey = clientId.trim();
+    const accessToken = token?.trim() ?? "";
+    if (!cid || !org || !apiKey || !accessToken) {
+      const msg =
+        "Enter Company ID, Organization ID, Client ID, and finish Step 1 before loading properties.";
+      setPropertiesFetchError(msg);
+      setExistingProperties([]);
+      console.warn("Skipping Reactor properties request:", msg);
+      return;
+    }
+    try {
+      setLoadingProperties(true);
+      setPropertiesFetchError(null);
+      const listUrl = `${API_CONFIG.BASE_URL}/adobe/reactor/companies/${encodeURIComponent(cid)}/properties/list`;
+      const response = await fetch(listUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          access_token: accessToken,
+          api_key: apiKey,
+          ims_org: org,
+        }),
+      });
+      const data = (await response.json().catch(() => ({}))) as {
+        data?: Array<{ id?: string; attributes?: { name?: string } }> | { id?: string; attributes?: { name?: string } };
+        detail?: string;
+        errors?: Array<{ detail?: string }>;
+      };
+      if (!response.ok) {
+        const detail =
+          typeof data?.detail === "string"
+            ? data.detail
+            : typeof data?.errors?.[0]?.detail === "string"
+              ? data.errors[0].detail
+              : `HTTP ${response.status}`;
+        throw new Error(detail);
+      }
+      const rows = parseReactorPropertiesData(data?.data);
+      setExistingProperties(rows);
+      console.log("Loaded Adobe Reactor properties count:", rows.length);
+    } catch (error) {
+      console.error("Failed to fetch properties:", error);
+      setExistingProperties([]);
+      setPropertiesFetchError("Failed to load Adobe properties");
+      toast({
+        title: "Failed to load Adobe properties",
+        description:
+          error instanceof Error ? error.message : "Request failed.",
+        variant: "destructive",
+      });
+    } finally {
+      setLoadingProperties(false);
+    }
+  }, [companyId, organizationId, clientId, token]);
+
+  useEffect(() => {
+    if (propertyMode !== "existing") return;
+    if (step !== 2) return;
+    if (
+      isGtm(selectedAnalyticsTool) ||
+      isTealium(selectedAnalyticsTool)
+    ) {
+      return;
+    }
+    void fetchExistingProperties();
+  }, [
+    propertyMode,
+    step,
+    fetchExistingProperties,
+    selectedAnalyticsTool,
+  ]);
+
+  useEffect(() => {
+    if (propertyMode !== "existing" || loadingProperties) return;
+    if (!selectedProperty.trim()) return;
+    if (
+      existingProperties.length > 0 &&
+      !existingProperties.some((p) => p.id === selectedProperty)
+    ) {
+      setSelectedProperty("");
+      setPropertyName("");
+      setDomain("");
+    }
+  }, [
+    existingProperties,
+    loadingProperties,
+    propertyMode,
+    selectedProperty,
+  ]);
 
   useEffect(() => {
     if (step !== 2 || deployOption !== "gtm") {
@@ -591,28 +774,64 @@ export function AutoTagConfigureForm({
           throw new Error("Complete Google OAuth consent to generate refresh token before continuing.");
         }
 
-        // Store a mock token for session management (not making actual OAuth call)
-        const mockToken = 'mock_access_token_' + Date.now();
-        setToken(mockToken);
-        
-        // For Tealium, skip Step 2 and go directly to save configuration
         if (isTealium(selectedAnalyticsTool)) {
+          const sessionToken = `mock_access_token_${Date.now()}`;
+          setToken(sessionToken);
           toast({
             title: "Credentials Entered",
             description: "Tealium iQ credentials entered successfully.",
             variant: "default",
           });
-          // Directly save configuration for Tealium (no Step 2)
           await handleSaveConfiguration();
-        } else {
+          return;
+        }
+
+        if (isGtm(selectedAnalyticsTool)) {
+          const sessionToken = `mock_access_token_${Date.now()}`;
+          setToken(sessionToken);
           toast({
             title: "Step 1 Completed",
-            description: "Credentials entered successfully. Moving to configuration step.",
+            description: "Moving to tag configuration.",
             variant: "default",
           });
-          // Move to next step for Adobe
           setStep(2);
+          return;
         }
+
+        const tokenRes = await fetch(
+          `${API_CONFIG.BASE_URL}/adobe/auth/token/dynamic`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ims: ADOBE_IMS_ORIGIN,
+              api_key: clientId.trim(),
+              client_secret: clientSecret.trim(),
+              scopes: scope.trim(),
+            }),
+          }
+        );
+        const tokenJson = (await tokenRes.json().catch(() => ({}))) as {
+          access_token?: string;
+          detail?: string;
+        };
+        if (!tokenRes.ok) {
+          throw new Error(
+            typeof tokenJson.detail === "string"
+              ? tokenJson.detail
+              : `Adobe IMS token failed (${tokenRes.status})`
+          );
+        }
+        if (!tokenJson.access_token?.trim()) {
+          throw new Error("IMS response did not include access_token");
+        }
+        setToken(tokenJson.access_token);
+        console.log(" Adobe IMS access token issued for Launch / AEP calls");
+        toast({
+          title: "Access token generated",
+          variant: "default",
+        });
+        setStep(2);
       } catch (error) {
         console.error("Error in step 1:", error);
         toast({
@@ -747,13 +966,6 @@ export function AutoTagConfigureForm({
     }
   };
 
-  const handleXSandboxNameBlur = () => {
-    if (xSandboxName.trim()) {
-      sessionStorage.setItem('autotag_step1_xSandboxName', xSandboxName.trim());
-      console.log(' X-Sandbox-Name saved to session:', xSandboxName.trim());
-    }
-  };
-
   const handleReportSuiteDevBlur = () => {
     if (reportSuiteName1.trim()) {
       sessionStorage.setItem('autotag_report_suite_dev', reportSuiteName1.trim());
@@ -817,9 +1029,15 @@ export function AutoTagConfigureForm({
       // Adobe: Include Step 2 data
       return {
         ...projectMetadata,
+        property_mode: propertyMode,
+        selected_existing_property:
+          propertyMode === "existing" ? selectedProperty : "",
         // Step 2 data (Property configuration)
         property_name: propertyName,
-        property_id: `mock_property_${Date.now()}`,
+        property_id:
+          propertyMode === "existing" && selectedProperty.trim()
+            ? selectedProperty.trim()
+            : `mock_property_${Date.now()}`,
         domain: domain,
         
         // Report suites (not collected in UI for Web SDK / AEP)
@@ -834,7 +1052,8 @@ export function AutoTagConfigureForm({
         access_token: token,
         organization_id: organizationId,
         company_id: companyId,
-        x_sandbox_name: xSandboxName,
+        // AEP Web SDK deploy uses org/company; sandbox header not collected in UI.
+        x_sandbox_name: "",
       };
     }
   };
@@ -1458,25 +1677,128 @@ export function AutoTagConfigureForm({
                         onBlur={handleCompanyIdBlur}
                       />
                     </div>
-                    
-                    {isWebSdk(selectedAnalyticsTool) && (
-                      <div className="space-y-2">
-                        <Label htmlFor="xSandboxName">X-Sandbox-Name</Label>
-                        <Input
-                          id="xSandboxName"
-                          name="xSandboxName"
-                          placeholder="Enter X-Sandbox-Name"
-                          value={xSandboxName}
-                          onChange={(e) => setXSandboxName(e.target.value)}
-                          required
-                          onBlur={handleXSandboxNameBlur}
-                        />
+
+                    <div className="space-y-3 pt-1">
+                      <Label className="text-sm font-medium">Property Type</Label>
+                      <RadioGroup
+                        value={propertyMode}
+                        onValueChange={(v) => {
+                          const mode = v as "existing" | "new";
+                          setPropertyMode(mode);
+                          if (mode === "existing") {
+                            setSelectedProperty("");
+                            setPropertyName("");
+                            setDomain("");
+                            setExistingProperties([]);
+                            setPropertiesFetchError(null);
+                          } else if (project) {
+                            setPropertiesFetchError(null);
+                            const d = project.domain || "";
+                            setDomain(d);
+                            if (d && project.platform) {
+                              setPropertyName(
+                                generatePropertyName(d, project.platform)
+                              );
+                            }
+                          }
+                        }}
+                        className="flex flex-col sm:flex-row sm:flex-wrap gap-3 sm:gap-6"
+                      >
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="existing" id="property-mode-existing" />
+                          <Label
+                            htmlFor="property-mode-existing"
+                            className="font-normal cursor-pointer"
+                          >
+                            Use Existing Property
+                          </Label>
+                        </div>
+                        <div className="flex items-center space-x-2">
+                          <RadioGroupItem value="new" id="property-mode-new" />
+                          <Label
+                            htmlFor="property-mode-new"
+                            className="font-normal cursor-pointer"
+                          >
+                            Create New Property
+                          </Label>
+                        </div>
+                      </RadioGroup>
+                    </div>
+
+                    {propertyMode === "existing" && (
+                      <div className="space-y-2 w-full min-w-0">
+                        <Label htmlFor="selectExistingProperty">Select Property</Label>
+                        <p className="text-xs text-muted-foreground">
+                          Fill Organization ID and Company ID (and complete Step 1), then open this list to refresh from Adobe Reactor (all pages).
+                        </p>
+                        <Select
+                          value={selectedProperty || undefined}
+                          onValueChange={(id) => {
+                            setSelectedProperty(id);
+                            const row = existingProperties.find((p) => p.id === id);
+                            const name = row?.name ?? "";
+                            setPropertyName(name);
+                            const d =
+                              row?.domains?.[0]?.trim() ||
+                              extractDomainFromPropertyString(name);
+                            setDomain(d);
+                            console.log(
+                              "Launch property selected; id:",
+                              id,
+                              "domain:",
+                              d
+                            );
+                          }}
+                          onOpenChange={(open) => {
+                            if (open) void fetchExistingProperties();
+                          }}
+                          disabled={loadingProperties}
+                        >
+                          <SelectTrigger
+                            id="selectExistingProperty"
+                            className="w-full"
+                          >
+                            <SelectValue
+                              placeholder={
+                                loadingProperties
+                                  ? "Loading properties..."
+                                  : existingProperties.length === 0
+                                    ? "Open to load properties"
+                                    : "Select a property"
+                              }
+                            />
+                          </SelectTrigger>
+                          <SelectContent className="max-h-[min(400px,70vh)]">
+                            {existingProperties.length === 0 ? (
+                              <SelectItem
+                                value="__reactor_properties_empty__"
+                                disabled
+                                className="text-muted-foreground"
+                              >
+                                {loadingProperties
+                                  ? "Loading..."
+                                  : "No properties — check Step 1 and IDs"}
+                              </SelectItem>
+                            ) : (
+                              existingProperties.map((prop) => (
+                                <SelectItem key={prop.id} value={prop.id}>
+                                  {prop.name}
+                                </SelectItem>
+                              ))
+                            )}
+                          </SelectContent>
+                        </Select>
+                        {propertiesFetchError && (
+                          <p className="text-sm text-destructive">
+                            {propertiesFetchError}
+                          </p>
+                        )}
                       </div>
                     )}
                   </>
                 )}
 
-                {!isGtm(selectedAnalyticsTool) && (
+                {!isGtm(selectedAnalyticsTool) && propertyMode === "new" && (
                 <div className="space-y-2">
                   <Label htmlFor="propertyName">Property Name</Label>
                   <Input
@@ -1495,7 +1817,7 @@ export function AutoTagConfigureForm({
                 </div>
                 )}
                 
-                {!isGtm(selectedAnalyticsTool) && (
+                {!isGtm(selectedAnalyticsTool) && propertyMode === "new" && (
                 <div className="space-y-2">
                   <Label htmlFor="domain">Website Domain</Label>
                   <Input
@@ -1658,14 +1980,15 @@ export function AutoTagConfigureForm({
                              !gtmContainerId.trim() ||
                              (!gtmWorkspaceId.trim() && !gtmWorkspaceName.trim()) ||
                              !gtmMeasurementId.trim())
-                          : (!propertyName.trim() ||
+                          : ((propertyMode === "existing" && !selectedProperty.trim()) ||
+                             (propertyMode === "new" &&
+                               (!propertyName.trim() || !domain.trim())) ||
                              (!isWebSdk(selectedAnalyticsTool) &&
                                (!reportSuiteName1.trim() ||
                                  !reportSuiteName2.trim() ||
                                  !reportSuiteName3.trim())) ||
                              !organizationId.trim() ||
-                             !companyId.trim() ||
-                             (isWebSdk(selectedAnalyticsTool) && !xSandboxName.trim())))
+                             !companyId.trim()))
                       }
                     >
                       {isSavingConfig ? "Saving..." : "Save Configuration"}

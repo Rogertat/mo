@@ -290,6 +290,13 @@ class TokenRequestParams(BaseModel):
             raise ValueError('Scopes cannot be empty')
         return v.strip()
 
+
+class ReactorListPropertiesBody(BaseModel):
+    access_token: str = Field(..., description=BEARER_TOKEN_DESC)
+    api_key: str = Field(..., description=API_KEY_DESC)
+    ims_org: str = Field(..., description=IMS_ORG_DESC)
+
+
 class AdobeAuthService:
     @staticmethod
     async def get_access_token(autotag_config: AutotagDB) -> str:
@@ -375,27 +382,24 @@ class AdobeAuthService:
     
     @staticmethod
     async def _fetch_new_token_dynamic(token_params: TokenRequestParams) -> str:
-        """Fetch new token from Adobe IMS using dynamic parameters"""
-        params = {
+        """Fetch new token from Adobe IMS using dynamic parameters (IMS token v3, form body per AEP Postman)."""
+        form_body = {
             "grant_type": "client_credentials",
             "client_id": token_params.api_key,
             "client_secret": token_params.client_secret,
-            "scope": token_params.scopes
+            "scope": token_params.scopes,
         }
-        
-        ims_url = f"{token_params.ims}/ims/token/v2"
-        
-        async with httpx.AsyncClient() as client:
+        ims_token_url = f"{token_params.ims}/ims/token/v3"
+        async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(
-                ims_url,
-                params=params,
-                headers={"Content-Type": "application/x-www-form-urlencoded"}
+                ims_token_url,
+                data=form_body,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
             )
-            
             if response.status_code != 200:
                 raise HTTPException(
                     status_code=401,
-                    detail=f"OAuth authentication failed: {response.text}"
+                    detail=f"OAuth authentication failed: {response.text}",
                 )
             
             token_data = response.json()
@@ -1221,13 +1225,13 @@ async def get_access_token_dynamic(token_params: TokenRequestParams):
     try:
         access_token = await AdobeAuthService.get_access_token_dynamic(token_params)
         
-        final_url = f"{token_params.ims}/ims/token/v2?grant_type=client_credentials&client_id={token_params.api_key}&client_secret={token_params.client_secret}&scope={token_params.scopes}"
-        
+        final_url_hint = f"{token_params.ims}/ims/token/v3 (POST, application/x-www-form-urlencoded)"
+
         return {
             "access_token": access_token,
             "token_type": "Bearer",
             "message": TOKEN_SUCCESS_MESSAGE + " using dynamic parameters",
-            "final_api_url": final_url,
+            "final_api_url": final_url_hint,
             "parameters_used": {
                 "ims": token_params.ims,
                 "api_key": token_params.api_key,
@@ -1237,6 +1241,94 @@ async def get_access_token_dynamic(token_params: TokenRequestParams):
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
+
+
+@router.post("/reactor/companies/{company_id}/properties/list")
+async def list_reactor_company_properties(
+    company_id: str,
+    body: ReactorListPropertiesBody,
+):
+    """Proxy GET Reactor properties list for the deploy UI (avoids browser CORS to reactor.adobe.io)."""
+    cid = (company_id or "").strip()
+    if not cid:
+        raise HTTPException(status_code=400, detail="company_id is required")
+    token_val = body.access_token.strip()
+    if token_val.startswith(BEARER_PREFIX):
+        token_val = token_val[len(BEARER_PREFIX) :].strip()
+    if not token_val:
+        raise HTTPException(status_code=400, detail=BEARER_TOKEN_EMPTY_ERROR)
+    api_key = body.api_key.strip()
+    ims_org = body.ims_org.strip()
+    if not api_key or not ims_org:
+        raise HTTPException(status_code=400, detail="api_key and ims_org are required")
+    list_path = f"{REACTOR_BASE_URL}/companies/{cid}/properties"
+    headers = {
+        "Accept": ACCEPT_HEADER,
+        "Content-Type": CONTENT_TYPE_HEADER,
+        "Authorization": f"Bearer {token_val}",
+        "X-Api-Key": api_key,
+        "X-Gw-Ims-Org-Id": ims_org,
+    }
+    merged: List[Any] = []
+    next_url: Optional[str] = None
+    page_num = 0
+    try:
+        async with httpx.AsyncClient(timeout=120.0) as client:
+            while page_num < 80:
+                page_num += 1
+                if next_url:
+                    r = await client.get(next_url, headers=headers)
+                else:
+                    r = await client.get(
+                        list_path,
+                        headers=headers,
+                        params={"page[number]": 1, "page[size]": 100},
+                    )
+                if r.status_code != 200:
+                    logger.warning(
+                        "Reactor list properties failed: status=%s body=%s",
+                        r.status_code,
+                        (r.text or "")[:800],
+                    )
+                    raise HTTPException(
+                        status_code=r.status_code,
+                        detail=(r.text or "Reactor request failed")[:2000],
+                    )
+                try:
+                    payload = r.json()
+                except Exception as exc:
+                    logger.error("Reactor list properties invalid JSON: %s", exc)
+                    raise HTTPException(status_code=502, detail="Invalid JSON from Reactor")
+                chunk = payload.get("data")
+                if isinstance(chunk, list):
+                    merged.extend(chunk)
+                elif isinstance(chunk, dict) and chunk.get("id"):
+                    merged.append(chunk)
+                links_obj = payload.get("links") if isinstance(payload, dict) else None
+                next_url = None
+                if isinstance(links_obj, dict):
+                    nxt = links_obj.get("next")
+                    if isinstance(nxt, str) and nxt.strip():
+                        next_url = nxt.strip()
+                if not next_url:
+                    logger.info(
+                        "Reactor properties list merged: count=%s pages=%s",
+                        len(merged),
+                        page_num,
+                    )
+                    return {"data": merged, "meta": payload.get("meta"), "links": {}}
+            logger.warning(
+                "Reactor properties list hit page cap: count=%s pages=%s",
+                len(merged),
+                page_num,
+            )
+            return {"data": merged, "meta": {}, "links": {}}
+    except HTTPException:
+        raise
+    except httpx.RequestError as exc:
+        logger.error("Reactor list properties connection error: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
 
 @router.post("/auth/token/{autotag_id}", response_model=dict)
 async def get_access_token_for_config(autotag_id: int, db: Session = Depends(get_db)):
