@@ -161,17 +161,25 @@ export const getAdminUrl = (): string => {
 };
 
 // Create a function to get API config to avoid SSR issues
-const getApiConfig = () => ({
-  BASE_URL: getBaseUrl(),
-  PYTHON_API_URL: getPythonApiUrl(),
-  ADMIN_URL: getAdminUrl(),
-  ENVIRONMENT: detectEnvironment(),
-  /** Default request timeout (ms). Large audit payloads can pass a higher `timeoutMs` on `ApiClient.get`. */
-  TIMEOUT: 30_000,
-  HEADERS: {
+const getApiConfig = () => {
+  const pythonRoot = getPythonApiUrl().replace(/\/$/, '');
+  return {
+    BASE_URL: getBaseUrl(),
+    PYTHON_API_URL: getPythonApiUrl(),
+    /**
+     * FastAPI autotag routes live on the Python service at /api/autotag.
+     * Use this instead of BASE_URL/autotag when BASE_URL points at a gateway that
+     * does not forward newer paths (avoids 404 "Not Found" on e.g. gtm/list-accounts).
+     */
+    AUTOTAG_API_BASE: `${pythonRoot}/api/autotag`,
+    ADMIN_URL: getAdminUrl(),
+    ENVIRONMENT: detectEnvironment(),
+    TIMEOUT: 10000,
+    HEADERS: {
     'Content-Type': 'application/json',
   }
-});
+  };
+};
 
 // Export API_CONFIG as a getter to ensure it's always fresh
 export const API_CONFIG = getApiConfig();
