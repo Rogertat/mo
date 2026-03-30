@@ -559,10 +559,10 @@ export function AutoTagConfigureForm({
         property_id: `mock_property_${Date.now()}`,
         domain: domain,
         
-        // Report suites
-        report_suite_dev: reportSuiteName1,
-        report_suite_staging: reportSuiteName2,
-        report_suite_prod: reportSuiteName3,
+        // Report suites (not collected in UI for Web SDK / AEP)
+        report_suite_dev: isWebSdk(selectedAnalyticsTool) ? "" : reportSuiteName1,
+        report_suite_staging: isWebSdk(selectedAnalyticsTool) ? "" : reportSuiteName2,
+        report_suite_prod: isWebSdk(selectedAnalyticsTool) ? "" : reportSuiteName3,
         
         // Adobe credentials
         client_id: clientId,
@@ -776,9 +776,18 @@ export function AutoTagConfigureForm({
         credentials,
         config_structure: 'auto',
         credentials_structure: 'auto',
-        report_suite_dev: isTealium(project?.analyticsTool) ? '' : reportSuiteName1,
-        report_suite_staging: isTealium(project?.analyticsTool) ? '' : reportSuiteName2,
-        report_suite_prod: isTealium(project?.analyticsTool) ? '' : reportSuiteName3
+        report_suite_dev:
+          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
+            ? ""
+            : reportSuiteName1,
+        report_suite_staging:
+          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
+            ? ""
+            : reportSuiteName2,
+        report_suite_prod:
+          isTealium(project?.analyticsTool) || isWebSdk(selectedAnalyticsTool)
+            ? ""
+            : reportSuiteName3,
       });
 
       console.log('🚀 Dynamic implementation triggered:', dynamicResult);
@@ -1014,6 +1023,8 @@ export function AutoTagConfigureForm({
                     ? "Configure Google Tag Manager container and measurement settings."
                     : isTealium(selectedAnalyticsTool)
                     ? "Configure the Tealium iQ tag properties."
+                    : isWebSdk(selectedAnalyticsTool)
+                    ? "Configure the Adobe Launch tag properties."
                     : "Configure the Adobe Launch tag properties and report suites."}
                 </CardDescription>
               </CardHeader>
@@ -1136,17 +1147,13 @@ export function AutoTagConfigureForm({
                 </div>
                 )}
                 
-                {!isGtm(selectedAnalyticsTool) && (
+                {!isGtm(selectedAnalyticsTool) && !isWebSdk(selectedAnalyticsTool) && (
                 <div className="space-y-2">
-                  <Label htmlFor="reportSuiteDev">
-                    {isWebSdk(selectedAnalyticsTool) ? "Development Datastream" : "Development Report Suite"}
-                  </Label>
+                  <Label htmlFor="reportSuiteDev">Development Report Suite</Label>
                   <Input
                     id="reportSuiteDev"
                     name="reportSuiteDev"
-                    placeholder={isWebSdk(project?.analyticsTool) 
-                      ? "Enter development Datastream ID" 
-                      : "Enter development report suite ID"}
+                    placeholder="Enter development report suite ID"
                     value={reportSuiteName1}
                     onChange={(e) => setReportSuiteName1(e.target.value)}
                     required
@@ -1155,17 +1162,13 @@ export function AutoTagConfigureForm({
                 </div>
                 )}
                 
-                {!isGtm(selectedAnalyticsTool) && (
+                {!isGtm(selectedAnalyticsTool) && !isWebSdk(selectedAnalyticsTool) && (
                 <div className="space-y-2">
-                  <Label htmlFor="reportSuiteStaging">
-                    {isWebSdk(selectedAnalyticsTool) ? "Staging Datastream" : "Staging Report Suite"}
-                  </Label>
+                  <Label htmlFor="reportSuiteStaging">Staging Report Suite</Label>
                   <Input
                     id="reportSuiteStaging"
                     name="reportSuiteStaging"
-                    placeholder={isWebSdk(project?.analyticsTool) 
-                      ? "Enter staging datastream ID" 
-                      : "Enter staging report suite ID"}
+                    placeholder="Enter staging report suite ID"
                     value={reportSuiteName2}
                     onChange={(e) => setReportSuiteName2(e.target.value)}
                     required
@@ -1174,17 +1177,13 @@ export function AutoTagConfigureForm({
                 </div>
                 )}
                 
-                {!isGtm(selectedAnalyticsTool) && (
+                {!isGtm(selectedAnalyticsTool) && !isWebSdk(selectedAnalyticsTool) && (
                 <div className="space-y-2">
-                  <Label htmlFor="reportSuiteProd">
-                    {isWebSdk(selectedAnalyticsTool) ? "Production Datastream" : "Production Report Suite"}
-                  </Label>
+                  <Label htmlFor="reportSuiteProd">Production Report Suite</Label>
                   <Input
                     id="reportSuiteProd"
                     name="reportSuiteProd"
-                    placeholder={isWebSdk(project?.analyticsTool) 
-                      ? "Enter production datastream ID" 
-                      : "Enter production report suite ID"}
+                    placeholder="Enter production report suite ID"
                     value={reportSuiteName3}
                     onChange={(e) => setReportSuiteName3(e.target.value)}
                     required
@@ -1286,9 +1285,10 @@ export function AutoTagConfigureForm({
                              (!gtmWorkspaceId.trim() && !gtmWorkspaceName.trim()) ||
                              !gtmMeasurementId.trim())
                           : (!propertyName.trim() ||
-                             !reportSuiteName1.trim() ||
-                             !reportSuiteName2.trim() ||
-                             !reportSuiteName3.trim() ||
+                             (!isWebSdk(selectedAnalyticsTool) &&
+                               (!reportSuiteName1.trim() ||
+                                 !reportSuiteName2.trim() ||
+                                 !reportSuiteName3.trim())) ||
                              !organizationId.trim() ||
                              !companyId.trim() ||
                              (isWebSdk(selectedAnalyticsTool) && !xSandboxName.trim())))

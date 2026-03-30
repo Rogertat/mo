@@ -560,57 +560,58 @@ class AutotagService:
             "X-Gw-Ims-Org-Id": ims_org,
         }
         
-        # Validate that all report suites are provided by the user
-        if not report_suite_dev or not report_suite_staging or not report_suite_prod:
+        dev_suite = (report_suite_dev or "").strip()
+        staging_suite = (report_suite_staging or "").strip()
+        prod_suite = (report_suite_prod or "").strip()
+        all_report_suites_missing = not dev_suite and not staging_suite and not prod_suite
+        partial_report_suites = (
+            bool(dev_suite or staging_suite or prod_suite)
+            and not (dev_suite and staging_suite and prod_suite)
+        )
+
+        # Reject mixed input: either all three report suites or none (AEP / Web SDK uses none)
+        if partial_report_suites:
             missing_suites = []
-            if not report_suite_dev:
+            if not dev_suite:
                 missing_suites.append("Development")
-            if not report_suite_staging:
+            if not staging_suite:
                 missing_suites.append("Staging")
-            if not report_suite_prod:
+            if not prod_suite:
                 missing_suites.append("Production")
-            
-            error_msg = f"Missing required report suite(s): {', '.join(missing_suites)}. All report suites must be provided by the user."
+            error_msg = (
+                f"Missing required report suite(s): {', '.join(missing_suites)}. "
+                "Provide all three environments or leave all empty for Web SDK."
+            )
             logger.error(f"❌ {error_msg}")
             raise ValueError(error_msg)
-        
-        # Use user-provided report suites (no fallback values)
-        dev_suite = report_suite_dev.strip()
-        staging_suite = report_suite_staging.strip()
-        prod_suite = report_suite_prod.strip()
-        
-        logger.info("🔧 Creating extensions with user-provided report suites:")
-        logger.info(f"   Development: {dev_suite}")
-        logger.info(f"   Staging: {staging_suite}")
-        logger.info(f"   Production: {prod_suite}")
-        
-        extensions_config = [
-            {
-                "name": "adobe-analytics",
-                "delegate_descriptor_id": "adobe-analytics::extensionConfiguration::config",
-                "extension_package_id": "EP31dbb9c60e404ba1aa6e746d49be6f29",
-                "settings": json.dumps({
-                    "libraryCode": {
-                        "type": "managed",
-                        "company": "xerago1",
-                        "accounts": {
-                            "production": [prod_suite],
-                            "development": [dev_suite],
-                            "staging": [staging_suite]
-                        },
-                        "useActivityMap": True,
-                        "scopeTrackerGlobally": False
+
+        analytics_extension = {
+            "name": "adobe-analytics",
+            "delegate_descriptor_id": "adobe-analytics::extensionConfiguration::config",
+            "extension_package_id": "EP31dbb9c60e404ba1aa6e746d49be6f29",
+            "settings": json.dumps({
+                "libraryCode": {
+                    "type": "managed",
+                    "company": "xerago1",
+                    "accounts": {
+                        "production": [prod_suite],
+                        "development": [dev_suite],
+                        "staging": [staging_suite]
                     },
-                    "trackerProperties": {
-                        "currencyCode": "USD",
-                        "trackInlineStats": True,
-                        "trackDownloadLinks": True,
-                        "trackExternalLinks": True,
-                        "linkDownloadFileTypes": ["doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", "pptx", "pdf", "xlsx", "tab", "csv", "zip", "txt", "vsd", "vxd", "xml", "js", "css", "rar", "exe", "wma", "mov", "avi", "wmv", "mp3", "wav", "m4v"]
-                    },
-                    "orgId": credentials.ims_org
-                })
-            },
+                    "useActivityMap": True,
+                    "scopeTrackerGlobally": False
+                },
+                "trackerProperties": {
+                    "currencyCode": "USD",
+                    "trackInlineStats": True,
+                    "trackDownloadLinks": True,
+                    "trackExternalLinks": True,
+                    "linkDownloadFileTypes": ["doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", "pptx", "pdf", "xlsx", "tab", "csv", "zip", "txt", "vsd", "vxd", "xml", "js", "css", "rar", "exe", "wma", "mov", "avi", "wmv", "mp3", "wav", "m4v"]
+                },
+                "orgId": credentials.ims_org
+            })
+        }
+        common_plugins_and_data_layer = [
             {
                 "name": "common-analytics-plugins",
                 "delegate_descriptor_id": "common-analytics-plugins::extensionConfiguration::config",
@@ -634,6 +635,18 @@ class AutotagService:
                 })
             }
         ]
+
+        if all_report_suites_missing:
+            logger.info(
+                "No report suite IDs provided; skipping Adobe Analytics extension (Web SDK / AEP path)."
+            )
+            extensions_config = list(common_plugins_and_data_layer)
+        else:
+            logger.info("Creating extensions with user-provided report suites:")
+            logger.info(f"   Development: {dev_suite}")
+            logger.info(f"   Staging: {staging_suite}")
+            logger.info(f"   Production: {prod_suite}")
+            extensions_config = [analytics_extension] + common_plugins_and_data_layer
         
         created_extensions = []
         
@@ -1651,6 +1664,12 @@ async def execute_implementation(
     ]
 
     try:
+        skip_adobe_analytics = not (
+            (request.report_suite_dev or "").strip()
+            or (request.report_suite_staging or "").strip()
+            or (request.report_suite_prod or "").strip()
+        )
+
         # Initialize the progress in the database with all step definitions
         await update_step_status(db, config_id, implementation_id, -1, StepStatus.PENDING, initial_steps=implementation_steps)
 
@@ -1700,7 +1719,9 @@ async def execute_implementation(
 
         # If any required extensions are still missing (e.g. property already had them - "can only add once per property"),
         # fetch existing extensions from the property and fill extension_ids
-        required_extensions_check = ["adobe-analytics", "client-data-layer", "core", "common-analytics-plugins"]
+        required_extensions_check = ["client-data-layer", "core", "common-analytics-plugins"]
+        if not skip_adobe_analytics:
+            required_extensions_check.insert(0, "adobe-analytics")
         missing = [ext for ext in required_extensions_check if not extension_ids.get(ext)]
         name_to_canonical = {
             "adobe-analytics": "adobe-analytics",
@@ -1758,14 +1779,24 @@ async def execute_implementation(
         logger.info(f"Finished Data Element Creation for implementation {implementation_id}. Created {len(data_element_results)} data elements.")
         await update_step_status(db, config_id, implementation_id, 3, StepStatus.COMPLETED, {"data_elements_created": len(data_element_results)})
 
-        # Step 5: Rule Creation
+        # Step 5: Rule Creation (Adobe Analytics actions require the Analytics extension)
         await update_step_status(db, config_id, implementation_id, 4, StepStatus.RUNNING)
         logger.info(f"Starting Rule Creation for implementation {implementation_id}")
         rules_to_create = autotag_service.extract_rules(request.xdr_config)
         logger.info(f"Extracted {len(rules_to_create)} rules for implementation {implementation_id}")
-        if not rules_to_create:
-            logger.warning(f"No rules to create for implementation {implementation_id}. Skipping rule creation.")
-        rules_results = await autotag_service.create_rules(access_token, request.credentials, property_id, extension_ids, rules_to_create, domain, data_elements_map)
+        if skip_adobe_analytics:
+            logger.info(
+                f"No report suite IDs; skipping Launch rule creation for implementation {implementation_id} (Web SDK path)."
+            )
+            rules_results = []
+        else:
+            if not rules_to_create:
+                logger.warning(
+                    f"No rules to create for implementation {implementation_id}; creating default global rule only."
+                )
+            rules_results = await autotag_service.create_rules(
+                access_token, request.credentials, property_id, extension_ids, rules_to_create, domain, data_elements_map
+            )
         logger.info(f"Finished Rule Creation for implementation {implementation_id}. Created {len(rules_results)} rules.")
         await update_step_status(db, config_id, implementation_id, 4, StepStatus.COMPLETED, {"rules_created": len(rules_results)})
         
@@ -1849,8 +1880,15 @@ async def execute_implementation(
             db.add(config)
             db.commit()
 
-        # Verify all required extensions are available
-        required_extensions = ["adobe-analytics", "client-data-layer", "core", "common-analytics-plugins"]
+        # Verify required extensions when the failure path still has extension_ids populated
+        skip_aa_verify = not (
+            (request.report_suite_dev or "").strip()
+            or (request.report_suite_staging or "").strip()
+            or (request.report_suite_prod or "").strip()
+        )
+        required_extensions = ["client-data-layer", "core", "common-analytics-plugins"]
+        if not skip_aa_verify:
+            required_extensions.insert(0, "adobe-analytics")
         missing_extensions = [ext for ext in required_extensions if not extension_ids.get(ext)]
 
         if missing_extensions:
