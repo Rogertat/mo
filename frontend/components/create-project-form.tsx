@@ -141,7 +141,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         prodUrl: values.prodUrl,
         industry: values.industry,
         industryId: values.industryId,
-        analyticsTool: "Adobe Analytics", // Default value since field is commented out
+        // Do not default analytics tool while detection is pending.
       })
       setCreatedProject({
         id: project.id,
