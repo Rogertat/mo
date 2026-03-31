@@ -257,6 +257,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const isProjectInProgress = (project: any): boolean =>
     project?.latest_status === 'In Progress'
 
+  // Helper: no analytics detected/implemented projects should not be auditable.
+  const isNoAnalyticsProject = (project: any): boolean => {
+    const tool = String(project?.project_analytics_tool || "").trim().toLowerCase()
+    return tool.includes("no analytics")
+  }
+
   // Handle cancel audit click - show dialog
   // Helper function to handle viewing audit with session ID
   const handleViewAuditWithSessionId = (project: any) => async (e: React.MouseEvent) => {
@@ -550,6 +556,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   // Helper function to render download dropdown menu
   const renderDownloadDropdown = (project: any, isDisabled: boolean = false): React.ReactElement => {
+    const noAnalytics = isNoAnalyticsProject(project)
+    const disabled = isDisabled || noAnalytics
+    const disabledTitle = noAnalytics
+      ? 'No analytics implementation detected for this site'
+      : 'No audit data available to download'
+
     return (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
@@ -557,12 +569,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             size="sm" 
             variant="outline"
             className={`w-[120px] justify-center gap-1 ${
-              isDisabled 
+              disabled 
                 ? 'opacity-50 cursor-not-allowed' 
                 : 'hover:bg-gray-50'
             }`}
-            disabled={isDisabled}
-            title={isDisabled ? 'No audit data available to download' : 'Download audit report'}
+            disabled={disabled}
+            title={disabled ? disabledTitle : 'Download audit report'}
           >
             <FileDown className="h-4 w-4" />
             Download
@@ -572,21 +584,21 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <DropdownMenuContent align="end">
           <DropdownMenuItem 
             onClick={() => handleDownloadProjectReport(project, 'csv')}
-            disabled={isDisabled}
+            disabled={disabled}
           >
             <FileDown className="mr-2 h-4 w-4" />
             Download as CSV
           </DropdownMenuItem>
           <DropdownMenuItem 
             onClick={() => handleDownloadProjectReport(project, 'xlsx')}
-            disabled={isDisabled}
+            disabled={disabled}
           >
             <FileDown className="mr-2 h-4 w-4" />
             Download as Excel
           </DropdownMenuItem>
           <DropdownMenuItem 
             onClick={() => handleDownloadProjectReport(project, 'pdf')}
-            disabled={isDisabled}
+            disabled={disabled}
           >
             <FileDown className="mr-2 h-4 w-4" />
             Download as PDF
@@ -605,6 +617,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const labelColor = urlType === 'dev' ? 'text-blue-600' : 'text-green-600'
     const label = urlType === 'dev' ? 'Dev:' : 'Test:'
 
+    const noAnalytics = isNoAnalyticsProject(project)
     return (
       <TableRow 
         key={`${project.id}-${urlType}`}
@@ -636,8 +649,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, url)
               }}
-              disabled={isProjectInProgress(project)}
-              title={isProjectInProgress(project) ? 'This audit is already in progress.' : `Start audit for ${label} URL`}
+              disabled={isProjectInProgress(project) || noAnalytics}
+              title={
+                noAnalytics
+                  ? 'No analytics implementation detected for this site'
+                  : isProjectInProgress(project)
+                    ? 'This audit is already in progress.'
+                    : `Start audit for ${label} URL`
+              }
             >
               <RefreshCw className="h-4 w-4 mr-1" />
               Audit
@@ -651,6 +670,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   // Helper function to render main project row
   const renderProjectRow = (project: any): React.ReactElement => {
+    const noAnalytics = isNoAnalyticsProject(project)
+    const auditDisabled = isProjectInProgress(project) || noAnalytics
     return (
       <TableRow 
         key={project.id || project.title}
@@ -703,8 +724,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, project.project_domain_url)
               }}
-              disabled={isProjectInProgress(project)}
-              title={isProjectInProgress(project) ? 'This audit is already in progress.' : ''}
+              disabled={auditDisabled}
+              title={
+                noAnalytics
+                  ? 'No analytics implementation detected for this site'
+                  : isProjectInProgress(project)
+                    ? 'This audit is already in progress.'
+                    : ''
+              }
             >
               <RefreshCw className="h-4 w-4 mr-1" />
               {project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}

@@ -124,6 +124,13 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
     
     # Set to store unique URLs
     unique_urls = set()
+
+    # Counters must be defined outside try so failures still log safely
+    filtered_out = 0
+    non_http = 0
+    other_domain = 0
+    non_analyzable = 0
+    tracking_stripped = 0
     
     async with async_playwright() as p:
         # Launch browser
@@ -143,7 +150,14 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
             
             # Navigate to the page
             nav_start = time.time()
-            resp = await page.goto(url, wait_until="networkidle", timeout=30000)
+            # Some modern sites never reach "networkidle" due to long-polling, personalization, etc.
+            # Use domcontentloaded for reliability, then wait briefly for network to settle (best-effort).
+            resp = await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            try:
+                await page.wait_for_load_state("networkidle", timeout=8000)
+            except Exception:
+                # Best-effort only; continue even if network never becomes idle
+                pass
             nav_ms = int((time.time() - nav_start) * 1000)
             if audit_logger:
                 audit_logger.info(
@@ -238,11 +252,6 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                 )
             
             # Process each link
-            filtered_out = 0
-            non_http = 0
-            other_domain = 0
-            non_analyzable = 0
-            tracking_stripped = 0
             for link in links:
                 # Convert relative URLs to absolute
                 absolute_url = urljoin(url, link)

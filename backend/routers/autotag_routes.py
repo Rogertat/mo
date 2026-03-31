@@ -14,6 +14,7 @@ import time
 import os
 import re
 import uuid
+import urllib.parse
 
 # Import from autotag_main for implementation
 from autotag_main import ImplementationRequest, AdobeCredentials
@@ -117,6 +118,17 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/autotag", tags=["Autotag Configuration"])
 
+# GTM OAuth constants/session storage
+GTM_AUTH_URL = "https://accounts.google.com/o/oauth2/auth"
+GTM_TOKEN_URL = "https://oauth2.googleapis.com/token"
+GTM_OAUTH_SCOPE = (
+    "https://www.googleapis.com/auth/tagmanager.edit.containerversions "
+    "https://www.googleapis.com/auth/tagmanager.edit.containers "
+    "https://www.googleapis.com/auth/tagmanager.publish"
+)
+GTM_OAUTH_SESSION_TTL_SECONDS = 1800
+gtm_oauth_sessions: Dict[str, Dict[str, Any]] = {}
+
 # OAuth request model
 class OAuthRequest(BaseModel):
     client_id: str
@@ -144,6 +156,66 @@ class GtmConfigureRequest(BaseModel):
 class GtmTriggerImplementationRequest(BaseModel):
     config_id: int
     project_id: int
+
+
+class GtmOAuthStartRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    redirect_uri: str
+
+
+class GtmOAuthExchangeRequest(BaseModel):
+    state: str
+    code: str
+    redirect_uri: str
+
+
+class GtmApiCredentialsBody(BaseModel):
+    client_id: str
+    client_secret: str
+    refresh_token: str
+
+
+class GtmListContainersRequest(BaseModel):
+    client_id: str
+    client_secret: str
+    refresh_token: str
+    account_id: str
+
+
+async def _gtm_access_token_from_refresh(
+    client_id: str,
+    client_secret: str,
+    refresh_token: str,
+) -> str:
+    cid = (client_id or "").strip()
+    secret = (client_secret or "").strip()
+    rt = (refresh_token or "").strip()
+    if not cid or not secret or not rt:
+        raise HTTPException(
+            status_code=400,
+            detail="client_id, client_secret, and refresh_token are required for GTM API calls",
+        )
+    async with httpx.AsyncClient(timeout=20.0) as client:
+        resp = await client.post(
+            GTM_TOKEN_URL,
+            data={
+                "client_id": cid,
+                "client_secret": secret,
+                "refresh_token": rt,
+                "grant_type": "refresh_token",
+            },
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
+        )
+        data = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+    if resp.status_code != 200 or not data.get("access_token"):
+        err = data.get("error_description") or data.get("error") or resp.text
+        raise HTTPException(
+            status_code=401,
+            detail=f"Failed to obtain GTM access token: {err}",
+        )
+    return str(data["access_token"])
+
 
 # Property creation request model
 class PropertyCreateRequest(BaseModel):
@@ -712,6 +784,39 @@ def get_autotag_configs(
         
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error retrieving autotag configurations: {str(e)}")
+
+
+@router.get("/active-implementations", response_model=List[Dict[str, Any]])
+def get_active_implementations(db: Session = Depends(get_db)):
+    """Configs with an in-flight deploy (GTM or Adobe). Used to resume the process page after navigation."""
+    try:
+        statement = (
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.auto_tag_status == "implementing")
+            .order_by(desc(AutotagConfigureDB.updated_at))
+        )
+        rows = db.exec(statement).all()
+        seen_projects: set[int] = set()
+        out: List[Dict[str, Any]] = []
+        for config in rows:
+            if not config.implementation_id or config.project_id in seen_projects:
+                continue
+            seen_projects.add(config.project_id)
+            out.append(
+                {
+                    "project_id": config.project_id,
+                    "implementation_id": config.implementation_id,
+                    "config_id": config.id,
+                }
+            )
+        return out
+    except Exception as e:
+        logger.error(f"Error listing active implementations: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error listing active implementations: {str(e)}",
+        ) from e
+
 
 @router.get("/{autotag_id}", response_model=Autotag)
 def get_autotag_config(autotag_id: int, db: Session = Depends(get_db)):
@@ -2367,6 +2472,208 @@ async def save_autotag_configuration(
         raise HTTPException(status_code=500, detail=f"Error saving autotag configuration: {str(e)}")
 
 
+def _cleanup_expired_gtm_oauth_sessions() -> None:
+    now = datetime.now(timezone.utc)
+    expired_states = []
+    for state, payload in gtm_oauth_sessions.items():
+        created_at = payload.get("created_at")
+        if not created_at or (now - created_at).total_seconds() > GTM_OAUTH_SESSION_TTL_SECONDS:
+            expired_states.append(state)
+    for state in expired_states:
+        gtm_oauth_sessions.pop(state, None)
+
+
+@router.post("/gtm/oauth/start", response_model=Dict[str, Any])
+async def gtm_oauth_start(request: GtmOAuthStartRequest):
+    """Create Google OAuth consent URL for GTM and store short-lived session state."""
+    try:
+        client_id = (request.client_id or "").strip()
+        client_secret = (request.client_secret or "").strip()
+        redirect_uri = (request.redirect_uri or "").strip()
+
+        if not client_id or not client_secret:
+            raise HTTPException(status_code=400, detail="GTM client ID and client secret are required")
+        if not redirect_uri:
+            raise HTTPException(status_code=400, detail="Redirect URI is required")
+
+        _cleanup_expired_gtm_oauth_sessions()
+
+        state = str(uuid.uuid4())
+        gtm_oauth_sessions[state] = {
+            "client_id": client_id,
+            "client_secret": client_secret,
+            "redirect_uri": redirect_uri,
+            "created_at": datetime.now(timezone.utc),
+        }
+
+        auth_params = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": GTM_OAUTH_SCOPE,
+            "access_type": "offline",
+            "prompt": "consent",
+            "state": state,
+        }
+        auth_url = f"{GTM_AUTH_URL}?{urllib.parse.urlencode(auth_params)}"
+
+        return {
+            "auth_url": auth_url,
+            "state": state,
+            "expires_in_seconds": GTM_OAUTH_SESSION_TTL_SECONDS,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"GTM OAuth start failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"GTM OAuth start failed: {str(e)}")
+
+
+@router.post("/gtm/oauth/exchange", response_model=Dict[str, Any])
+async def gtm_oauth_exchange(request: GtmOAuthExchangeRequest):
+    """Exchange Google OAuth code for refresh token using previously stored state."""
+    try:
+        _cleanup_expired_gtm_oauth_sessions()
+        session = gtm_oauth_sessions.pop((request.state or "").strip(), None)
+        if not session:
+            raise HTTPException(status_code=400, detail="OAuth session is missing or expired. Please authenticate again.")
+
+        if session.get("redirect_uri") != (request.redirect_uri or "").strip():
+            raise HTTPException(status_code=400, detail="Redirect URI mismatch for OAuth exchange.")
+
+        payload = {
+            "client_id": session["client_id"],
+            "client_secret": session["client_secret"],
+            "code": (request.code or "").strip(),
+            "redirect_uri": session["redirect_uri"],
+            "grant_type": "authorization_code",
+        }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            token_resp = await client.post(
+                GTM_TOKEN_URL,
+                data=payload,
+                headers={"Content-Type": "application/x-www-form-urlencoded"},
+            )
+            token_data = token_resp.json() if token_resp.headers.get("content-type", "").startswith("application/json") else {}
+
+        if token_resp.status_code != 200:
+            error_detail = token_data.get("error_description") or token_data.get("error") or token_resp.text
+            raise HTTPException(status_code=400, detail=f"Failed to complete Google OAuth consent: {error_detail}")
+
+        refresh_token = token_data.get("refresh_token")
+        access_token = token_data.get("access_token")
+        if not refresh_token:
+            raise HTTPException(
+                status_code=400,
+                detail="Google did not return a refresh token. Re-consent with the same account and ensure consent is accepted.",
+            )
+
+        return {
+            "refresh_token": refresh_token,
+            "access_token": access_token,
+            "token_type": token_data.get("token_type", "Bearer"),
+            "expires_in": token_data.get("expires_in"),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"GTM OAuth exchange failed: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"GTM OAuth exchange failed: {str(e)}")
+
+
+@router.post("/gtm/list-accounts", response_model=Dict[str, Any])
+async def gtm_list_accounts(body: GtmApiCredentialsBody):
+    """List Tag Manager accounts (same API as Postman OAuth → tagmanager.googleapis.com)."""
+    try:
+        access_token = await _gtm_access_token_from_refresh(
+            body.client_id,
+            body.client_secret,
+            body.refresh_token,
+        )
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(
+                "https://tagmanager.googleapis.com/tagmanager/v2/accounts",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code != 200:
+            err = payload.get("error", {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")
+            raise HTTPException(
+                status_code=resp.status_code if 400 <= resp.status_code < 600 else 502,
+                detail=err or resp.text or "Failed to list GTM accounts",
+            )
+        raw_list = payload.get("account", []) or []
+        accounts = []
+        for a in raw_list:
+            aid = str(a.get("accountId", "") or "").strip()
+            if not aid:
+                continue
+            accounts.append(
+                {
+                    "account_id": aid,
+                    "name": (a.get("name") or "").strip() or aid,
+                }
+            )
+        return {"accounts": accounts}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"gtm_list_accounts failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to list GTM accounts: {str(e)}")
+
+
+@router.post("/gtm/list-containers", response_model=Dict[str, Any])
+async def gtm_list_containers(body: GtmListContainersRequest):
+    """List containers for a GTM account."""
+    try:
+        account_id = (body.account_id or "").strip()
+        if not account_id:
+            raise HTTPException(status_code=400, detail="account_id is required")
+        access_token = await _gtm_access_token_from_refresh(
+            body.client_id,
+            body.client_secret,
+            body.refresh_token,
+        )
+        url = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers"
+        async with httpx.AsyncClient(timeout=30.0) as client:
+            resp = await client.get(
+                url,
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+        payload = resp.json() if resp.headers.get("content-type", "").startswith("application/json") else {}
+        if resp.status_code != 200:
+            err = payload.get("error", {}).get("message") if isinstance(payload.get("error"), dict) else payload.get("error")
+            raise HTTPException(
+                status_code=resp.status_code if 400 <= resp.status_code < 600 else 502,
+                detail=err or resp.text or "Failed to list GTM containers",
+            )
+        raw_list = payload.get("container", []) or []
+        containers = []
+        for c in raw_list:
+            cid = str(c.get("containerId", "") or "").strip()
+            if not cid:
+                continue
+            public_id = (c.get("publicId") or "").strip()
+            cname = (c.get("name") or "").strip() or cid
+            label = f"{cname}"
+            if public_id:
+                label = f"{cname} ({public_id})"
+            containers.append(
+                {
+                    "container_id": cid,
+                    "name": cname,
+                    "public_id": public_id or None,
+                    "label": label,
+                }
+            )
+        return {"containers": containers}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"gtm_list_containers failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to list GTM containers: {str(e)}")
+
+
 @router.post("/gtm/configure", response_model=Dict[str, Any])
 async def save_gtm_configuration(
     request: GtmConfigureRequest,
@@ -2428,7 +2735,7 @@ async def save_gtm_configuration(
         if not credentials_valid:
             raise HTTPException(status_code=401, detail=credential_validation_detail)
 
-        # Step 2: Connectivity probe with authenticated GTM API call.
+        # Step 2: Get access token for GTM-authenticated operations.
         probe_url = (
             f"https://tagmanager.googleapis.com/tagmanager/v2/"
             f"accounts/{schema.gtm_account_id}/containers/{schema.gtm_container_id}"
@@ -2438,6 +2745,30 @@ async def save_gtm_configuration(
         authenticated = False
         probe_message = "Probe not executed"
 
+        access_token: Optional[str] = None
+        try:
+            token_payload = {
+                "client_id": schema.gtm_client_id,
+                "client_secret": schema.gtm_client_secret,
+                "refresh_token": schema.gtm_refresh_token,
+                "grant_type": "refresh_token",
+            }
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                token_resp = await client.post(
+                    "https://oauth2.googleapis.com/token",
+                    data=token_payload,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                )
+                token_data = token_resp.json() if token_resp.headers.get("content-type", "").startswith("application/json") else {}
+                if token_resp.status_code != 200 or not token_data.get("access_token"):
+                    raise RuntimeError(f"Access token generation failed: {token_data.get('error', token_resp.text)}")
+                access_token = str(token_data.get("access_token"))
+        except Exception as token_error:
+            raise HTTPException(status_code=401, detail=f"Failed to generate GTM access token: {str(token_error)}")
+
+        # Step 3: Connectivity probe with authenticated GTM API call.
+        resolved_workspace_id: Optional[str] = None
+        workspace_limit_message: Optional[str] = None
         try:
             async with httpx.AsyncClient(timeout=15.0) as client:
                 probe_response = await client.get(
@@ -2454,15 +2785,80 @@ async def save_gtm_configuration(
                     probe_message = "GTM API reachable, but account/container access is unauthorized"
                 else:
                     probe_message = f"GTM API reachable with status {probe_status}"
+                # Workspace resolution:
+                # 1) If workspace_id provided -> verify and use it
+                # 2) Else use workspace_name (reuse existing or create new up to limit 3)
+                requested_workspace_id = (schema.gtm_workspace_id or "").strip()
+                workspace_name = (schema.gtm_workspace_name or "").strip()
+
+                ws_url = (
+                    f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{schema.gtm_account_id}"
+                    f"/containers/{schema.gtm_container_id}/workspaces"
+                )
+                ws_resp = await client.get(ws_url, headers={"Authorization": f"Bearer {access_token}"})
+                if ws_resp.status_code != 200:
+                    raise RuntimeError(f"Failed to fetch workspaces: {ws_resp.status_code} {ws_resp.text}")
+
+                workspaces = ws_resp.json().get("workspace", []) or []
+                if requested_workspace_id:
+                    existing_by_id = next(
+                        (w for w in workspaces if str(w.get("workspaceId", "")).strip() == requested_workspace_id),
+                        None
+                    )
+                    if not existing_by_id:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=f"Provided workspace ID '{requested_workspace_id}' not found in the selected container."
+                        )
+                    resolved_workspace_id = requested_workspace_id
+                else:
+                    if not workspace_name:
+                        raise HTTPException(
+                            status_code=400,
+                            detail="Either workspace ID or workspace name is required for GTM configuration"
+                        )
+                    existing = next((w for w in workspaces if str(w.get("name", "")).strip().lower() == workspace_name.lower()), None)
+                    if existing and existing.get("workspaceId"):
+                        resolved_workspace_id = str(existing.get("workspaceId"))
+                    else:
+                        if len(workspaces) >= 3:
+                            workspace_limit_message = (
+                                "Workspace limit exceeded (maximum 3). "
+                                "Please delete any workspace from GTM and try again."
+                            )
+                            raise HTTPException(status_code=400, detail=workspace_limit_message)
+
+                        create_payload = {"name": workspace_name, "description": "Created by Auto Analytics GTM deploy"}
+                        create_resp = await client.post(
+                            ws_url,
+                            headers={
+                                "Authorization": f"Bearer {access_token}",
+                                "Content-Type": "application/json",
+                            },
+                            json=create_payload,
+                        )
+                        if create_resp.status_code not in (200, 201):
+                            raise RuntimeError(f"Workspace creation failed: {create_resp.status_code} {create_resp.text}")
+                        resolved_workspace_id = str(create_resp.json().get("workspaceId", ""))
+                        if not resolved_workspace_id:
+                            raise RuntimeError("Workspace created but workspaceId missing in response")
+
+        except HTTPException:
+            raise
         except Exception as probe_error:
             reachable = False
             authenticated = False
             probe_message = f"GTM API probe failed: {str(probe_error)}"
 
+        # Persist resolved workspace id so deploy implementation always uses created/reused workspace.
+        schema_dict = request.auto_tag_schema_details.model_dump()
+        if resolved_workspace_id:
+            schema_dict["gtm_workspace_id"] = resolved_workspace_id
+
         # Persist GTM configuration for this project
         autotag_config = AutotagConfigureDB(
             project_id=request.project_id,
-            auto_tag_schema_details=json.dumps(request.auto_tag_schema_details.model_dump()),
+            auto_tag_schema_details=json.dumps(schema_dict),
             auto_tag_project_details=json.dumps(request.auto_tag_project_details or {}),
             auto_tag_status="configured",
             created_at=datetime.now(timezone.utc),
@@ -2483,7 +2879,8 @@ async def save_gtm_configuration(
                 "reachable": reachable,
                 "authenticated": authenticated,
                 "http_status": probe_status,
-                "details": probe_message
+                "details": probe_message,
+                "workspace_id": resolved_workspace_id,
             },
             "created_at": autotag_config.created_at.isoformat(),
             "updated_at": autotag_config.updated_at.isoformat()
@@ -2649,13 +3046,15 @@ def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional
 def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id: int) -> None:
     db = Session(engine)
     logs: List[Dict[str, Any]] = []
-    total_steps = 5
+    total_steps = 7
     steps = [
         _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow"),
         _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access"),
         _gtm_step("create_variable", "Create Data Layer Variables", "Create required data layer variables in GTM"),
         _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM"),
         _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM"),
+        _gtm_step("create_version", "Create Version", "Create GTM container version"),
+        _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
     ]
 
     try:
@@ -3065,6 +3464,58 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             )
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
 
+            # Step 6: create container version
+            steps[5] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
+            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
+            version_resp = _gtm_request_with_retry(
+                client,
+                "POST",
+                f"{base}:create_version",
+                headers=headers,
+                json_body={"name": f"Auto Analytics GTM Deploy {int(time.time())}"},
+            )
+            if version_resp.status_code not in [200, 201]:
+                raise RuntimeError(f"Version creation failed: {version_resp.status_code} {version_resp.text}")
+            version_data = version_resp.json() if version_resp.headers.get("content-type", "").startswith("application/json") else {}
+            container_version = version_data.get("containerVersion", {}) if isinstance(version_data, dict) else {}
+            version_id = str(container_version.get("containerVersionId", "")).strip()
+            if not version_id:
+                version_path = str(container_version.get("path", "")).strip()
+                if version_path:
+                    version_id = version_path.split("/")[-1]
+            if not version_id:
+                raise RuntimeError("Version creation succeeded but version id not found in response")
+            logs.append(_gtm_log("SUCCESS", f"Container version created: {version_id}"))
+            steps[5] = _gtm_step(
+                "create_version",
+                "Create Version",
+                "Create GTM container version",
+                "completed",
+                result={"version_id": version_id},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 7: publish version
+            steps[6] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
+            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+            publish_resp = _gtm_request_with_retry(
+                client,
+                "POST",
+                f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}/versions/{version_id}:publish",
+                headers=headers,
+            )
+            if publish_resp.status_code not in [200, 201]:
+                raise RuntimeError(f"Publish failed: {publish_resp.status_code} {publish_resp.text}")
+            logs.append(_gtm_log("SUCCESS", f"Published container version: {version_id}"))
+            steps[6] = _gtm_step(
+                "publish_version",
+                "Publish Version",
+                "Publish GTM container version",
+                "completed",
+                result={"published_version_id": version_id},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+
             results = {
                 "property_name": "GTM Container",
                 "property_id": container_id,
@@ -3078,9 +3529,9 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                 "triggers_updated": updated_triggers,
                 "variables_updated": updated_variables,
                 "events_covered": len(event_definitions),
-                "published_version_id": None,
+                "published_version_id": version_id,
             }
-            logs.append(_gtm_log("SUCCESS", "GTM deploy implementation completed successfully (without versioning/publish)"))
+            logs.append(_gtm_log("SUCCESS", "GTM deploy implementation completed successfully"))
             _save_gtm_progress(
                 db, config,
                 status="completed",

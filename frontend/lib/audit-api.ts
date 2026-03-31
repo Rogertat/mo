@@ -1,11 +1,12 @@
 import { ApiClient, API_CONFIG } from './api-config'
 
 // Types for audit data
-export type AuditType = 'adobe_launch' | 'gtm'
+export type AuditType = 'adobe_launch' | 'aep_websdk' | 'gtm'
 
 export interface AuditRequest {
   project_id: number
   url: string
+  urls?: string[]
   enable_proxy_rotation?: boolean
   max_concurrent?: number
   audit_depth?: string
@@ -50,6 +51,7 @@ export interface AnalyticsPresenceAudit {
   technical_details?: {
     audit_type?: string  // "launch" | "aep_websdk"
     config_id?: string
+    failed_url_details?: Array<{ url: string; error?: string; url_index?: number; error_type?: string }>
     interact_ee_requests?: string[]
     issues_by_category?: Record<string, number>
     tag_performance?: any
@@ -92,6 +94,7 @@ export interface AnalyticsPresenceScenario {
   scenario_id: string
   scenario_title: string
   status: string
+  source_url?: string
   evidence: string[]
   details: string
   recommendation: string

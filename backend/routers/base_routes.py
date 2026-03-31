@@ -2208,9 +2208,11 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
             passed_depth = audit_depth_value if audit_depth_value else "single"
             logger.info(f"Passing audit_depth to service: '{passed_depth}'")
             audit_type_val = getattr(request, "audit_type", None) or "launch"
+            urls_val = getattr(request, "urls", None)
             result = await service.create_comprehensive_audit(
                 project_id=request.project_id,
                 url=request.url,
+                urls=urls_val,
                 audit_depth=passed_depth,
                 audit_session_id=audit_session_id,
                 audit_id=audit_id,
@@ -2642,14 +2644,28 @@ def get_audit_logs(audit_session_id: str):
 @router.get("/api/analytics-presence-audit/{audit_session_id}/status", tags=["AnalyticsPresenceAudit"])
 def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
     """Get real-time audit status and progress"""
-    from services.audit_logger import AuditLogManager
     from sqlmodel import select
+    from models import AuditSessionLogDB
     
     try:
-        # Get audit logs for real-time status (non-blocking)
+        # Read only a recent window of logs to keep status endpoint fast under heavy sessions.
         logs = []
         try:
-            logs = AuditLogManager.get_audit_logs(audit_session_id)
+            recent_logs_stmt = (
+                select(AuditSessionLogDB)
+                .where(AuditSessionLogDB.audit_session_id == audit_session_id)
+                .order_by(AuditSessionLogDB.created_date.desc())
+                .limit(50)
+            )
+            db_logs = db.exec(recent_logs_stmt).all()
+            # Reverse to maintain chronological processing order expected below.
+            db_logs = list(reversed(db_logs))
+            logs = [{
+                "timestamp": log.created_date.isoformat() if getattr(log, "created_date", None) else None,
+                "level": log.level,
+                "message": log.message,
+                "data": getattr(log, "data", None) or None,
+            } for log in db_logs]
         except Exception as log_error:
             logger.warning(f"Could not fetch audit logs for {audit_session_id}: {log_error}")
         
@@ -2718,10 +2734,20 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
                         # Continue if activity extraction fails
                         pass
                 
-                # Check for completion
-                if "completed" in message.lower() or "finished" in message.lower():
+                # Check for completion ONLY on explicit audit-completion markers.
+                # We intentionally do NOT match generic words like "completed"/"finished"
+                # because the crawler has log lines such as "URL discovery completed"
+                # which caused premature completion (and UI displayed score=0).
+                completion_markers = (
+                    "analytics presence audit completed",
+                    "audit completed successfully",
+                    "all analysis complete",
+                )
+                msg_lower = str(message).lower()
+                if any(marker in msg_lower for marker in completion_markers):
                     real_time_status["status"] = "COMPLETED"
                     real_time_status["progress_percentage"] = 100
+                    real_time_status["current_activity"] = "Audit completed"
                     break
         
         # If audit exists in database, update status

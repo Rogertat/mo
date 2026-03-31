@@ -1408,7 +1408,8 @@ export default function GoalDefinition() {
     fetchGoals();
   }, [project]);
 
-  // Auto-select goals from audit categories (only when triggered by Fix Now button)
+  // Auto-select goals from audit categories (triggered by Fix Now button).
+  // This intentionally overrides saved selections for the current visit.
   useEffect(() => {
     const autoSelect = searchParams.get('autoSelect');
     const auditCategoriesParam = searchParams.get('auditCategories');
@@ -1417,12 +1418,10 @@ export default function GoalDefinition() {
     // 1. autoSelect is true (set by Fix Now button)
     // 2. We have audit categories in query params
     // 3. Goals are loaded
-    // 4. No saved completeDetails exists (to avoid conflicts with saved data)
     if (
       autoSelect === 'true' && 
       auditCategoriesParam && 
-      goals.length > 0 && 
-      !completeDetails
+      goals.length > 0
     ) {
       const auditCategories = auditCategoriesParam.split(',').map(cat => cat.trim());
       const goalNames = getGoalNamesFromAuditCategories(auditCategories);
@@ -1443,11 +1442,11 @@ export default function GoalDefinition() {
         console.warn('Available goals:', goals.map(g => g.name));
       }
     }
-  }, [searchParams, goals, completeDetails]);
+  }, [searchParams, goals]);
 
   // New useEffect to populate initial selections when details are loaded
   useEffect(() => {
-    if (completeDetails) {
+    if (completeDetails && searchParams.get('autoSelect') !== 'true') {
       console.log("Starting initialization process...");
       console.log("Complete details:", completeDetails);
 
@@ -1531,7 +1530,7 @@ export default function GoalDefinition() {
             setSelectedMappings(mappingsToSelect);
             setIsInitialized(true); // Mark initialization as complete
             console.log("Initialization complete!");
-          } else if (searchParams.get('autoSelect') === 'true' && !completeDetails) {
+          } else if (searchParams.get('autoSelect') === 'true') {
             // Auto-select all mappings for selected goals when coming from audit
             // This should run regardless of isInitialized state when in auto-select mode
             const allMappingsForSelectedGoals = categories
@@ -1589,7 +1588,7 @@ export default function GoalDefinition() {
           setKpis(fetchedKpis);
 
           // Auto-select all KPIs when coming from audit
-          if (searchParams.get('autoSelect') === 'true' && !completeDetails) {
+          if (searchParams.get('autoSelect') === 'true') {
             const allKpiIds = fetchedKpis.map(kpi => kpi.kpi_id);
             if (allKpiIds.length > 0) {
               console.log('Auto-selecting all KPIs:', allKpiIds);
@@ -2948,14 +2947,14 @@ export default function GoalDefinition() {
         </Card>
       )}
 
-      <div className="flex justify-between">
-        <div className="space-x-2">
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2">
           <AlertDialog>
             <AlertDialogTrigger asChild>
               <Button variant="outline" disabled={isResetting}>
                 {isResetting ? (
                   <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                     Resetting...
                   </>
                 ) : (
@@ -3011,7 +3010,7 @@ export default function GoalDefinition() {
           )}
         </div>
 
-        <div className="space-x-2">
+        <div className="flex flex-wrap items-center gap-2">
           {currentStep === 2 && (
             <>
               <Button variant="outline" onClick={() => setCurrentStep(1)}>
@@ -3024,12 +3023,12 @@ export default function GoalDefinition() {
               >
                 {isDownloading ? (
                   <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    <Loader2 className="h-4 w-4 animate-spin" />
                     Generating...
                   </>
                 ) : (
                   <>
-                    <Download className="mr-2 h-4 w-4" />
+                    <Download className="h-4 w-4" />
                     Download Design
                   </>
                 )}

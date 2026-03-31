@@ -50,6 +50,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
+  const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
 
   const handleCancelClick = () => {
     if (!auditSessionId || isCancelling || isCancelled) return
@@ -122,6 +123,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   }
 
   useEffect(() => {
+    // Reset per-session incremental state to avoid skipping logs from new audits.
+    lastLogIndexRef.current = 0
+    currentProgressRef.current = 5
+    delayedLogTimersRef.current.forEach((timerId) => clearTimeout(timerId))
+    delayedLogTimersRef.current = []
+
     const isMultiUrl = depth !== "single"
     const auditMode = isMultiUrl ? 'multi-URL' : 'single-page'
     const pageCount = isMultiUrl ? ` (${depth} pages)` : ''
@@ -138,9 +145,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
   // Helper function to create delayed log update
     const createDelayedLogUpdate = (logLine: string, delay: number) => {
-      setTimeout(() => {
+      const timerId = setTimeout(() => {
       setLogs(prevLogs => [...prevLogs, logLine])
       }, delay)
+      delayedLogTimersRef.current.push(timerId)
     }
 
   // Helper function to add logs with streaming effect
@@ -217,18 +225,6 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       }))
     }
 
-    // Helper: Handle completion when keywords detected
-    const handleCompletionIfDetected = (allFormattedLogs: string[]) => {
-      if (!hasCompletionKeywords(allFormattedLogs) || currentProgressRef.current >= 100) {
-        return
-      }
-      
-      currentProgressRef.current = 100
-      setProgress(100)
-      setActivity("Completed")
-      emitCompletionEvents(auditId)
-    }
-
     const fetchLogs = async () => {
       try {
         const logResponse = await fetch(`${API_CONFIG.BASE_URL}/analytics-presence-audit/${auditSessionId}/logs`)
@@ -252,9 +248,6 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
         if (newProgress > currentProgressRef.current) {
           updateActivityFromProgress(newProgress)
         }
-        
-        // Handle completion if detected
-        handleCompletionIfDetected(allFormattedLogs)
       } catch (error) {
         console.error('Error fetching logs:', error)
       }
@@ -385,11 +378,16 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const calculateProgressFromLogs = (logs: string[]): number => {
     // Define detectable per-URL steps (order doesn't matter for counting)
     const STEP_PATTERNS: RegExp[] = [
-      /adobe(\s+)?(presence|check|sdk|launch)/i,
-      /analytics(\s+)?(presence|check)/i,
-      /button(\s+)?(tracking|clicks|listeners?)\s*(configured|done|initialized)?/i,
-      /form(\s+)?(tracking|listeners?|submission)\s*(configured|done|initialized)?/i,
-      /scroll(\s+)?(tracking|listeners?)\s*(configured|done|initialized)?/i,
+      // Adobe detection / beacon / overall engine phases
+      /(adobe(\s+)?analytics)(\s+)?(detection|audit|presence|check|beacons|javascript|launch|rsids|pagenames)/i,
+      // CTA/button interaction phases
+      /(cta|button)(\s+)?(tracking|clicks|listeners?)(\s+)?(analysis)?/i,
+      // Form tracking phases
+      /form(\s+)?(tracking|listeners?|submission)(\s+)?(analysis)?/i,
+      // Scroll depth phases
+      /scroll(\s+)?(tracking|listeners?|depth)(\s+)?(analysis)?/i,
+      // 404 error page tagging phases
+      /404(\s+)?(tracking|tagging|error)(\s+)?(analysis)?/i,
     ]
 
     // Extract URL counts from various patterns
@@ -422,20 +420,14 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     )
   }
 
-  // Helper: Handle completion status with events
-  const handleCompletionStatus = (logs: string[]) => {
-    if (hasCompletionKeywords(logs)) {
-      if (100 > currentProgressRef.current) {
-        currentProgressRef.current = 100
-        setProgress(100)
-        setActivity("Completed")
-      }
-      emitCompletionEvents(auditId)
-    } else if (99 > currentProgressRef.current) {
-      currentProgressRef.current = 99
-      setProgress(99)
-      setActivity("Finalizing results...")
+  // Helper: Handle completion status with events (driven by backend status, not log keywords)
+  const handleCompletionStatus = () => {
+    if (100 > currentProgressRef.current) {
+      currentProgressRef.current = 100
+      setProgress(100)
+      setActivity("Completed")
     }
+    emitCompletionEvents(auditId)
   }
 
   // Helper: Calculate progress from backend status data
@@ -506,7 +498,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
       // Check for explicit completion status first
       if (statusData.status === 'COMPLETED') {
-        handleCompletionStatus(logs)
+        // Ensure the latest server logs are pulled before final completion handling.
+        await fetchLogs()
+        handleCompletionStatus()
         return
       }
 
@@ -561,6 +555,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       if (pollingRef.current) {
         clearInterval(pollingRef.current)
       }
+      delayedLogTimersRef.current.forEach((timerId) => clearTimeout(timerId))
+      delayedLogTimersRef.current = []
     }
   }, [auditSessionId, depth])
 

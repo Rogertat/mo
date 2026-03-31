@@ -48,6 +48,7 @@ export interface ValidationStatus {
   };
   endpoints: {
     validate: string;
+    abort?: string;
     results: string;
     logs: string;
     status: string;
@@ -152,10 +153,11 @@ class PythonApiClient {
     return this.request<T>(endpoint, { method: 'GET' });
   }
 
-  static post<T>(endpoint: string, data?: any): Promise<T> {
+  static post<T>(endpoint: string, data?: any, init?: RequestInit): Promise<T> {
     return this.request<T>(endpoint, {
       method: 'POST',
-      body: JSON.stringify(data),
+      body: data !== undefined ? JSON.stringify(data) : undefined,
+      ...init,
     });
   }
 
@@ -164,20 +166,94 @@ class PythonApiClient {
   }
 }
 
-export class ValidationApi {
-  // Start synchronous validation - direct to Python
-  static async validateSync(payload: ValidationRequest): Promise<ValidationResponse> {
-    console.log(`🔍 Calling Python validation API (${API_CONFIG.ENVIRONMENT}) with payload:`, payload);
-    const response = await PythonApiClient.post<ValidationResponse>('/api/validation/validate-sync', payload);
-    console.log(' Python validation response:', response);
-    return response;
+const VALIDATION_HTTP_IN_FLIGHT_MSG =
+  "A validation run is already in progress. Wait for it to finish before starting another.";
+
+const WINDOW_FLIGHT_KEY = "__acceleratorXdrValidateSyncFlight_v1";
+const WINDOW_ABORT_KEY = "__acceleratorXdrValidateSyncAbort_v1";
+
+type ValidateSyncFlightState = { inFlight: boolean };
+
+const moduleFlightFallback: ValidateSyncFlightState = { inFlight: false };
+
+/** One flag per browser tab on window (avoids duplicate chunk/module copies each with its own closure). */
+function getValidateSyncFlightState(): ValidateSyncFlightState {
+  if (typeof window !== "undefined") {
+    const w = window as unknown as Window & Record<string, unknown>;
+    if (!w[WINDOW_FLIGHT_KEY]) {
+      w[WINDOW_FLIGHT_KEY] = { inFlight: false };
+    }
+    return w[WINDOW_FLIGHT_KEY] as ValidateSyncFlightState;
+  }
+  return moduleFlightFallback;
+}
+
+/** Abort the browser fetch for validate-sync (same tab as beginValidateSyncRequest). */
+export function abortInflightValidateSyncFetch(): void {
+  if (typeof window === "undefined") return;
+  const w = window as unknown as Window & Record<string, AbortController | undefined>;
+  const ac = w[WINDOW_ABORT_KEY];
+  if (ac) {
+    ac.abort();
+  }
+}
+
+/** Single in-flight validate-sync per tab; survives React remounts. Returns null if one is already active. */
+export function beginValidateSyncRequest(
+  payload: ValidationRequest,
+): Promise<ValidationResponse> | null {
+  const flight = getValidateSyncFlightState();
+  if (flight.inFlight) {
+    return null;
+  }
+  flight.inFlight = true;
+  const ac = new AbortController();
+  if (typeof window !== "undefined") {
+    const w = window as unknown as Window & Record<string, AbortController>;
+    w[WINDOW_ABORT_KEY] = ac;
   }
 
-  // Get validation results - direct to Python
-  static async getResults(): Promise<ValidationResults> {
-    console.log(`📊 Fetching validation results from Python API (${API_CONFIG.ENVIRONMENT})`);
-    const response = await PythonApiClient.get<ValidationResults>('/api/validation/results');
-    console.log('📋 Python results response:', response);
+  // Option A: For GTM, hit the dedicated endpoint so the backend uses GTM services end-to-end.
+  const endpoint =
+    (payload.validation_type || "adobe").toLowerCase() === "gtm"
+      ? "/api/validation/validate-gtm"
+      : "/api/validation/validate-sync";
+
+  return PythonApiClient.post<ValidationResponse>(
+    endpoint,
+    payload,
+    { signal: ac.signal },
+  ).finally(() => {
+    flight.inFlight = false;
+    if (typeof window !== "undefined") {
+      const w = window as unknown as Window & Record<string, AbortController | undefined>;
+      delete w[WINDOW_ABORT_KEY];
+    }
+  });
+}
+
+export class ValidationApi {
+  // Start synchronous validation - direct to Python (rejects if another validate-sync is in flight)
+  static validateSync(payload: ValidationRequest): Promise<ValidationResponse> {
+    console.log(`Calling Python validation validate-sync (${API_CONFIG.ENVIRONMENT})`, payload);
+    const pending = beginValidateSyncRequest(payload);
+    if (pending === null) {
+      return Promise.reject(new Error(VALIDATION_HTTP_IN_FLIGHT_MSG));
+    }
+    return pending.then((response) => {
+      console.log("Python validation response:", response);
+      return response;
+    });
+  }
+
+  // Get validation results - pass project context to avoid wrong-domain auto-validation
+  static async getResults(params?: { project_id?: number; website_url?: string }): Promise<ValidationResults> {
+    const q = new URLSearchParams();
+    if (params?.project_id != null) q.set('project_id', String(params.project_id));
+    if (params?.website_url) q.set('website_url', params.website_url);
+    const query = q.toString();
+    const endpoint = query ? `/api/validation/results?${query}` : '/api/validation/results';
+    const response = await PythonApiClient.get<ValidationResults>(endpoint);
     return response;
   }
 
@@ -195,6 +271,14 @@ export class ValidationApi {
     const response = await PythonApiClient.get<ValidationStatus>('/api/validation/status');
     console.log('📊 Python status response:', response);
     return response;
+  }
+
+  /** Ask backend to stop the current validate-sync run (cooperative; may finish current page). */
+  static async requestAbort(): Promise<{ status: string; run_active: boolean }> {
+    return PythonApiClient.post<{ status: string; run_active: boolean }>(
+      "/api/validation/abort",
+      {},
+    );
   }
 
   // Clear logs - direct to Python

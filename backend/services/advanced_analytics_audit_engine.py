@@ -51,6 +51,18 @@ class AdvancedAnalyticsAuditEngine:
         self.gtm_console_issues: List[Dict[str, Any]] = []
         self.audit_type = (audit_type or "launch").strip().lower()
 
+    def _page_label(self, url: str) -> str:
+        """Return a compact, human-readable page label for details text."""
+        try:
+            parsed = urlparse(url or "")
+            host = (parsed.hostname or "").lower()
+            path = parsed.path or "/"
+            if path != "/" and path.endswith("/"):
+                path = path[:-1]
+            return f"{host}{path}"
+        except Exception:
+            return str(url or "/")
+
     def _is_ga4_collect(self, host: str, path: str) -> bool:
         """Return True if the request host/path looks like a GA4 collect endpoint."""
         h = (host or "").lower()
@@ -315,7 +327,8 @@ class AdvancedAnalyticsAuditEngine:
         """
         self.audit_logger = audit_logger
         self.audit_session_id = audit_session_id  # Store for use in helper methods
-        audit_logger.info(f"Starting Adobe Analytics audit for {url}")
+        mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
+        audit_logger.info(f"Starting {mode_label} audit for {url}")
         
         try:
             # Check for cancellation before starting
@@ -345,6 +358,8 @@ class AdvancedAnalyticsAuditEngine:
                 # GTM interaction scenarios (CTA & forms)
                 cta_scenarios = await self._run_gtm_cta_checks(url)
                 form_scenarios = await self._run_gtm_form_checks(url)
+                # Scroll depth analysis (shared analyzer)
+                scroll_results = await self._run_scroll_depth_analysis(url)
                 # GTM config scenarios (snippet presence, library validation)
                 tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
                 library_validation_scenarios = await self._run_gtm_library_validation(url)
@@ -359,6 +374,13 @@ class AdvancedAnalyticsAuditEngine:
                     + library_validation_scenarios
                     + error_scenarios
                 )
+                scenario_results.append(self._build_scroll_depth_scenario(scroll_results))
+
+                # Check for cancellation after scroll depth analysis
+                if audit_session_id and self._is_audit_cancelled(audit_session_id):
+                    audit_logger.info("Audit cancelled after scroll depth analysis")
+                    await self._cleanup_browser()
+                    return self._create_cancelled_result(url)
 
                 # Run 404 tracking analysis for GTM audits (base URL only)
                 # In GTM mode, callers may not pass base_url; default to the audited URL.
@@ -400,6 +422,15 @@ class AdvancedAnalyticsAuditEngine:
                     "category_breakdown": category_scores,
                     "audit_type": "gtm",
                 }
+                if scroll_results:
+                    technical_details["scroll_depth_analysis"] = {
+                        "result": scroll_results.get('result'),
+                        "scroll_events_count": scroll_results.get('scroll_events_count', 0),
+                        "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
+                        "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
+                        "ga4_scroll_count": scroll_results.get('ga4_scroll_count', 0),
+                        "ga4_scroll_percents": scroll_results.get('ga4_scroll_percents', []),
+                    }
                 recommendations = []
                 recommendation_counts: Dict[str, int] = {}
                 
@@ -633,6 +664,8 @@ class AdvancedAnalyticsAuditEngine:
                     "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                     "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
                     "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
+                    "ga4_scroll_count": scroll_results.get('ga4_scroll_count', 0),
+                    "ga4_scroll_percents": scroll_results.get('ga4_scroll_percents', []),
                 }
             
             audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
@@ -653,7 +686,8 @@ class AdvancedAnalyticsAuditEngine:
             }
             
         except Exception as e:
-            audit_logger.error(f"Adobe Analytics audit failed: {str(e)}")
+            mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
+            audit_logger.error(f"{mode_label} audit failed: {str(e)}")
             raise
         finally:
             await self._cleanup()
@@ -661,8 +695,18 @@ class AdvancedAnalyticsAuditEngine:
     async def _initialize_browser(self):
         """Initialize Playwright browser or reuse shared browser"""
         if self.browser and self.context:
-            # Using shared browser - just create a new page
+            # Shared browser+context path (legacy / explicit)
             self.audit_logger.info("Using shared browser instance")
+            self.page = await self.context.new_page()
+        elif self.browser and not self.context:
+            # Shared browser only: create an isolated context per URL run.
+            # This avoids cross-page interference and context-wide detach/close issues.
+            self.audit_logger.info("Using shared browser with isolated context")
+            self.context = await self.browser.new_context(
+                ignore_https_errors=True,
+                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+                viewport={'width': 1920, 'height': 1080}
+            )
             self.page = await self.context.new_page()
         else:
             # Launch our own browser
@@ -751,18 +795,14 @@ class AdvancedAnalyticsAuditEngine:
                 pass
 
         # Attach listener (safe if attached multiple times — play only for this run)
-        # Prefer context-level capture so requests from popups/new tabs are also observed.
-        # Guard so we don't attach duplicates across multiple audit steps.
+        # In multi-URL mode with shared context, context-level listeners can become
+        # noisy/racy across concurrent pages. Prefer page-level request listeners.
         if getattr(self, "_ga4_request_listener_attached", False) is False:
             try:
-                if self.context:
-                    self.context.on("request", handle_request)
-                    self._ga4_request_listener_attached = True
-                else:
-                    self.page.on("request", handle_request)
-                    self._ga4_request_listener_attached = True
+                self.page.on("request", handle_request)
+                self._ga4_request_listener_attached = True
             except Exception:
-                # Fall back to page-level capture
+                # Best-effort capture: continue if listener attach fails
                 self.page.on("request", handle_request)
                 self._ga4_request_listener_attached = True
         else:
@@ -1067,6 +1107,7 @@ class AdvancedAnalyticsAuditEngine:
         FAIL  -> at least one error from GTM/GA/GA4 runtime
         """
         scenarios: List[Dict[str, Any]] = []
+        page_label = self._page_label(url)
 
         issues = getattr(self, "gtm_console_issues", []) or []
         if not issues:
@@ -1076,7 +1117,7 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_title": "GTM / GA4 Error Detection",
                     "status": "PASS",
                     "evidence": ["No GTM/GA4-related console errors or warnings detected during the audit window."],
-                    "details": "Console is clean of GTM/GA4-related errors and warnings.",
+                    "details": f"[{page_label}] Console is clean of GTM/GA4-related errors and warnings.",
                     "recommendation": "Keep monitoring browser console for GTM/GA4 errors during deployments.",
                 }
             )
@@ -1088,10 +1129,10 @@ class AdvancedAnalyticsAuditEngine:
 
         if errors:
             status = "FAIL"
-            details = "One or more GTM/GA4-related console errors were detected; these may break tracking."
+            details = f"[{page_label}] One or more GTM/GA4-related console errors were detected; these may break tracking."
         else:
             status = "WARN"
-            details = "Only GTM/GA4-related console warnings were detected; tracking may still function but should be reviewed."
+            details = f"[{page_label}] Only GTM/GA4-related console warnings were detected; tracking may still function but should be reviewed."
 
         evidence_lines: List[str] = []
         for item in issues[:20]:
@@ -1115,6 +1156,50 @@ class AdvancedAnalyticsAuditEngine:
         )
 
         return scenarios
+
+    async def _prevent_default_next_submit_for_cta_click(self, button) -> None:
+        """
+        Block the browser's default form submission once for this element's form.
+        Click still fires so GTM/GA4 click triggers can be verified without a real POST/navigation.
+        Note: handlers that send Ajax on submit (e.g. Contact Form 7) may still run; this stops
+        the native submit action only.
+        """
+        try:
+            await button.evaluate(
+                """(el) => {
+                  const form = el.form || (el.closest && el.closest('form'));
+                  if (!form) return;
+                  form.addEventListener(
+                    'submit',
+                    (e) => { e.preventDefault(); },
+                    { capture: true, once: true }
+                  );
+                }"""
+            )
+        except Exception:
+            pass
+
+    async def _cta_element_triggers_form_submit(self, button) -> bool:
+        """True if this control is a submit button (including <button> with implicit submit type)."""
+        try:
+            return bool(
+                await button.evaluate(
+                    """(el) => {
+                      const tag = (el.tagName || '').toLowerCase();
+                      if (tag === 'input') {
+                        const t = (el.getAttribute('type') || '').toLowerCase();
+                        return t === 'submit' || t === 'image';
+                      }
+                      if (tag === 'button') {
+                        const t = (el.getAttribute('type') || 'submit').toLowerCase();
+                        return t === 'submit';
+                      }
+                      return false;
+                    }"""
+                )
+            )
+        except Exception:
+            return False
 
     async def _run_gtm_cta_checks(self, url: str) -> List[Dict[str, Any]]:
         """Click ALL CTAs and verify GA4 events fire via GTM."""
@@ -1331,6 +1416,7 @@ class AdvancedAnalyticsAuditEngine:
             before_len = len(self.ga4_hits)
             click_t0 = 0
             queued_after_click = 0
+            was_submit_cta = False
             href = ""
             cls = ""
             href = (cta.get("href") or "").strip()
@@ -1353,6 +1439,14 @@ class AdvancedAnalyticsAuditEngine:
                     btn = page.locator(
                         f'button:has-text("{escaped_text}"), a:has-text("{escaped_text}"), [role="button"]:has-text("{escaped_text}")'
                     ).first
+
+                # Submit controls: verify click tracking without performing a real form submission.
+                try:
+                    if await self._cta_element_triggers_form_submit(btn):
+                        was_submit_cta = True
+                        await self._prevent_default_next_submit_for_cta_click(btn)
+                except Exception:
+                    pass
 
                 # Actively wait for a GA4 collect request after click (more reliable than passive logging)
                 def _is_ga4_req(req) -> bool:
@@ -1537,8 +1631,30 @@ class AdvancedAnalyticsAuditEngine:
             has_label = any(k in params for k in ("ep.link_text", "ep.section", "ep.position"))
 
             # PASS criteria: any non-false-positive GA4 event counts as PASS.
-            # Missing context params should be a recommendation, not a downgrade.
+            # Submit controls: INFO (Excel/report) — tracking verified without a real form submission.
             status = "PASS" if new_events else "FAIL"
+            if status == "PASS" and was_submit_cta:
+                status = "INFO"
+            if status == "INFO":
+                details = (
+                    f'CTA "{text}" is a form submit control; click produced GA4 event "{event_name}". '
+                    f"Native form submission was not performed during the audit."
+                )
+                recommendation = (
+                    "Submit-style CTA: GA4 activity observed on click. Confirm live form-submit tracking; "
+                    "consider a dedicated cta_click event or separate marketing button vs. send/submit for clearer reporting."
+                )
+                if not has_label:
+                    recommendation += (
+                        " Add descriptive event parameters (e.g., link_text/section/position) where possible."
+                    )
+            else:
+                details = f'CTA "{text}" click produced GA4 event "{event_name}"'
+                recommendation = (
+                    "Add descriptive event parameters (e.g., link_text/section/position) to improve reporting."
+                    if not has_label
+                    else "CTA click is correctly tracked via GA4; verify reporting in GA4."
+                )
             scenarios.append({
                 "scenario_id": "gtm_cta_tracking",
                 "scenario_title": "GTM CTA tracking via GA4",
@@ -1546,12 +1662,8 @@ class AdvancedAnalyticsAuditEngine:
                 "evidence": [
                     f'CTA "{text}" click produced GA4 event "{event_name}"'
                 ],
-                "details": f'CTA "{text}" click produced GA4 event "{event_name}"',
-                "recommendation": (
-                    "Add descriptive event parameters (e.g., link_text/section/position) to improve reporting."
-                    if not has_label
-                    else "CTA click is correctly tracked via GA4; verify reporting in GA4."
-                ),
+                "details": details,
+                "recommendation": recommendation,
             })
 
         # Summary logs so audit output explains filtering/click coverage clearly
@@ -1667,15 +1779,35 @@ class AdvancedAnalyticsAuditEngine:
         except Exception:
             pass
 
-        # Broaden form detection for modals / dynamic UIs (some flows use role-based or data attributes)
-        forms = page.locator("form, [role='form'], [data-form], [data-testid*='form']")
+        # Prefer real <form> tags. Fall back to broader detection only when no visible <form> is found.
+        # Also: number forms based on the visible forms we actually test (avoids confusing "Form #6" when
+        # the user sees only one form on the page).
+        forms = page.locator("form")
         count = await forms.count()
-        if count == 0:
+        visible_form_indices: List[int] = []
+        for fi in range(count):
+            try:
+                if await forms.nth(fi).is_visible():
+                    visible_form_indices.append(fi)
+            except Exception:
+                continue
+
+        if not visible_form_indices:
+            forms = page.locator("form, [role='form'], [data-form], [data-testid*='form']")
+            count = await forms.count()
+            for fi in range(count):
+                try:
+                    if await forms.nth(fi).is_visible():
+                        visible_form_indices.append(fi)
+                except Exception:
+                    continue
+
+        if not visible_form_indices:
             return scenarios
 
         # Aggregate form-start coverage across all visible forms on the page.
         # This avoids confusing reports where one form is correctly tracked but another isn't.
-        visible_forms = 0
+        visible_forms = len(visible_form_indices)
         forms_with_start = 0
         start_missing_forms: List[int] = []
         start_mismatch_forms: List[Dict[str, Any]] = []
@@ -1698,12 +1830,9 @@ class AdvancedAnalyticsAuditEngine:
             except Exception:
                 pass
 
-        # Iterate over all visible forms
-        for fi in range(count):
+        # Iterate over visible forms only (renumbered 1..N for reporting)
+        for display_index, fi in enumerate(visible_form_indices, start=1):
             form = forms.nth(fi)
-            if not await form.is_visible():
-                continue
-            visible_forms += 1
 
             # ========== FORM START DETECTION ==========
             # Check for form start events before submission
@@ -1811,7 +1940,7 @@ class AdvancedAnalyticsAuditEngine:
                     if not form_start_detected:
                         if len(start_events) == 0:
                             # Track missing start for this form; we will summarize after checking all forms.
-                            start_missing_forms.append(fi + 1)
+                            start_missing_forms.append(display_index)
                         else:
                             # GA4 events fired, but none match expected form start naming patterns
                             observed = []
@@ -1820,10 +1949,10 @@ class AdvancedAnalyticsAuditEngine:
                                     observed.append(e.get("eventName") or "unknown_event")
                             except Exception:
                                 observed = ["unknown_event"]
-                            start_mismatch_forms.append({"form_index": fi + 1, "observed_events": observed})
+                            start_mismatch_forms.append({"form_index": display_index, "observed_events": observed})
                     else:
                         forms_with_start += 1
-                        start_detected_forms.add(fi + 1)
+                        start_detected_forms.add(display_index)
             except Exception:
                 # If form start simulation fails, continue to form submission check
                 pass
@@ -1902,7 +2031,7 @@ class AdvancedAnalyticsAuditEngine:
                         await fallback_btn.click(timeout=5000, force=True)
                     else:
                         # If we cannot find a clickable submit, skip this form
-                        _drop_start_flags(fi + 1)
+                        _drop_start_flags(display_index)
                         continue
 
                 # Increased wait after submit; best-effort network idle to capture delayed GA4 hits
@@ -1913,7 +2042,7 @@ class AdvancedAnalyticsAuditEngine:
                     pass
             except Exception:
                 # If this form cannot be submitted safely, skip to the next one
-                _drop_start_flags(fi + 1)
+                _drop_start_flags(display_index)
                 continue
 
             new_events = self.ga4_hits[before_len:]
@@ -1922,15 +2051,15 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_id": "gtm_form_submit_missing",
                     "scenario_title": "GTM form submission not tracked in GA4",
                     "status": "FAIL",
-                    "evidence": [f"Form #{fi + 1} on {url} submitted but no GA4 event detected"],
-                    "details": "Form submission did not trigger any GA4 collect hit in the observed window.",
+                    "evidence": [f"Form #{display_index} on {url} submitted but no GA4 event detected"],
+                    "details": f"[{self._page_label(url)}] Form #{display_index} submission did not trigger any GA4 collect hit in the observed window.",
                     "recommendation": "Configure a GTM tag to send a GA4 event on form submission with form context.",
                 })
                 continue
 
             # If start wasn't detected during the "start" interaction phase, but a form_start-like event appears
             # during submission, count it as start coverage to avoid false negatives (common in custom setups).
-            if (fi + 1) not in start_detected_forms:
+            if display_index not in start_detected_forms:
                 try:
                     submission_has_start = False
                     for ev in new_events:
@@ -1947,14 +2076,14 @@ class AdvancedAnalyticsAuditEngine:
 
                     if submission_has_start:
                         # Remove from missing/mismatch lists if previously recorded
-                        if (fi + 1) in start_missing_forms:
-                            start_missing_forms = [x for x in start_missing_forms if x != (fi + 1)]
+                        if display_index in start_missing_forms:
+                            start_missing_forms = [x for x in start_missing_forms if x != display_index]
                         if start_mismatch_forms:
                             start_mismatch_forms = [
-                                m for m in start_mismatch_forms if m.get("form_index") != (fi + 1)
+                                m for m in start_mismatch_forms if m.get("form_index") != display_index
                             ]
                         forms_with_start += 1
-                        start_detected_forms.add(fi + 1)
+                        start_detected_forms.add(display_index)
                 except Exception:
                     pass
 
@@ -1975,8 +2104,8 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_id": "gtm_form_tracking",
                 "scenario_title": "GTM form tracking via GA4",
                 "status": status,
-                "evidence": [f'Form #{fi + 1} submit on {url} triggered GA4 event "{event_name}" with params {params}'],
-                "details": f'Form submit produced GA4 event "{event_name}"',
+                "evidence": [f'Form #{display_index} submit on {url} triggered GA4 event "{event_name}" with params {params}'],
+                "details": f'[{self._page_label(url)}] Form #{display_index} submit produced GA4 event "{event_name}"',
                 "recommendation": (
                     "Add ep.form_id, ep.form_name, ep.step and ep.result to form submit events for richer reporting."
                     if status == "WARN"
@@ -1986,8 +2115,49 @@ class AdvancedAnalyticsAuditEngine:
 
         # Summarize form-start coverage once per page
         if visible_forms > 0 and (start_missing_forms or start_mismatch_forms):
+            # If GA4 collected a form_start anywhere during the audit run, downgrade
+            # the summary from "not tracked at all" (INFO) to "partial coverage" (WARN).
+            # This prevents false negatives when the site fires form_start slightly
+            # outside the narrow per-form detection window.
+            def _is_form_start_hit(ev: Dict[str, Any]) -> bool:
+                event_name = (ev.get("eventName") or "").lower()
+                if any(
+                    keyword in event_name
+                    for keyword in [
+                        "form_start",
+                        "form start",
+                        "formstart",
+                        "form_begin",
+                        "form begin",
+                        "formbegin",
+                    ]
+                ):
+                    return True
+
+                params = ev.get("parameters") or {}
+                try:
+                    ev_action = (params.get("ep.event_action") or "").lower()
+                    ev_name = (params.get("ep.event_name") or "").lower()
+                    ev_cat = (params.get("ep.event_category") or "").lower()
+                    if (
+                        "form start" in ev_action
+                        or "form start" in ev_name
+                        or ("lead form" in ev_cat and "start" in ev_action)
+                    ):
+                        return True
+                except Exception:
+                    pass
+
+                return False
+
+            page_has_form_start_anywhere = any(
+                _is_form_start_hit(ev) for ev in (self.ga4_hits or [])
+            )
+
             # If at least one form is tracked, this is partial coverage (WARN). If none are tracked, INFO.
             start_status = "WARN" if forms_with_start > 0 else "INFO"
+            if start_status == "INFO" and page_has_form_start_anywhere:
+                start_status = "WARN"
             evidence: List[str] = [f"Forms detected: {visible_forms}", f"Forms with GA4 form_start: {forms_with_start}"]
             if start_missing_forms:
                 evidence.append(f"Forms with no GA4 events on start: {start_missing_forms}")
@@ -2004,9 +2174,9 @@ class AdvancedAnalyticsAuditEngine:
                 "status": start_status,
                 "evidence": evidence,
                 "details": (
-                    "At least one form start interaction did not produce a GA4 collect hit within the observed window."
+                    f"[{self._page_label(url)}] At least one form start interaction did not produce a GA4 collect hit within the observed window."
                     if start_status == "INFO"
-                    else "Some forms are tracked for form_start in GA4, but others are not (partial coverage)."
+                    else f"[{self._page_label(url)}] Some forms are tracked for form_start in GA4, but others are not (partial coverage)."
                 ),
                 "recommendation": (
                     "Ensure every lead/important form fires a GA4 form_start event (recommended name: form_start) on first interaction."
@@ -2677,6 +2847,7 @@ class AdvancedAnalyticsAuditEngine:
                 return u.strip().lower().lstrip("www/")
 
         normalized_current = _normalize(current_url)
+        page_label = self._page_label(current_url)
 
         events_for_page: List[Dict[str, Any]] = []
         measurement_ids: set[str] = set()
@@ -2697,7 +2868,7 @@ class AdvancedAnalyticsAuditEngine:
             "scenario_title": "GA4 page_view coverage",
             "status": "PASS" if has_page_view else "FAIL",
             "evidence": [] if has_page_view else [f"Missing GA4 page_view on {current_url}"],
-            "details": "GA4 page_view detected on this page" if has_page_view else "GA4 page_view event is not detected on this page",
+            "details": f"[{page_label}] GA4 page_view detected on this page" if has_page_view else f"[{page_label}] GA4 page_view event is not detected on this page",
             "recommendation": (
                 "Ensure GA4 page_view fires for this template via GTM triggers."
                 if not has_page_view
@@ -2720,7 +2891,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_title": "Duplicate GA4 events via GTM",
                 "status": "WARN",
                 "evidence": dup_evidence,
-                "details": "Some GA4 events are firing more than once per page load.",
+                "details": f"[{page_label}] Some GA4 events are firing more than once per page load.",
                 "recommendation": "Review GTM triggers for the reported events and ensure each event fires only once per page load unless intentional.",
             })
 
@@ -2734,9 +2905,9 @@ class AdvancedAnalyticsAuditEngine:
                 f'{e.get("eventName")} on {e.get("pageUrl")} params={json.dumps(e.get("parameters", {}))}'
                 for e in biz_hits
             ][:10],
-            "details": "Business events (e.g., purchase, add_to_cart, form_submit) detected on this page"
+            "details": f"[{page_label}] Business events (e.g., purchase, add_to_cart, form_submit) detected on this page"
             if biz_hits
-            else "No business events detected in GA4 on this page",
+            else f"[{page_label}] No business events detected in GA4 on this page",
             "recommendation": (
                 "Configure GTM to send key business events (e.g., add_to_cart, purchase, form_submit) to GA4 from this page."
                 if not biz_hits
@@ -2758,7 +2929,7 @@ class AdvancedAnalyticsAuditEngine:
                     f'{e.get("eventName")} on {e.get("pageUrl")} (no ep.* parameters)'
                     for e in bare_events
                 ][:10],
-                "details": "Some GA4 events fire without custom event parameters (ep.*), limiting reporting detail.",
+                "details": f"[{page_label}] Some GA4 events fire without custom event parameters (ep.*), limiting reporting detail.",
                 "recommendation": "Add meaningful ep.* parameters (e.g., ep.value, ep.item_id, ep.form_id) to non-page_view events so GA4 reports have useful context.",
             })
 
@@ -2769,7 +2940,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_title": "Multiple GA4 properties via GTM",
                 "status": "WARN",
                 "evidence": [f"Measurement IDs: {', '.join(sorted(measurement_ids))}"],
-                "details": "Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
+                "details": f"[{page_label}] Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
                 "recommendation": "Confirm that using multiple GA4 properties is intentional. If not, consolidate to a single property or scope each property to specific domains/environments.",
             })
 
@@ -2950,54 +3121,56 @@ class AdvancedAnalyticsAuditEngine:
             })
         
         # Scroll Depth Tracking
-        if scroll_results:
-            scroll_result = scroll_results.get('result')
-            scroll_events = scroll_results.get('scroll_events_count', 0)
-            aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
-            websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
-            ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
-            ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
+        scenarios.append(self._build_scroll_depth_scenario(scroll_results))
+        
+        return scenarios
 
-            status = "PASS" if scroll_result == 'PASS' else "FAIL"
-
-            if status == "PASS":
-                details = "Scroll depth analysis completed"
-            else:
-                # Provide a descriptive failure reason using the captured metrics
-                details = (
-                    "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
-                    "after automated scrolling. "
-                    f"Scroll events captured={scroll_events}, "
-                    f"Adobe Analytics scroll calls={aa_scroll}, "
-                    f"Web SDK scroll calls={websdk_scroll}."
-                    f" GA4 scroll calls={ga4_scroll}."
-                )
-
-            scenarios.append({
-                "scenario_id": "scroll_depth_tracking",
-                "scenario_title": "Scroll Depth Tracking",
-                "status": status,
-                "evidence": [
-                    f"Scroll events: {scroll_events}",
-                    f"Adobe Analytics: {aa_scroll}",
-                    f"WebSDK: {websdk_scroll}",
-                    f"GA4: {ga4_scroll}",
-                    f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
-                ],
-                "details": details,
-                "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
-            })
-        else:
-            scenarios.append({
+    def _build_scroll_depth_scenario(self, scroll_results: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+        """Build a normalized scroll depth scenario from analyzer output."""
+        if not scroll_results:
+            return {
                 "scenario_id": "scroll_depth_tracking",
                 "scenario_title": "Scroll Depth Tracking",
                 "status": "WARN",
                 "evidence": ["Scroll depth analysis returned no results (engine did not run or failed silently)"],
                 "details": "Scroll depth analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
                 "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate scroll tracking manually for this page."
-            })
-        
-        return scenarios
+            }
+
+        scroll_result = scroll_results.get('result')
+        scroll_events = scroll_results.get('scroll_events_count', 0)
+        aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
+        websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
+        ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
+        ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
+        status = "PASS" if scroll_result == 'PASS' else "FAIL"
+
+        if status == "PASS":
+            details = "Scroll depth analysis completed"
+        else:
+            details = (
+                "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
+                "after automated scrolling. "
+                f"Scroll events captured={scroll_events}, "
+                f"Adobe Analytics scroll calls={aa_scroll}, "
+                f"Web SDK scroll calls={websdk_scroll}."
+                f" GA4 scroll calls={ga4_scroll}."
+            )
+
+        return {
+            "scenario_id": "scroll_depth_tracking",
+            "scenario_title": "Scroll Depth Tracking",
+            "status": status,
+            "evidence": [
+                f"Scroll events: {scroll_events}",
+                f"Adobe Analytics: {aa_scroll}",
+                f"WebSDK: {websdk_scroll}",
+                f"GA4: {ga4_scroll}",
+                f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
+            ],
+            "details": details,
+            "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
+        }
     
     def _generate_evidence_summary(self, detection_results: Dict[str, Any], url: str) -> Dict[str, Any]:
         """Generate evidence summary"""

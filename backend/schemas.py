@@ -884,6 +884,7 @@ class AnalyticsPresenceScenarioBase(BaseModel):
     scenario_id: str = Field(..., max_length=100, description="Scenario identifier (e.g., scenario_1)")
     scenario_title: str = Field(..., max_length=255, description="Human-readable scenario title")
     status: str = Field(..., max_length=20, description="Scenario status (PASS, WARN, FAIL, INFO, UNKNOWN)")
+    source_url: Optional[str] = Field(default=None, max_length=500, description="Normalized URL where this scenario was evaluated")
     evidence: Optional[List[str]] = Field(None, description="List of evidence items found")
     details: Optional[str] = Field(None, max_length=1000, description="Detailed description of findings")
     recommendation: Optional[str] = Field(None, max_length=1000, description="Recommendation for improvement")
@@ -961,6 +962,13 @@ class DetectLaunchersResponse(BaseModel):
 class AnalyticsPresenceAuditRequest(BaseModel):
     project_id: int = Field(..., description="Project ID to audit")
     url: str = Field(..., max_length=500, description="URL to audit")
+    urls: Optional[List[str]] = Field(
+        None,
+        description=(
+            "Optional explicit list of page URLs to audit. "
+            "When provided, backend will audit these URLs (deduped/normalized) instead of crawling from `url`."
+        ),
+    )
     enable_proxy_rotation: bool = Field(True, description="Whether to use proxy rotation")
     max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
     audit_depth: str = Field("single", description="Audit depth (single, 10, 50, 100, all)")

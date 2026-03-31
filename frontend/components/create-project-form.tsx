@@ -17,6 +17,7 @@ import { SmartScanStep } from "@/components/smart-scan-step"
 import { ScanResultStep } from "@/components/scan-result-step"
 import { AuditDepthStep } from "@/components/audit-depth-step"
 import { AuditApiService } from "@/lib/audit-api"
+import { saveActiveAuditSession } from "@/lib/active-audit-session"
 
 // Form validation schema based on backend requirements
 // const formSchema = z.object({
@@ -242,13 +243,23 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         description: "Your audit has been started successfully. Redirecting...",
       })
 
+      if (result.audit_session_id) {
+        saveActiveAuditSession({
+          auditSessionId: result.audit_session_id,
+          auditId: result.audit_id ?? null,
+          projectId: createdProject.id,
+          auditDepth: cleanDepth,
+          auditType: "launch",
+        })
+      }
+
       // Small delay to show toast, then close modal and redirect
       setTimeout(() => {
         // Close modal first
         onSuccess()
         
         // Redirect to audit page with all necessary parameters
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}`
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent("launch")}`
         navigate(auditPageUrl)
       }, 500)
     } catch (error: any) {

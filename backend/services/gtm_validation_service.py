@@ -20,6 +20,7 @@ PAGE_VIEW_MISSING = "GA4 page_view event not detected on page"
 FORMLOAD_MISSING = "FormLoad is missing since it is form page"
 FORMSTART_MISSING = "FormStart is missing since it is form page"
 FORM_SUBMIT_MISSING = "Form submit event not detected for form page"
+GLOBAL_ISSUE_URL = "__global__"
 
 
 def _has_gtm_presence(value: Dict[str, Any]) -> bool:
@@ -117,7 +118,7 @@ class GtmValidationService:
             self._validate_form_events(url, value)
 
     def _generate_summary(
-        self, total_pages: int, scanned_pages: int
+        self, summary_page_total: int, scanned_pages: int
     ) -> Dict[str, Any]:
         """Write output files and return result dict."""
         self._cleanup_previous_results()
@@ -128,14 +129,19 @@ class GtmValidationService:
             if issue and issue not in [x.get("issue") for x in grouped[u]]:
                 grouped[u].append({"issue": issue})
         grouped_output = dict(grouped)
-        failed_pages = len(grouped_output)
-        passed_pages = total_pages - failed_pages
+        urls_with_issues = set(grouped_output.keys())
+        if urls_with_issues == {GLOBAL_ISSUE_URL}:
+            failed_pages = summary_page_total if summary_page_total > 0 else 1
+            passed_pages = 0
+        else:
+            failed_pages = len(grouped_output)
+            passed_pages = max(0, summary_page_total - failed_pages)
 
         os.makedirs("output", exist_ok=True)
         with open("output/final_Error_log1.json", "w", encoding="utf-8") as f:
             json.dump(grouped_output, f, indent=2, ensure_ascii=False)
         self.summary.append({
-            TOTAL_PAGES_KEY: str(total_pages),
+            TOTAL_PAGES_KEY: str(summary_page_total),
             FAILED_PAGES_KEY: str(failed_pages),
             PASSED_PAGES_KEY: str(passed_pages),
         })
@@ -143,7 +149,7 @@ class GtmValidationService:
             json.dump(self.summary, f, indent=2, ensure_ascii=False)
 
         return {
-            "total_pages": total_pages,
+            "total_pages": summary_page_total,
             "scanned_pages": scanned_pages,
             "failed_pages": failed_pages,
             "passed_pages": passed_pages,
@@ -176,10 +182,12 @@ class GtmValidationService:
 
         if not web_data_layers:
             self.negative_log.append({
-                "url": "__global__",
+                "url": GLOBAL_ISSUE_URL,
                 "issue": "No page data collected. Site may be unreachable or blocked.",
             })
         else:
             self._run_validation(web_data_layers)
         self._log(f"Validation completed. Found {len(self.negative_log)} issues")
-        return self._generate_summary(total_pages, scanned_pages)
+        page_total = len(web_data_layers) if web_data_layers else total_pages
+        self._log("GTM summary page total=%s (crawl total was %s)" % (page_total, total_pages))
+        return self._generate_summary(page_total, scanned_pages)

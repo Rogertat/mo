@@ -19,6 +19,7 @@ from websocket_manager import websocket_manager
 from database import get_db_session, DatabaseSessionManager, engine
 # AdvancedAnalyticsAuditEngine is the only audit engine now
 from services.url_crawler import crawl_page  # Import the URL crawler
+from services.audit_issue_counting import count_ui_aligned_total_issues
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 
 logger = logging.getLogger(__name__)
@@ -52,8 +53,8 @@ class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
     # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 10  # Max parallel URL audits
-    MAX_CONCURRENT_PAGES = 10  # Max pages per browser instance (semaphore limit)
+    MAX_CONCURRENT_AUDITS = 2  # Max parallel URL audits
+    MAX_CONCURRENT_PAGES = 2  # Max pages per browser instance (semaphore limit)
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
@@ -192,6 +193,7 @@ class ComprehensiveAuditService:
         self,
         project_id: int,
         url: str,
+        urls: List[str] = None,
         audit_depth: str = "single",
         audit_session_id: str = None,
         audit_id: int = None,
@@ -226,9 +228,29 @@ class ComprehensiveAuditService:
             # Normalize the base URL first to ensure consistent deduplication
             normalized_base_url = self._normalize_url(url)
             
-            # Discover URLs if multi-URL audit
-            urls_to_process = [normalized_base_url]  # Start with normalized base URL
-            if audit_depth_normalized != "single":
+            # Decide URL set:
+            # - If an explicit list is provided (urls[]), audit exactly those pages (deduped/normalized),
+            #   optionally capped by audit_depth (10/50/100/all). If audit_depth is "single", we still
+            #   honor the explicit list because the user intentionally selected multiple pages.
+            # - Otherwise, use crawl/discovery based on audit_depth.
+            urls_to_process = [normalized_base_url]  # default
+            explicit_urls = [u for u in (urls or []) if isinstance(u, str) and u.strip()]
+            if explicit_urls:
+                audit_logger.info(f"Explicit URL list provided: {len(explicit_urls)} URL(s)")
+                normalized_explicit = [self._normalize_url(u) for u in explicit_urls]
+                urls_to_process = list(OrderedDict.fromkeys(normalized_explicit))
+
+                # Apply depth cap only when it meaningfully restricts (10/50/100/all).
+                # If depth was "single" but user provided multiple explicit URLs, do NOT collapse to 1.
+                if audit_depth_normalized != "single" and len(urls_to_process) > url_limit:
+                    urls_to_process = urls_to_process[:url_limit]
+                    audit_logger.info(f"Limited explicit URL list to {url_limit} URLs as per audit depth")
+
+                audit_logger.info(
+                    f"Will process {len(urls_to_process)} explicit URL(s): "
+                    f"{[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}"
+                )
+            elif audit_depth_normalized != "single":
                 audit_logger.info(f"Multi-URL audit mode enabled (depth: '{audit_depth_normalized}', limit: {url_limit})")
                 await websocket_manager.send_audit_status_update(audit_session_id, {
                     "status": "RUNNING",
@@ -380,7 +402,9 @@ class ComprehensiveAuditService:
                             audit_logger=audit_logger,
                             audit_session_id=audit_session_id,
                             shared_browser=shared_browser,
-                            shared_context=shared_context,
+                            # Pass shared browser only; each URL run should create an isolated
+                            # browser context to avoid cross-page frame/context interference.
+                            shared_context=None,
                             semaphore=semaphore if shared_browser else None,
                             base_url=normalized_base_url,
                             audit_type=audit_type_normalized,
@@ -467,13 +491,28 @@ class ComprehensiveAuditService:
                 else:
                     overall_status_calc = "FAIL"
 
+                failed_url_set = {f.get("url", "") for f in failed_urls if f.get("url")}
+                requested_urls = list(urls_to_process)
+                successful_urls = [u for u in requested_urls if u not in failed_url_set]
+
                 evidence_summary_calc = {
+                    # Keep this as requested count so UI/export can show the full crawl target.
                     "total_pages_scanned": total_urls,
+                    "requested_pages": total_urls,
+                    "successfully_analyzed_pages": len(successful_urls),
+                    "failed_pages": len(failed_urls),
                     "total_scenarios": total_scenarios_calc,
                     "passed_scenarios": passed_scenarios_calc,
                     "failed_scenarios": failed_scenarios_calc,
-                    "warning_scenarios": warning_scenarios_calc
+                    "warning_scenarios": warning_scenarios_calc,
                 }
+                # Persist issue count aligned with Audit UI / Excel Summary (category-based, not raw rows)
+                evidence_summary_calc["total_issues_found"] = count_ui_aligned_total_issues(
+                    all_scenario_results,
+                    audit_root_url=normalized_base_url,
+                    requested_urls=requested_urls,
+                    failed_url_details=failed_urls or None,
+                )
 
                 # Build scenario-to-URL mapping for frontend display
                 scenario_url_mapping = []
@@ -490,6 +529,9 @@ class ComprehensiveAuditService:
                 technical_details_calc = {
                     "multi_url_analysis": True,
                     "total_urls_analyzed": total_urls,
+                    "requested_urls": requested_urls,
+                    "successful_urls": successful_urls,
+                    "failed_urls": [f.get("url") for f in failed_urls if f.get("url")],
                     "per_url_details": all_technical_details,
                     "scenario_url_mapping": scenario_url_mapping,  # Map scenarios to their source URLs
                     # Persist audit_type so exports can filter by platform (launch / aep_websdk / gtm)
@@ -1044,13 +1086,34 @@ class ComprehensiveAuditService:
                     "scenario_results": [],
                     "technical_details": {}
                 }
+
+        async def _run_with_single_retry_for_closed_target():
+            """Retry once for transient Playwright shared-context closure errors."""
+            first_result = await _process_with_semaphore()
+            if first_result.get("success", False):
+                return first_result
+
+            err = str(first_result.get("error", "") or "")
+            is_transient_closed = (
+                "Target page, context or browser has been closed" in err
+                or "Target closed" in err
+                or "Page closed" in err
+            )
+            if not is_transient_closed:
+                return first_result
+
+            audit_logger.warning(
+                f"Transient browser closure detected for URL {url_index}/{total_urls}; retrying once: {normalized_url}"
+            )
+            await asyncio.sleep(2)
+            return await _process_with_semaphore()
         
         # Apply semaphore if provided, otherwise run directly
         if semaphore:
             async with semaphore:
-                return await _process_with_semaphore()
+                return await _run_with_single_retry_for_closed_target()
         else:
-            return await _process_with_semaphore()
+            return await _run_with_single_retry_for_closed_target()
     
     def _get_enhanced_audit_data(self, url: str, audit_logger: AuditLogger, audit_depth: str = "single") -> Dict[str, Any]:
         """
