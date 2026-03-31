@@ -262,12 +262,13 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
   const onToolSelectedRef = useRef(onToolSelected)
   onToolSelectedRef.current = onToolSelected
 
-  // When scan finds only the combined Google stack, persist GTM as project tool (no radio step).
+  // When scan finds exactly one tool, persist it as project tool (no radio step).
   useEffect(() => {
     if (!scanResults || !projectId || !onToolSelectedRef.current) return
     const dt = getDetectedTools(scanResults)
-    if (dt.count !== 1 || dt.tools[0]?.id !== "google-stack") return
+    if (dt.count !== 1 || !dt.tools[0]?.value) return
     const value = dt.tools[0].value
+    if (selectedTool === value) return
     let cancelled = false
     ;(async () => {
       setIsUpdating(true)
@@ -283,7 +284,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
     return () => {
       cancelled = true
     }
-  }, [scanResults, projectId])
+  }, [scanResults, projectId, selectedTool])
 
   if (!scanResults) {
     return (

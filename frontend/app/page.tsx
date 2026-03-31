@@ -408,24 +408,21 @@ export default function Dashboard() {
         return;
       }
 
-      const analyticsToolLabel = selectedAnalyticsType === "aep_websdk"
-        ? "Adobe Experience Platform Web SDK"
-        : "Adobe Analytics";
-
       const project = await ProjectsApi.createProject({
         projectName: suggestedName,
         platform: "Web",
         prodUrl: url,
         industry: industryName,
         industryId: industryId,
-        analyticsTool: analyticsToolLabel,
       });
 
       setCreatedProject({
         id: project.id,
         name: project.name ?? project.project_name ?? suggestedName,
         url: project.project_domain_url || url,
-        analyticsTool: project.project_analytics_tool ?? analyticsToolLabel,
+        // Do not default analytics tool while detection is in progress.
+        // It will be persisted after scan completes (or user selects tool if multiple detected).
+        analyticsTool: project.project_analytics_tool,
       });
 
       // Refresh projects list
