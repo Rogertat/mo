@@ -1230,6 +1230,8 @@ export default function GoalDefinition() {
   const [project, setProject] = useState<Project | null>(null);
   const [loadingProject, setLoadingProject] = useState(true);
   const [projectError, setProjectError] = useState<string | null>(null);
+  const [effectiveAnalyticsTool, setEffectiveAnalyticsTool] = useState<string>("");
+  const [isUpdatingAnalyticsTool, setIsUpdatingAnalyticsTool] = useState(false);
 
   const [currentStep, setCurrentStep] = useState(1);
 
@@ -1303,6 +1305,41 @@ export default function GoalDefinition() {
     setSelectedMappings([]);
     setSelectedKpis([]);
   }, [projectId]);
+
+  // Keep local "effective" analytics tool in sync with project.
+  // If the project has "No analytics", user can pick a tool for goal definition.
+  useEffect(() => {
+    const raw = typeof project?.analyticsTool === "string" ? project.analyticsTool : "";
+    setEffectiveAnalyticsTool(raw);
+  }, [project?.analyticsTool]);
+
+  const isNoAnalyticsProject = useMemo(() => {
+    const tool = String(effectiveAnalyticsTool || "").trim().toLowerCase();
+    return tool === "" || tool === "no analytics" || tool === "no analytics implementation";
+  }, [effectiveAnalyticsTool]);
+
+  const handleAnalyticsToolForGoalsChange = async (toolValue: string) => {
+    if (!project) return;
+    setEffectiveAnalyticsTool(toolValue);
+
+    try {
+      setIsUpdatingAnalyticsTool(true);
+      const updated = await ProjectsApi.updateProject(project.id, { analyticsTool: toolValue });
+      setProject((prev) => (prev ? { ...prev, analyticsTool: updated.project_analytics_tool ?? toolValue } : prev));
+      toast({
+        title: "Analytics Tool Updated",
+        description: `Goal definition will use ${toolValue}.`,
+      });
+    } catch (error: any) {
+      toast({
+        title: "Error",
+        description: error?.message || "Failed to update analytics tool. Please try again.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsUpdatingAnalyticsTool(false);
+    }
+  };
 
   // Toast for new project creation
   useEffect(() => {
@@ -2021,7 +2058,7 @@ export default function GoalDefinition() {
       const exportProjectName = project.name;
 
       // 1. Generate SDR Excel file
-      const sdrExcelBlob = generateSdrExcel(data, exportProjectName, project.analyticsTool);
+      const sdrExcelBlob = generateSdrExcel(data, exportProjectName, effectiveAnalyticsTool);
       const baseFileName = getExportFileName(exportProjectName);
       zip.file(`${baseFileName}_XDR.xlsx`, sdrExcelBlob);
 
@@ -2029,7 +2066,7 @@ export default function GoalDefinition() {
       const datalayerDocBlob = await generateDatalayerDoc(
         data,
         exportProjectName,
-        project.analyticsTool
+        effectiveAnalyticsTool
       );
       zip.file(`${baseFileName}_Datalayer.docx`, datalayerDocBlob);
 
@@ -2037,11 +2074,11 @@ export default function GoalDefinition() {
       const techSpecBlob = await generateTechSpec(
         data,
         exportProjectName,
-        project.analyticsTool
+        effectiveAnalyticsTool
       );
       const isGtmExport =
-        typeof project.analyticsTool === "string" &&
-        project.analyticsTool.toLowerCase().includes("google tag manager");
+        typeof effectiveAnalyticsTool === "string" &&
+        effectiveAnalyticsTool.toLowerCase().includes("google tag manager");
       zip.file(
         `${baseFileName}_${isGtmExport ? "Google_Analytics" : "Adobe_Analytics"}_Tech_Spec.docx`,
         techSpecBlob
@@ -2468,8 +2505,8 @@ export default function GoalDefinition() {
   const goalDefinitionStatus = project.xdrStatus === 100 ? "Completed" : "In Progress";
   const goalStatusBadgeVariant = goalDefinitionStatus === "Completed" ? "default" : "secondary";
   const isGtmProject =
-    typeof project.analyticsTool === "string" &&
-    project.analyticsTool.toLowerCase().includes("google tag manager");
+    typeof effectiveAnalyticsTool === "string" &&
+    effectiveAnalyticsTool.toLowerCase().includes("google tag manager");
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
@@ -2498,7 +2535,26 @@ export default function GoalDefinition() {
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Analytics Tool</p>
-              <p className="font-medium">{project.analyticsTool}</p>
+              <div className="flex items-center gap-2">
+                <Select
+                  value={effectiveAnalyticsTool || "No analytics"}
+                  onValueChange={handleAnalyticsToolForGoalsChange}
+                  disabled={isUpdatingAnalyticsTool}
+                >
+                  <SelectTrigger className="w-[240px]">
+                    <SelectValue placeholder="Select analytics tool for goals" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="No analytics">No analytics</SelectItem>
+                    <SelectItem value="Google Tag Manager">Google Tag Manager (GTM)</SelectItem>
+                    <SelectItem value="Adobe Launch">Adobe Launch</SelectItem>
+                    <SelectItem value="Adobe Experience Platform Web SDK">AEP Web SDK</SelectItem>
+                  </SelectContent>
+                </Select>
+                {isUpdatingAnalyticsTool && (
+                  <Loader2 className="h-4 w-4 animate-spin text-muted-foreground" />
+                )}
+              </div>
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Platform</p>

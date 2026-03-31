@@ -286,6 +286,30 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
     }
   }, [scanResults, projectId, selectedTool])
 
+  // If scan completes with no tools detected, persist a clear value so dashboards don't show an empty cell.
+  useEffect(() => {
+    if (!scanResults || !projectId || !onToolSelectedRef.current) return
+    const dt = getDetectedTools(scanResults)
+    if (dt.count !== 0) return
+    const value = "No analytics"
+    if (selectedTool === value) return
+    let cancelled = false
+    ;(async () => {
+      setIsUpdating(true)
+      try {
+        await onToolSelectedRef.current!(value)
+        if (!cancelled) setSelectedTool(value)
+      } catch {
+        if (!cancelled) setSelectedTool(null)
+      } finally {
+        setIsUpdating(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [scanResults, projectId, selectedTool])
+
   if (!scanResults) {
     return (
       <div className="flex-1 bg-white p-8 overflow-hidden">
