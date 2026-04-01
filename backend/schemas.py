@@ -125,6 +125,7 @@ class EventBase(BaseModel):
     tech_spec_dimension: Optional[str] = None
     datalayer_trigger: Optional[str] = None
     datalayer_event_name: Optional[str] = None
+    aep_xdm_path: Optional[str] = None
     datalayer_path: Optional[Dict] = None
     unique_event_recording: Optional[str] = None
     event_scope: Optional[str] = None
@@ -151,6 +152,7 @@ class EventUpdate(BaseModel):
     tech_spec_dimension: Optional[str] = None
     datalayer_trigger: Optional[str] = None
     datalayer_event_name: Optional[str] = None
+    aep_xdm_path: Optional[str] = None
     datalayer_path: Optional[Dict] = None
     unique_event_recording: Optional[str] = None
     event_scope: Optional[str] = None
@@ -453,6 +455,7 @@ class EventDetailsCreate(BaseModel):
     event_scope: Optional[str] = None
     event_trigger_type: Optional[str] = None
     datalayer_event_name: Optional[str] = None
+    aep_xdm_path: Optional[str] = None
 
 class PropertyDetailsCreate(BaseModel):
     property_id: int

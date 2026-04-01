@@ -1,13 +1,13 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2026-03-19T11:44:31.076155+00:00
+# Generated on: 2026-04-01T10:40:26.639073+00:00
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 1422,
-    "created_date": "2026-03-19T11:44:31.071Z",
-    "updated_date": "2026-03-19T11:44:31.071Z",
-    "project_title": "Xerabank Project",
-    "project_domain": "xerabank.xerago.com/",
+    "project_id": 1733,
+    "created_date": "2026-04-01T10:40:26.617Z",
+    "updated_date": "2026-04-01T10:40:26.617Z",
+    "project_title": "Timbertech Project",
+    "project_domain": "timbertech.com/",
     "project_platform": "Web",
     "details": {
         "goals": [
@@ -26,6 +26,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 1,
                                                 "event_name": "event40",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formLoad"
@@ -40,17 +41,10 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 2,
                                                 "event_name": "event41",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Non-Page Load",
                                                 "datalayer_event_name": "formStart"
-                                            },
-                                            {
-                                                "event_id": 22,
-                                                "event_name": "event8",
-                                                "event_scope": "Global",
-                                                "event_details": null,
-                                                "event_trigger_type": "Pageload",
-                                                "datalayer_event_name": null
                                             }
                                         ],
                                         "metric_id": 11,
@@ -62,6 +56,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 3,
                                                 "event_name": "event42",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formComplete"
@@ -76,6 +71,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 4,
                                                 "event_name": "event43",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Non-Page Load",
                                                 "datalayer_event_name": "formStepsComplete"
@@ -90,6 +86,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 5,
                                                 "event_name": "event44",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formAbandonment"
@@ -104,6 +101,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 6,
                                                 "event_name": "event45",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formCompletionTime"
@@ -118,6 +116,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 7,
                                                 "event_name": "event46",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formValidationError"
@@ -260,6 +259,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 34,
                                                 "event_name": "event20",
                                                 "event_scope": "Global",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
                                                 "datalayer_event_name": "internalcampaignClick"
@@ -358,6 +358,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 35,
                                                 "event_name": "event21",
                                                 "event_scope": "Global",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
                                                 "datalayer_event_name": "searcheswithResult"
@@ -372,6 +373,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 36,
                                                 "event_name": "event22",
                                                 "event_scope": "Global",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
                                                 "datalayer_event_name": "searcheswithoutResult"
@@ -386,6 +388,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 37,
                                                 "event_name": "event23",
                                                 "event_scope": "Global",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
                                                 "datalayer_event_name": "searchresultClick"
@@ -422,22 +425,23 @@ SAMPLE_XDR_CONFIG = {
                 ]
             }
         ],
-        "project_title": "Xerabank Project",
-        "project_domain": "xerabank.xerago.com/",
+        "project_title": "Timbertech Project",
+        "project_domain": "timbertech.com/",
         "project_details": null,
         "project_platform": "Web"
     },
     "goals": [],
-    "project_details": null
+    "project_details": null,
+    "x_sandbox_name": "xerago3"
 }
 
 # Sample Autotag Form Fields (from frontend autotag configuration)
 SAMPLE_CREDENTIALS = {
-    "client_secret": "p8e-sszKPbMJBvPY1M3Hvknxg2hIr_E_z8Oq",
-    "api_key": "118e977afaa746a0ab52d4121eeb2eb6",
-    "ims_org": "71A2F92C57DB73627F000101@AdobeOrg",
-    "technical_account_id": "COb1810b6d6b6e44b396ec27f59817a292",
+    "client_secret": "p8e-Whcvy0PPKXOXUBdpHbDhFlmR-drfPaNk",
+    "api_key": "b514d98737f6466193b483a7e146c0c6",
+    "ims_org": "65B229AE5ED637A00A495E96@AdobeOrg",
+    "technical_account_id": "CO463924284f9642be86b17566dd1bec9e",
     "ims": "ims-na1.adobelogin.com",
-    "scopes": "AdobeID, openid, read_organizations, additional_info.job_function, additional_info.projectedProductContext, additional_info.roles",
-    "company_id": "COb1810b6d6b6e44b396ec27f59817a292"
+    "scopes": "cjm.suppression_service.client.delete, cjm.suppression_service.client.all, openid, session, AdobeID, read_organizations, additional_info.projectedProductContext, additional_info.job_function, additional_info.role",
+    "company_id": "CO463924284f9642be86b17566dd1bec9e"
 }

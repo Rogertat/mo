@@ -281,7 +281,7 @@ class EventAdmin(ModelView, model=EventDB):
         EventDB.Description, EventDB.WhereWhenToSet, EventDB.SetExample,
         EventDB.KeyNotes, EventDB.Type, EventDB.visibility, EventDB.tech_spec_trigger,
         EventDB.tech_spec_metric, EventDB.tech_spec_dimension, EventDB.datalayer_trigger,
-        EventDB.datalayer_event_name, EventDB.unique_event_recording, EventDB.event_scope, EventDB.event_trigger_type
+        EventDB.datalayer_event_name, EventDB.aep_xdm_path, EventDB.unique_event_recording, EventDB.event_scope, EventDB.event_trigger_type
     ]
     form_excluded_columns = [
         "metric_event_mappings",

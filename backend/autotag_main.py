@@ -433,6 +433,284 @@ class AutotagService:
             
             result = response.json()
             return result.get("access_token")
+
+    @staticmethod
+    def _platform_headers(
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+        accept: str = "application/json",
+        content_type: str = "application/json",
+    ) -> Dict[str, str]:
+        return {
+            "Authorization": f"Bearer {access_token}",
+            "x-api-key": (credentials.api_key or "").strip(),
+            "x-gw-ims-org-id": (credentials.ims_org or "").strip(),
+            "x-sandbox-name": sandbox_name,
+            "Accept": accept,
+            "Content-Type": content_type,
+        }
+
+    async def get_aep_tenant_id(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+    ) -> str:
+        """Retrieve tenant namespace from Schema Registry stats endpoint."""
+        url = "https://platform.adobe.io/data/foundation/schemaregistry/stats"
+        headers = self._platform_headers(access_token, credentials, sandbox_name)
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.get(url, headers=headers)
+
+        if response.status_code != 200:
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=f"Failed to retrieve tenant ID: {response.text}",
+            )
+
+        payload = response.json() if response.text else {}
+        tenant_id = (
+            payload.get("tenantId")
+            or payload.get("tenantID")
+            or payload.get("tenant")
+        )
+        if not tenant_id:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Tenant ID not found in response: {payload}",
+            )
+        return str(tenant_id)
+
+    async def create_aep_datatype(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+        title: str,
+        properties: Dict[str, Any],
+    ) -> Dict[str, Any]:
+        url = "https://platform.adobe.io/data/foundation/schemaregistry/tenant/datatypes"
+        headers = self._platform_headers(access_token, credentials, sandbox_name)
+        payload = {
+            "meta:resourceType": "datatypes",
+            "version": "1.0",
+            "title": title,
+            "type": "object",
+            "description": "",
+            "properties": properties,
+            "meta:xdmType": "object",
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code in [200, 201]:
+            return response.json()
+
+        # Idempotency: Schema Registry enforces unique titles. If it already exists, reuse it.
+        body_text = response.text or ""
+        if response.status_code == 400 and ("Title not unique" in body_text or "must be unique" in body_text):
+            # Error usually includes an existing datatype URL like:
+            # https://ns.adobe.com/<tenant>/datatypes/<id>
+            m = re.search(r"https://ns\.adobe\.com/[^\s\"']+/datatypes/[a-zA-Z0-9]+", body_text)
+            if m:
+                existing_id = m.group(0)
+                logger.info("Datatype title already exists; reusing: %s", existing_id)
+                return {"$id": existing_id, "reused": True, "title": title}
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create datatype '{title}': {body_text}",
+        )
+
+    async def create_aep_fieldgroup(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+        tenant_id: str,
+        datatype_refs: Dict[str, str],
+        title: str,
+    ) -> Dict[str, Any]:
+        url = "https://platform.adobe.io/data/foundation/schemaregistry/tenant/fieldgroups"
+        headers = self._platform_headers(access_token, credentials, sandbox_name)
+        tenant_key = tenant_id.lstrip("_")
+
+        tenant_props: Dict[str, Any] = {}
+        if datatype_refs.get("form"):
+            tenant_props["fillOutForm"] = {
+                "type": "object",
+                "title": "fillOutForm",
+                "$ref": datatype_refs["form"],
+            }
+        if datatype_refs.get("search"):
+            tenant_props["search"] = {
+                "type": "object",
+                "title": "search",
+                "$ref": datatype_refs["search"],
+            }
+        if datatype_refs.get("webInteraction"):
+            tenant_props["webInteraction"] = {
+                "type": "object",
+                "title": "webInteraction",
+                "$ref": datatype_refs["webInteraction"],
+            }
+
+        payload = {
+            "title": title,
+            "description": title,
+            "type": "object",
+            "meta:intendedToExtend": ["https://ns.adobe.com/xdm/context/experienceevent"],
+            "definitions": {
+                "property": {
+                    "properties": {
+                        f"_{tenant_key}": {
+                            "type": "object",
+                            "properties": tenant_props,
+                        }
+                    }
+                }
+            },
+            "allOf": [{"$ref": "#/definitions/property"}],
+        }
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code in [200, 201]:
+            return response.json()
+
+        body_text = response.text or ""
+        if response.status_code == 400 and ("Title not unique" in body_text or "must be unique" in body_text):
+            # Field groups are also called "mixins" in Schema Registry and show up as:
+            # https://ns.adobe.com/<tenant>/mixins/<id>
+            m = re.search(r"https://ns\.adobe\.com/[^\s\"']+/mixins/[a-zA-Z0-9]+", body_text)
+            if m:
+                existing_id = m.group(0)
+                logger.info("Field group title already exists; reusing: %s", existing_id)
+                return {"$id": existing_id, "reused": True, "title": title}
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create field group: {body_text}",
+        )
+
+    async def create_aep_web_event_schema(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+        title: str,
+        fieldgroup_ref: str,
+    ) -> Dict[str, Any]:
+        url = "https://platform.adobe.io/data/foundation/schemaregistry/tenant/schemas"
+        headers = self._platform_headers(access_token, credentials, sandbox_name)
+        payload = {
+            "meta:resourceType": "schemas",
+            "title": title,
+            "type": "object",
+            "description": "",
+            "allOf": [
+                {
+                    "$ref": "https://ns.adobe.com/xdm/context/experienceevent",
+                    "type": "object",
+                    "meta:xdmType": "object",
+                },
+                {
+                    "$ref": "https://ns.adobe.com/experience/aep-web-sdk-experienceevent",
+                    "type": "object",
+                    "meta:xdmType": "object",
+                },
+                {
+                    "$ref": "https://ns.adobe.com/xdm/mixins/events/formfilledout",
+                    "type": "object",
+                    "meta:xdmType": "object",
+                },
+                {
+                    "$ref": "https://ns.adobe.com/xdm/context/experienceevent-search",
+                    "type": "object",
+                    "meta:xdmType": "object",
+                },
+                {
+                    "$ref": fieldgroup_ref,
+                    "type": "object",
+                    "meta:xdmType": "object",
+                },
+            ],
+            "meta:extensible": False,
+            "meta:abstract": False,
+            "meta:extends": [
+                "https://ns.adobe.com/xdm/data/time-series",
+                "https://ns.adobe.com/xdm/context/experienceevent",
+                "https://ns.adobe.com/experience/aep-web-sdk-experienceevent",
+                "https://ns.adobe.com/xdm/context/experienceevent-consumer",
+            ],
+            "meta:xdmType": "object",
+            "meta:class": "https://ns.adobe.com/xdm/context/experienceevent",
+        }
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code in [200, 201]:
+            return response.json()
+
+        body_text = response.text or ""
+        if response.status_code == 400 and ("Title not unique" in body_text or "must be unique" in body_text):
+            m = re.search(r"https://ns\.adobe\.com/[^\s\"']+/schemas/[a-zA-Z0-9]+", body_text)
+            if m:
+                existing_id = m.group(0)
+                logger.info("Schema title already exists; reusing: %s", existing_id)
+                return {"$id": existing_id, "reused": True, "title": title}
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create web event schema: {body_text}",
+        )
+
+    async def create_aep_web_event_dataset(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+        name: str,
+        schema_id: str,
+    ) -> Dict[str, Any]:
+        url = "https://platform.adobe.io/data/foundation/catalog/dataSet"
+        headers = self._platform_headers(access_token, credentials, sandbox_name)
+        payload = {
+            "name": name,
+            "schemaRef": {
+                "id": schema_id,
+                "contentType": "application/vnd.adobe.xed-full-notext+json; version=1",
+            },
+            "fileDescription": {
+                "persisted": True,
+                "containerFormat": "parquet",
+                "format": "parquet",
+            },
+            "enableErrorDiagnostics": True,
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code not in [200, 201]:
+            body_text = response.text or ""
+            # Best-effort idempotency: if dataset already exists, try to extract its ID from error payload.
+            if response.status_code in [400, 409] and ("already exists" in body_text.lower() or "exists" in body_text.lower()):
+                # Sometimes errors include dataset id or a URL containing /dataSet/<id>
+                m = re.search(r"/dataSet/([a-zA-Z0-9_-]+)", body_text)
+                if m:
+                    dataset_id = m.group(1)
+                    logger.info("Dataset already exists; reusing id: %s", dataset_id)
+                    return {"id": dataset_id, "reused": True, "name": name}
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=f"Failed to create web event dataset: {body_text}",
+            )
+
+        data = response.json()
+        # Adobe Catalog sometimes returns an array; normalize to an object
+        if isinstance(data, list):
+            return {"data": data}
+        return data
     
     async def get_property_by_name(self, access_token: str, credentials: AdobeCredentials,
                                    property_name: str) -> Optional[Dict[str, Any]]:
@@ -560,57 +838,58 @@ class AutotagService:
             "X-Gw-Ims-Org-Id": ims_org,
         }
         
-        # Validate that all report suites are provided by the user
-        if not report_suite_dev or not report_suite_staging or not report_suite_prod:
+        dev_suite = (report_suite_dev or "").strip()
+        staging_suite = (report_suite_staging or "").strip()
+        prod_suite = (report_suite_prod or "").strip()
+        all_report_suites_missing = not dev_suite and not staging_suite and not prod_suite
+        partial_report_suites = (
+            bool(dev_suite or staging_suite or prod_suite)
+            and not (dev_suite and staging_suite and prod_suite)
+        )
+
+        # Reject mixed input: either all three report suites or none (AEP / Web SDK uses none)
+        if partial_report_suites:
             missing_suites = []
-            if not report_suite_dev:
+            if not dev_suite:
                 missing_suites.append("Development")
-            if not report_suite_staging:
+            if not staging_suite:
                 missing_suites.append("Staging")
-            if not report_suite_prod:
+            if not prod_suite:
                 missing_suites.append("Production")
-            
-            error_msg = f"Missing required report suite(s): {', '.join(missing_suites)}. All report suites must be provided by the user."
+            error_msg = (
+                f"Missing required report suite(s): {', '.join(missing_suites)}. "
+                "Provide all three environments or leave all empty for Web SDK."
+            )
             logger.error(f"❌ {error_msg}")
             raise ValueError(error_msg)
-        
-        # Use user-provided report suites (no fallback values)
-        dev_suite = report_suite_dev.strip()
-        staging_suite = report_suite_staging.strip()
-        prod_suite = report_suite_prod.strip()
-        
-        logger.info("🔧 Creating extensions with user-provided report suites:")
-        logger.info(f"   Development: {dev_suite}")
-        logger.info(f"   Staging: {staging_suite}")
-        logger.info(f"   Production: {prod_suite}")
-        
-        extensions_config = [
-            {
-                "name": "adobe-analytics",
-                "delegate_descriptor_id": "adobe-analytics::extensionConfiguration::config",
-                "extension_package_id": "EP31dbb9c60e404ba1aa6e746d49be6f29",
-                "settings": json.dumps({
-                    "libraryCode": {
-                        "type": "managed",
-                        "company": "xerago1",
-                        "accounts": {
-                            "production": [prod_suite],
-                            "development": [dev_suite],
-                            "staging": [staging_suite]
-                        },
-                        "useActivityMap": True,
-                        "scopeTrackerGlobally": False
+
+        analytics_extension = {
+            "name": "adobe-analytics",
+            "delegate_descriptor_id": "adobe-analytics::extensionConfiguration::config",
+            "extension_package_id": "EP31dbb9c60e404ba1aa6e746d49be6f29",
+            "settings": json.dumps({
+                "libraryCode": {
+                    "type": "managed",
+                    "company": "xerago1",
+                    "accounts": {
+                        "production": [prod_suite],
+                        "development": [dev_suite],
+                        "staging": [staging_suite]
                     },
-                    "trackerProperties": {
-                        "currencyCode": "USD",
-                        "trackInlineStats": True,
-                        "trackDownloadLinks": True,
-                        "trackExternalLinks": True,
-                        "linkDownloadFileTypes": ["doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", "pptx", "pdf", "xlsx", "tab", "csv", "zip", "txt", "vsd", "vxd", "xml", "js", "css", "rar", "exe", "wma", "mov", "avi", "wmv", "mp3", "wav", "m4v"]
-                    },
-                    "orgId": credentials.ims_org
-                })
-            },
+                    "useActivityMap": True,
+                    "scopeTrackerGlobally": False
+                },
+                "trackerProperties": {
+                    "currencyCode": "USD",
+                    "trackInlineStats": True,
+                    "trackDownloadLinks": True,
+                    "trackExternalLinks": True,
+                    "linkDownloadFileTypes": ["doc", "docx", "eps", "jpg", "png", "svg", "xls", "ppt", "pptx", "pdf", "xlsx", "tab", "csv", "zip", "txt", "vsd", "vxd", "xml", "js", "css", "rar", "exe", "wma", "mov", "avi", "wmv", "mp3", "wav", "m4v"]
+                },
+                "orgId": credentials.ims_org
+            })
+        }
+        common_plugins_and_data_layer = [
             {
                 "name": "common-analytics-plugins",
                 "delegate_descriptor_id": "common-analytics-plugins::extensionConfiguration::config",
@@ -634,6 +913,18 @@ class AutotagService:
                 })
             }
         ]
+
+        if all_report_suites_missing:
+            logger.info(
+                "No report suite IDs provided; skipping Adobe Analytics extension (Web SDK / AEP path)."
+            )
+            extensions_config = list(common_plugins_and_data_layer)
+        else:
+            logger.info("Creating extensions with user-provided report suites:")
+            logger.info(f"   Development: {dev_suite}")
+            logger.info(f"   Staging: {staging_suite}")
+            logger.info(f"   Production: {prod_suite}")
+            extensions_config = [analytics_extension] + common_plugins_and_data_layer
         
         created_extensions = []
         
@@ -1537,6 +1828,52 @@ def validate_xdr_structure(xdr_config: Dict[str, Any]) -> List[str]:
     
     return issues
 
+
+def _iter_nested_values(value: Any):
+    if isinstance(value, dict):
+        for k, v in value.items():
+            yield k
+            yield from _iter_nested_values(v)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _iter_nested_values(item)
+    else:
+        yield value
+
+
+def _is_aep_websdk_flow(request: ImplementationRequest) -> bool:
+    report_suites_provided = bool(
+        (request.report_suite_dev or "").strip()
+        or (request.report_suite_staging or "").strip()
+        or (request.report_suite_prod or "").strip()
+    )
+    if report_suites_provided:
+        return False
+
+    flattened = " ".join(
+        str(v).lower() for v in _iter_nested_values(request.xdr_config) if v is not None
+    )
+    if "aep_xdm_path" in flattened:
+        return True
+    return any(
+        hint in flattened
+        for hint in ["aep", "experience platform", "web sdk", "xdm", "websdk"]
+    )
+
+
+def _detect_aep_modules_from_goals(xdr_config: Dict[str, Any]) -> Dict[str, bool]:
+    text = " ".join(
+        str(v).lower() for v in _iter_nested_values(xdr_config.get("goals", [])) if v is not None
+    )
+    has_form = any(k in text for k in ["form", "filloutform", "abandonment", "validation"])
+    has_search = any(k in text for k in ["search", "keyword", "withresult", "withoutresult", "resultclick"])
+    has_web_interaction = any(k in text for k in ["internal campaign", "webinteraction", "slot", "cta", "region"])
+
+    # Fallback to all modules if no clear hint is detected.
+    if not (has_form or has_search or has_web_interaction):
+        return {"form": True, "search": True, "webInteraction": True}
+    return {"form": has_form, "search": has_search, "webInteraction": has_web_interaction}
+
 # ===========================
 # IMPLEMENTATION HELPERS
 # ===========================
@@ -1640,17 +1977,34 @@ async def execute_implementation(
     # Initialize extension_ids here to ensure it's always defined
     extension_ids = {}
 
-    # Define the full sequence of steps for this implementation
-    implementation_steps = [
-        ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
-        ImplementationStep(id="property", name="Property Creation", description="Create a new Adobe Launch property for the project."),
-        ImplementationStep(id="extensions", name="Extension Installation", description="Install required Adobe Launch extensions (Analytics, Plugins, Data Layer)."),
-        ImplementationStep(id="data_elements", name="Data Element Creation", description="Create data elements based on the XDR configuration."),
-        ImplementationStep(id="rules", name="Rule Creation", description="Create tracking rules and components from XDR business goals."),
-        ImplementationStep(id="environments", name="Environment Setup", description="Set up development, staging, and production environments."),
-    ]
+    use_aep_websdk_flow = _is_aep_websdk_flow(request)
+    implementation_steps = (
+        [
+            ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
+            ImplementationStep(id="tenant_id", name="Retrieve Tenant ID", description="Retrieve AEP tenant ID from schema registry stats."),
+            ImplementationStep(id="datatypes", name="Create Datatypes", description="Create AEP datatypes based on selected Define Goals modules."),
+            ImplementationStep(id="fieldgroup", name="Create Field Group", description="Create a tenant field group using selected datatype references."),
+            ImplementationStep(id="schema", name="Create Web Event Schema", description="Create Web Event Schema with standard and custom field group refs."),
+            ImplementationStep(id="dataset", name="Create Web Event Dataset", description="Create dataset bound to the created Web Event Schema."),
+        ]
+        if use_aep_websdk_flow
+        else [
+            ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
+            ImplementationStep(id="property", name="Property Creation", description="Create a new Adobe Launch property for the project."),
+            ImplementationStep(id="extensions", name="Extension Installation", description="Install required Adobe Launch extensions (Analytics, Plugins, Data Layer)."),
+            ImplementationStep(id="data_elements", name="Data Element Creation", description="Create data elements based on the XDR configuration."),
+            ImplementationStep(id="rules", name="Rule Creation", description="Create tracking rules and components from XDR business goals."),
+            ImplementationStep(id="environments", name="Environment Setup", description="Set up development, staging, and production environments."),
+        ]
+    )
 
     try:
+        skip_adobe_analytics = not (
+            (request.report_suite_dev or "").strip()
+            or (request.report_suite_staging or "").strip()
+            or (request.report_suite_prod or "").strip()
+        )
+
         # Initialize the progress in the database with all step definitions
         await update_step_status(db, config_id, implementation_id, -1, StepStatus.PENDING, initial_steps=implementation_steps)
 
@@ -1658,6 +2012,184 @@ async def execute_implementation(
         await update_step_status(db, config_id, implementation_id, 0, StepStatus.RUNNING)
         access_token = await autotag_service.authenticate(request.credentials)
         await update_step_status(db, config_id, implementation_id, 0, StepStatus.COMPLETED, {"access_token_retrieved": True})
+
+        if use_aep_websdk_flow:
+            config_data = autotag_service._get_config_data(request.xdr_config)
+            sandbox_name = (
+                str(config_data.get("x_sandbox_name") or "").strip()
+                or str(config_data.get("sandbox_name") or "").strip()
+                or (os.getenv("AEP_SANDBOX_NAME") or "").strip()
+                or "prod"
+            )
+            project_title = str(config_data.get("project_title") or "Project").strip()
+
+            # Step 2: Tenant ID (skip sandbox-management read to avoid SMS-2010-403)
+            await update_step_status(db, config_id, implementation_id, 1, StepStatus.RUNNING)
+            tenant_id = await autotag_service.get_aep_tenant_id(
+                access_token, request.credentials, sandbox_name
+            )
+            await update_step_status(
+                db,
+                config_id,
+                implementation_id,
+                1,
+                StepStatus.COMPLETED,
+                {"tenant_id": tenant_id, "sandbox_name": sandbox_name},
+            )
+
+            # Step 3: Datatypes based on goal selection
+            await update_step_status(db, config_id, implementation_id, 2, StepStatus.RUNNING)
+            selected_modules = _detect_aep_modules_from_goals(config_data)
+            datatype_ids: Dict[str, str] = {}
+
+            if selected_modules.get("form"):
+                form_res = await autotag_service.create_aep_datatype(
+                    access_token,
+                    request.credentials,
+                    sandbox_name,
+                    f"{project_title} Form Details",
+                    {
+                        "formType": {"title": "formType", "description": "", "type": "string", "meta:xdmType": "string"},
+                        "formLoad": {"title": "formLoad", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                        "formStart": {"title": "formStart", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                        "formComplete": {"title": "formComplete", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                        "formStepsComplete": {"title": "formStepsComplete", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                        "formAbandonment": {"title": "formAbandonment", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                        "formCompletionTime": {"title": "formCompletionTime", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                        "formValidation": {"title": "formValidation", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                        "adandonmentFieldName": {"title": "adandonmentFieldName", "description": "", "type": "string", "meta:xdmType": "string"},
+                        "errorMessage": {"title": "errorMessage", "description": "", "type": "string", "meta:xdmType": "string"},
+                    },
+                )
+                datatype_ids["form"] = form_res.get("$id") or form_res.get("meta:altId")
+
+            if selected_modules.get("search"):
+                search_res = await autotag_service.create_aep_datatype(
+                    access_token,
+                    request.credentials,
+                    sandbox_name,
+                    f"{project_title} Search Details",
+                    {
+                        "withResult": {"title": "withResult", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                        "withOutResult": {"title": "withOutResult", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                        "resultClick": {"title": "resultClick", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
+                    },
+                )
+                datatype_ids["search"] = search_res.get("$id") or search_res.get("meta:altId")
+
+            if selected_modules.get("webInteraction"):
+                web_res = await autotag_service.create_aep_datatype(
+                    access_token,
+                    request.credentials,
+                    sandbox_name,
+                    f"{project_title} Web Interaction",
+                    {
+                        "slot": {"title": "slot", "description": "", "type": "string", "meta:xdmType": "string"},
+                        "title": {"title": "title", "description": "", "type": "string", "meta:xdmType": "string"},
+                    },
+                )
+                datatype_ids["webInteraction"] = web_res.get("$id") or web_res.get("meta:altId")
+
+            await update_step_status(
+                db,
+                config_id,
+                implementation_id,
+                2,
+                StepStatus.COMPLETED,
+                {"selected_modules": selected_modules, "datatype_ids": datatype_ids},
+            )
+
+            # Step 4: Field Group
+            await update_step_status(db, config_id, implementation_id, 3, StepStatus.RUNNING)
+            fieldgroup = await autotag_service.create_aep_fieldgroup(
+                access_token,
+                request.credentials,
+                sandbox_name,
+                tenant_id,
+                datatype_ids,
+                f"{project_title} Implementation Details",
+            )
+            fieldgroup_id = fieldgroup.get("$id") or fieldgroup.get("meta:altId")
+            await update_step_status(
+                db,
+                config_id,
+                implementation_id,
+                3,
+                StepStatus.COMPLETED,
+                {"fieldgroup_id": fieldgroup_id},
+            )
+
+            # Step 5: Web Event Schema
+            await update_step_status(db, config_id, implementation_id, 4, StepStatus.RUNNING)
+            schema = await autotag_service.create_aep_web_event_schema(
+                access_token,
+                request.credentials,
+                sandbox_name,
+                f"{project_title} Web Events Schema",
+                fieldgroup_id,
+            )
+            schema_title = f"{project_title} Web Events Schema"
+            schema_id = schema.get("$id") or schema.get("meta:altId")
+            await update_step_status(
+                db,
+                config_id,
+                implementation_id,
+                4,
+                StepStatus.COMPLETED,
+                {"schema_id": schema_id, "schema_title": schema_title},
+            )
+
+            # Step 6: Dataset
+            await update_step_status(db, config_id, implementation_id, 5, StepStatus.RUNNING)
+            dataset = await autotag_service.create_aep_web_event_dataset(
+                access_token,
+                request.credentials,
+                sandbox_name,
+                f"{project_title} Web Event Dataset",
+                schema_id,
+            )
+            dataset_name = f"{project_title} Web Event Dataset"
+            dataset_id = ""
+            if isinstance(dataset, dict):
+                dataset_id = str(dataset.get("id") or dataset.get("@id") or "").strip()
+                if not dataset_id and isinstance(dataset.get("data"), list) and dataset["data"]:
+                    first = dataset["data"][0]
+                    if isinstance(first, dict):
+                        dataset_id = str(first.get("id") or first.get("@id") or "").strip()
+            await update_step_status(
+                db,
+                config_id,
+                implementation_id,
+                5,
+                StepStatus.COMPLETED,
+                {"dataset_id": dataset_id, "dataset_name": dataset_name},
+            )
+
+            config = db.get(AutotagConfigureDB, config_id)
+            if config:
+                config.auto_tag_status = StepStatus.COMPLETED.value
+                config.data_elements_count = 0
+                config.rules_count = 0
+                config.extensions_count = 0
+                config.environments_created = 0
+                config.completion_details = {
+                    "flow": "aep_websdk",
+                    "tenant_id": tenant_id,
+                    "sandbox_name": sandbox_name,
+                    "selected_modules": selected_modules,
+                    "datatype_ids": datatype_ids,
+                    "fieldgroup_id": fieldgroup_id,
+                    "schema_id": schema_id,
+                    "schema_title": schema_title,
+                    "dataset_id": dataset_id,
+                    "dataset_name": dataset_name,
+                    "implementation_completed_at": datetime.now(timezone.utc).isoformat(),
+                }
+                config.updated_at = datetime.now(timezone.utc)
+                db.add(config)
+                db.commit()
+            logger.info(f"AEP Web SDK implementation {implementation_id} completed successfully.")
+            return
 
         # Step 2: Property Creation
         await update_step_status(db, config_id, implementation_id, 1, StepStatus.RUNNING)
@@ -1700,7 +2232,9 @@ async def execute_implementation(
 
         # If any required extensions are still missing (e.g. property already had them - "can only add once per property"),
         # fetch existing extensions from the property and fill extension_ids
-        required_extensions_check = ["adobe-analytics", "client-data-layer", "core", "common-analytics-plugins"]
+        required_extensions_check = ["client-data-layer", "core", "common-analytics-plugins"]
+        if not skip_adobe_analytics:
+            required_extensions_check.insert(0, "adobe-analytics")
         missing = [ext for ext in required_extensions_check if not extension_ids.get(ext)]
         name_to_canonical = {
             "adobe-analytics": "adobe-analytics",
@@ -1758,14 +2292,24 @@ async def execute_implementation(
         logger.info(f"Finished Data Element Creation for implementation {implementation_id}. Created {len(data_element_results)} data elements.")
         await update_step_status(db, config_id, implementation_id, 3, StepStatus.COMPLETED, {"data_elements_created": len(data_element_results)})
 
-        # Step 5: Rule Creation
+        # Step 5: Rule Creation (Adobe Analytics actions require the Analytics extension)
         await update_step_status(db, config_id, implementation_id, 4, StepStatus.RUNNING)
         logger.info(f"Starting Rule Creation for implementation {implementation_id}")
         rules_to_create = autotag_service.extract_rules(request.xdr_config)
         logger.info(f"Extracted {len(rules_to_create)} rules for implementation {implementation_id}")
-        if not rules_to_create:
-            logger.warning(f"No rules to create for implementation {implementation_id}. Skipping rule creation.")
-        rules_results = await autotag_service.create_rules(access_token, request.credentials, property_id, extension_ids, rules_to_create, domain, data_elements_map)
+        if skip_adobe_analytics:
+            logger.info(
+                f"No report suite IDs; skipping Launch rule creation for implementation {implementation_id} (Web SDK path)."
+            )
+            rules_results = []
+        else:
+            if not rules_to_create:
+                logger.warning(
+                    f"No rules to create for implementation {implementation_id}; creating default global rule only."
+                )
+            rules_results = await autotag_service.create_rules(
+                access_token, request.credentials, property_id, extension_ids, rules_to_create, domain, data_elements_map
+            )
         logger.info(f"Finished Rule Creation for implementation {implementation_id}. Created {len(rules_results)} rules.")
         await update_step_status(db, config_id, implementation_id, 4, StepStatus.COMPLETED, {"rules_created": len(rules_results)})
         
@@ -1849,8 +2393,19 @@ async def execute_implementation(
             db.add(config)
             db.commit()
 
-        # Verify all required extensions are available
-        required_extensions = ["adobe-analytics", "client-data-layer", "core", "common-analytics-plugins"]
+        # Verify required extensions only for Launch/Adobe Analytics flow (not AEP Platform deploy)
+        if _is_aep_websdk_flow(request):
+            raise
+
+        # Verify required extensions when the failure path still has extension_ids populated
+        skip_aa_verify = not (
+            (request.report_suite_dev or "").strip()
+            or (request.report_suite_staging or "").strip()
+            or (request.report_suite_prod or "").strip()
+        )
+        required_extensions = ["client-data-layer", "core", "common-analytics-plugins"]
+        if not skip_aa_verify:
+            required_extensions.insert(0, "adobe-analytics")
         missing_extensions = [ext for ext in required_extensions if not extension_ids.get(ext)]
 
         if missing_extensions:

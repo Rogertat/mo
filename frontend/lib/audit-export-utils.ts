@@ -73,6 +73,8 @@ export interface AuditExportData {
     healthScore: number;
     status: string;
     statusDescription: string;
+    aepOrgId?: string;
+    alloyVersions?: string;
   };
   summary: {
     totalPagesScanned: number;
@@ -133,8 +135,12 @@ export function transformAuditData(
     throw new Error('No audit data available');
   }
 
+  const technicalDetails = (auditData.technical_details as any) ?? {};
+  const aepOrgId = typeof technicalDetails?.aep_org_id === 'string' ? technicalDetails.aep_org_id : undefined;
+  const alloyVersions = typeof technicalDetails?.alloy_versions === 'string' ? technicalDetails.alloy_versions : undefined;
+
   // Determine which platform was audited so we only export relevant scenarios/issues
-  const rawAuditType = (auditData.technical_details as any)?.audit_type as string | undefined;
+  const rawAuditType = technicalDetails?.audit_type as string | undefined;
   const auditType = (rawAuditType || 'launch').toLowerCase();
 
   const isScenarioForAuditType = (scenarioId: string | undefined, type: string): boolean => {
@@ -309,6 +315,8 @@ export function transformAuditData(
       healthScore: auditData.health_score ?? 0,
       status: auditData.status_label ?? auditData.overall_status ?? 'Unknown',
       statusDescription: auditData.status_description ?? auditData.recommendations?.[0] ?? 'N/A',
+      aepOrgId,
+      alloyVersions,
     },
     summary: {
       totalPagesScanned: totalPagesScanned ?? (auditData.evidence_summary as any)?.requested_pages ?? auditData.evidence_summary?.total_pages_scanned ?? 0,
@@ -565,6 +573,8 @@ export function generateXLSXReport(data: AuditExportData): Blob {
     [data.header.title],
     ['Generated:', data.header.generated],
     ['URL:', data.header.url],
+    ...(data.header.aepOrgId ? [['AEP Org ID:', data.header.aepOrgId]] : []),
+    ...(data.header.alloyVersions ? [['Alloy Version(s):', data.header.alloyVersions]] : []),
     ['Health Score:', `${data.header.healthScore}/100`],
     ['Status:', data.header.status],
     ['Status Description:', data.header.statusDescription],
