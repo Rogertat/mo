@@ -345,7 +345,7 @@ export function RecentProjectsSummary({ projects, onViewProject }: RecentProject
                     </TableCell>
                     <TableCell className="text-center min-w-[140px] w-[18%]">
                       <div className="text-sm">
-                        {project.analyticsTool}
+                        {project.analyticsTool || "No analytics"}
                       </div>
                     </TableCell>
                     <TableCell className="text-center min-w-[110px] w-[12%]">

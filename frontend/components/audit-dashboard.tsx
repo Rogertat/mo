@@ -135,6 +135,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       if (!project.project_domain_url) {
         return false
       }
+
+      // Only show projects once an analytics tool has been detected/selected.
+      // This prevents "Adobe Analytics" (or any default) from showing while detection is in progress.
+      if (!project.project_analytics_tool) {
+        return false
+      }
       
       // Search filter
       if (searchTerm) {
