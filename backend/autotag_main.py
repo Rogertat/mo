@@ -504,12 +504,24 @@ class AutotagService:
         }
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, headers=headers, json=payload)
-        if response.status_code not in [200, 201]:
-            raise HTTPException(
-                status_code=response.status_code,
-                detail=f"Failed to create datatype '{title}': {response.text}",
-            )
-        return response.json()
+        if response.status_code in [200, 201]:
+            return response.json()
+
+        # Idempotency: Schema Registry enforces unique titles. If it already exists, reuse it.
+        body_text = response.text or ""
+        if response.status_code == 400 and ("Title not unique" in body_text or "must be unique" in body_text):
+            # Error usually includes an existing datatype URL like:
+            # https://ns.adobe.com/<tenant>/datatypes/<id>
+            m = re.search(r"https://ns\.adobe\.com/[^\s\"']+/datatypes/[a-zA-Z0-9]+", body_text)
+            if m:
+                existing_id = m.group(0)
+                logger.info("Datatype title already exists; reusing: %s", existing_id)
+                return {"$id": existing_id, "reused": True, "title": title}
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create datatype '{title}': {body_text}",
+        )
 
     async def create_aep_fieldgroup(
         self,
@@ -564,12 +576,23 @@ class AutotagService:
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, headers=headers, json=payload)
-        if response.status_code not in [200, 201]:
-            raise HTTPException(
-                status_code=response.status_code,
-                detail=f"Failed to create field group: {response.text}",
-            )
-        return response.json()
+        if response.status_code in [200, 201]:
+            return response.json()
+
+        body_text = response.text or ""
+        if response.status_code == 400 and ("Title not unique" in body_text or "must be unique" in body_text):
+            # Field groups are also called "mixins" in Schema Registry and show up as:
+            # https://ns.adobe.com/<tenant>/mixins/<id>
+            m = re.search(r"https://ns\.adobe\.com/[^\s\"']+/mixins/[a-zA-Z0-9]+", body_text)
+            if m:
+                existing_id = m.group(0)
+                logger.info("Field group title already exists; reusing: %s", existing_id)
+                return {"$id": existing_id, "reused": True, "title": title}
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create field group: {body_text}",
+        )
 
     async def create_aep_web_event_schema(
         self,
@@ -627,12 +650,21 @@ class AutotagService:
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, headers=headers, json=payload)
-        if response.status_code not in [200, 201]:
-            raise HTTPException(
-                status_code=response.status_code,
-                detail=f"Failed to create web event schema: {response.text}",
-            )
-        return response.json()
+        if response.status_code in [200, 201]:
+            return response.json()
+
+        body_text = response.text or ""
+        if response.status_code == 400 and ("Title not unique" in body_text or "must be unique" in body_text):
+            m = re.search(r"https://ns\.adobe\.com/[^\s\"']+/schemas/[a-zA-Z0-9]+", body_text)
+            if m:
+                existing_id = m.group(0)
+                logger.info("Schema title already exists; reusing: %s", existing_id)
+                return {"$id": existing_id, "reused": True, "title": title}
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create web event schema: {body_text}",
+        )
 
     async def create_aep_web_event_dataset(
         self,
@@ -660,11 +692,25 @@ class AutotagService:
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, headers=headers, json=payload)
         if response.status_code not in [200, 201]:
+            body_text = response.text or ""
+            # Best-effort idempotency: if dataset already exists, try to extract its ID from error payload.
+            if response.status_code in [400, 409] and ("already exists" in body_text.lower() or "exists" in body_text.lower()):
+                # Sometimes errors include dataset id or a URL containing /dataSet/<id>
+                m = re.search(r"/dataSet/([a-zA-Z0-9_-]+)", body_text)
+                if m:
+                    dataset_id = m.group(1)
+                    logger.info("Dataset already exists; reusing id: %s", dataset_id)
+                    return {"id": dataset_id, "reused": True, "name": name}
             raise HTTPException(
                 status_code=response.status_code,
-                detail=f"Failed to create web event dataset: {response.text}",
+                detail=f"Failed to create web event dataset: {body_text}",
             )
-        return response.json()
+
+        data = response.json()
+        # Adobe Catalog sometimes returns an array; normalize to an object
+        if isinstance(data, list):
+            return {"data": data}
+        return data
     
     async def get_property_by_name(self, access_token: str, credentials: AdobeCredentials,
                                    property_name: str) -> Optional[Dict[str, Any]]:
@@ -1972,6 +2018,7 @@ async def execute_implementation(
             sandbox_name = (
                 str(config_data.get("x_sandbox_name") or "").strip()
                 or str(config_data.get("sandbox_name") or "").strip()
+                or (os.getenv("AEP_SANDBOX_NAME") or "").strip()
                 or "prod"
             )
             project_title = str(config_data.get("project_title") or "Project").strip()
@@ -2081,6 +2128,7 @@ async def execute_implementation(
                 f"{project_title} Web Events Schema",
                 fieldgroup_id,
             )
+            schema_title = f"{project_title} Web Events Schema"
             schema_id = schema.get("$id") or schema.get("meta:altId")
             await update_step_status(
                 db,
@@ -2088,7 +2136,7 @@ async def execute_implementation(
                 implementation_id,
                 4,
                 StepStatus.COMPLETED,
-                {"schema_id": schema_id},
+                {"schema_id": schema_id, "schema_title": schema_title},
             )
 
             # Step 6: Dataset
@@ -2100,14 +2148,21 @@ async def execute_implementation(
                 f"{project_title} Web Event Dataset",
                 schema_id,
             )
-            dataset_id = dataset.get("id") or dataset.get("@id")
+            dataset_name = f"{project_title} Web Event Dataset"
+            dataset_id = ""
+            if isinstance(dataset, dict):
+                dataset_id = str(dataset.get("id") or dataset.get("@id") or "").strip()
+                if not dataset_id and isinstance(dataset.get("data"), list) and dataset["data"]:
+                    first = dataset["data"][0]
+                    if isinstance(first, dict):
+                        dataset_id = str(first.get("id") or first.get("@id") or "").strip()
             await update_step_status(
                 db,
                 config_id,
                 implementation_id,
                 5,
                 StepStatus.COMPLETED,
-                {"dataset_id": dataset_id},
+                {"dataset_id": dataset_id, "dataset_name": dataset_name},
             )
 
             config = db.get(AutotagConfigureDB, config_id)
@@ -2125,7 +2180,9 @@ async def execute_implementation(
                     "datatype_ids": datatype_ids,
                     "fieldgroup_id": fieldgroup_id,
                     "schema_id": schema_id,
+                    "schema_title": schema_title,
                     "dataset_id": dataset_id,
+                    "dataset_name": dataset_name,
                     "implementation_completed_at": datetime.now(timezone.utc).isoformat(),
                 }
                 config.updated_at = datetime.now(timezone.utc)
@@ -2335,6 +2392,10 @@ async def execute_implementation(
             config.updated_at = datetime.now(timezone.utc)
             db.add(config)
             db.commit()
+
+        # Verify required extensions only for Launch/Adobe Analytics flow (not AEP Platform deploy)
+        if _is_aep_websdk_flow(request):
+            raise
 
         # Verify required extensions when the failure path still has extension_ids populated
         skip_aa_verify = not (

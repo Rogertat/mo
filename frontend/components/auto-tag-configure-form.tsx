@@ -174,6 +174,10 @@ export function AutoTagConfigureForm({
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [token, setToken] = useState<string | null>(null);
+  const [aepSandboxName, setAepSandboxName] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return sessionStorage.getItem("autotag_aep_sandbox_name") || "";
+  });
 
   const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">(
     "adobe"
@@ -994,6 +998,14 @@ export function AutoTagConfigureForm({
     }
   };
 
+  const handleAepSandboxNameBlur = () => {
+    const v = (aepSandboxName || "").trim();
+    if (v) {
+      sessionStorage.setItem("autotag_aep_sandbox_name", v);
+      console.log(" AEP sandbox name saved to session:", v);
+    }
+  };
+
   // Helper function to build auto tag schema details
   const buildAutoTagSchemaDetails = () => {
     // Project metadata (common for all tools)
@@ -1052,8 +1064,8 @@ export function AutoTagConfigureForm({
         access_token: token,
         organization_id: organizationId,
         company_id: companyId,
-        // AEP Web SDK deploy uses org/company; sandbox header not collected in UI.
-        x_sandbox_name: "",
+        // AEP Web SDK deploy uses x-sandbox-name for Platform APIs (tenant/schema/dataset).
+        x_sandbox_name: isWebSdk(selectedAnalyticsTool) ? aepSandboxName.trim() : "",
       };
     }
   };
@@ -1246,7 +1258,16 @@ export function AutoTagConfigureForm({
       // Step 4: Update config files with the extracted data
       const configUpdateResult = await updateConfigDirect({
         credentials,
-        xdr_config: { ...xdrConfig, project_details: null }
+        xdr_config: {
+          ...xdrConfig,
+          project_details: null,
+          // Ensure backend AEP deploy uses correct sandbox header
+          x_sandbox_name:
+            (schemaDetails?.x_sandbox_name ||
+              schemaDetails?.sandbox_name ||
+              aepSandboxName ||
+              "").trim(),
+        },
       });
 
       console.log(' Config files updated:', configUpdateResult);
@@ -1841,6 +1862,24 @@ export function AutoTagConfigureForm({
                     </p>
                   )}
                 </div>
+                )}
+
+                {/* AEP Web SDK (Platform APIs) needs sandbox name for x-sandbox-name header */}
+                {!isGtm(selectedAnalyticsTool) && isWebSdk(selectedAnalyticsTool) && (
+                  <div className="space-y-2">
+                    <Label htmlFor="aepSandboxName">AEP Sandbox Name</Label>
+                    <Input
+                      id="aepSandboxName"
+                      name="aepSandboxName"
+                      placeholder="e.g., xerago3"
+                      value={aepSandboxName}
+                      onChange={(e) => setAepSandboxName(e.target.value)}
+                      onBlur={handleAepSandboxNameBlur}
+                    />
+                    <p className="text-sm text-muted-foreground">
+                      Used as the <code className="text-xs">x-sandbox-name</code> header for AEP Schema Registry and Catalog APIs (matches your Postman collection). If blank, the backend will use <code className="text-xs">AEP_SANDBOX_NAME</code> from server env (or fall back to <code className="text-xs">prod</code>).
+                    </p>
+                  </div>
                 )}
                 
                 {!isGtm(selectedAnalyticsTool) && !isWebSdk(selectedAnalyticsTool) && (

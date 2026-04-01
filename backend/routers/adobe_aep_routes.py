@@ -1243,32 +1243,36 @@ async def get_access_token_dynamic(token_params: TokenRequestParams):
         raise HTTPException(status_code=500, detail=str(e))
 
 
-@router.post("/reactor/companies/{company_id}/properties/list")
-async def list_reactor_company_properties(
+async def _reactor_list_company_properties(
     company_id: str,
-    body: ReactorListPropertiesBody,
-):
-    """Proxy GET Reactor properties list for the deploy UI (avoids browser CORS to reactor.adobe.io)."""
+    token_val: str,
+    api_key: str,
+    ims_org: str,
+) -> Dict[str, Any]:
     cid = (company_id or "").strip()
     if not cid:
         raise HTTPException(status_code=400, detail="company_id is required")
-    token_val = body.access_token.strip()
-    if token_val.startswith(BEARER_PREFIX):
-        token_val = token_val[len(BEARER_PREFIX) :].strip()
-    if not token_val:
+
+    t = (token_val or "").strip()
+    if t.startswith(BEARER_PREFIX):
+        t = t[len(BEARER_PREFIX) :].strip()
+    if not t:
         raise HTTPException(status_code=400, detail=BEARER_TOKEN_EMPTY_ERROR)
-    api_key = body.api_key.strip()
-    ims_org = body.ims_org.strip()
+
+    api_key = (api_key or "").strip()
+    ims_org = (ims_org or "").strip()
     if not api_key or not ims_org:
         raise HTTPException(status_code=400, detail="api_key and ims_org are required")
+
     list_path = f"{REACTOR_BASE_URL}/companies/{cid}/properties"
     headers = {
         "Accept": ACCEPT_HEADER,
         "Content-Type": CONTENT_TYPE_HEADER,
-        "Authorization": f"Bearer {token_val}",
+        "Authorization": f"Bearer {t}",
         "X-Api-Key": api_key,
         "X-Gw-Ims-Org-Id": ims_org,
     }
+
     merged: List[Any] = []
     next_url: Optional[str] = None
     page_num = 0
@@ -1328,6 +1332,34 @@ async def list_reactor_company_properties(
     except httpx.RequestError as exc:
         logger.error("Reactor list properties connection error: %s", exc)
         raise HTTPException(status_code=502, detail=str(exc))
+
+
+@router.get("/reactor/companies/{company_id}/properties/list")
+async def list_reactor_company_properties_get(
+    company_id: str,
+    authorization: str = Header("", alias="Authorization"),
+    api_key: str = Header("", alias="X-Api-Key"),
+    ims_org: str = Header("", alias="X-Gw-Ims-Org-Id"),
+):
+    """
+    GET variant for listing Reactor properties.
+    Accepts credentials via headers so simple browser/fetch GET calls work.
+    """
+    return await _reactor_list_company_properties(company_id, authorization, api_key, ims_org)
+
+
+@router.post("/reactor/companies/{company_id}/properties/list")
+async def list_reactor_company_properties(
+    company_id: str,
+    body: ReactorListPropertiesBody,
+):
+    """Proxy GET Reactor properties list for the deploy UI (avoids browser CORS to reactor.adobe.io)."""
+    return await _reactor_list_company_properties(
+        company_id,
+        body.access_token,
+        body.api_key,
+        body.ims_org,
+    )
 
 
 @router.post("/auth/token/{autotag_id}", response_model=dict)

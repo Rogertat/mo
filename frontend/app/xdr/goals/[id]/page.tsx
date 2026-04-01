@@ -2145,6 +2145,7 @@ export default function GoalDefinition() {
       const isGtmExport =
         typeof effectiveAnalyticsTool === "string" &&
         effectiveAnalyticsTool.toLowerCase().includes("google tag manager");
+      const isAepExport = isAepAnalyticsTool(effectiveAnalyticsTool || project.analyticsTool);
       zip.file(
         `${baseFileName}_${
           isGtmExport
@@ -2579,6 +2580,7 @@ export default function GoalDefinition() {
   const isGtmProject =
     typeof effectiveAnalyticsTool === "string" &&
     effectiveAnalyticsTool.toLowerCase().includes("google tag manager");
+  const showAepFieldsColumn = isAepAnalyticsTool(effectiveAnalyticsTool || project.analyticsTool);
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">

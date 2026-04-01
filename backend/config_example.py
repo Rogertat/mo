@@ -1,11 +1,11 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2026-03-31T13:06:07.164515+00:00
+# Generated on: 2026-04-01T10:40:26.639073+00:00
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
     "project_id": 1733,
-    "created_date": "2026-03-31T13:06:07.160Z",
-    "updated_date": "2026-03-31T13:06:07.160Z",
+    "created_date": "2026-04-01T10:40:26.617Z",
+    "updated_date": "2026-04-01T10:40:26.617Z",
     "project_title": "Timbertech Project",
     "project_domain": "timbertech.com/",
     "project_platform": "Web",
@@ -431,7 +431,8 @@ SAMPLE_XDR_CONFIG = {
         "project_platform": "Web"
     },
     "goals": [],
-    "project_details": null
+    "project_details": null,
+    "x_sandbox_name": "xerago3"
 }
 
 # Sample Autotag Form Fields (from frontend autotag configuration)
