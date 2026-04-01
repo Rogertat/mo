@@ -19,6 +19,232 @@ logger = logging.getLogger(__name__)
 # AEP Web SDK: window.alloy + /interact or /ee (no Edge host filter)
 AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]
 
+EE_HOST_MARKER = "adobedc.net"
+EE_PATH_MARKER = "/ee"
+
+
+def _safe_json_loads(text: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not isinstance(text, str) or not text.strip():
+        return None
+    try:
+        parsed = json.loads(text)
+        return parsed if isinstance(parsed, dict) else None
+    except Exception:
+        return None
+
+
+def _dig(d: Any, path: List[str]) -> Any:
+    cur = d
+    for k in path:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(k)
+    return cur
+
+
+def _normalize_event_type(et: Optional[str]) -> str:
+    return (et or "").strip()
+
+
+def _looks_like_scroll_event(et: str, web_interaction: Optional[Dict[str, Any]]) -> bool:
+    et_low = (et or "").lower()
+    if "scroll" in et_low:
+        return True
+    try:
+        name = str((web_interaction or {}).get("name") or "").lower()
+        if "scroll" in name:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _looks_like_internal_search(et: str, xdm: Dict[str, Any], web_interaction: Optional[Dict[str, Any]]) -> bool:
+    et_low = (et or "").lower()
+    if "search" in et_low:
+        return True
+    # Common XDM shapes
+    if _dig(xdm, ["siteSearch"]) is not None:
+        return True
+    # Some implementations encode search in webInteraction/name/URL
+    try:
+        wi = web_interaction or {}
+        name = str(wi.get("name") or "").lower()
+        url = str(wi.get("URL") or wi.get("url") or "").lower()
+        if "search" in name or "search" in url or "q=" in url or "query=" in url:
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def _classify_ee_event(
+    et: str,
+    xdm: Dict[str, Any],
+    web_interaction: Optional[Dict[str, Any]],
+    commerce: Optional[Dict[str, Any]],
+    web_page_details: Optional[Dict[str, Any]],
+) -> Optional[str]:
+    et_norm = _normalize_event_type(et)
+    et_low = et_norm.lower()
+
+    if et_low == "web.webpagedetails.pageviews":
+        return "page_view"
+
+    if et_low == "web.webinteraction.linkclicks":
+        # UI will treat all of these as "click tracking"; sub-type is best-effort for reporting.
+        try:
+            name = str((web_interaction or {}).get("name") or "").lower()
+            url = str((web_interaction or {}).get("URL") or (web_interaction or {}).get("url") or "").lower()
+            if "button" in name:
+                return "button_click"
+            if "cta" in name:
+                return "cta_click"
+            if url or name:
+                return "link_click"
+        except Exception:
+            return "link_click"
+        return "link_click"
+
+    if "commerce" in et_low or isinstance(commerce, dict):
+        if "purchase" in et_low:
+            return "purchase"
+        if "add" in et_low and "cart" in et_low:
+            return "add_to_cart"
+        if "product" in et_low and "view" in et_low:
+            return "product_view"
+        # fallback: commerce present but unknown type
+        return "commerce"
+
+    if _looks_like_internal_search(et_norm, xdm, web_interaction):
+        return "internal_search"
+
+    if "form" in et_low:
+        return "form_submit"
+
+    if _looks_like_scroll_event(et_norm, web_interaction):
+        return "scroll_tracking"
+
+    # We still keep the raw eventType counts elsewhere; classification is only for the audit scenarios.
+    return None
+
+
+def _extract_ee_event_records(payload: Dict[str, Any]) -> Tuple[List[Dict[str, Any]], List[str]]:
+    """
+    Extract normalized event records from an /ee payload.
+    Returns (records, issues).
+    Issues include missing keys or malformed shapes.
+    """
+    issues: List[str] = []
+    records: List[Dict[str, Any]] = []
+
+    events = payload.get("events")
+    if not isinstance(events, list) or len(events) == 0:
+        issues.append("payload.events missing or empty")
+        return records, issues
+
+    for idx, ev in enumerate(events):
+        if not isinstance(ev, dict):
+            issues.append(f"events[{idx}] not an object")
+            continue
+        xdm = ev.get("xdm")
+        if not isinstance(xdm, dict):
+            issues.append(f"events[{idx}].xdm missing or not an object")
+            continue
+
+        et = xdm.get("eventType")
+        web_interaction = _dig(xdm, ["web", "webInteraction"])
+        commerce = _dig(xdm, ["commerce"])
+        web_page_details = _dig(xdm, ["web", "webPageDetails"]) or _dig(xdm, ["web", "webPageDetails".lower()])
+
+        rec = {
+            "eventType": _normalize_event_type(et),
+            "webInteraction": web_interaction if isinstance(web_interaction, dict) else None,
+            "commerce": commerce if isinstance(commerce, dict) else None,
+            "webPageDetails": web_page_details if isinstance(web_page_details, dict) else None,
+        }
+
+        if not rec["eventType"]:
+            issues.append(f"events[{idx}].xdm.eventType missing/empty")
+
+        rec["classified_as"] = _classify_ee_event(
+            rec["eventType"],
+            xdm,
+            rec["webInteraction"],
+            rec["commerce"],
+            rec["webPageDetails"],
+        )
+        records.append(rec)
+
+    return records, issues
+
+
+async def _try_click_interactions(page: Page) -> None:
+    """
+    Best-effort click simulation to trigger webInteraction.linkClicks.
+    Keep this conservative to avoid navigation storms.
+    """
+    try:
+        candidates = page.locator(
+            "button:visible, a:visible, [role='button']:visible, input[type='button']:visible, input[type='submit']:visible"
+        )
+        count = await candidates.count()
+        if count <= 0:
+            return
+
+        max_clicks = min(count, 5)
+        for i in range(max_clicks):
+            try:
+                el = candidates.nth(i)
+                txt = ""
+                try:
+                    txt = (await el.inner_text()).strip().lower()
+                except Exception:
+                    txt = ""
+                if any(x in txt for x in ["logout", "sign out", "delete", "remove", "unsubscribe"]):
+                    continue
+
+                await el.scroll_into_view_if_needed(timeout=2000)
+                await asyncio.sleep(0.2)
+                await el.click(timeout=2000)
+                await asyncio.sleep(1)
+            except Exception:
+                continue
+    except Exception:
+        return
+
+
+async def _try_internal_search(page: Page) -> bool:
+    """
+    Best-effort internal search trigger:
+    - find a search input
+    - type a query
+    - press Enter
+    Returns True if interaction was attempted.
+    """
+    selectors = [
+        "input[type='search']",
+        "input[placeholder*='search' i]",
+        "input[name*='search' i]",
+        "input[id*='search' i]",
+        "[role='search'] input",
+    ]
+    for sel in selectors:
+        try:
+            loc = page.locator(sel).first
+            if not await loc.is_visible(timeout=1000):
+                continue
+            await loc.scroll_into_view_if_needed(timeout=2000)
+            await loc.click(timeout=1000)
+            await loc.fill("test", timeout=2000)
+            await asyncio.sleep(0.3)
+            await loc.press("Enter", timeout=2000)
+            await asyncio.sleep(2)
+            return True
+        except Exception:
+            continue
+    return False
+
 
 def _has_running_event_loop() -> bool:
     """Check if there is a running event loop in the current context."""
@@ -304,6 +530,14 @@ class AepWebSdkAuditEngine:
         xdm_payloads = []
         config_ids = []
         alloy_object_present = False
+        websdk_detected_via_ee = False
+        ee_requests: List[Dict[str, Any]] = []
+        ee_event_records: List[Dict[str, Any]] = []
+        ee_event_issues: List[str] = []
+        ee_classification_counts: Dict[str, int] = {}
+        alloy_configure_called = False
+        ee_interact_calls = 0
+        internal_search_attempted = False
         failed_requests = []  # Track failed /interact or /ee requests
         console_errors = []  # Track JavaScript console errors
         request_timestamps = []  # Track request timestamps for duplicate/excessive firing detection
@@ -352,6 +586,12 @@ class AepWebSdkAuditEngine:
             url_str = request.url
             url_lower = url_str.lower()
             request_time = datetime.now(timezone.utc)
+
+            # Strict Web SDK detection per requirement: any adobedc.net/ee request
+            if EE_HOST_MARKER in url_lower and EE_PATH_MARKER in url_lower:
+                websdk_detected_via_ee = True  # type: ignore[misc]
+                if "interact" in url_lower:
+                    ee_interact_calls += 1  # type: ignore[misc]
 
             # Detect /interact or /ee requests (no Edge host filter)
             if any(p in url_str for p in AEP_WEBSDK_PATHS):
@@ -446,6 +686,23 @@ class AepWebSdkAuditEngine:
                                 event_type = payload.get("eventType")
                     except (json.JSONDecodeError, KeyError, TypeError):
                         pass
+
+                # Per requirement: parse /ee POST JSON and extract XDM fields from payload.events[].xdm
+                # We scope this to /ee requests so we don't accidentally classify non-/ee interact payloads.
+                if EE_PATH_MARKER in url_lower and request.method == "POST":
+                    parsed = _safe_json_loads(request.post_data)
+                    if parsed is not None:
+                        records, issues = _extract_ee_event_records(parsed)
+                        ee_event_records.extend(records)  # type: ignore[misc]
+                        ee_event_issues.extend(issues)  # type: ignore[misc]
+                        for r in records:
+                            cls = r.get("classified_as")
+                            if cls:
+                                ee_classification_counts[cls] = ee_classification_counts.get(cls, 0) + 1  # type: ignore[misc]
+                        ee_requests.append({  # type: ignore[misc]
+                            "url": url_str,
+                            "events_count": len(records),
+                        })
                 
                 # Use config_id from URL first, then from POST body
                 config_id = config_id_from_url or config_id_from_body
@@ -548,6 +805,49 @@ class AepWebSdkAuditEngine:
         self.page.on("console", handle_console)
 
         try:
+            # Best-effort hook to detect alloy("configure") usage.
+            # We install this before navigation so early initialization is observed.
+            try:
+                await self.page.add_init_script("""
+                    (() => {
+                      try {
+                        window.__xdr_alloy_configure_called = false;
+                        const wrap = (fn) => {
+                          if (typeof fn !== 'function') return fn;
+                          if (fn.__xdr_wrapped) return fn;
+                          const wrapped = function(...args) {
+                            try {
+                              const first = (args && args.length) ? String(args[0]).toLowerCase() : '';
+                              if (first === 'configure') window.__xdr_alloy_configure_called = true;
+                            } catch (e) {}
+                            return fn.apply(this, args);
+                          };
+                          wrapped.__xdr_wrapped = true;
+                          return wrapped;
+                        };
+
+                        // If alloy already exists, wrap it.
+                        if (typeof window.alloy === 'function') {
+                          window.alloy = wrap(window.alloy);
+                          return;
+                        }
+
+                        // Otherwise, intercept assignment to window.alloy.
+                        let _alloy;
+                        Object.defineProperty(window, 'alloy', {
+                          configurable: true,
+                          enumerable: true,
+                          get() { return _alloy; },
+                          set(v) {
+                            _alloy = wrap(v);
+                          }
+                        });
+                      } catch (e) {}
+                    })();
+                """)
+            except Exception:
+                pass
+
             await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
             await asyncio.sleep(5)
 
@@ -570,6 +870,16 @@ class AepWebSdkAuditEngine:
             await self.page.evaluate("window.scrollTo(0, 0)")
             await asyncio.sleep(3)
 
+            # Trigger interactions to encourage /ee events (best-effort).
+            try:
+                await _try_click_interactions(self.page)
+            except Exception:
+                pass
+            try:
+                internal_search_attempted = await _try_internal_search(self.page)  # type: ignore[misc]
+            except Exception:
+                internal_search_attempted = False
+
             # Wait for network to settle to ensure all POST requests are captured
             try:
                 await self.page.wait_for_load_state("networkidle", timeout=15000)
@@ -591,6 +901,12 @@ class AepWebSdkAuditEngine:
             """)
             alloy_object_present = js_check.get("hasAlloy", False) or js_check.get("has_alloy_configured", False)
             launch_present = len(launch_scripts) > 0 or js_check.get("hasSatellite", False)
+
+            # Best-effort: detect whether alloy("configure") was invoked during this session
+            try:
+                alloy_configure_called = bool(await self.page.evaluate("() => !!window.__xdr_alloy_configure_called"))  # type: ignore[misc]
+            except Exception:
+                alloy_configure_called = False
 
             # AEP Web SDK: (Launch AND window.alloy) AND /interact or /ee
             has_launch_and_alloy = launch_present and alloy_object_present
@@ -627,6 +943,14 @@ class AepWebSdkAuditEngine:
                 "has_alloy_library": has_alloy_library,
                 "has_interact_ee": has_interact_ee,
                 "js_check": js_check,
+                "websdk_detected_via_ee": websdk_detected_via_ee,
+                "ee_interact_calls": ee_interact_calls,
+                "internal_search_attempted": internal_search_attempted,
+                "ee_requests": ee_requests,
+                "ee_event_records": ee_event_records[:500],  # cap to avoid huge DB payloads
+                "ee_event_issues": ee_event_issues[:200],
+                "ee_classification_counts": ee_classification_counts,
+                "alloy_configure_called": alloy_configure_called,
                 "tag_firing_analysis": tag_firing_analysis,
                 "stability_analysis": stability_analysis,
                 "failed_requests": failed_requests,
@@ -651,6 +975,14 @@ class AepWebSdkAuditEngine:
                 "has_alloy_library": False,
                 "has_interact_ee": False,
                 "js_check": {},
+                "websdk_detected_via_ee": False,
+                "ee_interact_calls": 0,
+                "internal_search_attempted": False,
+                "ee_requests": [],
+                "ee_event_records": [],
+                "ee_event_issues": ["detection_failed"],
+                "ee_classification_counts": {},
+                "alloy_configure_called": False,
                 "tag_firing_analysis": {
                     "duplicate_events": False,
                     "multiple_datastreams": False,
@@ -985,6 +1317,81 @@ class AepWebSdkAuditEngine:
         """Generate AEP-specific scenario results."""
         scenarios = []
 
+        # ------------------------------------------------------------------
+        # Web SDK detection via /ee (strict requirement)
+        # ------------------------------------------------------------------
+        websdk_ee = bool(detection.get("websdk_detected_via_ee"))
+        ee_requests = detection.get("ee_requests") or []
+        ee_event_records = detection.get("ee_event_records") or []
+        ee_event_issues = detection.get("ee_event_issues") or []
+        ee_counts = detection.get("ee_classification_counts") or {}
+
+        scenarios.append({
+            "scenario_id": "aep_websdk_ee_detected",
+            "scenario_title": "Web SDK Detection via adobedc.net/ee",
+            "status": "PASS" if websdk_ee else "FAIL",
+            "evidence": [
+                f"/ee requests observed: {len(ee_requests)}",
+            ] + ([str(ee_requests[0].get("url", ""))[:80] + "..."] if ee_requests else []),
+            "details": "Detected network traffic to adobedc.net/ee" if websdk_ee else "No adobedc.net/ee traffic observed",
+            "recommendation": "Web SDK /ee traffic detected" if websdk_ee else "Ensure AEP Web SDK is sending events to adobedc.net/ee",
+        })
+
+        if websdk_ee:
+            ee_interact_calls = int(detection.get("ee_interact_calls", 0) or 0)
+            scenarios.append({
+                "scenario_id": "aep_ee_interact_active",
+                "scenario_title": "AEP /ee Interact Calls (active tracking)",
+                "status": "PASS" if ee_interact_calls > 0 else "FAIL",
+                "evidence": [f"/ee calls containing 'interact': {ee_interact_calls}"],
+                "details": "Observed /ee interact calls" if ee_interact_calls > 0 else "No /ee interact calls observed",
+                "recommendation": "Active tracking detected" if ee_interact_calls > 0 else "Ensure sendEvent calls reach /ee/.../interact on user interactions",
+            })
+
+        # If /ee exists but no events -> WARN (per requirement). If no /ee calls -> FAIL handled above.
+        if websdk_ee:
+            scenarios.append({
+                "scenario_id": "aep_ee_events_present",
+                "scenario_title": "AEP /ee Event Payloads (events[].xdm)",
+                "status": "PASS" if len(ee_event_records) > 0 else "WARN",
+                "evidence": [
+                    f"Extracted event records: {len(ee_event_records)}",
+                    f"Payload issues: {len(ee_event_issues)}",
+                ] + (ee_event_issues[:3] if ee_event_issues else []),
+                "details": "Parsed /ee POST payload(s) and extracted events[].xdm" if len(ee_event_records) > 0 else "Found /ee requests but could not extract any events[].xdm records",
+                "recommendation": "Event payloads look valid" if len(ee_event_records) > 0 else "Verify sendEvent payload includes events[].xdm with eventType and required objects",
+            })
+
+            missing_field_issues = [
+                i for i in ee_event_issues
+                if "eventType" in i or ".xdm" in i or "payload.events" in i
+            ]
+            scenarios.append({
+                "scenario_id": "aep_ee_event_fields_valid",
+                "scenario_title": "AEP /ee Event Field Validation (xdm.eventType & objects)",
+                "status": "PASS" if len(missing_field_issues) == 0 else "WARN",
+                "evidence": [
+                    f"Missing/invalid field issues: {len(missing_field_issues)}",
+                ] + (missing_field_issues[:5] if missing_field_issues else []),
+                "details": "All extracted events included required XDM fields" if len(missing_field_issues) == 0 else "Some /ee events are missing required fields (see evidence)",
+                "recommendation": "XDM payloads look complete" if len(missing_field_issues) == 0 else "Ensure each events[].xdm contains eventType and required context objects",
+            })
+
+        # ------------------------------------------------------------------
+        # Tag / library validation signals
+        # ------------------------------------------------------------------
+        scenarios.append({
+            "scenario_id": "aep_alloy_configure_called",
+            "scenario_title": "Alloy SDK Initialized (alloy('configure') called)",
+            "status": "PASS" if detection.get("alloy_configure_called") else "WARN",
+            "evidence": [
+                "configure called" if detection.get("alloy_configure_called") else "configure not observed",
+                "window.alloy present" if detection.get("alloy_object_present") else "window.alloy missing",
+            ],
+            "details": "Observed alloy('configure') invocation in page context" if detection.get("alloy_configure_called") else "Did not observe alloy('configure') being called during the audit session",
+            "recommendation": "SDK initialization observed" if detection.get("alloy_configure_called") else "Ensure alloy('configure', ...) is executed on page load before firing events",
+        })
+
         # AEP Web SDK: window.alloy AND Launch + /interact or /ee
         ev = detection.get("launch_scripts") or detection.get("interact_ee_requests", [])
         scenarios.append({
@@ -1052,18 +1459,102 @@ class AepWebSdkAuditEngine:
             ),
         })
 
+        # ------------------------------------------------------------------
+        # Event classification scenarios (derived from /ee events)
+        # These focus on whether the expected categories are present in /ee payloads.
+        # ------------------------------------------------------------------
+        if websdk_ee:
+            def _status_for(key: str, required: bool = True) -> str:
+                present = int(ee_counts.get(key, 0) or 0) > 0
+                if present:
+                    return "PASS"
+                return "FAIL" if required else "INFO"
+
+            # Click tracking is expected (we simulate clicks elsewhere too)
+            click_total = int(ee_counts.get("cta_click", 0) or 0) + int(ee_counts.get("button_click", 0) or 0) + int(ee_counts.get("link_click", 0) or 0)
+            scenarios.append({
+                "scenario_id": "aep_click_tracking_classified",
+                "scenario_title": "AEP Click Tracking (web.webInteraction.linkClicks)",
+                "status": "PASS" if click_total > 0 else "FAIL",
+                "evidence": [
+                    f"CTA clicks: {int(ee_counts.get('cta_click', 0) or 0)}",
+                    f"Button clicks: {int(ee_counts.get('button_click', 0) or 0)}",
+                    f"Link clicks: {int(ee_counts.get('link_click', 0) or 0)}",
+                ],
+                "details": "Click interactions were classified from /ee XDM payloads" if click_total > 0 else "No click interactions were classified from /ee payloads",
+                "recommendation": "Click tracking detected in /ee payloads" if click_total > 0 else "Ensure click interactions fire sendEvent with eventType=web.webInteraction.linkClicks and webInteraction context",
+            })
+
+            # Internal search: not every site has search -> INFO if absent
+            scenarios.append({
+                "scenario_id": "aep_internal_search_classified",
+                "scenario_title": "AEP Internal Search Tracking",
+                "status": _status_for("internal_search", required=False),
+                "evidence": [f"Internal search events: {int(ee_counts.get('internal_search', 0) or 0)}"],
+                "details": "Internal search events detected" if int(ee_counts.get("internal_search", 0) or 0) > 0 else "No internal search events detected in /ee payloads",
+                "recommendation": (
+                    "Search tracking detected"
+                    if int(ee_counts.get("internal_search", 0) or 0) > 0
+                    else (
+                        "Search interaction was attempted but no internal_search event was classified; ensure search triggers sendEvent (eventType contains 'search' or xdm.siteSearch)."
+                        if bool(detection.get("internal_search_attempted"))
+                        else "If the site has internal search, ensure search interactions send an XDM eventType containing 'search' or set xdm.siteSearch"
+                    )
+                ),
+            })
+
+            # Form submit: INFO if absent (site might not submit during audit)
+            scenarios.append({
+                "scenario_id": "aep_form_submit_classified",
+                "scenario_title": "AEP Form Submit Tracking",
+                "status": _status_for("form_submit", required=False),
+                "evidence": [f"Form submit events: {int(ee_counts.get('form_submit', 0) or 0)}"],
+                "details": "Form submit events detected" if int(ee_counts.get("form_submit", 0) or 0) > 0 else "No form submit events detected in /ee payloads",
+                "recommendation": "Form submit tracking detected" if int(ee_counts.get("form_submit", 0) or 0) > 0 else "Ensure form submissions trigger sendEvent with a form-related eventType and relevant XDM context",
+            })
+
+            # Scroll tracking: required if scroll analysis ran; otherwise allow FAIL to surface missing instrumentation
+            scenarios.append({
+                "scenario_id": "aep_scroll_tracking_classified",
+                "scenario_title": "AEP Scroll Tracking (classified)",
+                "status": _status_for("scroll_tracking", required=True),
+                "evidence": [f"Scroll events: {int(ee_counts.get('scroll_tracking', 0) or 0)}"],
+                "details": "Scroll tracking event(s) detected in /ee payloads" if int(ee_counts.get("scroll_tracking", 0) or 0) > 0 else "No scroll tracking events classified from /ee payloads",
+                "recommendation": "Scroll tracking detected" if int(ee_counts.get("scroll_tracking", 0) or 0) > 0 else "Implement scroll tracking via sendEvent with a scroll-related eventType or webInteraction context",
+            })
+
+            # Commerce: INFO if absent (not every site is e-commerce)
+            commerce_total = int(ee_counts.get("add_to_cart", 0) or 0) + int(ee_counts.get("purchase", 0) or 0) + int(ee_counts.get("product_view", 0) or 0) + int(ee_counts.get("commerce", 0) or 0)
+            scenarios.append({
+                "scenario_id": "aep_commerce_events_classified",
+                "scenario_title": "AEP Commerce Events",
+                "status": "PASS" if commerce_total > 0 else "INFO",
+                "evidence": [
+                    f"Product views: {int(ee_counts.get('product_view', 0) or 0)}",
+                    f"Add to cart: {int(ee_counts.get('add_to_cart', 0) or 0)}",
+                    f"Purchases: {int(ee_counts.get('purchase', 0) or 0)}",
+                ],
+                "details": "Commerce-related events detected in /ee payloads" if commerce_total > 0 else "No commerce-related events detected in /ee payloads",
+                "recommendation": "Commerce tracking detected" if commerce_total > 0 else "If the site is e-commerce, ensure commerce actions trigger sendEvent with commerce XDM fields and commerce-related eventType",
+            })
+
         # Scroll depth (AEP Web SDK)
         if scroll_results:
+            scroll_analysis_completed = bool(scroll_results.get("result"))
             scenarios.append({
                 "scenario_id": "aep_scroll_depth",
                 "scenario_title": "AEP Scroll Depth Tracking",
-                "status": "PASS" if scroll_results.get("result") == "PASS" or scroll_results.get("websdk_scroll_count", 0) > 0 else "WARN",
+                "status": "PASS" if scroll_analysis_completed else "WARN",
                 "evidence": [
                     f"Scroll events: {scroll_results.get('scroll_events_count', 0)}",
                     f"WebSDK scroll: {scroll_results.get('websdk_scroll_count', 0)}",
                 ],
                 "details": "Scroll depth analysis completed for AEP Web SDK",
-                "recommendation": "Scroll tracking is working" if scroll_results.get("websdk_scroll_count", 0) > 0 else "Implement scroll depth tracking with AEP sendEvent",
+                "recommendation": (
+                    "Scroll depth analysis completed successfully"
+                    if scroll_analysis_completed
+                    else "Implement scroll depth tracking with AEP sendEvent"
+                ),
             })
 
         # Tag Firing Behavior Analysis (button/form-agnostic)
@@ -1274,33 +1765,41 @@ class AepWebSdkAuditEngine:
             forms_with_aep_count = len(forms_with_aep)
             forms_with_duplicates = [fid for fid, cnt in forms_with_aep.items() if cnt > 1]
 
-            if forms_with_aep_count == 0:
-                form_status = "INFO"
+            if not detection.get("has_alloy_library"):
+                form_status = "FAIL"
                 form_details = (
-                    f"Detected {total_forms} visible form(s), but none of the simulated formStart "
-                    "interactions produced AEP Web SDK events. Form start is not tracked in AEP."
+                    f"Detected {total_forms} visible form(s), but AEP Web SDK was not detected "
+                    "(missing Launch + window.alloy + /interact or /ee). Form start tracking cannot be validated."
                 )
-                form_reco = "Configure AEP Web SDK sendEvent for form start (e.g., field focus/input)."
+                form_reco = "Implement AEP Web SDK and ensure sendEvent fires (/interact or /ee) before validating form start tracking."
             else:
-                if forms_with_duplicates:
-                    form_status = "WARN"
-                    dup_list = ", ".join(str(fid) for fid in forms_with_duplicates)
+                if forms_with_aep_count == 0:
+                    form_status = "FAIL"
                     form_details = (
-                        f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
-                        "produced AEP events for formStart. Some forms appear to fire multiple "
-                        f"events for a single formStart interaction (forms: {dup_list})."
+                        f"Detected {total_forms} visible form(s), but none of the simulated formStart "
+                        "interactions produced AEP Web SDK events. Form start is not tracked in AEP."
                     )
-                    form_reco = (
-                        "Review AEP Web SDK form tracking rules to avoid generating multiple sendEvent "
-                        "calls for a single form start."
-                    )
+                    form_reco = "Configure AEP Web SDK sendEvent for form start (e.g., field focus/input)."
                 else:
-                    form_status = "PASS"
-                    form_details = (
-                        f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
-                        "produced AEP Web SDK events for formStart with no apparent duplicates."
-                    )
-                    form_reco = "Form start tracking via AEP Web SDK is implemented correctly."
+                    if forms_with_duplicates:
+                        form_status = "WARN"
+                        dup_list = ", ".join(str(fid) for fid in forms_with_duplicates)
+                        form_details = (
+                            f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
+                            "produced AEP events for formStart. Some forms appear to fire multiple "
+                            f"events for a single formStart interaction (forms: {dup_list})."
+                        )
+                        form_reco = (
+                            "Review AEP Web SDK form tracking rules to avoid generating multiple sendEvent "
+                            "calls for a single form start."
+                        )
+                    else:
+                        form_status = "PASS"
+                        form_details = (
+                            f"Detected {total_forms} visible form(s); {forms_with_aep_count} form(s) "
+                            "produced AEP Web SDK events for formStart with no apparent duplicates."
+                        )
+                        form_reco = "Form start tracking via AEP Web SDK is implemented correctly."
 
             scenarios.append({
                 "scenario_id": "aep_form_start_tracking",

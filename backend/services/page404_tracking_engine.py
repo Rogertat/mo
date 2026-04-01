@@ -357,11 +357,11 @@ def _convert_to_scenario(result: Dict[str, Any]) -> Dict[str, Any]:
     if status == 'incorrect_value' or status == 'missing_pageType':
         scenario_status = 'FAIL'
     elif status == 'web_sdk_detected' or status == 'google_analytics_detected':
-        scenario_status = 'WARN'  # Not using Adobe Analytics
+        scenario_status = 'FAIL'  # Not using Adobe Analytics
     elif status == 'no_landing_page' or status == 'unknown':
         scenario_status = 'FAIL'
     elif status == 'landing_page_no_analytics':
-        scenario_status = 'WARN'  # Landing page exists but no analytics
+        scenario_status = 'FAIL'  # Landing page exists but no analytics
     elif status == 'correct':
         scenario_status = 'PASS'
     else:

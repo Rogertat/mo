@@ -1,5 +1,8 @@
 import { ApiClient, API_CONFIG } from './api-config'
 
+/** Large audit payloads (e.g. GTM with many scenarios) need a longer read timeout than default API calls. */
+const AUDIT_READ_TIMEOUT_MS = 120_000
+
 // Types for audit data
 export type AuditType = 'adobe_launch' | 'aep_websdk' | 'gtm'
 
@@ -194,12 +197,20 @@ export class AuditApiService {
 
   // Get audit by session ID
   static async getAuditBySessionId(sessionId: string): Promise<AnalyticsPresenceAudit> {
-    return ApiClient.get<AnalyticsPresenceAudit>(`/analytics-presence-audit/${sessionId}`)
+    return ApiClient.get<AnalyticsPresenceAudit>(
+      `/analytics-presence-audit/${sessionId}`,
+      undefined,
+      { timeoutMs: AUDIT_READ_TIMEOUT_MS }
+    )
   }
 
   // Get audit by ID
   static async getAuditById(auditId: number): Promise<AnalyticsPresenceAudit> {
-    return ApiClient.get<AnalyticsPresenceAudit>(`/analytics-presence-audit/by-id/${auditId}`)
+    return ApiClient.get<AnalyticsPresenceAudit>(
+      `/analytics-presence-audit/by-id/${auditId}`,
+      undefined,
+      { timeoutMs: AUDIT_READ_TIMEOUT_MS }
+    )
   }
 
   // Get all audits with filtering
@@ -218,7 +229,11 @@ export class AuditApiService {
 
   // Get scenarios for a specific audit
   static async getAuditScenarios(auditId: number): Promise<AnalyticsPresenceScenario[]> {
-    return ApiClient.get<AnalyticsPresenceScenario[]>(`/analytics-presence-audit/${auditId}/scenarios`)
+    return ApiClient.get<AnalyticsPresenceScenario[]>(
+      `/analytics-presence-audit/${auditId}/scenarios`,
+      undefined,
+      { timeoutMs: AUDIT_READ_TIMEOUT_MS }
+    )
   }
 
   // Quick Analytics Scan - Start scan (returns session ID immediately)
