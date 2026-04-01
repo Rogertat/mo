@@ -30,6 +30,20 @@ def _first(qs: dict, key: str):
     values = qs.get(key)
     return values[0] if values else None
 
+
+def _all_qs_values(qs: dict, key: str) -> list:
+    """All values for a query key (parse_qs stores lists; tolerate str)."""
+    values = qs.get(key)
+    if not values:
+        return []
+    if isinstance(values, list):
+        return values
+    return [values]
+
+
+# GA4 event names that count as scroll-depth for audit PASS (any batched `en` may match).
+GA4_SCROLL_EVENT_NAMES = frozenset({"scroll", "scroll depth", "page_scroll"})
+
 def _extract_percent(value: str):
     """Extract numeric scroll percent from a free-form label/value."""
     if value is None:
@@ -61,8 +75,16 @@ def _parse_ga4_event_from_request(u: str, post_data: str = None) -> dict:
         # GA4 generally uses `en=<event_name>` for v=2 beacons
         event_name = _first(qs, "en") or _first(qs, "t")
         tracking_id = _first(qs, "tid")
-        category = _first(qs, "ep.category") or _first(qs, "category")
-        action = _first(qs, "ep.action") or _first(qs, "action")
+        category = (
+            _first(qs, "ep.category")
+            or _first(qs, "ep.event_category")
+            or _first(qs, "category")
+        )
+        action = (
+            _first(qs, "ep.action")
+            or _first(qs, "ep.event_action")
+            or _first(qs, "action")
+        )
         label = _first(qs, "ep.label") or _first(qs, "ep.event_label")
 
         # Common ways scroll depth may be encoded by implementations/templates
@@ -91,15 +113,65 @@ def _parse_ga4_event_from_request(u: str, post_data: str = None) -> dict:
             "percent": None,
         }
 
+
+def _ga4_request_contains_scroll_event(u: str, post_data: str = None) -> bool:
+    """
+    True if this GA4 collect/g/collect request includes at least one scroll-depth event.
+
+    GA4 often batches multiple events in one POST; only inspecting the first `en` misses
+    later `en=scroll` entries. We scan every `en` value and apply a small raw-body fallback.
+    """
+    try:
+        qs = _merge_qs_from_url_and_post_data(u, post_data)
+        for en in _all_qs_values(qs, "en"):
+            n = str(en or "").strip().lower()
+            if n in GA4_SCROLL_EVENT_NAMES:
+                return True
+        # GTM custom templates may mirror name in ep.event_name
+        for epn in _all_qs_values(qs, "ep.event_name"):
+            n = str(epn or "").strip().lower()
+            if n in GA4_SCROLL_EVENT_NAMES:
+                return True
+        # Match embedur-style payloads: ep.event_category=Page Scroll, ep.event_action=Scroll
+        for cat in _all_qs_values(qs, "ep.event_category"):
+            cl = str(cat or "").lower()
+            if "scroll" not in cl:
+                continue
+            for act in _all_qs_values(qs, "ep.event_action"):
+                if "scroll" in str(act or "").lower():
+                    return True
+    except Exception:
+        pass
+    try:
+        raw = f"{u or ''}&{post_data or ''}".lower()
+        if re.search(r"(?:^|[&?])en=scroll(?:%20|\\+| )depth(?:&|$)", raw):
+            return True
+        if re.search(r"(?:^|[&?])en=page_scroll(?:&|$)", raw):
+            return True
+        if re.search(r"(?:^|[&?])en=scroll(?:&|$)", raw):
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def _is_ga4_scroll_event(event: dict) -> bool:
     """Return True when GA4 payload semantics indicate a scroll event."""
     name = str(event.get("event_name") or "").strip().lower()
     category = str(event.get("category") or "").strip().lower()
     action = str(event.get("action") or "").strip().lower()
-    scroll_names = {"scroll", "scroll depth", "page_scroll"}
-    if name in scroll_names:
+    if name in GA4_SCROLL_EVENT_NAMES:
         return True
     return "scroll" in category and "scroll" in action
+
+
+def _is_ga4_scroll_hit(u: str, post_data: str = None, parsed: dict = None) -> bool:
+    """Scroll if batched request contains scroll, or parsed first-event heuristics match."""
+    if _ga4_request_contains_scroll_event(u, post_data):
+        return True
+    if parsed and _is_ga4_scroll_event(parsed):
+        return True
+    return False
 
 class ScrollDepthAnalyzer:
     def __init__(self, url):
@@ -141,7 +213,8 @@ class ScrollDepthAnalyzer:
 
         # GA4 detection (NEW)
         elif _is_ga4_collect_url(url):
-            ga4 = _parse_ga4_event_from_request(url, getattr(request, "post_data", None))
+            pd = getattr(request, "post_data", None)
+            ga4 = _parse_ga4_event_from_request(url, pd)
             event_data = {
                 'type': GA4_TYPE,
                 'url': url,
@@ -151,7 +224,7 @@ class ScrollDepthAnalyzer:
                 'action': ga4.get('action'),
                 'label': ga4.get('label'),
                 'percent': ga4.get('percent'),
-                'is_scroll_event': _is_ga4_scroll_event(ga4),
+                'is_scroll_event': _is_ga4_scroll_hit(url, pd, ga4),
                 'during_scroll': not self.page_loaded
             }
 
@@ -356,7 +429,8 @@ async def run_scroll_depth_analysis(page, url, logger=None):
             else:
                 page_load_events.append(event)
         elif _is_ga4(req_url):
-            ga4 = _parse_ga4_event_from_request(req_url, getattr(request, "post_data", None))
+            pd = getattr(request, "post_data", None)
+            ga4 = _parse_ga4_event_from_request(req_url, pd)
             event = {
                 'type': GA4_TYPE,
                 'url': req_url,
@@ -366,7 +440,7 @@ async def run_scroll_depth_analysis(page, url, logger=None):
                 'action': ga4.get('action'),
                 'label': ga4.get('label'),
                 'percent': ga4.get('percent'),
-                'is_scroll_event': _is_ga4_scroll_event(ga4),
+                'is_scroll_event': _is_ga4_scroll_hit(req_url, pd, ga4),
             }
             if page_loaded:
                 scroll_events.append(event)

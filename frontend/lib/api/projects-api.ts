@@ -31,7 +31,7 @@ export interface CreateProjectData {
   prodUrl: string;  // Domain URL (renamed from domainUrl)
   devUrl?: string;
   qaUrl?: string;
-  analyticsTool: string;
+  analyticsTool?: string;
   description?: string;
   industry?: string;
   industryId?: number;
@@ -83,7 +83,7 @@ export class ProjectsApi {
       return url.trim()
     }
     
-    const formattedData = {
+    const formattedData: any = {
       title: projectData.projectName,
       owner: "Admin",
       created_date: new Date().toISOString(),
@@ -98,9 +98,14 @@ export class ProjectsApi {
       project_domain_url: cleanUrl(projectData.prodUrl),
       // Dev and QA URLs are now added via the dashboard dialog, not during project creation
       project_dev_url: undefined,
-      project_qa_url: undefined,
-      project_analytics_tool: projectData.analyticsTool
+      project_qa_url: undefined
     };
+
+    // Only send analytics tool if it is explicitly known.
+    // New projects created via smart scan should not default to Adobe while detection is in progress.
+    if (projectData.analyticsTool && projectData.analyticsTool.trim() !== '') {
+      formattedData.project_analytics_tool = projectData.analyticsTool
+    }
     
     const response = await ApiClient.post<Project>('/projects', formattedData);
     return response;

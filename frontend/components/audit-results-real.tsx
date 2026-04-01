@@ -51,7 +51,7 @@ import {
   generateFilename,
 } from "@/lib/audit-export-utils"
 import { auditWebSocket } from "@/services/audit-websocket"
-import { API_CONFIG } from "@/lib/api-config"
+import { API_CONFIG, ApiError } from "@/lib/api-config"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -232,6 +232,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   // Real API state
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
+  const [scenariosLoading, setScenariosLoading] = useState(false)
+  const [sessionWaitHint, setSessionWaitHint] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   // Debounced error used only for UI, to avoid brief flickers during transitions
@@ -499,10 +501,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
   }, [auditSessionId, auditId, auditData])
 
+  const loadScenariosForAuditId = async (id: number) => {
+    setScenariosLoading(true)
+    try {
+      const scenariosData = await AuditApiService.getAuditScenarios(id)
+      setScenarios(scenariosData)
+    } catch (scenarioErr) {
+      console.error("Error fetching audit scenarios:", scenarioErr)
+      setScenarios([])
+    } finally {
+      setScenariosLoading(false)
+    }
+  }
 
   const fetchAuditData = async (id: number) => {
     try {
       setLoading(true)
+      setSessionWaitHint(null)
       // Fetch core audit record first so the page can render quickly.
       const audit = await AuditApiService.getAuditById(id)
       
@@ -520,13 +535,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
       // Load scenarios in background to avoid blocking initial results render.
       if (audit?.id) {
-        try {
-          const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
-          setScenarios(scenariosData)
-        } catch (scenarioErr) {
-          console.error("Error fetching audit scenarios:", scenarioErr)
-          setScenarios([])
-        }
+        await loadScenariosForAuditId(audit.id)
       }
     } catch (err) {
       console.error("Error fetching audit data:", err)
@@ -536,7 +545,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   }
 
   const fetchAuditBySessionId = async (sessionId: string, retryCount: number = 0) => {
-    const maxRetries = 15 // 30 seconds max (15 * 2 seconds)
+    const maxRetries = 30 // ~60s while the audit row is committed after long runs (e.g. GTM)
     
     // Check if audit is already completed - if so, don't retry
     const isAuditCompleted = (status: string | null | undefined): boolean => {
@@ -555,9 +564,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       // Keep loading state only for the first attempt; retries should not hard-reset UI repeatedly.
       if (retryCount === 0) {
         setLoading(true)
+        setSessionWaitHint(null)
       }
       const audit = await AuditApiService.getAuditBySessionId(sessionId)
       if (audit && audit.id) {
+        setSessionWaitHint(null)
         // Normalize recommendations to ensure it's always an array
         setAuditData({
           ...audit,
@@ -565,14 +576,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         })
         setLoading(false)
 
-        // Load scenarios in background to reduce time on full-screen spinner.
-        try {
-          const scenariosData = await AuditApiService.getAuditScenarios(audit.id)
-          setScenarios(scenariosData)
-        } catch (scenarioErr) {
-          console.error("Error fetching audit scenarios:", scenarioErr)
-          setScenarios([])
-        }
+        await loadScenariosForAuditId(audit.id)
         
         // If audit is completed, stop any further retries
         if (isAuditCompleted(audit.overall_status)) {
@@ -582,18 +586,42 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       } else if (retryCount < maxRetries) {
         // Audit not ready yet, retry after a short delay
         console.log(`Audit not ready yet, retrying in 2 seconds... (attempt ${retryCount + 1}/${maxRetries})`)
+        setSessionWaitHint(
+          `Waiting for the audit record… attempt ${retryCount + 1} of ${maxRetries}. This is normal right after a long audit.`
+        )
         setTimeout(() => {
           fetchAuditBySessionId(sessionId, retryCount + 1)
         }, 2000)
       } else {
         // Max retries reached
+        setSessionWaitHint(null)
         setError("Audit is taking longer than expected. Please refresh the page.")
         setLoading(false)
       }
       setError(null)
     } catch (err) {
+      const retriable =
+        err instanceof ApiError &&
+        (err.status === 404 || err.status === 408 || err.status === 0)
+      if (retriable && retryCount < maxRetries) {
+        console.info(
+          `Audit session fetch retriable (${err instanceof ApiError ? err.status : "?"}), retry ${retryCount + 1}/${maxRetries}`
+        )
+        setSessionWaitHint(
+          `Waiting for the audit record… attempt ${retryCount + 1} of ${maxRetries}. This is normal right after a long GTM or multi-page audit.`
+        )
+        setTimeout(() => {
+          fetchAuditBySessionId(sessionId, retryCount + 1)
+        }, 2000)
+        return
+      }
       console.error("Error fetching audit data:", err)
-      setError("Failed to load audit results")
+      setSessionWaitHint(null)
+      setError(
+        err instanceof ApiError && err.status === 404
+          ? "Audit not found. If it just finished, wait a moment and refresh the page."
+          : "Failed to load audit results"
+      )
       setLoading(false)
     }
   }
@@ -1462,9 +1490,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return (
       <div className="p-8">
         <div className="flex items-center justify-center py-12">
-        <div className="text-center">
+        <div className="text-center max-w-md">
             <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-green-600 border-t-transparent"></div>
             <p className="mt-4 text-sm text-gray-600">Loading audit results...</p>
+            {sessionWaitHint ? (
+              <p className="mt-3 text-xs text-gray-500 leading-relaxed">{sessionWaitHint}</p>
+            ) : null}
           </div>
         </div>
       </div>
@@ -1508,6 +1539,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </div>
           </div>
         </div>
+
+      {scenariosLoading ? (
+        <div className="mb-4 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+          <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-amber-800 border-t-transparent" />
+          <span>
+            Loading detailed scenario results. Large GTM or multi-page audits can return many rows; this may take up to two minutes.
+          </span>
+        </div>
+      ) : null}
 
       {/* Row 1: Analytic score (left) and Analytical Issues by Category (right) - More compact */}
       <div className="mb-4 grid gap-4 lg:grid-cols-[200px_1fr]">
