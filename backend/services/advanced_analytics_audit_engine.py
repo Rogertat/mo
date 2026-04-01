@@ -2525,6 +2525,7 @@ class AdvancedAnalyticsAuditEngine:
         all_requests = []
         rsids_found = set()
         pagenames_found = []
+        alloy_versions_found: List[str] = []
         beacon_seen_event: asyncio.Event = asyncio.Event()
 
         async def _wait_for_beacon(*, timeout_seconds: float, phase: str) -> bool:
@@ -2672,6 +2673,23 @@ class AdvancedAnalyticsAuditEngine:
                         post_data = request.post_data
                         if post_data:
                             pagenames_found.extend(_extract_pagename_from_websdk_json(post_data))
+                            # Best-effort: extract Alloy implementationDetails.version from /ee payloads
+                            # Example: implementationDetails: { name: ".../alloy/reactor", version: "2.31.1+2.34.1", environment: "browser" }
+                            if "/ee" in url_str:
+                                try:
+                                    payload = json.loads(post_data)
+                                    impl = None
+                                    if isinstance(payload, dict):
+                                        if isinstance(payload.get("implementationDetails"), dict):
+                                            impl = payload.get("implementationDetails")
+                                        elif isinstance(payload.get("meta"), dict) and isinstance(payload["meta"].get("implementationDetails"), dict):
+                                            impl = payload["meta"].get("implementationDetails")
+                                    if isinstance(impl, dict):
+                                        ver = impl.get("version")
+                                        if isinstance(ver, str) and ver.strip():
+                                            alloy_versions_found.append(ver.strip())
+                                except Exception:
+                                    pass
                 except Exception:
                     pass
             
@@ -2833,7 +2851,8 @@ class AdvancedAnalyticsAuditEngine:
                         hasSatellite: typeof window._satellite !== 'undefined',
                         hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
                         sVersion: window.s && window.s.version ? window.s.version : null,
-                        satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null
+                        satelliteVersion: window._satellite && window._satellite.buildInfo ? window._satellite.buildInfo.buildDate : null,
+                        aep_org_id: (window._satellite && window._satellite.company && window._satellite.company.orgId) ? window._satellite.company.orgId : null
                     }
                 }
             """)
@@ -2893,6 +2912,8 @@ class AdvancedAnalyticsAuditEngine:
                 "dtm_scripts": dtm_scripts,
                 "rsids_found": list(rsids_found),
                 "pagenames_found": pagenames_found,
+                "aep_org_id": js_check.get("aep_org_id") if isinstance(js_check, dict) else None,
+                "alloy_versions": ",".join(list(dict.fromkeys(alloy_versions_found))) if alloy_versions_found else None,
                 "multiple_server_call_analysis": server_call_analysis,
                 "total_requests": len(all_requests)
             }
@@ -2912,6 +2933,8 @@ class AdvancedAnalyticsAuditEngine:
                 "dtm_scripts": [],
                 "rsids_found": [],
                 "pagenames_found": [],
+                "aep_org_id": None,
+                "alloy_versions": None,
                 "multiple_server_call_analysis": None,
                 "total_requests": 0
             }
@@ -3561,6 +3584,9 @@ class AdvancedAnalyticsAuditEngine:
     def _generate_technical_details(self, detection_results: Dict[str, Any]) -> Dict[str, Any]:
         """Generate technical details"""
         return {
+            "audit_type": "launch",
+            "aep_org_id": detection_results.get("aep_org_id"),
+            "alloy_versions": detection_results.get("alloy_versions"),
             "adobe_analytics_detection": {
                 "beacons_found": len(detection_results['beacon_urls']),
                 "js_objects_detected": detection_results['js_objects'],

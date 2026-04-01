@@ -540,6 +540,33 @@ class ComprehensiveAuditService:
                 if failed_urls:
                     technical_details_calc["failed_url_details"] = failed_urls
 
+                # Promote key AEP/Launch metadata to top-level for exports/UI.
+                # Some engines store these under per_url_details[].details only; exports expect them at
+                # technical_details.aep_org_id / technical_details.alloy_versions.
+                try:
+                    promoted_aep_org_id = None
+                    promoted_alloy_versions = None
+                    for tech_detail in all_technical_details:
+                        details = tech_detail.get("details", {}) if isinstance(tech_detail, dict) else {}
+                        if not isinstance(details, dict):
+                            continue
+                        if not promoted_aep_org_id:
+                            v = details.get("aep_org_id")
+                            if isinstance(v, str) and v.strip():
+                                promoted_aep_org_id = v.strip()
+                        if not promoted_alloy_versions:
+                            v = details.get("alloy_versions")
+                            if isinstance(v, str) and v.strip():
+                                promoted_alloy_versions = v.strip()
+                        if promoted_aep_org_id and promoted_alloy_versions:
+                            break
+                    if promoted_aep_org_id:
+                        technical_details_calc["aep_org_id"] = promoted_aep_org_id
+                    if promoted_alloy_versions:
+                        technical_details_calc["alloy_versions"] = promoted_alloy_versions
+                except Exception:
+                    pass
+
                 # Generate recommendations from scenario results
                 recommendations = []
                 

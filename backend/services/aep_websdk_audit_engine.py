@@ -21,6 +21,7 @@ AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]
 
 EE_HOST_MARKER = "adobedc.net"
 EE_PATH_MARKER = "/ee"
+ORG_ID_RE = re.compile(r"([A-Za-z0-9._-]+@AdobeOrg)")
 
 
 def _safe_json_loads(text: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -370,6 +371,8 @@ class AepWebSdkAuditEngine:
             technical_details = {
                 "audit_type": "aep_websdk",
                 "config_id": detection_results.get("config_id"),
+                "aep_org_id": detection_results.get("aep_org_id"),
+                "alloy_versions": ",".join((detection_results.get("implementation_details") or {}).get("versions") or []),
                 "interact_ee_requests": detection_results.get("interact_ee_requests", []),
                 "launch_scripts_detected": detection_results.get("launch_scripts", []),
                 "category_scores": weighted_result.get("category_scores", {}),
@@ -546,6 +549,9 @@ class AepWebSdkAuditEngine:
         page_names_found: List[str] = []
         page_urls_found: List[str] = []
         site_sections_found: List[str] = []
+        implementation_detail_names: List[str] = []
+        implementation_detail_versions: List[str] = []
+        org_id_console: Optional[str] = None
 
         def _bump_event_type(et: Optional[str]) -> None:
             try:
@@ -555,6 +561,55 @@ class AepWebSdkAuditEngine:
                 event_type_counts[key] = event_type_counts.get(key, 0) + 1
             except Exception:
                 pass
+
+        def _bump_implementation_details(payload: Optional[Dict[str, Any]]) -> None:
+            """
+            Best-effort extraction of Alloy implementation details from /ee payloads.
+            Expected shape (example):
+              implementationDetails: { name: ".../alloy/reactor", version: "2.31.1+2.34.1", environment: "browser" }
+            Some payloads may nest it under meta.implementationDetails.
+            """
+            try:
+                if not isinstance(payload, dict):
+                    return
+                impl = payload.get("implementationDetails")
+                if not isinstance(impl, dict):
+                    meta = payload.get("meta")
+                    if isinstance(meta, dict):
+                        impl = meta.get("implementationDetails")
+                if not isinstance(impl, dict):
+                    # Some payloads nest implementationDetails under xdm or events[].xdm
+                    xdm = payload.get("xdm")
+                    if isinstance(xdm, dict) and isinstance(xdm.get("implementationDetails"), dict):
+                        impl = xdm.get("implementationDetails")
+                    else:
+                        events = payload.get("events")
+                        if isinstance(events, list):
+                            for ev in events:
+                                if not isinstance(ev, dict):
+                                    continue
+                                exdm = ev.get("xdm")
+                                if not isinstance(exdm, dict):
+                                    continue
+                                exdm_impl = exdm.get("implementationDetails")
+                                if isinstance(exdm_impl, dict):
+                                    name = exdm_impl.get("name")
+                                    version = exdm_impl.get("version")
+                                    if isinstance(name, str) and name.strip():
+                                        implementation_detail_names.append(name.strip())
+                                    if isinstance(version, str) and version.strip():
+                                        implementation_detail_versions.append(version.strip())
+                        return
+
+                name = impl.get("name")
+                version = impl.get("version")
+
+                if isinstance(name, str) and name.strip():
+                    implementation_detail_names.append(name.strip())
+                if isinstance(version, str) and version.strip():
+                    implementation_detail_versions.append(version.strip())
+            except Exception:
+                return
 
         def _extract_page_fields_from_xdm(xdm: Any) -> None:
             """
@@ -692,6 +747,7 @@ class AepWebSdkAuditEngine:
                 if EE_PATH_MARKER in url_lower and request.method == "POST":
                     parsed = _safe_json_loads(request.post_data)
                     if parsed is not None:
+                        _bump_implementation_details(parsed)
                         records, issues = _extract_ee_event_records(parsed)
                         ee_event_records.extend(records)  # type: ignore[misc]
                         ee_event_issues.extend(issues)  # type: ignore[misc]
@@ -790,6 +846,16 @@ class AepWebSdkAuditEngine:
 
         async def handle_console(msg):
             """Capture console errors related to AEP Web SDK."""
+            nonlocal org_id_console
+            try:
+                txt_full = msg.text or ""
+            except Exception:
+                txt_full = ""
+            if txt_full and not org_id_console:
+                m = ORG_ID_RE.search(txt_full)
+                if m:
+                    org_id_console = m.group(1)
+
             if msg.type == "error":
                 text = msg.text.lower()
                 # Check if error is related to AEP Web SDK, Alloy, or Launch
@@ -896,11 +962,30 @@ class AepWebSdkAuditEngine:
                     hasAlloy: typeof window.alloy !== 'undefined',
                     hasSatellite: typeof window._satellite !== 'undefined',
                     hasAdobe: typeof window.adobe !== 'undefined',
-                    has_alloy_configured: typeof window.alloy === 'function'
+                    has_alloy_configured: typeof window.alloy === 'function',
+                    aep_org_id: (window._satellite && window._satellite.company && window._satellite.company.orgId) ? window._satellite.company.orgId : null
                 })
             """)
             alloy_object_present = js_check.get("hasAlloy", False) or js_check.get("has_alloy_configured", False)
             launch_present = len(launch_scripts) > 0 or js_check.get("hasSatellite", False)
+            aep_org_id = js_check.get("aep_org_id") if isinstance(js_check, dict) else None
+
+            # Some sites populate _satellite.company.orgId late; wait briefly if missing.
+            if not aep_org_id:
+                try:
+                    await self.page.wait_for_function(
+                        "() => window._satellite && window._satellite.company && window._satellite.company.orgId",
+                        timeout=5000,
+                    )
+                    aep_org_id = await self.page.evaluate(
+                        "() => window._satellite.company.orgId"
+                    )
+                except Exception:
+                    pass
+
+            # Final fallback: parse Org ID from any console messages.
+            if not aep_org_id and org_id_console:
+                aep_org_id = org_id_console
 
             # Best-effort: detect whether alloy("configure") was invoked during this session
             try:
@@ -915,11 +1000,23 @@ class AepWebSdkAuditEngine:
 
             # Final config_id extraction after all network requests have been processed
             config_id = config_ids[0] if config_ids else None
+            unique_impl_names = list(dict.fromkeys([x for x in implementation_detail_names if isinstance(x, str) and x.strip()]))
+            unique_impl_versions = list(dict.fromkeys([x for x in implementation_detail_versions if isinstance(x, str) and x.strip()]))
 
             self.audit_logger.info(
                 f"AEP Detection: launch_and_alloy={has_launch_and_alloy}, interact_ee={len(interact_ee_requests)}, "
                 f"config_id={config_id}"
             )
+            if aep_org_id:
+                try:
+                    self.audit_logger.info(f"AEP Org ID detected via _satellite: {aep_org_id}")
+                except Exception:
+                    pass
+            if unique_impl_versions:
+                try:
+                    self.audit_logger.info(f"Alloy implementation version(s): {', '.join(unique_impl_versions)}")
+                except Exception:
+                    pass
 
             # Analyze tag firing behavior
             tag_firing_analysis = self._analyze_aep_tag_firing_behavior(
@@ -939,6 +1036,11 @@ class AepWebSdkAuditEngine:
                 "interact_ee_requests_with_timestamps": interact_ee_requests_with_timestamps,
                 "config_id": config_id,
                 "config_ids": config_ids,  # Keep all config IDs for multiple datastream detection
+                "aep_org_id": aep_org_id,
+                "implementation_details": {
+                    "names": unique_impl_names,
+                    "versions": unique_impl_versions,
+                },
                 "xdm_payloads": xdm_payloads,
                 "has_alloy_library": has_alloy_library,
                 "has_interact_ee": has_interact_ee,
@@ -971,6 +1073,8 @@ class AepWebSdkAuditEngine:
                 "interact_ee_requests_with_timestamps": [],
                 "config_id": None,
                 "config_ids": [],
+                "aep_org_id": None,
+                "implementation_details": {"names": [], "versions": []},
                 "xdm_payloads": [],
                 "has_alloy_library": False,
                 "has_interact_ee": False,

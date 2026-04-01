@@ -120,6 +120,14 @@ def build_export_data(
 
     # Add failed URLs to pages_by_url so all attempted URLs appear in report
     technical_details = audit.technical_details or {}
+    aep_org_id = None
+    alloy_versions = None
+    try:
+        aep_org_id = technical_details.get("aep_org_id")
+        alloy_versions = technical_details.get("alloy_versions")
+    except Exception:
+        aep_org_id = None
+        alloy_versions = None
     failed_url_details = technical_details.get("failed_url_details") or []
     if isinstance(failed_url_details, list):
         for failed in failed_url_details:
@@ -142,6 +150,8 @@ def build_export_data(
         "title": "ANALYTICS AUDIT REPORT",
         "generated": generated,
         "url": audit.url or "N/A",
+        "aep_org_id": aep_org_id,
+        "alloy_versions": alloy_versions,
         "health_score": audit.health_score or 0,
         "status": audit.overall_status or "Unknown",
         "status_description": (audit.recommendations or [None])[0] or "N/A",
@@ -217,6 +227,8 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
         [header["title"]],
         ["Generated:", header["generated"]],
         ["URL:", header["url"]],
+        *([["AEP Org ID:", header.get("aep_org_id")]] if header.get("aep_org_id") else []),
+        *([["Alloy Version(s):", header.get("alloy_versions")]] if header.get("alloy_versions") else []),
         ["Health Score:", f"{header['health_score']}/100"],
         ["Status:", header["status"]],
         ["Status Description:", header["status_description"]],
