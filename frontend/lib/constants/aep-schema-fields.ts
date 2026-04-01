@@ -16,6 +16,7 @@ const METRIC_TECH_PATHS: Record<string, string> = {
   "internal campaign click": "web.webInteraction.linkClicks.value",
   "searches with result": "{{tenant_ID}}.search.withResult.value",
   "searches without result": "{{tenant_ID}}.search.withOutResult.value",
+  "search result click": "{{tenant_ID}}.search.resultClick.value",
 };
 
 const DIMENSION_TECH_PATHS: Record<string, string> = {

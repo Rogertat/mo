@@ -623,6 +623,44 @@ const processEventForExcel = (
   ];
 };
 
+const getAepUniqueRecordingForMetric = (metricName: string): string => {
+  const normalized = (metricName || "").trim().toLowerCase();
+  if (normalized.includes("search")) return "Once Per Visit";
+  if (normalized.includes("form")) return "Once Per Event";
+  if (normalized.includes("internal campaign")) return "Once Per Event";
+  return "Once Per Event";
+};
+
+const getAepEventPath = (event: any, metricName: string): string => {
+  return (
+    event?.aep_xdm_path ||
+    getDefineGoalsTechnicalPathForMetric(metricName) ||
+    ""
+  );
+};
+
+const getAepDimensionPath = (dimensionName: string): string => {
+  return getDefineGoalsTechnicalPathForDimension(dimensionName) || "";
+};
+
+const getAepEventDescription = (eventPath: string, metricName: string): string => {
+  const normalizedMetric = (metricName || "").trim();
+  if (eventPath) {
+    return `Tracks when ${eventPath} occurs`;
+  }
+  return `Tracks when ${normalizedMetric || "event"} occurs`;
+};
+
+const getAepDimensionDescription = (
+  dimensionPath: string,
+  dimensionName: string
+): string => {
+  if (dimensionPath) {
+    return `Captures ${dimensionPath} for reporting`;
+  }
+  return `Captures ${dimensionName.toLowerCase()} information`;
+};
+
 // Helper function to process individual eVars for Excel data
 const processEVarForExcel = (
   evar: any,
@@ -2070,8 +2108,15 @@ export default function GoalDefinition() {
       const isGtmExport =
         typeof project.analyticsTool === "string" &&
         project.analyticsTool.toLowerCase().includes("google tag manager");
+      const isAepExport = isAepAnalyticsTool(project.analyticsTool);
       zip.file(
-        `${baseFileName}_${isGtmExport ? "Google_Analytics" : "Adobe_Analytics"}_Tech_Spec.docx`,
+        `${baseFileName}_${
+          isGtmExport
+            ? "Google_Analytics"
+            : isAepExport
+            ? "Adobe_Experience_Platform"
+            : "Adobe_Analytics"
+        }_Tech_Spec.docx`,
         techSpecBlob
       );
 
@@ -3863,6 +3908,7 @@ const generateSdrExcel = (
   const isGtm =
     typeof analyticsTool === "string" &&
     analyticsTool.toLowerCase().includes("google tag manager");
+  const isAep = isAepAnalyticsTool(analyticsTool);
 
 
 
@@ -3888,6 +3934,18 @@ const generateSdrExcel = (
   const createEventsSheet = () => {
     const headers = isGtm
       ? ["Goal", "KPI Category", "KPI", "Event Name"]
+      : isAep
+      ? [
+          "Goal",
+          "KPI Category",
+          "KPI",
+          "Metric",
+          "AEP Event Path",
+          "Type",
+          "Visibility",
+          "Unique Event Recording",
+          "Description",
+        ]
       : [
           "Goal",
           "KPI Category",
@@ -3918,6 +3976,18 @@ const generateSdrExcel = (
         eventWorksheetData.push(
           isGtm
             ? [goalName, categoryName, kpiName, "No metrics available"]
+            : isAep
+            ? [
+                goalName,
+                categoryName,
+                kpiName,
+                "No metrics available",
+                "",
+                "",
+                "",
+                "",
+                "",
+              ]
             : [
                 goalName,
                 categoryName,
@@ -3951,18 +4021,33 @@ const generateSdrExcel = (
         // Handle case where no events exist
         if (!metric.events || metric.events.length === 0) {
           eventWorksheetData.push(
-            [
-              goalName,
-              categoryName,
-              kpiName,
-              metricName,
-              "No events available",
-              "",
-              "",
-              "",
-              "",
-              "",
-            ]
+            isAep
+              ? [
+                  goalName,
+                  categoryName,
+                  kpiName,
+                  metricName,
+                  getDefineGoalsTechnicalPathForMetric(metricName) || "",
+                  "Custom Event",
+                  "Visible",
+                  getAepUniqueRecordingForMetric(metricName),
+                  getAepEventDescription(
+                    getDefineGoalsTechnicalPathForMetric(metricName) || "",
+                    metricName
+                  ),
+                ]
+              : [
+                  goalName,
+                  categoryName,
+                  kpiName,
+                  metricName,
+                  "No events available",
+                  "",
+                  "",
+                  "",
+                  "",
+                  "",
+                ]
           );
           return;
         }
@@ -3983,6 +4068,19 @@ const generateSdrExcel = (
           if (row) {
             if (isGtm) {
               eventWorksheetData.push([goalName, categoryName, kpiName, metricName]);
+            } else if (isAep) {
+              const eventPath = getAepEventPath(event, metricName);
+              eventWorksheetData.push([
+                goalName,
+                categoryName,
+                kpiName,
+                metricName,
+                eventPath,
+                event.type || "Custom Event",
+                event.visibility || "Visible",
+                getAepUniqueRecordingForMetric(metricName),
+                getAepEventDescription(eventPath, metricName),
+              ]);
             } else {
               eventWorksheetData.push(row);
             }
@@ -4017,6 +4115,18 @@ const generateSdrExcel = (
           { wch: 25 }, // KPI
           { wch: 25 }, // Event Name
         ]
+      : isAep
+      ? [
+          { wch: 25 }, // Goal
+          { wch: 20 }, // KPI Category
+          { wch: 25 }, // KPI
+          { wch: 20 }, // Metric
+          { wch: 40 }, // AEP Event Path
+          { wch: 15 }, // Type
+          { wch: 15 }, // Visibility
+          { wch: 20 }, // Unique Event Recording
+          { wch: 45 }, // Description
+        ]
       : [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
@@ -4040,6 +4150,17 @@ const generateSdrExcel = (
   const createEvarsSheet = () => {
     const headers = isGtm
       ? ["Goal", "KPI Category", "KPI", "Dimension"]
+      : isAep
+      ? [
+          "Goal",
+          "KPI Category",
+          "KPI",
+          "Dimension",
+          "AEP Dimension Path",
+          "Type",
+          "Status",
+          "Description",
+        ]
       : [
           "Goal",
           "KPI Category",
@@ -4068,6 +4189,17 @@ const generateSdrExcel = (
         evarWorksheetData.push(
           isGtm
             ? [goalName, categoryName, kpiName, "No dimensions available"]
+            : isAep
+            ? [
+                goalName,
+                categoryName,
+                kpiName,
+                "No dimensions available",
+                "",
+                "",
+                "",
+                "",
+              ]
             : [
                 goalName,
                 categoryName,
@@ -4094,6 +4226,20 @@ const generateSdrExcel = (
           evarWorksheetData.push(
             isGtm
               ? [goalName, categoryName, kpiName, dimensionName]
+              : isAep
+              ? [
+                  goalName,
+                  categoryName,
+                  kpiName,
+                  dimensionName,
+                  getAepDimensionPath(dimensionName),
+                  "Text String",
+                  "Enabled",
+                  getAepDimensionDescription(
+                    getAepDimensionPath(dimensionName),
+                    dimensionName
+                  ),
+                ]
               : [
                   goalName,
                   categoryName,
@@ -4114,6 +4260,18 @@ const generateSdrExcel = (
         if (isGtm) {
           // GTM: only keep up to Dimension; one row per dimension
           evarWorksheetData.push([goalName, categoryName, kpiName, dimensionName]);
+        } else if (isAep) {
+          const dimensionPath = getAepDimensionPath(dimensionName);
+          evarWorksheetData.push([
+            goalName,
+            categoryName,
+            kpiName,
+            dimensionName,
+            dimensionPath,
+            "Text String",
+            "Enabled",
+            getAepDimensionDescription(dimensionPath, dimensionName),
+          ]);
         } else {
           // Process each eVar
           dimension.evars.forEach((evar) => {
@@ -4162,6 +4320,17 @@ const generateSdrExcel = (
           { wch: 25 }, // KPI
           { wch: 25 }, // Dimension
         ]
+      : isAep
+      ? [
+          { wch: 25 }, // Goal
+          { wch: 20 }, // KPI Category
+          { wch: 25 }, // KPI
+          { wch: 20 }, // Dimension
+          { wch: 45 }, // AEP Dimension Path
+          { wch: 15 }, // Type
+          { wch: 15 }, // Status
+          { wch: 45 }, // Description
+        ]
       : [
           { wch: 25 }, // Goal
           { wch: 20 }, // KPI Category
@@ -4188,8 +4357,18 @@ const generateSdrExcel = (
     const evarsSheet = createEvarsSheet();
 
     // Add sheets to workbook
-    XLSX.utils.book_append_sheet(wb, eventsSheet, "XDR-Event");
-    XLSX.utils.book_append_sheet(wb, evarsSheet, "XDR-Evar");
+    const eventsSheetName = isAep
+      ? "XDR-AEP-Event"
+      : isGtm
+      ? "XDR-GTM-Event"
+      : "XDR-Event";
+    const dimensionsSheetName = isAep
+      ? "XDR-AEP-Dimension"
+      : isGtm
+      ? "XDR-GTM-Dimension"
+      : "XDR-Evar";
+    XLSX.utils.book_append_sheet(wb, eventsSheet, eventsSheetName);
+    XLSX.utils.book_append_sheet(wb, evarsSheet, dimensionsSheetName);
 
     // Add workbook properties
     wb.Props = {
@@ -4618,8 +4797,13 @@ const generateTechSpec = async (
   const isGtm =
     typeof analyticsTool === "string" &&
     analyticsTool.toLowerCase().includes("google tag manager");
+  const isAep = isAepAnalyticsTool(analyticsTool);
 
-  const techSpecTitle = isGtm ? "Google Analytics Tech Spec" : "Adobe Analytics Tech Spec";
+  const techSpecTitle = isGtm
+    ? "Google Analytics Tech Spec"
+    : isAep
+    ? "Adobe Experience Platform Tech Spec"
+    : "Adobe Analytics Tech Spec";
   const children: Paragraph[] = [
     new Paragraph({
       text: techSpecTitle,
@@ -4687,6 +4871,71 @@ const generateTechSpec = async (
               const dimName = dimension?.dimension_name;
               if (!dimName) return;
               emitLine(`${toLabel(dimName)} = "<${dimName}>"`);
+            });
+          }
+        } else if (isAep) {
+          // AEP format: eventType/XDM path lines based on Define Goals payload
+          const emitLine = (text: string) => {
+            children.push(
+              new Paragraph({
+                children: [
+                  new TextRun({
+                    text,
+                    font: "Courier New",
+                    size: 20,
+                  }),
+                ],
+                spacing: { after: 50 },
+              })
+            );
+          };
+
+          const toEventTypePath = (xdmPath: string): string => {
+            const p = (xdmPath || "").trim();
+            if (!p) return p;
+            if (p.endsWith(".value")) return p.slice(0, -6);
+            if (p.endsWith(".time")) return p.slice(0, -5);
+            return p;
+          };
+
+          if (metric.events?.length > 0) {
+            metric.events.forEach((event) => {
+              const eventPath =
+                event.aep_xdm_path ||
+                getDefineGoalsTechnicalPathForMetric(metric.metric_name || "");
+              const eventTypePath = eventPath ? toEventTypePath(eventPath) : "";
+              if (eventTypePath) {
+                emitLine(`eventType = "${eventTypePath}"`);
+              } else {
+                emitLine(`eventType = "${event.name || metric.metric_name || ""}"`);
+              }
+              if (eventPath) {
+                emitLine(`${eventPath}: 1`);
+              }
+            });
+          } else {
+            const metricPath = getDefineGoalsTechnicalPathForMetric(
+              metric.metric_name || ""
+            );
+            const eventTypePath = metricPath ? toEventTypePath(metricPath) : "";
+            if (eventTypePath) {
+              emitLine(`eventType = "${eventTypePath}"`);
+            } else {
+              emitLine(`eventType = "${metric.metric_name || ""}"`);
+            }
+            if (metricPath) {
+              emitLine(`${metricPath}: 1`);
+            }
+          }
+
+          if (kpiData.dimensions?.length > 0) {
+            kpiData.dimensions.forEach((dimension: any) => {
+              const dimName = dimension?.dimension_name || "";
+              if (!dimName) return;
+              const dimPath = getDefineGoalsTechnicalPathForDimension(dimName);
+              if (dimPath) {
+                emitLine(`${dimPath}: "<${dimName}>"`);
+              }
             });
           }
         } else {

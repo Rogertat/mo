@@ -1,13 +1,13 @@
 # Configuration example for testing the FastAPI service
-# Generated on: 2026-03-30T12:02:54.943014+00:00
+# Generated on: 2026-03-31T13:06:07.164515+00:00
 
 # Sample Project Complete Details JSON Structure (from frontend)
 SAMPLE_XDR_CONFIG = {
-    "project_id": 1635,
-    "created_date": "2026-03-30T12:02:54.939Z",
-    "updated_date": "2026-03-30T12:02:54.939Z",
-    "project_title": "Citibank Project",
-    "project_domain": "citibank.com.sg/",
+    "project_id": 1733,
+    "created_date": "2026-03-31T13:06:07.160Z",
+    "updated_date": "2026-03-31T13:06:07.160Z",
+    "project_title": "Timbertech Project",
+    "project_domain": "timbertech.com/",
     "project_platform": "Web",
     "details": {
         "goals": [
@@ -26,6 +26,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 1,
                                                 "event_name": "event40",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formLoad"
@@ -40,6 +41,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 2,
                                                 "event_name": "event41",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Non-Page Load",
                                                 "datalayer_event_name": "formStart"
@@ -54,6 +56,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 3,
                                                 "event_name": "event42",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formComplete"
@@ -68,6 +71,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 4,
                                                 "event_name": "event43",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Non-Page Load",
                                                 "datalayer_event_name": "formStepsComplete"
@@ -82,6 +86,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 5,
                                                 "event_name": "event44",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formAbandonment"
@@ -96,6 +101,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 6,
                                                 "event_name": "event45",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formCompletionTime"
@@ -110,6 +116,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 7,
                                                 "event_name": "event46",
                                                 "event_scope": "Multiple",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Page Load",
                                                 "datalayer_event_name": "formValidationError"
@@ -252,6 +259,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 34,
                                                 "event_name": "event20",
                                                 "event_scope": "Global",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
                                                 "datalayer_event_name": "internalcampaignClick"
@@ -350,6 +358,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 35,
                                                 "event_name": "event21",
                                                 "event_scope": "Global",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
                                                 "datalayer_event_name": "searcheswithResult"
@@ -364,6 +373,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 36,
                                                 "event_name": "event22",
                                                 "event_scope": "Global",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
                                                 "datalayer_event_name": "searcheswithoutResult"
@@ -378,6 +388,7 @@ SAMPLE_XDR_CONFIG = {
                                                 "event_id": 37,
                                                 "event_name": "event23",
                                                 "event_scope": "Global",
+                                                "aep_xdm_path": null,
                                                 "event_details": null,
                                                 "event_trigger_type": "Pageload",
                                                 "datalayer_event_name": "searchresultClick"
@@ -414,8 +425,8 @@ SAMPLE_XDR_CONFIG = {
                 ]
             }
         ],
-        "project_title": "Citibank Project",
-        "project_domain": "citibank.com.sg/",
+        "project_title": "Timbertech Project",
+        "project_domain": "timbertech.com/",
         "project_details": null,
         "project_platform": "Web"
     },
@@ -425,11 +436,11 @@ SAMPLE_XDR_CONFIG = {
 
 # Sample Autotag Form Fields (from frontend autotag configuration)
 SAMPLE_CREDENTIALS = {
-    "client_secret": "uysfd846",
-    "api_key": "uetif",
-    "ims_org": "idoghp",
-    "technical_account_id": "wiofhower",
+    "client_secret": "p8e-Whcvy0PPKXOXUBdpHbDhFlmR-drfPaNk",
+    "api_key": "b514d98737f6466193b483a7e146c0c6",
+    "ims_org": "65B229AE5ED637A00A495E96@AdobeOrg",
+    "technical_account_id": "CO463924284f9642be86b17566dd1bec9e",
     "ims": "ims-na1.adobelogin.com",
-    "scopes": "gfgwfbjs",
-    "company_id": "wiofhower"
+    "scopes": "cjm.suppression_service.client.delete, cjm.suppression_service.client.all, openid, session, AdobeID, read_organizations, additional_info.projectedProductContext, additional_info.job_function, additional_info.role",
+    "company_id": "CO463924284f9642be86b17566dd1bec9e"
 }
