@@ -89,6 +89,13 @@ class AdvancedAnalyticsAuditEngine:
         """
         try:
             qs = parse_qs(query or "")
+            # GA4 document title (dt) is often included for page_view hits.
+            # Keep it as a top-level field so exports can show destination titles (e.g., Terms & Conditions).
+            try:
+                dt_raw = (qs.get("dt") or [""])[0]
+                page_title_qs = unquote(str(dt_raw or "").strip())
+            except Exception:
+                page_title_qs = ""
 
             # POST body can be either:
             # - x-www-form-urlencoded with en & ep.* keys (common for /g/collect)
@@ -126,6 +133,11 @@ class AdvancedAnalyticsAuditEngine:
                                     if isinstance(params_obj.get("page_location"), str)
                                     else ""
                                 ) or fallback_url
+                                page_title = (
+                                    str(params_obj.get("page_title"))
+                                    if isinstance(params_obj.get("page_title"), str)
+                                    else ""
+                                ) or page_title_qs
 
                                 _dr_vals = qs.get("dr") or []
                                 dr_q = _dr_vals[0] if isinstance(_dr_vals, list) and _dr_vals else ""
@@ -135,6 +147,7 @@ class AdvancedAnalyticsAuditEngine:
                                         "eventName": name,
                                         "measurementId": measurement_id,
                                         "pageUrl": page_url,
+                                        "pageTitle": page_title,
                                         "documentReferrer": document_referrer,
                                         "parameters": params,
                                         "timestamp": datetime.utcnow()
@@ -174,6 +187,7 @@ class AdvancedAnalyticsAuditEngine:
                 or "unknown"
             )
             page_url = (qs.get("dl") or [fallback_url])[0] or fallback_url
+            page_title = page_title_qs
             protocol_version = (qs.get("v") or [""])[0]
             _dr_list = qs.get("dr") or [""]
             dr_raw = _dr_list[0] if isinstance(_dr_list, list) else _dr_list
@@ -187,9 +201,15 @@ class AdvancedAnalyticsAuditEngine:
                     if not k.startswith("ep.") or not v:
                         continue
                     if isinstance(v, list):
-                        val = v[idx] if idx < len(v) else v[0]
+                        # When GA4 batches multiple `en` events in a single request, ep.* keys may be:
+                        # - aligned per-event (same length as `en_values`)
+                        # - or present only for one event (length 1)
+                        # Do NOT smear ep.* params across other events; leave blank when missing.
+                        val = v[idx] if idx < len(v) else ""
                     else:
                         val = v
+                    if val is None or (isinstance(val, str) and not val.strip()):
+                        continue
                     params[k] = str(val)
 
                 out.append(
@@ -197,6 +217,7 @@ class AdvancedAnalyticsAuditEngine:
                         "eventName": event_name,
                         "measurementId": measurement_id,
                         "pageUrl": page_url,
+                        "pageTitle": page_title,
                         "documentReferrer": document_referrer,
                         "parameters": params,
                         "timestamp": datetime.utcnow()
@@ -258,27 +279,31 @@ class AdvancedAnalyticsAuditEngine:
             base = base + "/"
         return urljoin(base, h)
 
-    def _ga4_navigation_page_view_matches_link_cta(
+    def _ga4_navigation_page_view_for_link_cta(
         self,
         original_url: str,
         href: str,
         raw_events: List[Dict[str, Any]],
-    ) -> bool:
+    ) -> Optional[Dict[str, Any]]:
         """
-        True when user followed a link and GA4 sent page_view on the destination with
-        document referrer = previous page (dr). This is treated as acceptable CTA
-        attribution when no separate click event is sent.
+        Return the destination GA4 page_view event when link navigation can be attributed.
+
+        Why: Some sites don't emit a click event. We accept a destination page_view when:
+        - destination dl/pageUrl matches the clicked href (normalized), AND
+        - document referrer (dr) matches the original page when present.
+
+        Returns the matched page_view event dict (includes pageUrl/pageTitle) or None.
         """
         h = (href or "").strip()
         if not h:
-            return False
+            return None
         low = h.lower()
         if low.startswith(("mailto:", "tel:", "javascript:", "#")):
-            return False
+            return None
 
         norm_orig = self._normalize_url_for_cta_dr_match(original_url)
         if not norm_orig:
-            return False
+            return None
 
         resolved = self._resolved_href_for_cta(original_url, h)
         norm_resolved = self._normalize_url_for_cta_dr_match(resolved) if resolved else ""
@@ -305,12 +330,25 @@ class AdvancedAnalyticsAuditEngine:
 
             if norm_resolved:
                 if norm_dl == norm_resolved:
-                    return True
+                    return ev
                 if self._paths_equivalent(dl, resolved):
-                    return True
+                    return ev
 
             continue
-        return False
+        return None
+
+    def _ga4_navigation_page_view_matches_link_cta(
+        self,
+        original_url: str,
+        href: str,
+        raw_events: List[Dict[str, Any]],
+    ) -> bool:
+        """
+        True when user followed a link and GA4 sent page_view on the destination with
+        document referrer = previous page (dr). This is treated as acceptable CTA
+        attribution when no separate click event is sent.
+        """
+        return self._ga4_navigation_page_view_for_link_cta(original_url, href, raw_events) is not None
     
     async def run_comprehensive_audit(self, url: str, audit_logger: AuditLogger, audit_session_id: str = None, base_url: str = None) -> Dict[str, Any]:
         """
@@ -1208,15 +1246,23 @@ class AdvancedAnalyticsAuditEngine:
         if not page:
             return scenarios
 
-        # Expanded CTA selectors to include common button-like elements
+        audit_log = getattr(self, "audit_logger", None) or logger
+
+        # Broad selector set: include anchors that act like buttons (many sites do not use role="button")
+        # We rely on downstream heuristics to reduce nav/menu noise.
         locator = page.locator(
-            "button, input[type='button'], input[type='submit'], a[role='button'], "
-            "[role='button'], a.btn, div.btn, [data-cta]"
+            "button, input[type='button'], input[type='submit'], "
+            "a[role='button'], [role='button'], "
+            "a[href], "
+            "[data-cta], [data-testid*='cta' i], [data-testid*='button' i], "
+            "[class*='btn' i], [class*='button' i], [class*='cta' i]"
         )
         total = await locator.count()
         total_found = total
         skipped_duplicate = 0
         skipped_hidden = 0
+        skipped_low_score = 0
+        skipped_nav = 0
         actually_clicked = 0
 
         async def _restore_original_page(original_url: str) -> None:
@@ -1308,43 +1354,198 @@ class AdvancedAnalyticsAuditEngine:
             except Exception:
                 return False, ""
 
-        # Helper function to check if button should be filtered out (non-business)
-        async def should_skip_button(button) -> bool:
-            text = (await _safe_button_text(button)).strip() or ""
-            text_lower = text.lower()
-            
-            # Filter 1: Text is a number only
-            if is_number_only(text):
-                return True
-            
-            # Filter 2: Text matches UI control patterns
-            ui_control_texts = ["next", "previous", "×", "close", "<", ">"]
-            if text_lower in ui_control_texts:
-                return True
-            
-            # Filter 3: Element has a class containing slider, carousel, pagination, swiper, arrow
+        async def _element_facts(el) -> Dict[str, Any]:
+            """Fast, JS-based extraction to avoid repeated locator calls/timeouts."""
             try:
-                class_attr = await button.get_attribute("class") or ""
-                class_lower = class_attr.lower()
-                ui_control_classes = ["slider", "carousel", "pagination", "swiper", "arrow"]
-                if any(ui_class in class_lower for ui_class in ui_control_classes):
-                    return True
+                return await el.evaluate(
+                    """(node) => {
+                      const txt = (node.innerText || node.textContent || node.value || node.getAttribute?.('aria-label') || '').trim();
+                      const cls = (node.getAttribute?.('class') || '').toString();
+                      const href = (node.getAttribute?.('href') || '').toString();
+                      const role = (node.getAttribute?.('role') || '').toString();
+                      const tag = (node.tagName || '').toLowerCase();
+                      const type = (node.getAttribute?.('type') || '').toLowerCase();
+                      const dataCta = node.hasAttribute?.('data-cta') ? '1' : '';
+                      const inNav = (() => {
+                        let cur = node;
+                        let depth = 0;
+                        while (cur && depth < 8) {
+                          const t = (cur.tagName || '').toLowerCase();
+                          const c = (cur.getAttribute?.('class') || '').toString().toLowerCase();
+                          const id = (cur.getAttribute?.('id') || '').toString().toLowerCase();
+                          const al = (cur.getAttribute?.('aria-label') || '').toString().toLowerCase();
+                          if (t === 'nav' || t === 'header') return true;
+                          if (/(\\bnav\\b|\\bnavbar\\b|\\bnavigation\\b|\\bmenu\\b|\\bmega-?menu\\b)/i.test(c + ' ' + id + ' ' + al)) return true;
+                          cur = cur.parentElement;
+                          depth++;
+                        }
+                        return false;
+                      })();
+                      return { txt, cls, href, role, tag, type, dataCta, inNav };
+                    }"""
+                )
             except Exception:
-                pass
-            
+                return {"txt": "", "cls": "", "href": "", "role": "", "tag": "", "type": "", "dataCta": "", "inNav": False}
+
+        def _looks_like_ui_control(text_lower: str, class_lower: str) -> bool:
+            if text_lower in {"next", "previous", "prev", "back", "close", "×", "<", ">", "ok", "cancel"}:
+                return True
+            if any(k in class_lower for k in ("pagination", "pager", "carousel__", "swiper-button", "slick-arrow")):
+                # allow if it still looks like a real CTA based on text (handled by scoring);
+                # treat these as controls when text is short/arrow-like.
+                if len(text_lower) <= 5 or text_lower in {"next", "prev", "back"}:
+                    return True
             return False
 
-        # Helper function to check if button is a business CTA
-        async def is_business_cta(button) -> bool:
-            text = (await _safe_button_text(button)).strip() or ""
-            text_lower = text.lower()
-            
-            business_keywords = [
-                "book", "talk", "start", "explore", "know more", "demo", 
-                "contact", "get started", "learn"
+        def _cta_score(text_lower: str, tag: str, role: str, type_attr: str, href: str, class_lower: str, data_cta: str) -> int:
+            score = 0
+            if tag in {"button"}:
+                score += 4
+            if tag == "input" and type_attr in {"button", "submit", "image"}:
+                score += 4
+            if role == "button":
+                score += 2
+            if data_cta:
+                score += 3
+            if href and href.strip() and href.strip().lower() not in {"#", "javascript:void(0)", "javascript:void(0);"}:
+                score += 2
+            if any(k in class_lower for k in ("btn", "button", "cta")):
+                score += 2
+            action_keywords = (
+                "get", "start", "learn", "explore", "see", "view", "read", "browse", "order",
+                "find", "schedule", "book", "talk", "contact", "request", "download", "buy", "shop",
+                "cost", "quote", "sample", "inspiration", "gallery", "support"
+            )
+            if any(k in text_lower for k in action_keywords):
+                score += 2
+            # Longer, descriptive CTA labels are usually higher intent than 1–2 word nav links.
+            if 10 <= len(text_lower) <= 60:
+                score += 1
+            return score
+
+        def _has_valid_href(h: str) -> bool:
+            try:
+                low = (h or "").strip().lower()
+                return bool(low) and not low.startswith(("mailto:", "tel:", "javascript:")) and low not in {"#"}
+            except Exception:
+                return False
+
+        def _event_matches_cta_text(ev: Dict[str, Any], cta_text: str) -> bool:
+            """
+            Robustly match a GA4 event to a clicked CTA when implementations store CTA label
+            in custom params (e.g., embedur uses ep.event_details='Book a Discovery Call').
+            """
+            try:
+                t = (cta_text or "").strip().lower()
+                if not t:
+                    return False
+                params = ev.get("parameters") or {}
+                # High-signal keys first (common conventions + observed on embedur)
+                candidate_keys = (
+                    "ep.event_details",
+                    "ep.event_detail",
+                    "ep.event_label",
+                    "ep.link_text",
+                    "ep.link_name",
+                    "ep.cta_text",
+                    "ep.cta",
+                    "ep.button_text",
+                )
+                for k in candidate_keys:
+                    v = params.get(k)
+                    if isinstance(v, str) and t in v.lower():
+                        return True
+                # Fallback: scan all ep.* values for the CTA text
+                for k, v in (params or {}).items():
+                    if not isinstance(k, str) or not k.startswith("ep."):
+                        continue
+                    if isinstance(v, str) and t in v.lower():
+                        return True
+            except Exception:
+                return False
+            return False
+
+        async def _cta_click_signature(btn) -> List[str]:
+            """
+            Return compact evidence lines to identify which CTA instance was clicked,
+            especially inside sliders/carousels (multiple identical CTAs).
+            """
+            try:
+                sig = await btn.evaluate(
+                    """(el) => {
+                      const s = (x) => (typeof x === 'string' ? x : '');
+                      const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0 };
+                      const href = s(el.getAttribute && el.getAttribute('href'));
+                      const id = s(el.getAttribute && el.getAttribute('id'));
+                      const cls = s(el.getAttribute && el.getAttribute('class'));
+
+                      const closest = (sel) => (el.closest ? el.closest(sel) : null);
+                      const slide =
+                        closest('[data-swiper-slide-index]') ||
+                        closest('[data-slick-index]') ||
+                        closest('.swiper-slide') ||
+                        closest('.slick-slide') ||
+                        closest('[data-slide]') ||
+                        closest('[class*=\"slide\"]');
+
+                      const slideIndex =
+                        (slide && (slide.getAttribute('data-swiper-slide-index') || slide.getAttribute('data-slick-index') || slide.getAttribute('data-slide'))) || '';
+                      const slideCls = s(slide && slide.getAttribute && slide.getAttribute('class'));
+
+                      const carousel =
+                        closest('.swiper') ||
+                        closest('.slick-slider') ||
+                        closest('[class*=\"carousel\"]') ||
+                        closest('[class*=\"slider\"]');
+                      const carouselCls = s(carousel && carousel.getAttribute && carousel.getAttribute('class'));
+
+                      const isVisible = (() => {
+                        try {
+                          const st = window.getComputedStyle(el);
+                          return st && st.display !== 'none' && st.visibility !== 'hidden' && st.opacity !== '0';
+                        } catch (e) { return true; }
+                      })();
+
+                      return {
+                        href, id, cls, slideIndex, slideCls, carouselCls, isVisible,
+                        rect: {
+                          x: Math.round(rect.x || 0),
+                          y: Math.round(rect.y || 0),
+                          w: Math.round(rect.width || 0),
+                          h: Math.round(rect.height || 0),
+                        }
+                      };
+                    }"""
+                )
+            except Exception:
+                return ["Clicked element signature: unavailable"]
+
+            def _c(v: Any, n: int = 120) -> str:
+                try:
+                    return (str(v or "")).strip().replace("\n", " ")[:n]
+                except Exception:
+                    return ""
+
+            href_v = _c(sig.get("href"))
+            id_v = _c(sig.get("id"))
+            cls_v = _c(sig.get("cls"), 140)
+            slide_idx = _c(sig.get("slideIndex"), 32)
+            slide_cls = _c(sig.get("slideCls"), 140)
+            car_cls = _c(sig.get("carouselCls"), 140)
+            rect = sig.get("rect") or {}
+            rect_s = f"({rect.get('x')},{rect.get('y')},{rect.get('w')},{rect.get('h')})"
+            visible_s = "Yes" if bool(sig.get("isVisible")) else "No"
+
+            lines = [
+                f"Clicked element: href={href_v or 'N/A'} id={id_v or 'N/A'}",
+                f"Clicked element class: {cls_v or 'N/A'}",
+                f"Clicked element rect(x,y,w,h): {rect_s} visible={visible_s}",
             ]
-            
-            return any(keyword in text_lower for keyword in business_keywords)
+            if slide_idx or slide_cls:
+                lines.append(f"Slide: index={slide_idx or 'N/A'} class={slide_cls or 'N/A'}")
+            if car_cls:
+                lines.append(f"Carousel/container class: {car_cls}")
+            return lines[:6]
 
         # Helper function to filter out false positive GA4 events
         def filter_false_positive_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -1355,63 +1556,105 @@ class AdvancedAnalyticsAuditEngine:
                 if event.get("eventName", "").lower() not in false_positive_names
             ]
 
-        # Split buttons into business CTAs and UI controls
-        business_ctas: List[Dict[str, str]] = []
-        ui_controls = []
-        seen_texts: set = set()
+        # Build a ranked candidate list, then click the best ones.
+        candidates: List[Dict[str, Any]] = []
+        seen_keys: set = set()
+
+        MAX_CTA_CLICKS = 25  # practical upper bound to avoid long/flaky runs
         
         for i in range(total):
             button = locator.nth(i)
             if not await button.is_visible():
                 continue
 
-            button_text = (await _safe_button_text(button)).strip() or ""
+            facts = await _element_facts(button)
+            button_text = (facts.get("txt") or "").strip()
             if not button_text:
                 continue
+
+            text_lower = button_text.strip().lower()
+            if is_number_only(button_text):
+                continue
+
+            class_lower = (facts.get("cls") or "").lower()
+            href = (facts.get("href") or "").strip()
+            role = (facts.get("role") or "").strip().lower()
+            tag = (facts.get("tag") or "").strip().lower()
+            type_attr = (facts.get("type") or "").strip().lower()
+            data_cta = (facts.get("dataCta") or "").strip()
             
-            # Skip non-business buttons
-            if await should_skip_button(button):
+            # Skip obvious nav/menu items to reduce noise; CTAs in-body should remain eligible.
+            if bool(facts.get("inNav")):
+                skipped_nav += 1
+                continue
+
+            # Skip obvious UI controls
+            if _looks_like_ui_control(text_lower, class_lower):
                 continue
 
             # Skip hidden/cloned elements (carousel duplicates, hidden responsive markup, etc.)
             should_skip_hidden, matched_class = await hidden_or_cloned_reason(button)
             if should_skip_hidden:
                 skipped_hidden += 1
-                logger.info(
+                audit_log.info(
                     f"Skipped hidden/cloned CTA: '{button_text}' — ancestor has class '{matched_class}'"
                 )
                 continue
 
-            # Only click the FIRST visible instance of each unique button text
-            key = button_text.strip().lower()
-            if key in seen_texts:
+            # Dedupe by (text + resolved href) rather than text only.
+            resolved_href = ""
+            if href:
+                try:
+                    resolved_href = self._resolved_href_for_cta(url, href)
+                except Exception:
+                    resolved_href = href
+            dedupe_key = f"{text_lower}::{(resolved_href or href or '').strip().lower()}"
+            if dedupe_key in seen_keys:
                 skipped_duplicate += 1
-                logger.info(
-                    f"Skipped duplicate CTA: '{button_text}' (already clicked first visible instance)"
-                )
+                audit_log.info(f"Skipped duplicate CTA: '{button_text}' (text+href already included)")
                 continue
-            seen_texts.add(key)
-            
-            # Categorize buttons
-            if await is_business_cta(button):
-                # Store stable descriptors so we can re-locate after navigation.
-                href = ""
-                cls = ""
-                try:
-                    href = (await button.get_attribute("href")) or ""
-                except Exception:
-                    href = ""
-                try:
-                    cls = (await button.get_attribute("class")) or ""
-                except Exception:
-                    cls = ""
-                business_ctas.append({"text": button_text, "href": href, "class": cls})
-            else:
-                ui_controls.append((i, button))
 
-        # Only audit business CTAs
+            score = _cta_score(text_lower, tag, role, type_attr, href, class_lower, data_cta)
+            if score < 3:
+                skipped_low_score += 1
+                continue
+
+            seen_keys.add(dedupe_key)
+            valid_href = _has_valid_href(resolved_href or href)
+            candidates.append({
+                "text": button_text,
+                "href": href,
+                "resolved_href": resolved_href,
+                "class": facts.get("cls") or "",
+                "score": score,
+                "valid_href": valid_href,
+                "tag": tag,
+                "role": role,
+            })
+
+        # Click the best-ranked CTAs first (more likely to be “real”).
+        # Stable sort: score desc, valid href first, then text (deterministic run-to-run)
+        candidates.sort(
+            key=lambda x: (
+                int(x.get("score", 0)),
+                1 if x.get("valid_href") else 0,
+                (x.get("text") or "").strip().lower(),
+                (x.get("resolved_href") or x.get("href") or "").strip().lower(),
+            ),
+            reverse=True,
+        )
+        candidates = candidates[:MAX_CTA_CLICKS]
+
+        audit_log.info("CTA candidate selection:")
+        audit_log.info(f"  Total candidates in DOM: {total_found}")
+        audit_log.info(f"  Skipped (nav/header/menu): {skipped_nav}")
+        audit_log.info(f"  Skipped (hidden/cloned): {skipped_hidden}")
+        audit_log.info(f"  Skipped (duplicate text+href): {skipped_duplicate}")
+        audit_log.info(f"  Skipped (low score): {skipped_low_score}")
+        audit_log.info(f"  Will click/audit: {len(candidates)}")
+
         original_url = page.url
-        for cta in business_ctas:
+        for cta in candidates:
             text = (cta.get("text") or "").strip() or "<no text>"
             before_len = len(self.ga4_hits)
             click_t0 = 0
@@ -1439,6 +1682,13 @@ class AdvancedAnalyticsAuditEngine:
                     btn = page.locator(
                         f'button:has-text("{escaped_text}"), a:has-text("{escaped_text}"), [role="button"]:has-text("{escaped_text}")'
                     ).first
+
+                # Capture signature for Excel/debugging before click (identifies which instance).
+                sig_lines: List[str] = []
+                try:
+                    sig_lines = await _cta_click_signature(btn)
+                except Exception:
+                    sig_lines = []
 
                 # Submit controls: verify click tracking without performing a real form submission.
                 try:
@@ -1531,20 +1781,44 @@ class AdvancedAnalyticsAuditEngine:
             # Filter out false positive events (scroll, page_view, page_scroll)
             new_events = filter_false_positive_events(list(new_events_raw))
 
+            # If we received GA4 hits but none are linked to this CTA text, try to match via params.
+            # This reduces flip-flop when a request is batched and the "first" event is not the CTA click.
+            matched = [e for e in new_events if _event_matches_cta_text(e, text)]
+            if not matched:
+                matched = [e for e in new_events_raw if _event_matches_cta_text(e, text)]
+            if matched:
+                first = matched[0]
+                event_name = first.get("eventName") or "unknown_event"
+                scenarios.append({
+                    "scenario_id": "gtm_cta_tracking",
+                    "scenario_title": "GTM CTA tracking via GA4",
+                    "status": "PASS",
+                    "evidence": [f'CTA "{text}" matched GA4 event "{event_name}" via parameters'] + (sig_lines or []),
+                    "details": f'CTA "{text}" click produced GA4 event "{event_name}" (matched via ep.* params)',
+                    "recommendation": "CTA click is correctly tracked via GA4; verify reporting in GA4.",
+                })
+                continue
+
             # Link CTAs: pass if navigation produced GA4 page_view on destination with dr = prior page
-            if not new_events and href and self._ga4_navigation_page_view_matches_link_cta(
-                original_url, href, new_events_raw
-            ):
+            nav_ev = None
+            if not new_events and href:
+                nav_ev = self._ga4_navigation_page_view_for_link_cta(original_url, href, new_events_raw)
+            if nav_ev is not None:
+                dest_url = (nav_ev.get("pageUrl") or "").strip()
+                dest_title = (nav_ev.get("pageTitle") or "").strip()
                 scenarios.append({
                     "scenario_id": "gtm_cta_tracking",
                     "scenario_title": "GTM CTA tracking via GA4",
                     "status": "PASS",
                     "evidence": [
-                        f'CTA "{text}" navigated; destination page_view with document referrer matching this page (GA4 dr/dl)'
-                    ],
+                        f'CTA "{text}" navigated; destination page_view attributed (GA4 dr/dl)',
+                        f"Destination URL: {dest_url or 'N/A'}",
+                        f"Destination title: {dest_title or 'N/A'}",
+                    ] + (sig_lines or []),
                     "details": (
                         f'CTA "{text}" link navigation followed by GA4 page_view on destination where '
-                        f'document referrer indicates this page — accepted as CTA attribution'
+                        f'document referrer indicates this page — accepted as CTA attribution. '
+                        f"Destination: {dest_title or dest_url or 'N/A'}"
                     ),
                     "recommendation": (
                         "Optional: add a dedicated GA4 click event (e.g. cta_click) on link click for richer funnel reporting; "
@@ -1574,12 +1848,51 @@ class AdvancedAnalyticsAuditEngine:
                 except Exception:
                     queued_after_click = 0
 
+                # Submit-style CTAs: we intentionally do NOT perform real form submission in automated audits.
+                # If no GA4 collect hit is observed, report INFO (not FAIL) to avoid false negatives.
+                if was_submit_cta and (not queued_after_click or int(queued_after_click) <= 0):
+                    scenarios.append({
+                        "scenario_id": "gtm_cta_submit_style_info",
+                        "scenario_title": "Submit-style CTA (no automated submit)",
+                        "status": "INFO",
+                        "evidence": [
+                            f'CTA "{text}" appears to be a form submit control; click was tested without submitting the form.',
+                            "No GA4 collect hit was detected within the audit window for this click.",
+                        ] + (sig_lines or []),
+                        "details": (
+                            f'CTA "{text}" is a submit-style control. Automated audit does not submit forms; '
+                            "validate end-to-end submit tracking manually (GTM Preview / GA4 DebugView)."
+                        ),
+                        "recommendation": (
+                            "Treat as informational. If you want submit tracking, fire a GA4 event on submit attempt with form context."
+                        ),
+                    })
+                    continue
+
                 if queued_after_click and int(queued_after_click) > 0:
+                    # For submit-style CTAs, queued tracking is enough to treat as INFO (collector may be delayed/blocked).
+                    if was_submit_cta:
+                        scenarios.append({
+                            "scenario_id": "gtm_cta_submit_style_info",
+                            "scenario_title": "Submit-style CTA (queued, collect delayed)",
+                            "status": "INFO",
+                            "evidence": [
+                                f'CTA "{text}" appears to be a form submit control; click queued tracking but collect was not observed.',
+                            ] + (sig_lines or []),
+                            "details": (
+                                f'CTA "{text}" is a submit-style control. Automated audit does not submit forms; '
+                                "queued GTM/gtag activity was observed, but GA4 collection did not appear in time."
+                            ),
+                            "recommendation": (
+                                "Verify consent gating and GA4 tag firing. For robust measurement, emit a dedicated GA4 event on submit attempt."
+                            ),
+                        })
+                        continue
                     scenarios.append({
                         "scenario_id": "gtm_cta_tracking_delayed_collect",
                         "scenario_title": "GTM CTA tracking (queued, collect delayed)",
                         "status": "WARN",
-                        "evidence": [f'CTA "{text}" click queued tracking but no GA4 collect hit was detected within the audit window'],
+                        "evidence": [f'CTA "{text}" click queued tracking but no GA4 collect hit was detected within the audit window'] + (sig_lines or []),
                         "details": f'CTA "{text}" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time',
                         "recommendation": (
                             "GA4/GTM may be loading late or blocked by consent/adblock. Verify GTM container load timing and consent gating; "
@@ -1593,11 +1906,27 @@ class AdvancedAnalyticsAuditEngine:
                         ),
                     })
                 else:
+                    if was_submit_cta:
+                        scenarios.append({
+                            "scenario_id": "gtm_cta_submit_style_info",
+                            "scenario_title": "Submit-style CTA (no automated submit)",
+                            "status": "INFO",
+                            "evidence": [
+                                f'CTA "{text}" appears to be a form submit control; click was tested without submitting the form.',
+                                "No GA4 collect hit was detected within the audit window for this click.",
+                            ] + (sig_lines or []),
+                            "details": (
+                                f'CTA "{text}" is a submit-style control. Automated audit does not submit forms; '
+                                "validate end-to-end submit tracking manually."
+                            ),
+                            "recommendation": "Treat as informational; validate submit tracking manually or add a submit-attempt GA4 event.",
+                        })
+                        continue
                     scenarios.append({
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
-                        "evidence": [f'CTA "{text}" click produced no GA4 event'],
+                        "evidence": [f'CTA "{text}" click produced no GA4 event'] + (sig_lines or []),
                         "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
                         "recommendation": (
                             "Configure a GTM tag to send a GA4 event with CTA context when this button is clicked. "
@@ -1708,53 +2037,14 @@ class AdvancedAnalyticsAuditEngine:
         return list(best_by_text.values())
 
     async def _run_gtm_form_checks(self, url: str) -> List[Dict[str, Any]]:
-        """Submit ALL visible forms and verify GA4 events fire with form context."""
+        """Detect GA4 form_start coverage on visible forms (no submission)."""
         scenarios: List[Dict[str, Any]] = []
         page = self.page
         if not page:
             return scenarios
 
-        def _enrich_form_context_params(event_name: str, params: Dict[str, str]) -> Dict[str, str]:
-            """
-            Best-effort normalize various GA4/GTM payload conventions into the expected ep.form_* context keys.
-            This does NOT change the website's tracking; it only improves our audit/report interpretation.
-
-            Expected (ideal) keys:
-              - ep.form_id, ep.form_name, ep.step, ep.result
-
-            Common custom keys seen in the wild (incl. embedUR example):
-              - ep.event_action (e.g., "Form Start")
-              - ep.event_category (e.g., "Lead Form")
-              - ep.event_label (e.g., "Contact Us Form")
-            """
-            p = dict(params or {})
-            evn = (event_name or "").strip()
-            evn_l = evn.lower()
-
-            # Map label/category into form naming where the implementation uses UA-style semantics
-            form_name = p.get("ep.form_name") or p.get("ep.event_label") or ""
-            if form_name and "ep.form_name" not in p:
-                p["ep.form_name"] = form_name
-
-            # Some implementations do not provide a form_id; keep as "unknown" rather than failing the audit.
-            if "ep.form_id" not in p:
-                p["ep.form_id"] = p.get("ep.form_id") or ""
-
-            # Derive step/result when not explicitly provided
-            if "ep.step" not in p:
-                p["ep.step"] = p.get("ep.step") or "1"
-
-            if "ep.result" not in p:
-                # Prefer explicit event_action if present
-                action = (p.get("ep.event_action") or "").lower()
-                if "submit" in evn_l or "submitted" in action:
-                    p["ep.result"] = "submitted"
-                elif "start" in evn_l or "start" in action or "begin" in evn_l:
-                    p["ep.result"] = "started"
-                else:
-                    p["ep.result"] = "tracked"
-
-            return p
+        # After simulating first-field interaction, wait for debounced/batched GA4 form_start hits.
+        FORM_START_GA4_WAIT_MS = 10000
 
         # Best-effort: open common lead-form popups/modals so their forms become visible to the scanner.
         # Many modern sites keep the lead form hidden behind a CTA (e.g., "Talk to Us", "Book a Discovery Call").
@@ -1813,22 +2103,101 @@ class AdvancedAnalyticsAuditEngine:
         start_mismatch_forms: List[Dict[str, Any]] = []
         # Track per-form start detection so we can reconcile later phases (some sites emit "form_start" on submit)
         start_detected_forms: set = set()
+        # Track form identities for Excel/UI clarity
+        forms_identity: List[Dict[str, Any]] = []
 
-        def _drop_start_flags(form_index_1_based: int) -> None:
-            """Remove a form from start-missing/mismatch lists (used when we skip non-submittable forms)."""
-            nonlocal start_missing_forms, start_mismatch_forms
+        async def _describe_form(form_locator, first_field_locator=None) -> Dict[str, str]:
+            """
+            Best-effort human-readable identity for a form container.
+            Returned keys are safe to embed in Excel evidence.
+            """
             try:
-                if form_index_1_based in start_missing_forms:
-                    start_missing_forms = [x for x in start_missing_forms if x != form_index_1_based]
+                info = await form_locator.evaluate(
+                    """(el) => {
+                      const s = (x) => (typeof x === 'string' ? x : '');
+                      const id = s(el.getAttribute && el.getAttribute('id'));
+                      const name = s(el.getAttribute && el.getAttribute('name'));
+                      const action = s(el.getAttribute && el.getAttribute('action'));
+                      const cls = s(el.getAttribute && el.getAttribute('class'));
+                      const aria = s(el.getAttribute && el.getAttribute('aria-label'));
+                      // Try to find a nearby section heading for context
+                      const findHeading = () => {
+                        let cur = el;
+                        for (let i = 0; i < 6 && cur; i++) {
+                          const prev = cur.previousElementSibling;
+                          if (prev) {
+                            const h = prev.querySelector && prev.querySelector('h1,h2,h3,h4,h5,h6');
+                            const txt = (h && (h.innerText || h.textContent)) || '';
+                            if (txt && String(txt).trim().length >= 3) return String(txt).trim().slice(0, 80);
+                          }
+                          cur = cur.parentElement;
+                        }
+                        return '';
+                      };
+                      const heading = findHeading();
+                      return { id, name, action, className: cls, ariaLabel: aria, heading };
+                    }"""
+                )
+            except Exception:
+                info = {"id": "", "name": "", "action": "", "className": "", "ariaLabel": "", "heading": ""}
+
+            field = {"tag": "", "type": "", "name": "", "id": "", "placeholder": "", "ariaLabel": ""}
+            if first_field_locator is not None:
+                try:
+                    field = await first_field_locator.evaluate(
+                        """(el) => {
+                          const s = (x) => (typeof x === 'string' ? x : '');
+                          return {
+                            tag: s((el.tagName || '')).toLowerCase(),
+                            type: s(el.getAttribute && el.getAttribute('type')).toLowerCase(),
+                            name: s(el.getAttribute && el.getAttribute('name')),
+                            id: s(el.getAttribute && el.getAttribute('id')),
+                            placeholder: s(el.getAttribute && el.getAttribute('placeholder')),
+                            ariaLabel: s(el.getAttribute && el.getAttribute('aria-label')),
+                          };
+                        }"""
+                    )
+                except Exception:
+                    field = field
+
+            def _compact(s: str) -> str:
+                try:
+                    return (s or "").strip().replace("\n", " ")[:120]
+                except Exception:
+                    return ""
+
+            return {
+                "form_id": _compact(info.get("id", "")),
+                "form_name": _compact(info.get("name", "")),
+                "form_action": _compact(info.get("action", "")),
+                "form_aria": _compact(info.get("ariaLabel", "")),
+                "form_heading": _compact(info.get("heading", "")),
+                "form_class": _compact(info.get("className", "")),
+                "first_field": _compact(
+                    " ".join(
+                        [
+                            f"<{field.get('tag') or ''}>",
+                            f"type={field.get('type') or ''}",
+                            f"name={field.get('name') or ''}",
+                            f"id={field.get('id') or ''}",
+                            f'placeholder="{field.get("placeholder") or ""}"',
+                            f'aria-label="{field.get("ariaLabel") or ""}"',
+                        ]
+                    )
+                ),
+            }
+
+        def _extract_ga4_form_label(ev: Dict[str, Any]) -> str:
+            """Prefer GA4 ep.event_label for naming the form, fall back to other common keys."""
+            try:
+                params = ev.get("parameters") or {}
+                for k in ("ep.event_label", "ep.form_name", "ep.event_name", "ep.form_id"):
+                    v = params.get(k)
+                    if isinstance(v, str) and v.strip():
+                        return v.strip()
             except Exception:
                 pass
-            try:
-                if start_mismatch_forms:
-                    start_mismatch_forms = [
-                        m for m in start_mismatch_forms if m.get("form_index") != form_index_1_based
-                    ]
-            except Exception:
-                pass
+            return ""
 
         # Iterate over visible forms only (renumbered 1..N for reporting)
         for display_index, fi in enumerate(visible_form_indices, start=1):
@@ -1844,6 +2213,11 @@ class AdvancedAnalyticsAuditEngine:
                     "input:not([type='hidden']):not([type='submit']):not([type='button']), "
                     "textarea, select"
                 ).first
+                # Record identity for Excel/debugging
+                try:
+                    desc = await _describe_form(form, first_field)
+                except Exception:
+                    desc = await _describe_form(form, None)
                 
                 if await first_field.is_visible() and not await first_field.is_disabled():
                     # Simulate form start interaction
@@ -1891,15 +2265,17 @@ class AdvancedAnalyticsAuditEngine:
                         pass
 
                     # Wait for debounced/batched GA4 beacons
-                    await page.wait_for_timeout(3000)
+                    await page.wait_for_timeout(FORM_START_GA4_WAIT_MS)
                     try:
-                        await page.wait_for_load_state("networkidle", timeout=2000)
+                        await page.wait_for_load_state("networkidle", timeout=3000)
                     except Exception:
                         pass
                     
                     # Check if any GA4 events were triggered
                     start_events = self.ga4_hits[before_start_len:]
                     form_start_detected = False
+                    detected_label = ""
+                    detected_event_name = ""
                     
                     # Check for form start related events
                     for event in start_events:
@@ -1918,6 +2294,8 @@ class AdvancedAnalyticsAuditEngine:
                             ]
                         ):
                             form_start_detected = True
+                            detected_label = _extract_ga4_form_label(event)
+                            detected_event_name = (event.get("eventName") or "").strip()
                             break
 
                         # Fallback: some implementations send a generic GA4 event name but store "Form Start"
@@ -1933,6 +2311,8 @@ class AdvancedAnalyticsAuditEngine:
                                 or ("lead form" in ev_cat and "start" in ev_action)
                             ):
                                 form_start_detected = True
+                                detected_label = _extract_ga4_form_label(event)
+                                detected_event_name = (event.get("eventName") or "").strip()
                                 break
                         except Exception:
                             pass
@@ -1953,165 +2333,102 @@ class AdvancedAnalyticsAuditEngine:
                     else:
                         forms_with_start += 1
                         start_detected_forms.add(display_index)
+
+                    # Emit a per-form scenario row so Excel shows Form #N and ep.event_label.
+                    observed_names: List[str] = []
+                    observed_labels: List[str] = []
+                    try:
+                        for ev in start_events:
+                            nm = (ev.get("eventName") or "").strip()
+                            if nm:
+                                observed_names.append(nm)
+                            lbl = _extract_ga4_form_label(ev)
+                            if lbl:
+                                observed_labels.append(lbl)
+                    except Exception:
+                        pass
+
+                    per_status = "PASS" if form_start_detected else "WARN"
+                    label_text = detected_label or (observed_labels[0] if observed_labels else "")
+                    scenarios.append(
+                        {
+                            "scenario_id": f"gtm_form_start_form_{display_index}",
+                            "scenario_title": f"GA4 form_start - Form #{display_index}",
+                            "status": per_status,
+                            "evidence": [
+                                f"Form #{display_index} label (ep.event_label): {label_text or 'N/A'}",
+                                f"Detected: {'Yes' if form_start_detected else 'No'}",
+                                f"Observed eventNames: {', '.join(observed_names[:6]) if observed_names else 'None'}",
+                                f"Observed labels: {', '.join(sorted(set(observed_labels))[:6]) if observed_labels else 'None'}",
+                            ],
+                            "details": (
+                                f"[{self._page_label(url)}] Form #{display_index} produced GA4 form_start event "
+                                f"({detected_event_name or 'matched via params'})"
+                                if form_start_detected
+                                else f"[{self._page_label(url)}] No GA4 form_start detected within {FORM_START_GA4_WAIT_MS}ms after first-field interaction."
+                            ),
+                            "recommendation": (
+                                "Form start is tracked; ensure ep.event_label/form_name are consistent across forms."
+                                if form_start_detected
+                                else "Ensure this form fires GA4 form_start on first interaction (focus/input/change) and is not blocked by consent."
+                            ),
+                        }
+                    )
+                # Save identity + status (even if first field wasn't interactable)
+                try:
+                    forms_identity.append(
+                        {
+                            "display_index": display_index,
+                            "tracked": "Yes" if display_index in start_detected_forms else "No",
+                            "ga4_label": detected_label or "",
+                            **(desc or {}),
+                        }
+                    )
+                except Exception:
+                    pass
             except Exception:
-                # If form start simulation fails, continue to form submission check
+                # If form start simulation fails, keep scanning other forms.
                 pass
 
-            # ========== FORM SUBMISSION DETECTION ==========
-            # Fill ALL required fields within this form/container (best-effort)
-            required_fields = form.locator(
-                "input[required], textarea[required], select[required], "
-                "input[aria-required='true'], textarea[aria-required='true'], select[aria-required='true']"
+        # Always emit an INFO row listing which forms were audited (helps Excel interpretation).
+        if visible_forms > 0:
+            evidence_lines: List[str] = [f"Visible forms audited: {visible_forms}"]
+            for meta in (forms_identity or []):
+                idx = meta.get("display_index")
+                tracked = meta.get("tracked") or "No"
+                ga4_label = (meta.get("ga4_label") or "").strip()
+                heading = meta.get("form_heading") or ""
+                fid = meta.get("form_id") or ""
+                name = meta.get("form_name") or ""
+                action = meta.get("form_action") or ""
+                aria = meta.get("form_aria") or ""
+                first_field = meta.get("first_field") or ""
+                label_bits = []
+                if ga4_label:
+                    label_bits.append(f'ga4_label="{ga4_label}"')
+                if heading:
+                    label_bits.append(f'heading="{heading}"')
+                if aria:
+                    label_bits.append(f'aria="{aria}"')
+                if fid:
+                    label_bits.append(f'id="{fid}"')
+                if name:
+                    label_bits.append(f'name="{name}"')
+                if action:
+                    label_bits.append(f'action="{action}"')
+                label_bits.append(f"first_field={first_field}" if first_field else "first_field=N/A")
+                evidence_lines.append(f"Form #{idx} start_tracked={tracked} | " + " | ".join(label_bits))
+
+            scenarios.append(
+                {
+                    "scenario_id": "gtm_forms_audited",
+                    "scenario_title": "Forms audited (form_start only)",
+                    "status": "INFO",
+                    "evidence": evidence_lines[:20],  # keep UI/Excel readable
+                    "details": f"[{self._page_label(url)}] Automated audit identifies forms by DOM order (Form #1..N). See evidence for identifiers.",
+                    "recommendation": "Use form id/name/action to map Form #N to your UI; ensure form_start fires on first interaction for important forms.",
+                }
             )
-            req_count = await required_fields.count()
-            for ri in range(req_count):
-                field = required_fields.nth(ri)
-                try:
-                    if not await field.is_visible():
-                        continue
-                    if await field.is_disabled():
-                        continue
-                except Exception:
-                    continue
-
-                try:
-                    tag = (await field.evaluate("el => el.tagName")) or ""
-                except Exception:
-                    tag = ""
-                tag = tag.lower()
-
-                ftype = ""
-                try:
-                    ftype = ((await field.get_attribute("type")) or "").lower()
-                except Exception:
-                    ftype = ""
-
-                # Avoid filling hidden tokens / non-user inputs
-                if ftype in {"hidden", "file"}:
-                    continue
-
-                try:
-                    if tag == "select":
-                        # Choose first non-empty option
-                        try:
-                            await field.select_option(index=1)
-                        except Exception:
-                            # fallback to first option
-                            await field.select_option(index=0)
-                    elif ftype in {"checkbox", "radio"}:
-                        if not await field.is_checked():
-                            await field.check()
-                    elif ftype == "email":
-                        await field.fill("test@example.com")
-                    elif ftype == "tel":
-                        await field.fill("9999999999")
-                    elif ftype == "number":
-                        await field.fill("1")
-                    elif ftype == "date":
-                        await field.fill("2026-01-01")
-                    elif tag == "textarea":
-                        await field.fill("test")
-                    else:
-                        await field.fill("test")
-                except Exception:
-                    # Best-effort only; continue to next required field
-                    continue
-
-            before_len = len(self.ga4_hits)
-
-            try:
-                # Always click a submit control; do NOT call form.submit() (bypasses GTM triggers)
-                submit_btn = form.locator("button[type='submit'], input[type='submit'], [data-submit], [data-testid*='submit']").first
-                if await submit_btn.is_visible() and not await submit_btn.is_disabled():
-                    await submit_btn.click(timeout=5000, force=True)
-                else:
-                    # As a fallback, try clicking a button-like element inside the container
-                    fallback_btn = form.locator("[role='button'], button").first
-                    if await fallback_btn.is_visible() and not await fallback_btn.is_disabled():
-                        await fallback_btn.click(timeout=5000, force=True)
-                    else:
-                        # If we cannot find a clickable submit, skip this form
-                        _drop_start_flags(display_index)
-                        continue
-
-                # Increased wait after submit; best-effort network idle to capture delayed GA4 hits
-                await page.wait_for_timeout(4000)
-                try:
-                    await page.wait_for_load_state("networkidle", timeout=4000)
-                except Exception:
-                    pass
-            except Exception:
-                # If this form cannot be submitted safely, skip to the next one
-                _drop_start_flags(display_index)
-                continue
-
-            new_events = self.ga4_hits[before_len:]
-            if not new_events:
-                scenarios.append({
-                    "scenario_id": "gtm_form_submit_missing",
-                    "scenario_title": "GTM form submission not tracked in GA4",
-                    "status": "FAIL",
-                    "evidence": [f"Form #{display_index} on {url} submitted but no GA4 event detected"],
-                    "details": f"[{self._page_label(url)}] Form #{display_index} submission did not trigger any GA4 collect hit in the observed window.",
-                    "recommendation": "Configure a GTM tag to send a GA4 event on form submission with form context.",
-                })
-                continue
-
-            # If start wasn't detected during the "start" interaction phase, but a form_start-like event appears
-            # during submission, count it as start coverage to avoid false negatives (common in custom setups).
-            if display_index not in start_detected_forms:
-                try:
-                    submission_has_start = False
-                    for ev in new_events:
-                        evn = (ev.get("eventName") or "").lower()
-                        if "form_start" in evn or "form start" in evn or "formstart" in evn:
-                            submission_has_start = True
-                            break
-                        params = ev.get("parameters") or {}
-                        ev_action = (params.get("ep.event_action") or "").lower()
-                        ev_name = (params.get("ep.event_name") or "").lower()
-                        if "form start" in ev_action or "form start" in ev_name:
-                            submission_has_start = True
-                            break
-
-                    if submission_has_start:
-                        # Remove from missing/mismatch lists if previously recorded
-                        if display_index in start_missing_forms:
-                            start_missing_forms = [x for x in start_missing_forms if x != display_index]
-                        if start_mismatch_forms:
-                            start_mismatch_forms = [
-                                m for m in start_mismatch_forms if m.get("form_index") != display_index
-                            ]
-                        forms_with_start += 1
-                        start_detected_forms.add(display_index)
-                except Exception:
-                    pass
-
-            first = new_events[0]
-            event_name = first.get("eventName") or "unknown_event"
-            params = first.get("parameters", {}) or {}
-            params = _enrich_form_context_params(event_name, params)
-            has_form_context = all(
-                bool(params.get(k))
-                for k in ("ep.form_name", "ep.step", "ep.result")
-            )
-
-            # PASS = any GA4 event; WARN if missing context params
-            status = "PASS"
-            if not has_form_context:
-                status = "WARN"
-            scenarios.append({
-                "scenario_id": "gtm_form_tracking",
-                "scenario_title": "GTM form tracking via GA4",
-                "status": status,
-                "evidence": [f'Form #{display_index} submit on {url} triggered GA4 event "{event_name}" with params {params}'],
-                "details": f'[{self._page_label(url)}] Form #{display_index} submit produced GA4 event "{event_name}"',
-                "recommendation": (
-                    "Add ep.form_id, ep.form_name, ep.step and ep.result to form submit events for richer reporting."
-                    if status == "WARN"
-                    else "Form submission is correctly tracked via GA4; verify mapping in GA4."
-                ),
-            })
 
         # Summarize form-start coverage once per page
         if visible_forms > 0 and (start_missing_forms or start_mismatch_forms):
@@ -3453,4 +3770,3 @@ class AdvancedAnalyticsAuditEngine:
                     await self.browser.close()
         except Exception as e:
             logger.error(f"Error during browser cleanup: {e}")
-            
