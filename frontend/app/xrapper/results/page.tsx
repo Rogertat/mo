@@ -10,7 +10,7 @@ import {
   beginValidateSyncRequest,
   ValidationApi,
 } from "@/lib/api/validation-api"
-import { CheckCircle, RotateCcw, Play, ExternalLink } from "lucide-react"
+import { ArrowLeft, CheckCircle, RotateCcw, Play, ExternalLink } from "lucide-react"
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion"
 import { updateProjectStatus } from "@/app/actions"
 // import { EnvironmentDebug } from "@/components/environment-debug"
@@ -50,10 +50,18 @@ export default function XrapperResultsPage() {
     setLogs([])
     setResults(null)
     setShowCTAs(false)
-    setIsProcessRunning(true)
-    setValidationCompleted(false)
+    const viewOnly =
+      typeof window !== "undefined" && sessionStorage.getItem("xrapper_view_only") === "1"
+
+    setIsProcessRunning(!viewOnly)
+    setValidationCompleted(viewOnly)
     lastLogIndexRef.current = 0;
-    startPollingLogs()
+    if (viewOnly) {
+      setShowCTAs(true)
+      fetchResults()
+    } else {
+      startPollingLogs()
+    }
     return () => {
       if (pollingRef.current) clearInterval(pollingRef.current)
     }
@@ -313,9 +321,19 @@ export default function XrapperResultsPage() {
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
-      <h2 className="text-3xl font-bold tracking-tight mb-2">
-        Validate Process{projectName ? `: ${projectName}` : ""}
-      </h2>
+      <div className="flex items-center gap-3 mb-2">
+        <Button
+          variant="ghost"
+          size="icon"
+          onClick={handleBackToXrapper}
+          aria-label="Back to Validate dashboard"
+        >
+          <ArrowLeft className="h-5 w-5" />
+        </Button>
+        <h2 className="text-3xl font-bold tracking-tight">
+          Validate Process{projectName ? `: ${projectName}` : ""}
+        </h2>
+      </div>
       
       {/* Environment Debug Info */}
       {/* <EnvironmentDebug /> */}
@@ -343,16 +361,8 @@ export default function XrapperResultsPage() {
         <Card className="flex flex-col">
                       <CardHeader>
               <div className="flex items-center justify-between">
-                <CardTitle>Live Website View</CardTitle>
+                <CardTitle>Validation Results</CardTitle>
                 <div className="flex gap-2">
-                  <a
-                    href="https://demovnc.xerago.com/vnc.html"
-                    target="_blank"
-                    rel="noopener"
-                    className="w-fit"
-                  >
-                    <Button variant="outline" size="sm">Open My Site</Button>
-                  </a>
                   {(showCTAs || !isProcessRunning) && (
                     <Button onClick={handleRerun} size="sm">
                       <RotateCcw className="mr-2 h-4 w-4" />
@@ -371,7 +381,7 @@ export default function XrapperResultsPage() {
                   )}
                 </div>
               </div>
-              <CardDescription>Live view of validation results</CardDescription>
+              <CardDescription>Summary and detailed issues from your latest validation run</CardDescription>
               {validationStartError ? (
                 <p className="text-sm text-red-600 mt-2" role="alert">
                   {validationStartError}
@@ -405,21 +415,21 @@ export default function XrapperResultsPage() {
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="space-y-4">
-                    <div className="grid grid-cols-4 gap-4 place-items-center">
+                    <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 justify-items-center">
                       <div className="flex flex-col items-center gap-1 min-w-0">
-                        <p className="text-sm text-muted-foreground text-center whitespace-nowrap">Total Pages</p>
+                        <p className="text-xs sm:text-sm text-muted-foreground text-center leading-tight">Total Pages</p>
                         <p className="font-medium">{results.total_pages}</p>
                       </div>
                       <div className="flex flex-col items-center gap-1 min-w-0">
-                        <p className="text-sm text-muted-foreground text-center whitespace-nowrap">Scanned Pages</p>
+                        <p className="text-xs sm:text-sm text-muted-foreground text-center leading-tight">Scanned Pages</p>
                         <p className="font-medium">{results.scanned_pages}</p>
                       </div>
                       <div className="flex flex-col items-center gap-1 min-w-0">
-                        <p className="text-sm text-muted-foreground text-center whitespace-nowrap">Failed Pages</p>
+                        <p className="text-xs sm:text-sm text-muted-foreground text-center leading-tight">Failed Pages</p>
                         <p className="font-medium text-red-600">{results.failed_pages}</p>
                       </div>
                       <div className="flex flex-col items-center gap-1 min-w-0">
-                        <p className="text-sm text-muted-foreground text-center whitespace-nowrap">Passed Pages</p>
+                        <p className="text-xs sm:text-sm text-muted-foreground text-center leading-tight">Passed Pages</p>
                         <p className="font-medium text-green-600">{results.passed_pages}</p>
                       </div>
                     </div>
