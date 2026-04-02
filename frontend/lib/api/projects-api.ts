@@ -49,6 +49,7 @@ interface ProjectsApiResponse {
 
 export interface XdrDashboardCounts {
   total_projects: number;
+  /** Active projects with XDR goals complete (xdr_status === 100). */
   total_goals_mapped: number;
   total_kpis_mapped: number;
 }

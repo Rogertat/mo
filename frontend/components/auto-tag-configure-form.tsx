@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { getProjectById, type Project, updateProjectStatus } from "@/app/actions";
 import {
   Card,
@@ -497,6 +497,32 @@ export function AutoTagConfigureForm({
       });
     }
   }, [project, propertyMode, adobeStep2Hydrated]);
+
+  const formScrollRootRef = useRef<HTMLDivElement>(null);
+
+  // Step 2 mounts many required fields; the browser may scroll to the first invalid
+  // control inside the modal. Reset scroll so the Tag Configuration header stays visible.
+  useEffect(() => {
+    if (step !== 2) return;
+    const resetScroll = () => {
+      let node: HTMLElement | null = formScrollRootRef.current;
+      while (node) {
+        if (node.scrollHeight > node.clientHeight + 1) {
+          node.scrollTop = 0;
+        }
+        node = node.parentElement;
+      }
+      window.scrollTo(0, 0);
+    };
+    let raf2 = 0;
+    const raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(resetScroll);
+    });
+    return () => {
+      cancelAnimationFrame(raf1);
+      cancelAnimationFrame(raf2);
+    };
+  }, [step]);
 
   const fetchExistingProperties = useCallback(async () => {
     const cid = companyId.trim();
@@ -1317,7 +1343,7 @@ export function AutoTagConfigureForm({
   };
 
   return (
-    <div className="relative">
+    <div ref={formScrollRootRef} className="relative">
       <div className="w-full max-w-5xl mx-auto">
         {loading ? (
           <div className="flex items-center justify-center h-64">
