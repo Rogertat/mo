@@ -42,6 +42,7 @@ import {
   type ValidationLogs,
 } from "@/lib/api/validation-api"
 import { useValidationApi } from "@/hooks/use-api-config"
+import { analyticsToolToValidationType } from "@/lib/validation-analytics-type"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
@@ -395,8 +396,8 @@ export default function XrapperPage() {
         const validationPayload = {
           project_id: defaultProjectId,
           website_url: normalizedUrl || undefined,
-          headless: true,
-          validation_type: validationType
+          headless: false,
+          validation_type: validationType,
         }
         if (!startValidationRequest(validationPayload)) return
         navigate('/xrapper/results')
@@ -444,7 +445,18 @@ export default function XrapperPage() {
         </div>
         <div className="flex items-center space-x-2">
           {defaultProjectId && (
-            <Dialog open={isRunXrapperModalOpen} onOpenChange={setIsRunXrapperModalOpen}>
+            <Dialog
+              open={isRunXrapperModalOpen}
+              onOpenChange={(open) => {
+                setIsRunXrapperModalOpen(open)
+                if (open && defaultProjectId != null) {
+                  const p = projects.find((pr) => pr.id === defaultProjectId)
+                  if (p) {
+                    setValidationType(analyticsToolToValidationType(p.analyticsTool))
+                  }
+                }
+              }}
+            >
               <DialogTrigger asChild>
                 <Button>
                   <Play className="mr-2 h-4 w-4" />
@@ -1006,7 +1018,8 @@ export default function XrapperPage() {
                             const validationPayload = {
                               project_id: project.id,
                               website_url: normalizedProjectUrl || undefined,
-                              headless: true
+                              headless: false,
+                              validation_type: analyticsToolToValidationType(project.analyticsTool),
                             }
                             if (!startValidationRequest(validationPayload)) return
                             navigate('/xrapper/results')

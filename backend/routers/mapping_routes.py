@@ -1039,6 +1039,9 @@ def get_complete_kpi_details(kpi_id: int, project_id: int, is_active: Optional[b
                 
                 if hasattr(event, 'datalayer_event_name') and event.datalayer_event_name is not None:
                     event_dict["datalayer_event_name"] = event.datalayer_event_name
+
+                if getattr(event, "aep_xdm_path", None) is not None:
+                    event_dict["aep_xdm_path"] = event.aep_xdm_path
                 
                 if hasattr(event, 'datalayer_path') and event.datalayer_path is not None:
                     event_dict["datalayer_path"] = event.datalayer_path
@@ -2451,6 +2454,8 @@ def get_kpis_hierarchical_relationships(
                             event_data["datalayer_trigger"] = event.datalayer_trigger
                         if event.datalayer_event_name:
                             event_data["datalayer_event_name"] = event.datalayer_event_name
+                        if getattr(event, "aep_xdm_path", None):
+                            event_data["aep_xdm_path"] = event.aep_xdm_path
                         if event.datalayer_path:
                             event_data["datalayer_path"] = event.datalayer_path
                         if event.unique_event_recording:
@@ -2754,12 +2759,19 @@ def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
     Returns a summary for the XDR dashboard:
     - Total number of projects (all active projects from ProjectDB)
     - Total number of mapped projects (projects with complete details AND is_active = True in both tables)
-    - Total number of goals mapped (across all active mapped projects)
+    - Total number of projects with goals defined (xdr_status == 100; aligns with Goals Dashboard status)
     - Total number of KPIs mapped (across all active mapped projects)
     """
     # Get total projects count (all projects)
     total_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
     total_projects = len(db.exec(total_projects_statement).all())
+
+    # Projects where the Define Goals step is complete (matches UI: xdrStatus === 100 -> "Goal Defined")
+    goals_defined_statement = select(ProjectDB).where(
+        ProjectDB.is_active == True,
+        ProjectDB.xdr_status == 100,
+    )
+    total_goals_mapped = len(db.exec(goals_defined_statement).all())
     
     # Get mapped projects count (projects with complete details and is_active = True)
     # Join with ProjectDB to ensure only active projects are counted
@@ -2772,14 +2784,11 @@ def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
     complete_details = db.exec(mapped_projects_statement).all()
     mapped_projects = len(complete_details)
     
-    total_goals_mapped = 0
     total_kpis_mapped = 0
 
     for detail in complete_details:
         project_data = detail.project_data or {}
-        # Count goals mapped
         goals = project_data.get('goals', [])
-        total_goals_mapped += len(goals)
         # Count KPIs mapped
         for goal in goals:
             for kpi_category in goal.get('kpi_categories', []):

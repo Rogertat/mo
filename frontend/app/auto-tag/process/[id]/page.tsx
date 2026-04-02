@@ -10,6 +10,7 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -100,6 +101,19 @@ export default function AutoTagProcessPage() {
   const [error, setError] = useState<string | null>(null);
   const [isCompleted, setIsCompleted] = useState(false);
   const [embedCode, setEmbedCode] = useState<string>("");
+  const [aepDatastreamDev, setAepDatastreamDev] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return sessionStorage.getItem("aep_datastream_dev") || "";
+  });
+  const [aepDatastreamStaging, setAepDatastreamStaging] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return sessionStorage.getItem("aep_datastream_staging") || "";
+  });
+  const [aepDatastreamProd, setAepDatastreamProd] = useState<string>(() => {
+    if (typeof window === "undefined") return "";
+    return sessionStorage.getItem("aep_datastream_prod") || "";
+  });
+  const [aepProceedToDatastream, setAepProceedToDatastream] = useState(false);
   const [pollData, setPollData] = useState<PollImplementationResponse | null>(
     null
   );
@@ -169,6 +183,40 @@ export default function AutoTagProcessPage() {
       },
       logs: response.logs || [],
     };
+  };
+
+  const renderBackendSteps = () => {
+    const steps = implementationStatus?.steps;
+    if (!steps || !Array.isArray(steps) || steps.length === 0) return null;
+
+    return (
+      <>
+        {steps.map((s) => {
+          const st = (s.status || "pending") as string;
+          const isDone = st === "completed";
+          const isErr = st === "error";
+          const Icon = isDone ? CheckCircle : isErr ? AlertTriangle : Clock;
+          const iconClass = isDone
+            ? "text-green-500"
+            : isErr
+            ? "text-red-500"
+            : "text-gray-400";
+          return (
+            <div key={s.id || s.name} className="flex items-center gap-2">
+              <Icon className={`h-5 w-5 ${iconClass}`} />
+              <div className="flex-1">
+                <span>{s.name}</span>
+                {isErr && s.error ? (
+                  <div className="text-xs text-red-600 mt-1 break-words">
+                    {s.error}
+                  </div>
+                ) : null}
+              </div>
+            </div>
+          );
+        })}
+      </>
+    );
   };
 
   // Helper function to handle completion logic
@@ -355,6 +403,15 @@ export default function AutoTagProcessPage() {
     const isGtmImplementation =
       typeof implementationId === "string" &&
       implementationId.toLowerCase().startsWith("gtm_impl_");
+    const isAepWebSdkImplementation =
+      !!implementationStatus?.steps?.some((s) =>
+        String(s?.id || "")
+          .toLowerCase()
+          .includes("tenant_id")
+      ) ||
+      !!implementationStatus?.steps?.some((s) =>
+        String(s?.name || "").toLowerCase().includes("tenant id")
+      );
 
     if (isGtmImplementation) {
       const gtmResults = (implementationStatus as any)?.results || {};
@@ -419,6 +476,153 @@ export default function AutoTagProcessPage() {
 
     // Only generate the script tag if a URL is available
     if (!minifiedScriptUrl) {
+      if (isAepWebSdkImplementation) {
+        const schemaStep = implementationStatus?.steps?.find(
+          (s) => String(s?.id || "").toLowerCase() === "schema"
+        );
+        const datasetStep = implementationStatus?.steps?.find(
+          (s) => String(s?.id || "").toLowerCase() === "dataset"
+        );
+        const schemaTitle = (schemaStep as any)?.result?.schema_title as string | undefined;
+        const datasetName = (datasetStep as any)?.result?.dataset_name as string | undefined;
+
+        if (!aepProceedToDatastream) {
+          return (
+            <div className="flex flex-col items-center justify-center space-y-8 py-12">
+              <div className="flex flex-col items-center text-center space-y-3">
+                <CheckCircle className="h-16 w-16 text-green-500" />
+                <h2 className="text-2xl font-semibold text-green-600">
+                  AEP Deploy Configured
+                </h2>
+                <p className="text-gray-600 max-w-2xl">
+                  Please configure datastreams manually in Adobe Experience Platform, then proceed to the next step to record your Dev/Staging/Prod datastream values here.
+                </p>
+              </div>
+
+              <Card className="w-full max-w-3xl">
+                <CardHeader>
+                  <CardTitle className="text-xl">Steps to Create Datastrem</CardTitle>
+                  <CardDescription>
+                    In AEP, create/verify datastreams for each environment and ensure they map to the Web Event dataset.
+                  </CardDescription>
+                </CardHeader>
+                <CardContent className="space-y-3 text-gray-700">
+                  <ul className="list-disc pl-5 space-y-1 text-sm">
+                    <li>Login to Adobe Experience Platform (AEP).</li>
+                    <li>Go to <span className="font-medium">Data Collection</span>.</li>
+                    <li>Open <span className="font-medium">Datastreams</span>.</li>
+                    <li>Click <span className="font-medium">New datastream</span>.</li>
+                  </ul>
+                </CardContent>
+              </Card>
+
+              <div className="flex gap-3">
+                <Button onClick={() => setAepProceedToDatastream(true)}>
+                  Proceed to next step
+                </Button>
+                <Button asChild variant="outline">
+                  <Link to={`/auto-tag`}>
+                    <ArrowLeft className="mr-2 h-4 w-4" />
+                    Back to Deploy
+                  </Link>
+                </Button>
+              </div>
+            </div>
+          );
+        }
+
+        const canSubmit =
+          aepDatastreamDev.trim() &&
+          aepDatastreamStaging.trim() &&
+          aepDatastreamProd.trim();
+
+        const handleContinueToLaunchConfiguration = () => {
+          sessionStorage.setItem("aep_datastream_dev", aepDatastreamDev.trim());
+          sessionStorage.setItem("aep_datastream_staging", aepDatastreamStaging.trim());
+          sessionStorage.setItem("aep_datastream_prod", aepDatastreamProd.trim());
+          toast({
+            title: "Datastreams Saved",
+            description: "Dev/Staging/Prod datastream values saved for this project.",
+          });
+        };
+
+        return (
+          <div className="flex flex-col items-center justify-center space-y-8 py-12">
+            <div className="flex flex-col items-center text-center space-y-3">
+              <CheckCircle className="h-16 w-16 text-green-500" />
+              <h2 className="text-2xl font-semibold text-green-600">
+                Web Event Schema & Web Event Dataset created
+              </h2>
+              <p className="text-gray-600 max-w-2xl">
+                {schemaTitle || datasetName
+                  ? "Confirm the created resources and enter the datastreams to be used for each environment."
+                  : "Please enter the datastreams to be used for each environment."}
+              </p>
+            </div>
+
+            <Card className="w-full max-w-3xl">
+              <CardHeader>
+                <CardTitle className="text-xl">Datastream Configuration</CardTitle>
+                <CardDescription>
+                  Required for the next steps of AEP Web SDK implementation.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                {schemaTitle ? (
+                  <div className="text-sm text-muted-foreground">
+                    <span className="font-medium text-gray-700">Schema</span>: {schemaTitle}
+                  </div>
+                ) : null}
+                {datasetName ? (
+                  <div className="text-sm text-muted-foreground">
+                    <span className="font-medium text-gray-700">Dataset</span>: {datasetName}
+                  </div>
+                ) : null}
+                <div className="space-y-2">
+                  <Label htmlFor="aepDsDev">Dev Datastream Suite</Label>
+                  <Input
+                    id="aepDsDev"
+                    value={aepDatastreamDev}
+                    onChange={(e) => setAepDatastreamDev(e.target.value)}
+                    placeholder="Enter Dev datastream"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="aepDsStaging">Staging Datastream Suite</Label>
+                  <Input
+                    id="aepDsStaging"
+                    value={aepDatastreamStaging}
+                    onChange={(e) => setAepDatastreamStaging(e.target.value)}
+                    placeholder="Enter Staging datastream"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="aepDsProd">Prod Datastream Suite</Label>
+                  <Input
+                    id="aepDsProd"
+                    value={aepDatastreamProd}
+                    onChange={(e) => setAepDatastreamProd(e.target.value)}
+                    placeholder="Enter Prod datastream"
+                  />
+                </div>
+
+                <div className="flex gap-3 pt-2">
+                  <Button onClick={handleContinueToLaunchConfiguration} disabled={!canSubmit}>
+                    Continue to Launch Configuration
+                  </Button>
+                  <Button asChild variant="outline">
+                    <Link to={`/auto-tag`}>
+                      <ArrowLeft className="mr-2 h-4 w-4" />
+                      Back to Deploy
+                    </Link>
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        );
+      }
+
       return (
         <div className="flex flex-col items-center justify-center space-y-4 py-12">
           <AlertTriangle className="h-16 w-16 text-yellow-500" />
@@ -667,43 +871,45 @@ export default function AutoTagProcessPage() {
                   );
                 })
               ) : (
-                <>
-                  <div className="flex items-center gap-2">
-                    {status.steps.property_created ? (
-                      <CheckCircle className="h-5 w-5 text-green-500" />
-                    ) : (
-                      <Clock className="h-5 w-5 text-gray-400" />
-                    )}
-                    <span>Property Created</span>
-                  </div>
+                renderBackendSteps() || (
+                  <>
+                    <div className="flex items-center gap-2">
+                      {status.steps.property_created ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>Property Created</span>
+                    </div>
 
-                  <div className="flex items-center gap-2">
-                    {status.steps.extension_created ? (
-                      <CheckCircle className="h-5 w-5 text-green-500" />
-                    ) : (
-                      <Clock className="h-5 w-5 text-gray-400" />
-                    )}
-                    <span>Extension Created</span>
-                  </div>
+                    <div className="flex items-center gap-2">
+                      {status.steps.extension_created ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>Extension Created</span>
+                    </div>
 
-                  <div className="flex items-center gap-2">
-                    {status.steps.data_element_created ? (
-                      <CheckCircle className="h-5 w-5 text-green-500" />
-                    ) : (
-                      <Clock className="h-5 w-5 text-gray-400" />
-                    )}
-                    <span>Data Element Created</span>
-                  </div>
+                    <div className="flex items-center gap-2">
+                      {status.steps.data_element_created ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>Data Element Created</span>
+                    </div>
 
-                  <div className="flex items-center gap-2">
-                    {status.steps.rules_created ? (
-                      <CheckCircle className="h-5 w-5 text-green-500" />
-                    ) : (
-                      <Clock className="h-5 w-5 text-gray-400" />
-                    )}
-                    <span>Rules Created</span>
-                  </div>
-                </>
+                    <div className="flex items-center gap-2">
+                      {status.steps.rules_created ? (
+                        <CheckCircle className="h-5 w-5 text-green-500" />
+                      ) : (
+                        <Clock className="h-5 w-5 text-gray-400" />
+                      )}
+                      <span>Rules Created</span>
+                    </div>
+                  </>
+                )
               )}
             </div>
 

@@ -46,6 +46,8 @@ export interface Event {
   tech_spec_dimension: string;
   datalayer_trigger: string;
   datalayer_event_name: string;
+  /** Optional XDM path for AEP Web SDK; UI falls back to datalayer_event_name when empty. */
+  aep_xdm_path?: string | null;
   datalayer_path: string[];
   unique_event_recording: string;
   event_scope: string;
