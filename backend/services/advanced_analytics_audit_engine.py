@@ -423,12 +423,14 @@ class AdvancedAnalyticsAuditEngine:
                 # Run 404 tracking analysis for GTM audits (base URL only)
                 # In GTM mode, callers may not pass base_url; default to the audited URL.
                 page404_results = None
+                attempted_404 = False
                 effective_base_url = base_url or url
                 if effective_base_url:
                     normalized_current = url.replace('https://', '').replace('http://', '').rstrip('/')
                     normalized_base = effective_base_url.replace('https://', '').replace('http://', '').rstrip('/')
                     if normalized_current == normalized_base:
                         audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
+                        attempted_404 = True
                         page404_results = await self._run_404_tracking_analysis(effective_base_url)
 
                     # Check for cancellation after 404 tracking analysis
@@ -437,8 +439,26 @@ class AdvancedAnalyticsAuditEngine:
                         await self._cleanup_browser()
                         return self._create_cancelled_result(url)
 
-                if page404_results:
-                    scenario_results.append(page404_results)
+                # Always append a 404 scenario if we attempted the analysis so it is persisted and exported to Excel.
+                # (The 404 engine may return None on timeout/errors; we still want a visible row.)
+                if attempted_404:
+                    scenario_results.append(
+                        page404_results
+                        or {
+                            "scenario_id": "page404_error_tagging",
+                            "scenario_title": "404 Error Page Tagging",
+                            "status": "FAIL",
+                            "evidence": [
+                                "404 tracking analysis did not return a result (timeout/error)."
+                            ],
+                            "details": "404 tracking ran but did not produce a result in the automated session.",
+                            "recommendation": (
+                                "Re-run the audit and verify the 404 page manually; if this persists, "
+                                "increase timeouts or adjust cookie-consent handling for the 404 flow."
+                            ),
+                            "source_url": effective_base_url,
+                        }
+                    )
                 total_scenarios = len(scenario_results)
                 passed_scenarios = len([s for s in scenario_results if s['status'] == 'PASS'])
                 failed_scenarios = len([s for s in scenario_results if s['status'] == 'FAIL'])
@@ -538,6 +558,7 @@ class AdvancedAnalyticsAuditEngine:
             # Run 404 tracking analysis ONLY for base URL
             # Normalize both URLs for comparison to handle trailing slashes, protocol differences, etc.
             page404_results = None
+            attempted_404 = False
             if base_url:
                 # Normalize both URLs for comparison
                 normalized_current = url.replace('https://', '').replace('http://', '').rstrip('/')
@@ -545,6 +566,7 @@ class AdvancedAnalyticsAuditEngine:
                 
                 if normalized_current == normalized_base:
                     audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
+                    attempted_404 = True
                     page404_results = await self._run_404_tracking_analysis(base_url)
                 
                 # Check for cancellation after 404 tracking analysis
@@ -573,8 +595,10 @@ class AdvancedAnalyticsAuditEngine:
             
             # Add form tracking scenarios
             if form_results:
-                # Include all form tracking scenarios
-                scenario_results.extend(form_results.get('form_scenarios', []))
+                # Only include form scenarios when the page actually has forms.
+                # If a website has no forms, do not show form rows in Excel/UI.
+                if int(form_results.get("forms_found", 0) or 0) > 0:
+                    scenario_results.extend(form_results.get('form_scenarios', []))
             else:
                 # Do not mark as FAIL when the analysis couldn't be performed (timeouts/selectors/CMP/bot protections)
                 scenario_results.append({
@@ -587,8 +611,24 @@ class AdvancedAnalyticsAuditEngine:
                 })
             
             # Add 404 tracking scenario (only for base URL)
-            if page404_results:
-                scenario_results.append(page404_results)
+            if attempted_404:
+                scenario_results.append(
+                    page404_results
+                    or {
+                        "scenario_id": "page404_error_tagging",
+                        "scenario_title": "404 Error Page Tagging",
+                        "status": "FAIL",
+                        "evidence": [
+                            "404 tracking analysis did not return a result (timeout/error)."
+                        ],
+                        "details": "404 tracking ran but did not produce a result in the automated session.",
+                        "recommendation": (
+                            "Re-run the audit and verify the 404 page manually; if this persists, "
+                            "increase timeouts or adjust cookie-consent handling for the 404 flow."
+                        ),
+                        "source_url": base_url,
+                    }
+                )
             
             # Calculate overall results (for backward compatibility)
             total_scenarios = len(scenario_results)
@@ -629,7 +669,7 @@ class AdvancedAnalyticsAuditEngine:
                 })
             
             # Add form tracking data to evidence summary
-            if form_results:
+            if form_results and int(form_results.get("forms_found", 0) or 0) > 0:
                 evidence_summary.update({
                     "form_total_scenarios": form_results['total_scenarios'],
                     "form_passed_scenarios": form_results['passed_scenarios'],
@@ -684,7 +724,7 @@ class AdvancedAnalyticsAuditEngine:
                 }
             
             # Add form tracking technical details
-            if form_results:
+            if form_results and int(form_results.get("forms_found", 0) or 0) > 0:
                 technical_details["form_tracking_analysis"] = {
                     "total_scenarios": form_results['total_scenarios'],
                     "passed_scenarios": form_results['passed_scenarios'],
@@ -1333,12 +1373,46 @@ class AdvancedAnalyticsAuditEngine:
             try:
                 res = await button.evaluate(
                     """(el) => {
-                      const badClass = (cls) =>
-                        /swiper-slide-duplicate|\\bclone\\b|\\bhidden\\b|\\bd-none\\b/i.test(cls || "");
+                      // IMPORTANT: avoid false positives like "overflow-hidden".
+                      // We only treat explicit tokens like "hidden" / "d-none" as hidden.
+                      const hasToken = (node, tok) => {
+                        try {
+                          if (node && node.classList && typeof node.classList.contains === "function") {
+                            return node.classList.contains(tok);
+                          }
+                          const cls = (node && node.className) ? String(node.className) : "";
+                          if (!cls) return false;
+                          const parts = cls.split(/\\s+/g).filter(Boolean);
+                          return parts.indexOf(tok) !== -1;
+                        } catch (e) { return false; }
+                      };
+
+                      const isCloneOrDuplicate = (node) => {
+                        try {
+                          return hasToken(node, "swiper-slide-duplicate") || hasToken(node, "clone") || hasToken(node, "cloned");
+                        } catch (e) { return false; }
+                      };
+
+                      const isExplicitlyHidden = (node) => {
+                        try {
+                          if (!node) return false;
+                          if (node.hidden === true) return true;
+                          const ariaHidden = (node.getAttribute && node.getAttribute("aria-hidden")) || "";
+                          if (String(ariaHidden).toLowerCase() === "true") return true;
+                          return (
+                            hasToken(node, "hidden") ||
+                            hasToken(node, "d-none") ||
+                            hasToken(node, "invisible") ||
+                            hasToken(node, "sr-only") ||
+                            hasToken(node, "visually-hidden")
+                          );
+                        } catch (e) { return false; }
+                      };
+
                       let cur = el;
                       while (cur && cur !== document.documentElement) {
                         const cls = cur.className || "";
-                        if (typeof cls === "string" && badClass(cls)) return [true, cls];
+                        if (isCloneOrDuplicate(cur) || isExplicitlyHidden(cur)) return [true, cls];
                         const st = window.getComputedStyle(cur);
                         if (st && (st.display === "none" || st.visibility === "hidden")) {
                           return [true, (cls && typeof cls === "string" ? cls : "(no class)")];
@@ -1550,11 +1624,55 @@ class AdvancedAnalyticsAuditEngine:
         # Helper function to filter out false positive GA4 events
         def filter_false_positive_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             """Filter out scroll, page_view, page_scroll events as false positives."""
-            false_positive_names = {"scroll", "page_view", "page_scroll"}
-            return [
-                event for event in events
-                if event.get("eventName", "").lower() not in false_positive_names
-            ]
+            # Treat engagement pings as non-CTA evidence. Many sites emit user_engagement
+            # on interaction/visibility changes, which should not count as CTA click tracking.
+            # NOTE: Some implementations decorate event names (e.g., "page_view__x00d_enScroll").
+            # We treat these as false positives too (prefix/contains rules below).
+            false_positive_names = {
+                "scroll",
+                "page_view",
+                "page_scroll",
+                "user_engagement",
+                # Common scroll-depth custom event names seen in GTM/GA4 setups
+                "scroll_depth",
+                "scrolldepth",
+                "scroll depth",
+                "percent_scrolled",
+                "percentage_scrolled",
+            }
+
+            def _norm(n: str) -> str:
+                try:
+                    # normalize spaces/underscores/hyphens so "Scroll Depth" == "scroll_depth"
+                    return re.sub(r"[\\s\\-_]+", "_", (n or "").strip().lower())
+                except Exception:
+                    return (n or "").strip().lower()
+
+            false_positive_norm = {_norm(n) for n in false_positive_names}
+
+            def _is_false_positive_event_name(norm_name: str) -> bool:
+                if not norm_name:
+                    return False
+                # Exact matches
+                if norm_name in false_positive_norm:
+                    return True
+                # Decorated page_view/page_scroll variants (e.g., "page_view__x00d_enScroll")
+                if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
+                    return True
+                # Any scroll-related event name variants (e.g., "enscroll", "scroll_90", "scrolltracking")
+                if "scroll" in norm_name:
+                    return True
+                # Engagement pings may be decorated/batched
+                if norm_name.startswith("user_engagement"):
+                    return True
+                return False
+
+            filtered: List[Dict[str, Any]] = []
+            for event in events:
+                n = _norm(event.get("eventName", ""))
+                if not _is_false_positive_event_name(n):
+                    filtered.append(event)
+            return filtered
 
         # Build a ranked candidate list, then click the best ones.
         candidates: List[Dict[str, Any]] = []
@@ -1784,9 +1902,29 @@ class AdvancedAnalyticsAuditEngine:
             # If we received GA4 hits but none are linked to this CTA text, try to match via params.
             # This reduces flip-flop when a request is batched and the "first" event is not the CTA click.
             matched = [e for e in new_events if _event_matches_cta_text(e, text)]
-            if not matched:
-                matched = [e for e in new_events_raw if _event_matches_cta_text(e, text)]
+
+            def _event_quality_score(ev: Dict[str, Any]) -> Tuple[int, int, int]:
+                """
+                Prefer click-like events over incidental ones when multiple events match CTA text.
+                Returns (is_click, has_cta_details_param, has_any_params).
+                """
+                try:
+                    name = (ev.get("eventName") or "").strip().lower()
+                except Exception:
+                    name = ""
+                try:
+                    params = ev.get("parameters", {}) or {}
+                except Exception:
+                    params = {}
+                is_click = 1 if ("click" in name or name.endswith("_click")) else 0
+                # Many sites store CTA text in custom params like ep.event_details / ep.link_text / ep.event_label
+                has_cta_details = 1 if any(k in params for k in ("ep.event_details", "ep.link_text", "ep.event_label", "ep.label")) else 0
+                has_any_params = 1 if bool(params) else 0
+                return (is_click, has_cta_details, has_any_params)
+
             if matched:
+                # Choose the best match (e.g., Banner_Click) instead of the first batched event.
+                matched.sort(key=_event_quality_score, reverse=True)
                 first = matched[0]
                 event_name = first.get("eventName") or "unknown_event"
                 scenarios.append({
@@ -1799,33 +1937,9 @@ class AdvancedAnalyticsAuditEngine:
                 })
                 continue
 
-            # Link CTAs: pass if navigation produced GA4 page_view on destination with dr = prior page
-            nav_ev = None
-            if not new_events and href:
-                nav_ev = self._ga4_navigation_page_view_for_link_cta(original_url, href, new_events_raw)
-            if nav_ev is not None:
-                dest_url = (nav_ev.get("pageUrl") or "").strip()
-                dest_title = (nav_ev.get("pageTitle") or "").strip()
-                scenarios.append({
-                    "scenario_id": "gtm_cta_tracking",
-                    "scenario_title": "GTM CTA tracking via GA4",
-                    "status": "PASS",
-                    "evidence": [
-                        f'CTA "{text}" navigated; destination page_view attributed (GA4 dr/dl)',
-                        f"Destination URL: {dest_url or 'N/A'}",
-                        f"Destination title: {dest_title or 'N/A'}",
-                    ] + (sig_lines or []),
-                    "details": (
-                        f'CTA "{text}" link navigation followed by GA4 page_view on destination where '
-                        f'document referrer indicates this page — accepted as CTA attribution. '
-                        f"Destination: {dest_title or dest_url or 'N/A'}"
-                    ),
-                    "recommendation": (
-                        "Optional: add a dedicated GA4 click event (e.g. cta_click) on link click for richer funnel reporting; "
-                        "current setup already attributes the navigation via enhanced measurement / default page_view."
-                    ),
-                })
-                continue
+            # NOTE: Navigation-only GA4 page_view attribution is NOT treated as CTA tracking.
+            # If no CTA-specific GA4 event is captured/matched for this click, we fall through
+            # to WARN/FAIL logic below.
 
             if not new_events:
                 # If GA4 hit is delayed/missed but we saw a queued push for THIS click, flag as WARN.
@@ -1848,78 +1962,49 @@ class AdvancedAnalyticsAuditEngine:
                 except Exception:
                     queued_after_click = 0
 
-                # Submit-style CTAs: we intentionally do NOT perform real form submission in automated audits.
-                # If no GA4 collect hit is observed, report INFO (not FAIL) to avoid false negatives.
+                # STRICT MODE: If no GA4 collect hit is observed, treat as FAIL (even for submit-style controls).
                 if was_submit_cta and (not queued_after_click or int(queued_after_click) <= 0):
                     scenarios.append({
-                        "scenario_id": "gtm_cta_submit_style_info",
-                        "scenario_title": "Submit-style CTA (no automated submit)",
-                        "status": "INFO",
+                        "scenario_id": "gtm_cta_tracking_missing",
+                        "scenario_title": "GTM CTA tracking not configured",
+                        "status": "FAIL",
                         "evidence": [
                             f'CTA "{text}" appears to be a form submit control; click was tested without submitting the form.',
                             "No GA4 collect hit was detected within the audit window for this click.",
                         ] + (sig_lines or []),
-                        "details": (
-                            f'CTA "{text}" is a submit-style control. Automated audit does not submit forms; '
-                            "validate end-to-end submit tracking manually (GTM Preview / GA4 DebugView)."
-                        ),
+                        "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
                         "recommendation": (
-                            "Treat as informational. If you want submit tracking, fire a GA4 event on submit attempt with form context."
+                            "Configure GTM/GA4 to emit a dedicated event on submit attempt/click with form context, "
+                            "and verify consent/adblock is not blocking collection."
                         ),
                     })
                     continue
 
                 if queued_after_click and int(queued_after_click) > 0:
-                    # For submit-style CTAs, queued tracking is enough to treat as INFO (collector may be delayed/blocked).
-                    if was_submit_cta:
-                        scenarios.append({
-                            "scenario_id": "gtm_cta_submit_style_info",
-                            "scenario_title": "Submit-style CTA (queued, collect delayed)",
-                            "status": "INFO",
-                            "evidence": [
-                                f'CTA "{text}" appears to be a form submit control; click queued tracking but collect was not observed.',
-                            ] + (sig_lines or []),
-                            "details": (
-                                f'CTA "{text}" is a submit-style control. Automated audit does not submit forms; '
-                                "queued GTM/gtag activity was observed, but GA4 collection did not appear in time."
-                            ),
-                            "recommendation": (
-                                "Verify consent gating and GA4 tag firing. For robust measurement, emit a dedicated GA4 event on submit attempt."
-                            ),
-                        })
-                        continue
+                    # STRICT MODE: queued activity without observed GA4 collect is still FAIL.
                     scenarios.append({
                         "scenario_id": "gtm_cta_tracking_delayed_collect",
                         "scenario_title": "GTM CTA tracking (queued, collect delayed)",
-                        "status": "WARN",
+                        "status": "FAIL",
                         "evidence": [f'CTA "{text}" click queued tracking but no GA4 collect hit was detected within the audit window'] + (sig_lines or []),
                         "details": f'CTA "{text}" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time',
                         "recommendation": (
                             "GA4/GTM may be loading late or blocked by consent/adblock. Verify GTM container load timing and consent gating; "
-                            "ensure the GA4 tag fires on this CTA. "
-                            + (
-                                f'Recommended GTM: Trigger=Click - Just Links (Some Link Clicks) where Click URL contains "{href}". '
-                                'GA4 Event name="cta_click" with params link_text={{Click Text}}, link_url={{Click URL}}, section, position.'
-                                if href
-                                else "Recommended GTM: Trigger=Click - Just Links / All Elements on this CTA; GA4 Event name=\"cta_click\" with link_text/link_url params."
-                            )
+                            "ensure the GA4 tag fires on this CTA and that GA4 collection requests are not blocked."
                         ),
                     })
                 else:
                     if was_submit_cta:
                         scenarios.append({
-                            "scenario_id": "gtm_cta_submit_style_info",
-                            "scenario_title": "Submit-style CTA (no automated submit)",
-                            "status": "INFO",
+                            "scenario_id": "gtm_cta_tracking_missing",
+                            "scenario_title": "GTM CTA tracking not configured",
+                            "status": "FAIL",
                             "evidence": [
                                 f'CTA "{text}" appears to be a form submit control; click was tested without submitting the form.',
                                 "No GA4 collect hit was detected within the audit window for this click.",
                             ] + (sig_lines or []),
-                            "details": (
-                                f'CTA "{text}" is a submit-style control. Automated audit does not submit forms; '
-                                "validate end-to-end submit tracking manually."
-                            ),
-                            "recommendation": "Treat as informational; validate submit tracking manually or add a submit-attempt GA4 event.",
+                            "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
+                            "recommendation": "Configure a GA4 event on submit attempt/click and verify GA4 collection is not blocked.",
                         })
                         continue
                     scenarios.append({
@@ -2333,47 +2418,6 @@ class AdvancedAnalyticsAuditEngine:
                     else:
                         forms_with_start += 1
                         start_detected_forms.add(display_index)
-
-                    # Emit a per-form scenario row so Excel shows Form #N and ep.event_label.
-                    observed_names: List[str] = []
-                    observed_labels: List[str] = []
-                    try:
-                        for ev in start_events:
-                            nm = (ev.get("eventName") or "").strip()
-                            if nm:
-                                observed_names.append(nm)
-                            lbl = _extract_ga4_form_label(ev)
-                            if lbl:
-                                observed_labels.append(lbl)
-                    except Exception:
-                        pass
-
-                    per_status = "PASS" if form_start_detected else "WARN"
-                    label_text = detected_label or (observed_labels[0] if observed_labels else "")
-                    scenarios.append(
-                        {
-                            "scenario_id": f"gtm_form_start_form_{display_index}",
-                            "scenario_title": f"GA4 form_start - Form #{display_index}",
-                            "status": per_status,
-                            "evidence": [
-                                f"Form #{display_index} label (ep.event_label): {label_text or 'N/A'}",
-                                f"Detected: {'Yes' if form_start_detected else 'No'}",
-                                f"Observed eventNames: {', '.join(observed_names[:6]) if observed_names else 'None'}",
-                                f"Observed labels: {', '.join(sorted(set(observed_labels))[:6]) if observed_labels else 'None'}",
-                            ],
-                            "details": (
-                                f"[{self._page_label(url)}] Form #{display_index} produced GA4 form_start event "
-                                f"({detected_event_name or 'matched via params'})"
-                                if form_start_detected
-                                else f"[{self._page_label(url)}] No GA4 form_start detected within {FORM_START_GA4_WAIT_MS}ms after first-field interaction."
-                            ),
-                            "recommendation": (
-                                "Form start is tracked; ensure ep.event_label/form_name are consistent across forms."
-                                if form_start_detected
-                                else "Ensure this form fires GA4 form_start on first interaction (focus/input/change) and is not blocked by consent."
-                            ),
-                        }
-                    )
                 # Save identity + status (even if first field wasn't interactable)
                 try:
                     forms_identity.append(
@@ -2390,117 +2434,37 @@ class AdvancedAnalyticsAuditEngine:
                 # If form start simulation fails, keep scanning other forms.
                 pass
 
-        # Always emit an INFO row listing which forms were audited (helps Excel interpretation).
+        # Emit a single summary row (Form Start only) per page.
+        # This keeps UI/Excel concise: one scenario instead of per-form rows.
         if visible_forms > 0:
-            evidence_lines: List[str] = [f"Visible forms audited: {visible_forms}"]
-            for meta in (forms_identity or []):
-                idx = meta.get("display_index")
-                tracked = meta.get("tracked") or "No"
-                ga4_label = (meta.get("ga4_label") or "").strip()
-                heading = meta.get("form_heading") or ""
-                fid = meta.get("form_id") or ""
-                name = meta.get("form_name") or ""
-                action = meta.get("form_action") or ""
-                aria = meta.get("form_aria") or ""
-                first_field = meta.get("first_field") or ""
-                label_bits = []
-                if ga4_label:
-                    label_bits.append(f'ga4_label="{ga4_label}"')
-                if heading:
-                    label_bits.append(f'heading="{heading}"')
-                if aria:
-                    label_bits.append(f'aria="{aria}"')
-                if fid:
-                    label_bits.append(f'id="{fid}"')
-                if name:
-                    label_bits.append(f'name="{name}"')
-                if action:
-                    label_bits.append(f'action="{action}"')
-                label_bits.append(f"first_field={first_field}" if first_field else "first_field=N/A")
-                evidence_lines.append(f"Form #{idx} start_tracked={tracked} | " + " | ".join(label_bits))
-
-            scenarios.append(
-                {
-                    "scenario_id": "gtm_forms_audited",
-                    "scenario_title": "Forms audited (form_start only)",
-                    "status": "INFO",
-                    "evidence": evidence_lines[:20],  # keep UI/Excel readable
-                    "details": f"[{self._page_label(url)}] Automated audit identifies forms by DOM order (Form #1..N). See evidence for identifiers.",
-                    "recommendation": "Use form id/name/action to map Form #N to your UI; ensure form_start fires on first interaction for important forms.",
-                }
-            )
-
-        # Summarize form-start coverage once per page
-        if visible_forms > 0 and (start_missing_forms or start_mismatch_forms):
-            # If GA4 collected a form_start anywhere during the audit run, downgrade
-            # the summary from "not tracked at all" (INFO) to "partial coverage" (WARN).
-            # This prevents false negatives when the site fires form_start slightly
-            # outside the narrow per-form detection window.
-            def _is_form_start_hit(ev: Dict[str, Any]) -> bool:
-                event_name = (ev.get("eventName") or "").lower()
-                if any(
-                    keyword in event_name
-                    for keyword in [
-                        "form_start",
-                        "form start",
-                        "formstart",
-                        "form_begin",
-                        "form begin",
-                        "formbegin",
-                    ]
-                ):
-                    return True
-
-                params = ev.get("parameters") or {}
-                try:
-                    ev_action = (params.get("ep.event_action") or "").lower()
-                    ev_name = (params.get("ep.event_name") or "").lower()
-                    ev_cat = (params.get("ep.event_category") or "").lower()
-                    if (
-                        "form start" in ev_action
-                        or "form start" in ev_name
-                        or ("lead form" in ev_cat and "start" in ev_action)
-                    ):
-                        return True
-                except Exception:
-                    pass
-
-                return False
-
-            page_has_form_start_anywhere = any(
-                _is_form_start_hit(ev) for ev in (self.ga4_hits or [])
-            )
-
-            # If at least one form is tracked, this is partial coverage (WARN). If none are tracked, INFO.
-            start_status = "WARN" if forms_with_start > 0 else "INFO"
-            if start_status == "INFO" and page_has_form_start_anywhere:
-                start_status = "WARN"
-            evidence: List[str] = [f"Forms detected: {visible_forms}", f"Forms with GA4 form_start: {forms_with_start}"]
+            status = "PASS" if forms_with_start > 0 else "FAIL"
+            evidence: List[str] = [
+                f"Forms detected: {visible_forms}",
+                f"Forms with GA4 form_start: {forms_with_start}",
+            ]
             if start_missing_forms:
                 evidence.append(f"Forms with no GA4 events on start: {start_missing_forms}")
             if start_mismatch_forms:
                 evidence.append(f"Forms with non-matching start events: {start_mismatch_forms}")
 
-            scenarios.append({
-                "scenario_id": "gtm_form_start_missing",
-                "scenario_title": (
-                    "Some forms missing GA4 form start tracking"
-                    if start_status == "WARN"
-                    else "GTM form start not tracked in GA4"
-                ),
-                "status": start_status,
-                "evidence": evidence,
-                "details": (
-                    f"[{self._page_label(url)}] At least one form start interaction did not produce a GA4 collect hit within the observed window."
-                    if start_status == "INFO"
-                    else f"[{self._page_label(url)}] Some forms are tracked for form_start in GA4, but others are not (partial coverage)."
-                ),
-                "recommendation": (
-                    "Ensure every lead/important form fires a GA4 form_start event (recommended name: form_start) on first interaction."
-                    if start_status == "WARN"
-                    else "Configure a GTM tag to send a GA4 event on form start (e.g., field focus/input) with form context."
-                ),
-            })
+            scenarios.append(
+                {
+                    "scenario_id": "gtm_form_start",
+                    "scenario_title": "GA4 form_start detected",
+                    "status": status,
+                    "evidence": evidence,
+                    "details": (
+                        f"[{self._page_label(url)}] GA4 form_start was detected on at least one visible form."
+                        if status == "PASS"
+                        else f"[{self._page_label(url)}] No GA4 form_start was detected after interacting with visible forms."
+                    ),
+                    "recommendation": (
+                        "Form start is tracked; ensure it fires consistently across lead/important forms."
+                        if status == "PASS"
+                        else "Configure GTM/GA4 to fire a form_start event on first interaction (focus/input/change) and ensure consent does not block it."
+                    ),
+                }
+            )
 
         return scenarios
     
@@ -3718,7 +3682,10 @@ class AdvancedAnalyticsAuditEngine:
             
             # Run 404 tracking analysis (this creates its own browser instance)
             # Note: The 404 tracking engine uses its own browser, so we don't pass self.page
-            result = await run_404_tracking_analysis(base_url, self.audit_logger)
+            page404_mode = "gtm" if self.audit_type == "gtm" else "adobe"
+            result = await run_404_tracking_analysis(
+                base_url, self.audit_logger, audit_mode=page404_mode
+            )
             
             if result:
                 self.audit_logger.info(f"404 tracking analysis completed: {result.get('status', 'UNKNOWN')}")

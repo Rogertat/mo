@@ -22,6 +22,7 @@ class UserDB(SQLModel, table=True):
     role: str = Field(max_length=50)
     hashed_password: str = Field(max_length=255)
     created_date: datetime = Field(default_factory=utc_now)
+    is_active: bool = Field(default=True)
     
     def __str__(self):
         return self.name or f"User {self.id}"

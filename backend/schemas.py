@@ -6,7 +6,7 @@ from datetime import datetime
 class UserBase(BaseModel):
     name: str
     email: EmailStr
-    role: str
+    role: str = "admin"
 
 class UserCreate(UserBase):
     password: str
@@ -18,9 +18,27 @@ class UserLogin(BaseModel):
 class User(UserBase):
     id: int
     created_date: datetime
+    is_active: bool = True
 
     class Config:
         from_attributes = True
+
+class UserUpdate(BaseModel):
+    name: Optional[str] = None
+    email: Optional[EmailStr] = None
+    password: Optional[str] = None
+    role: Optional[str] = None
+
+class UserStatusUpdate(BaseModel):
+    is_active: bool
+
+class BulkDeleteUsersRequest(BaseModel):
+    user_ids: List[int] = Field(..., min_length=1)
+
+class TokenResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: User
 
 # Metadata models
 class Platform(BaseModel):
