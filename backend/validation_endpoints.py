@@ -157,6 +157,7 @@ from core_services import (
     ValidationCancelledError,
     log_capture,
 )
+from services.gtm_data_layer_service import GTM_PROBE_AGGREGATE_KEY
 
 
 def _raise_if_validation_cancelled() -> None:
@@ -232,7 +233,7 @@ router = APIRouter(prefix="/api/validation", tags=["🔍 Analytics Validation"])
 class ValidationRequest(BaseModel):
     project_id: Optional[int] = None
     website_url: Optional[str] = None
-    headless: Optional[bool] = True  # Default to True (headless), set False to see browser
+    headless: Optional[bool] = False  # Default visible browser; set True for headless
     validation_type: Optional[str] = None  # "adobe" | "gtm" - default adobe for backward compat
 
 class ValidationResponse(BaseModel):
@@ -337,60 +338,6 @@ async def _initialize_gtm_validation_services(headless_mode: bool, cancel_event:
         logger.error(f"Failed to initialize GTM services: {str(service_error)}")
         raise HTTPException(status_code=500, detail=f"GTM service initialization failed: {str(service_error)}")
 
-def _has_analytics_presence(web_data: Dict[str, Any], validation_type: str) -> tuple[bool, str]:
-    """
-    Check if any scanned page has analytics integrated.
-    Returns (has_analytics, error_message). Skip validation if no analytics.
-    """
-    if not web_data or not isinstance(web_data, dict):
-        msg = "Analytics not integrated. Please implement GTM or Adobe Analytics before validation."
-        return False, msg
-    for url, value in web_data.items():
-        if not isinstance(value, dict):
-            continue
-        if validation_type == "gtm":
-            dl = value.get("data_layer") or []
-            ga4 = value.get("ga4_events") or []
-            if (isinstance(dl, list) and len(dl) > 0) or (isinstance(ga4, list) and len(ga4) > 0):
-                return True, ""
-        else:
-            # Adobe: console_data or event_name_tracking
-            console = value.get("console_data") or []
-            evt = value.get("event_name_tracking") or {}
-            has_console = isinstance(console, list) and len(console) > 0
-            events_list = evt.get("event", []) if isinstance(evt, dict) else []
-            has_events = bool(events_list)
-            if has_console or has_events:
-                return True, ""
-    analytics_label = "GTM/GA4" if validation_type == "gtm" else "Adobe Analytics"
-    return False, f"Analytics not integrated. Please implement {analytics_label} before running validation."
-
-
-def _has_analytics_presence(web_data: Dict, validation_type: str) -> tuple[bool, str]:
-    """
-    Check if any page has analytics integrated. Returns (has_presence, error_message).
-    Skip validation when no analytics detected - require integration first.
-    """
-    if not web_data or not isinstance(web_data, dict):
-        return False, "No page data collected. Site may be unreachable or blocked."
-    vtype = (validation_type or "adobe").strip().lower()
-    for url, value in web_data.items():
-        if not isinstance(value, dict):
-            continue
-        if vtype == "gtm":
-            dl = value.get("data_layer") or []
-            ga4 = value.get("ga4_events") or []
-            if (isinstance(dl, list) and len(dl) > 0) or (isinstance(ga4, list) and len(ga4) > 0):
-                return True, ""
-        else:
-            console = value.get("console_data") or []
-            events = value.get("event_name_tracking") or {}
-            ev_list = events.get("event", []) if isinstance(events, dict) else []
-            if (isinstance(console, list) and len(console) > 0) or (ev_list and len(ev_list) > 0):
-                return True, ""
-    msg = "Analytics not integrated. Please implement GTM/GA4 before validation." if vtype == "gtm" else "Analytics not integrated. Please implement Adobe Analytics before validation."
-    return False, msg
-
 async def _extract_data_layers(data_layer_service, url: str) -> tuple:
     """Extract data layers from website"""
     print("\nRunning Script 1 (data_layer.py)...")
@@ -404,37 +351,58 @@ async def _extract_data_layers(data_layer_service, url: str) -> tuple:
     print(f"INFO: Web data length: {len(str(web_data))} characters")
     return total_pages, scanned_pages, web_data
 
-def _has_analytics_presence(web_data: Dict[str, Any], validation_type: str) -> tuple[bool, str]:
-    """
-    Check if any scanned page has analytics integrated.
-    Returns (has_analytics, error_message). Skips validation when no analytics detected.
-    """
-    if not web_data or not isinstance(web_data, dict):
-        msg = "No page data collected. Site may be unreachable or blocked."
-        logger.info("Analytics presence check: %s", msg)
-        return False, msg
 
-    analytics_label = "GTM/GA4" if validation_type == "gtm" else "Adobe Analytics"
-    for url, value in web_data.items():
-        if not isinstance(value, dict):
-            continue
-        if validation_type == "gtm":
-            dl = value.get("data_layer") or []
-            ga4 = value.get("ga4_events") or []
-            if (isinstance(dl, list) and len(dl) > 0) or (isinstance(ga4, list) and len(ga4) > 0):
-                return True, ""
+def _write_analytics_skip_outputs(
+    total_pages: int,
+    scanned_pages: int,
+    analytics_msg: str,
+    web_data: Dict[str, Any],
+) -> None:
+    """Persist failed summary/errors so results UI does not show stale all-passed files."""
+    n = scanned_pages or total_pages or 0
+    if n <= 0 and isinstance(web_data, dict):
+        pl = web_data.get("pages")
+        if isinstance(pl, list) and pl:
+            n = len(pl)
         else:
-            console_data = value.get("console_data") or []
-            evt_tracking = value.get("event_name_tracking") or {}
-            events = evt_tracking.get("event", []) if isinstance(evt_tracking, dict) else []
-            has_console = isinstance(console_data, list) and len(console_data) > 0
-            has_events = bool(events) if isinstance(events, list) else bool(events)
-            if has_console or has_events:
-                return True, ""
-
-    msg = f"{analytics_label} not detected on any scanned page. Please implement analytics before validation."
-    logger.info("Analytics presence check: %s", msg)
-    return False, msg
+            n = len(
+                [k for k in web_data if k not in (GTM_PROBE_AGGREGATE_KEY, "pages")]
+            )
+    if n <= 0:
+        n = 1
+    out_dir = os.path.join(os.getcwd(), "output")
+    os.makedirs(out_dir, exist_ok=True)
+    summary_path = os.path.join(out_dir, SUMMARY_REPORT_FILENAME)
+    error_path = os.path.join(out_dir, ERROR_LOG_FILENAME)
+    summary = [{
+        "Total Number of Page": str(n),
+        "Failed Status (no. of pages)": str(n),
+        "Passed Status (no. of pages)": "0",
+    }]
+    errors: Dict[str, Any] = {}
+    if isinstance(web_data, dict) and web_data:
+        pages_list = web_data.get("pages")
+        if isinstance(pages_list, list) and pages_list:
+            for p in pages_list:
+                pu = (p.get("url") if isinstance(p, dict) else None) or ""
+                if pu:
+                    errors[str(pu)] = [{"issue": analytics_msg}]
+        if not errors:
+            for url_key in web_data:
+                if url_key in (GTM_PROBE_AGGREGATE_KEY, "pages"):
+                    continue
+                if isinstance(web_data[url_key], dict):
+                    errors[str(url_key)] = [{"issue": analytics_msg}]
+    if not errors:
+        errors["__global__"] = [{"issue": analytics_msg}]
+    try:
+        with open(summary_path, "w", encoding="utf-8") as f:
+            json.dump(summary, f, indent=2, ensure_ascii=False)
+        with open(error_path, "w", encoding="utf-8") as f:
+            json.dump(errors, f, indent=2, ensure_ascii=False)
+        logger.info("analytics skip outputs written pages=%s", n)
+    except OSError as exc:
+        logger.warning("analytics skip outputs write failed: %s", exc)
 
 
 async def _run_validation_service(validation_service, total_pages: int, scanned_pages: int, web_data: str, project_id: int) -> Dict[str, Any]:
@@ -443,38 +411,95 @@ async def _run_validation_service(validation_service, total_pages: int, scanned_
     validation_results = await validation_service.validate_data(
         total_pages, scanned_pages, web_data, project_id
     )
-    
+
     if validation_results is None:
         raise HTTPException(status_code=500, detail="Validation service returned no results")
-    
+
     print("SUCCESS: Script 2 completed successfully")
     return validation_results
 
+
 def _has_analytics_presence(web_data: Dict[str, Any], validation_type: str) -> tuple[bool, str]:
-    """
-    Check if any page has analytics integrated. Skip validation when none detected.
-    Returns (has_analytics, error_message).
-    """
+    """Returns (has_analytics, error_message) before running Script 2."""
+    vtype = (validation_type or "adobe").strip().lower()
     if not web_data or not isinstance(web_data, dict):
-        msg = "No page data collected. Site may be unreachable or blocked."
-        return False, msg
+        return False, "No page data collected. Site may be unreachable or blocked."
+    if vtype == "gtm":
+        meta = web_data.get(GTM_PROBE_AGGREGATE_KEY)
+        if isinstance(meta, dict):
+            gtm_detected = bool(meta.get("gtm_detected"))
+            total_data_layer_items = int(meta.get("total_data_layer_items") or 0)
+            total_ga4_hits = int(meta.get("total_ga4_hits") or 0)
+            page_count = int(meta.get("pages_scanned") or 0)
+        else:
+            gtm_detected = False
+            total_data_layer_items = 0
+            total_ga4_hits = 0
+            page_count = 0
+            pages = web_data.get("pages")
+            if isinstance(pages, list):
+                page_count = len(pages)
+                for value in pages:
+                    if not isinstance(value, dict):
+                        continue
+                    if value.get("detected") or value.get("gtm_container_detected"):
+                        gtm_detected = True
+                    dli = value.get("data_layer_items")
+                    dl = value.get("data_layer") or []
+                    if isinstance(dli, int) and dli >= 0:
+                        total_data_layer_items += dli
+                    elif isinstance(dl, list):
+                        total_data_layer_items += len(dl)
+                    ga4 = value.get("ga4_events")
+                    if not isinstance(ga4, list):
+                        ga4 = (
+                            value.get("ga4_hits")
+                            if isinstance(value.get("ga4_hits"), list)
+                            else []
+                        )
+                    if isinstance(ga4, list):
+                        total_ga4_hits += len(ga4)
+            else:
+                for _url, value in web_data.items():
+                    if _url == GTM_PROBE_AGGREGATE_KEY:
+                        continue
+                    if not isinstance(value, dict):
+                        continue
+                    page_count += 1
+                    if value.get("detected") or value.get("gtm_container_detected"):
+                        gtm_detected = True
+                    dl = value.get("data_layer") or []
+                    ga4 = value.get("ga4_events") or value.get("ga4_hits") or []
+                    if isinstance(dl, list):
+                        total_data_layer_items += len(dl)
+                    if isinstance(ga4, list):
+                        total_ga4_hits += len(ga4)
+        final_msg = (
+            "FINAL ANALYTICS CHECK (gate) "
+            f"gtm_detected={gtm_detected} "
+            f"total_data_layer_items={total_data_layer_items} "
+            f"total_ga4_hits={total_ga4_hits} "
+            f"pages_scanned_in_web_data={page_count}"
+        )
+        logger.info(final_msg)
+        log_capture.add_log(f"INFO: {final_msg}")
+        analytics_detected = (
+            gtm_detected or total_data_layer_items > 0 or total_ga4_hits > 0
+        )
+        if analytics_detected:
+            return True, ""
+        return False, "Analytics not integrated. Please implement GTM/GA4 before validation."
     for url, value in web_data.items():
         if not isinstance(value, dict):
             continue
-        if validation_type == "gtm":
-            dl = value.get("data_layer") or []
-            ga4 = value.get("ga4_events") or []
-            if (isinstance(dl, list) and len(dl) > 0) or (isinstance(ga4, list) and len(ga4) > 0):
-                return True, ""
-        else:
-            console_data = value.get("console_data") or []
-            evt = value.get("event_name_tracking")
-            events = evt.get("event", []) if isinstance(evt, dict) else (evt if isinstance(evt, list) else [])
-            if (isinstance(console_data, list) and len(console_data) > 0):
-                return True, ""
-            if isinstance(events, list) and len(events) > 0:
-                return True, ""
-    analytics_name = "GTM/GA4" if validation_type == "gtm" else "Adobe Analytics"
+        console_data = value.get("console_data") or []
+        evt = value.get("event_name_tracking")
+        events = evt.get("event", []) if isinstance(evt, dict) else (evt if isinstance(evt, list) else [])
+        if isinstance(console_data, list) and len(console_data) > 0:
+            return True, ""
+        if isinstance(events, list) and len(events) > 0:
+            return True, ""
+    analytics_name = "Adobe Analytics"
     return False, f"Analytics not integrated. Please implement {analytics_name} before validation."
 
 def _fetch_project_data_from_db(project_id: int) -> tuple[str, str, list]:
@@ -551,6 +576,57 @@ def _fetch_project_data_from_db(project_id: int) -> tuple[str, str, list]:
     
     return project_title, project_domain_url, events_data
 
+
+def _analytics_tool_to_validation_type(tool: Optional[str]) -> str:
+    """Map DB project_analytics_tool to validation_type used by validate-sync."""
+    t = (tool or "").strip().lower()
+    if not t:
+        return "adobe"
+    if "google tag manager" in t or t == "gtm" or t.startswith("gtm "):
+        return "gtm"
+    return "adobe"
+
+
+def _fetch_project_analytics_tool(project_id: int) -> Optional[str]:
+    """Load project_analytics_tool for a project id; None if missing or DB error."""
+    try:
+        if MYSQL_CONFIG:
+            db_host = (MYSQL_CONFIG.get("host") or "").strip()
+            db_user = (MYSQL_CONFIG.get("user") or "").strip()
+            db_password = (MYSQL_CONFIG.get("password") or "")
+            db_name = (MYSQL_CONFIG.get("database") or "").strip()
+        else:
+            db_host = (os.environ.get("DB_HOST") or "").strip()
+            db_user = (os.environ.get("DB_USER") or "").strip()
+            db_password = os.environ.get("DB_PASSWORD") or ""
+            db_name = (os.environ.get("DB_NAME") or "acc_xdr").strip()
+        if isinstance(db_password, str):
+            db_password = db_password.strip().strip('"').strip("'")
+        if not db_host or not db_user or not db_password:
+            logger.warning("analytics_tool fetch skipped: DB credentials not configured")
+            return None
+        connection = pymysql.connect(
+            host=db_host,
+            user=db_user,
+            password=db_password,
+            database=db_name,
+            connect_timeout=10,
+        )
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT project_analytics_tool FROM acc_xdr.projects WHERE id=%s",
+            (project_id,),
+        )
+        row = cursor.fetchone()
+        cursor.close()
+        connection.close()
+        if row and row[0] is not None:
+            return str(row[0]).strip() or None
+    except Exception as exc:
+        logger.warning("Could not fetch project_analytics_tool for project %s: %s", project_id, exc)
+    return None
+
+
 def _build_validation_response(
     events_data: list, 
     project_title: str, 
@@ -623,8 +699,20 @@ async def validate_synchronous(request: ValidationRequest):
             project_id = request.project_id
             url = normalize_website_url(request.website_url)
 
-        headless_mode = getattr(request, 'headless', True)
-        validation_type = (getattr(request, 'validation_type', None) or "adobe").strip().lower()
+        headless_mode = request.headless if request.headless is not None else False
+        vt_raw = getattr(request, "validation_type", None)
+        vt_str = (str(vt_raw).strip() if vt_raw is not None else "")
+        if project_id and not vt_str:
+            tool = _fetch_project_analytics_tool(project_id)
+            validation_type = _analytics_tool_to_validation_type(tool)
+            logger.info(
+                "validation_type inferred from DB project_id=%s analytics_tool=%r -> %s",
+                project_id,
+                tool,
+                validation_type,
+            )
+        else:
+            validation_type = (vt_str or "adobe").strip().lower()
         print(f"INFO: Running in {'headless' if headless_mode else 'visible'} mode")
         print(f"INFO: Validation type: {validation_type}")
 
@@ -657,13 +745,19 @@ async def validate_synchronous(request: ValidationRequest):
         if not has_analytics:
             log_capture.add_log(f"INFO: Analytics not detected. Skipping validation: {analytics_msg}")
             logger.info(f"Analytics not detected. Skipping validation: {analytics_msg}")
+            _write_analytics_skip_outputs(total_pages, scanned_pages, analytics_msg, web_data)
             raise HTTPException(status_code=400, detail=analytics_msg)
 
         _raise_if_validation_cancelled()
 
         # Run validation - use json.dumps for dict (GTM/Adobe both return dict)
         try:
-            web_data_str = json.dumps(web_data) if isinstance(web_data, dict) else str(web_data)
+            logger.info("VALIDATION PAYLOAD: %s", web_data)
+            web_data_str = (
+                json.dumps(web_data, default=str, ensure_ascii=False)
+                if isinstance(web_data, dict)
+                else str(web_data)
+            )
             validation_results = await _run_validation_service(
                 validation_service, total_pages, scanned_pages, web_data_str, project_id
             )
@@ -781,13 +875,21 @@ async def _perform_auto_validation(project_id, website_url, db_connected):
     print("🚀 AUTO-VALIDATION: No results found, running validation automatically...")
     
     try:
-        # Create validation request
+        tool = _fetch_project_analytics_tool(project_id)
+        vtype = _analytics_tool_to_validation_type(tool)
+        logger.info(
+            "AUTO-VALIDATION project_id=%s inferred validation_type=%s from analytics_tool=%r",
+            project_id,
+            vtype,
+            tool,
+        )
         validation_request = ValidationRequest(
             project_id=project_id,
             website_url=website_url,
-            headless=True
+            headless=False,
+            validation_type=vtype,
         )
-        
+
         # Run validation
         await validate_synchronous(validation_request)
         logger.info("AUTO-VALIDATION: Validation completed successfully")
@@ -952,7 +1054,7 @@ async def get_validation_status():
 async def validate_custom_config(
     project_id: int,
     website_url: str,
-    headless: bool = True,
+    headless: bool = False,
     validation_type: str = "adobe"
 ):
     """
@@ -969,19 +1071,17 @@ async def validate_custom_config(
 
 
 @router.post("/validate-gtm")
-async def validate_gtm(
-    project_id: int,
-    website_url: str,
-    headless: bool = True
-):
-    """Convenience endpoint for GTM/GA4 validation."""
-    request = ValidationRequest(
-        project_id=project_id,
-        website_url=normalize_website_url(website_url),
-        headless=headless,
-        validation_type="gtm"
+async def validate_gtm(request: ValidationRequest):
+    """GTM/GA4 validation; same JSON body as validate-sync (client sends POST body, not query)."""
+    url = normalize_website_url(request.website_url) if request.website_url else None
+    merged = ValidationRequest(
+        project_id=request.project_id,
+        website_url=url,
+        headless=request.headless if request.headless is not None else False,
+        validation_type="gtm",
     )
-    return await validate_synchronous(request)
+    logger.info("validate-gtm: project_id=%s website_url=%s", merged.project_id, merged.website_url)
+    return await validate_synchronous(merged)
 
 @router.get("/download/{filename}")
 async def download_file(filename: str):
@@ -1063,7 +1163,7 @@ async def get_raw_file_content(filename: str):
 async def validate_batch(
     urls: List[str],
     project_id: int,
-    headless: bool = True,
+    headless: bool = False,
     validation_type: str = "adobe"
 ):
     """

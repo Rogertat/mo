@@ -257,7 +257,7 @@ export default function XrapperResultsPage() {
     const validationPayload = {
       project_id: storedProjectId ?? undefined,
       website_url: normalizedUrl || undefined,
-      headless: true,
+      headless: false,
     }
 
     const pending = beginValidateSyncRequest(validationPayload)
