@@ -2,39 +2,50 @@
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Switch } from "@/components/ui/switch"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
-import { UserIcon, SettingsIcon, Bell, Shield, Edit, FileText, Check } from "lucide-react" // Added Check icon
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
+import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect } from "react"
-import { addUser, getUsers, type User, type UserRole, type UserFeature } from "@/app/actions"
+import { addUser, deleteUser, getUsers, setUserStatus, updateUser, type User, type UserRole } from "@/app/actions"
 import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 
-const allFeatures: UserFeature[] = [
-  "manage-roles",
-  "view-analytics",
-  "smartassist-intelligence-center",
-  "leave-feedback",
-  "content-control",
-  "setup-wizard",
-  "edit-targeting-script",
-  "preview-pages",
-  "approve-actions",
-  "manage-products",
-  "look-feel-customization",
-  "approve-reject-updates",
-  "setup-access",
-]
-
 export default function SettingsPage() {
+  const [settingsTab, setSettingsTab] = useState<"users" | "integrations">("users")
   const [users, setUsers] = useState<User[]>([])
   const [addUserState, setAddUserState] = useState<{ success?: boolean; message?: string } | null>(null)
   const [isAddingUser, setIsAddingUser] = useState(false)
+  const [search, setSearch] = useState("")
+  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "inactive">("all")
+  const [roleFilter, setRoleFilter] = useState<"all" | UserRole>("all")
+  const [createOpen, setCreateOpen] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({})
+  const [newUserPassword, setNewUserPassword] = useState("")
+  const [newUserPasswordConfirm, setNewUserPasswordConfirm] = useState("")
+  const [editOpen, setEditOpen] = useState(false)
+  const [editingUser, setEditingUser] = useState<User | null>(null)
+  const [editName, setEditName] = useState("")
+  const [editEmail, setEditEmail] = useState("")
+  const [editStatus, setEditStatus] = useState<"active" | "inactive">("active")
+  const [editRole, setEditRole] = useState<UserRole>("admin")
+  const [editPassword, setEditPassword] = useState("")
+  const [editPasswordConfirm, setEditPasswordConfirm] = useState("")
+  const [isEditingUser, setIsEditingUser] = useState(false)
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deletingUser, setDeletingUser] = useState<User | null>(null)
+  const [isDeletingUser, setIsDeletingUser] = useState(false)
+
+  const [activeIntegration, setActiveIntegration] = useState<"sso" | null>(null)
+  const [ssoBasicOpen, setSsoBasicOpen] = useState(true)
+  const [ssoEnabled, setSsoEnabled] = useState(true)
+  const [ssoEntryPointUrl, setSsoEntryPointUrl] = useState("")
+  const [ssoIssuerEntityId, setSsoIssuerEntityId] = useState("")
+  const [ssoAcsUrl, setSsoAcsUrl] = useState("")
+  const [ssoSloUrl, setSsoSloUrl] = useState("")
 
   const handleAddUser = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -45,11 +56,11 @@ export default function SettingsPage() {
       email: (formData.get("email") as string)?.trim() ?? newUserEmail,
       role: newUserRole,
       status: newUserStatus,
-      features: newUserFeatures,
+      features: [],
     }
     setIsAddingUser(true)
     setAddUserState(null)
-    const result = await addUser(userData)
+    const result = await addUser({ ...(userData as any), password: newUserPassword })
     setAddUserState(result)
     setIsAddingUser(false)
   }
@@ -58,7 +69,22 @@ export default function SettingsPage() {
   const [newUserEmail, setNewUserEmail] = useState("")
   const [newUserRole, setNewUserRole] = useState<UserRole>("viewer")
   const [newUserStatus, setNewUserStatus] = useState<"active" | "inactive">("active") // New state for status
-  const [newUserFeatures, setNewUserFeatures] = useState<UserFeature[]>([])
+
+  const openEdit = (u: User) => {
+    setEditingUser(u)
+    setEditName(u.name ?? "")
+    setEditEmail(u.email ?? "")
+    setEditStatus(u.status ?? "active")
+    setEditRole((u.role as UserRole) ?? "admin")
+    setEditPassword("")
+    setEditPasswordConfirm("")
+    setEditOpen(true)
+  }
+
+  const openDelete = (u: User) => {
+    setDeletingUser(u)
+    setDeleteOpen(true)
+  }
 
   useEffect(() => {
     const fetchUsers = async () => {
@@ -80,7 +106,8 @@ export default function SettingsPage() {
       setNewUserEmail("")
       setNewUserRole("viewer")
       setNewUserStatus("active") // Reset status
-      setNewUserFeatures([])
+      setNewUserPassword("")
+      setNewUserPasswordConfirm("")
       // Re-fetch users to update the list
       const fetchUsers = async () => {
         const fetchedUsers = await getUsers()
@@ -96,354 +123,775 @@ export default function SettingsPage() {
     }
   }, [addUserState])
 
-  const handleFeatureChange = (feature: UserFeature, checked: boolean) => {
-    setNewUserFeatures((prev) => (checked ? [...prev, feature] : prev.filter((f) => f !== feature)))
+  const normalizeId = (id: User["id"]) => String(id)
+
+  const getInitials = (name: string) => {
+    const parts = name.trim().split(/\s+/).filter(Boolean)
+    if (parts.length === 0) return "?"
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase()
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase()
+  }
+
+  const formatCreated = (u: User) => {
+    const anyU = u as any
+    const candidate: string | undefined =
+      (typeof anyU.created_date === "string" ? anyU.created_date : undefined) ??
+      (typeof anyU.created_date?.toString === "function" ? String(anyU.created_date) : undefined) ??
+      (typeof anyU.createdAt === "string" ? anyU.createdAt : undefined)
+    if (!candidate) return "—"
+    const d = new Date(candidate)
+    if (Number.isNaN(d.getTime())) return "—"
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "2-digit", day: "2-digit" })
+  }
+
+  const filteredUsers = users.filter((u) => {
+    const q = search.trim().toLowerCase()
+    const matchesQuery = !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q)
+    const matchesStatus = statusFilter === "all" ? true : u.status === statusFilter
+    const matchesRole = roleFilter === "all" ? true : u.role === roleFilter
+    return matchesQuery && matchesStatus && matchesRole
+  })
+
+  const allVisibleSelected =
+    filteredUsers.length > 0 && filteredUsers.every((u) => selectedIds[normalizeId(u.id)])
+
+  const toggleSelectAllVisible = (checked: boolean) => {
+    const next = { ...selectedIds }
+    for (const u of filteredUsers) {
+      next[normalizeId(u.id)] = checked
+    }
+    setSelectedIds(next)
   }
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center space-x-2">
         <SidebarTrigger />
-        <h2 className="text-3xl font-bold tracking-tight">Settings</h2>
+        <div className="flex flex-col gap-3">
+          <div>
+            <h2 className="text-3xl font-bold tracking-tight">Settings</h2>
+          </div>
+
+          <div className="inline-flex items-center rounded-lg border bg-muted/30 p-1 w-fit">
+            <button
+              type="button"
+              onClick={() => setSettingsTab("users")}
+              className={[
+                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                settingsTab === "users"
+                  ? "bg-green-600 text-white shadow"
+                  : "text-muted-foreground hover:text-foreground",
+              ].join(" ")}
+            >
+              <Users className="h-4 w-4" />
+              User Management
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsTab("integrations")}
+              className={[
+                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                settingsTab === "integrations"
+                  ? "bg-green-600 text-white shadow"
+                  : "text-muted-foreground hover:text-foreground",
+              ].join(" ")}
+            >
+              <Settings className="h-4 w-4" />
+              Integrations
+            </button>
+          </div>
+        </div>
       </div>
 
-      <Tabs defaultValue="profile" className="space-y-6">
-        <TabsList className="grid w-full grid-cols-5">
-          <TabsTrigger value="profile">Profile</TabsTrigger>
-          <TabsTrigger value="defaults">Defaults</TabsTrigger>
-          <TabsTrigger value="integration">Integration</TabsTrigger>
-          <TabsTrigger value="notification">Notification</TabsTrigger>
-          <TabsTrigger value="roles">Roles & Permissions</TabsTrigger>
-        </TabsList>
-
-        <TabsContent value="profile" className="space-y-4">
-          <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-              <UserIcon className="h-5 w-5" />
-              Profile Settings
-            </h3>
-          </div>
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="name">Name</Label>
-                <Input id="name" defaultValue="John Doe" />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <Input id="email" type="email" defaultValue="john@example.com" />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="password">Password</Label>
-              <Input id="password" type="password" placeholder="••••••••" />
-            </div>
-            <Button>Update Profile</Button>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="defaults" className="space-y-4">
-          <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-              <SettingsIcon className="h-5 w-5" />
-              Project Defaults
-            </h3>
-          </div>
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="space-y-2">
-                <Label htmlFor="defaultEnvironment">Default Environment</Label>
-                <Select>
-                  <SelectTrigger>
-                    <SelectValue placeholder="Select environment" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="development">Development</SelectItem>
-                    <SelectItem value="staging">Staging</SelectItem>
-                    <SelectItem value="production">Production</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="defaultDomain">Default Domain URL</Label>
-                <Input id="defaultDomain" placeholder="https://example.com" />
-              </div>
-            </div>
-            <div className="space-y-2">
-              <Label htmlFor="dataLayerNaming">Default Data Layer Naming Conventions</Label>
-              <Input id="dataLayerNaming" placeholder="dataLayer" />
-            </div>
-            <Button>Save Defaults</Button>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="integration" className="space-y-4">
-          <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight">Analytics Integration</h3>
-          </div>
+      {settingsTab === "users" && (
+        <>
           <div className="space-y-6">
-            <div className="space-y-4">
-              <h4 className="text-sm font-medium">Google Analytics 4</h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="ga4Property">Property Name</Label>
-                  <Input id="ga4Property" placeholder="GA4 Property Name" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ga4Token">Bearer Token</Label>
-                  <Input id="ga4Token" type="password" placeholder="••••••••" />
-                </div>
-              </div>
+            <div className="space-y-1">
+              <h3 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
+                <Shield className="h-5 w-5" />
+                User Management
+              </h3>
             </div>
-
-            <Separator />
 
             <div className="space-y-4">
-              <h4 className="text-sm font-medium">Adobe Analytics</h4>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="adobeOrgId">Organization ID</Label>
-                  <Input id="adobeOrgId" placeholder="Adobe Org ID" />
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h4 className="text-2xl font-bold">All Users</h4>
+                  <p className="text-muted-foreground">Manage existing user accounts and their permissions.</p>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="adobeReportSuite">Report Suite Name</Label>
-                  <Input id="adobeReportSuite" placeholder="Report Suite" />
-                </div>
-              </div>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="adobeCompanyId">Company ID</Label>
-                  <Input id="adobeCompanyId" placeholder="Company ID" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="adobeSecretKey">Secret Key</Label>
-                  <Input id="adobeSecretKey" type="password" placeholder="••••••••" />
-                </div>
-              </div>
-            </div>
-
-            <Button>Update Credentials</Button>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="notification" className="space-y-4">
-          <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-              <Bell className="h-5 w-5" />
-              Notification Settings
-            </h3>
-          </div>
-          <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label htmlFor="tagSuccess">Tag Success Alerts</Label>
-                <p className="text-sm text-muted-foreground">Get notified when tags are successfully deployed</p>
-              </div>
-              <Switch id="tagSuccess" />
-            </div>
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label htmlFor="tagFailure">Tag Failure Alerts</Label>
-                <p className="text-sm text-muted-foreground">Get notified when tag deployment fails</p>
-              </div>
-              <Switch id="tagFailure" />
-            </div>
-            <div className="flex items-center justify-between">
-              <div className="space-y-0.5">
-                <Label htmlFor="validationComplete">Validation Complete</Label>
-                <p className="text-sm text-muted-foreground">Get notified when validation processes complete</p>
-              </div>
-              <Switch id="validationComplete" />
-            </div>
-          </div>
-        </TabsContent>
-
-        <TabsContent value="roles" className="space-y-6">
-          <div className="space-y-1">
-            <h3 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
-              <Shield className="h-5 w-5" />
-              User Roles & Permissions
-            </h3>
-          </div>
-
-          {/* Add/Edit Team Member Section */}
-          <div className="space-y-4">
-            <h4 className="text-2xl font-bold">Add/Edit Team Member</h4>
-            <p className="text-muted-foreground">
-              Fill in the details to add a new team member or modify an existing one.
-            </p>
-            <form onSubmit={handleAddUser} className="space-y-6">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="newUserName">Full Name</Label>
-                  <Input
-                    id="newUserName"
-                    name="name"
-                    placeholder="Example: John Doe"
-                    required
-                    value={newUserName}
-                    onChange={(e) => setNewUserName(e.target.value)}
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="newUserEmail">Email Address</Label>
-                  <Input
-                    id="newUserEmail"
-                    name="email"
-                    type="email"
-                    placeholder="Example: john.doe@example.com"
-                    required
-                    value={newUserEmail}
-                    onChange={(e) => setNewUserEmail(e.target.value)}
-                  />
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="space-y-2">
-                  <Label htmlFor="newUserRole">Assign Role</Label>
-                  <Select
-                    name="role"
-                    value={newUserRole}
-                    onValueChange={(value: UserRole) => setNewUserRole(value)}
-                    required
-                  >
-                    <SelectTrigger className="data-[state=open]:border-primary data-[state=open]:ring-primary">
-                      <SelectValue placeholder="Select role" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="admin">Admin</SelectItem>
-                      <SelectItem value="editor">Editor</SelectItem>
-                      <SelectItem value="viewer">Viewer</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="newUserStatus">Status</Label>
-                  <Select
-                    name="status"
-                    value={newUserStatus}
-                    onValueChange={(value: "active" | "inactive") => setNewUserStatus(value)}
-                    required
-                  >
-                    <SelectTrigger>
-                      <SelectValue placeholder="Select status" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="active">Active</SelectItem>
-                      <SelectItem value="inactive">Inactive</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <h4 className="text-xl font-semibold">
-                  Feature Permissions for {newUserRole.charAt(0).toUpperCase() + newUserRole.slice(1)}
-                </h4>
-                <p className="text-muted-foreground">Customize specific feature access for this user.</p>
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                  {allFeatures.map((feature) => (
-                    <Label
-                      key={feature}
-                      htmlFor={`feature-${feature}`}
-                      className="flex items-center gap-2 cursor-pointer py-1 px-2 rounded-sm"
-                    >
-                      <Checkbox
-                        id={`feature-${feature}`}
-                        checked={newUserFeatures.includes(feature)}
-                        onCheckedChange={(checked) => handleFeatureChange(feature, checked as boolean)}
-                        className="data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground"
-                      />
-                      {feature
-                        .split("-")
-                        .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-                        .join(" ")}
-                    </Label>
-                  ))}
-                </div>
-                {/* Hidden input to pass selected features as a comma-separated string to FormData */}
-                <input type="hidden" name="features" value={newUserFeatures.join(",")} />
-              </div>
-
-              <div className="flex justify-start space-x-2">
-                <Button
-                  type="submit"
-                  disabled={isAddingUser}
-                  className="bg-primary text-primary-foreground hover:bg-primary/90"
-                >
-                  <Check className="mr-2 h-4 w-4" />
-                  {isAddingUser ? "Saving..." : "Save Team Member"}
+                <Button type="button" className="bg-green-600 hover:bg-green-700" onClick={() => setCreateOpen(true)}>
+                  + Create User
                 </Button>
-                <Button type="button" variant="outline">
+              </div>
+
+              <Separator />
+
+              <div className="space-y-4">
+                <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+                  <div className="relative w-full md:flex-1">
+                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                    <Input
+                      className="pl-9"
+                      placeholder="Search by name or email..."
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                    />
+                  </div>
+                  <div className="flex gap-3">
+                    <Select value={roleFilter} onValueChange={(v: "all" | UserRole) => setRoleFilter(v)}>
+                      <SelectTrigger className="w-[160px]">
+                        <SelectValue placeholder="All Roles" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Roles</SelectItem>
+                        <SelectItem value="admin">Admin</SelectItem>
+                        <SelectItem value="editor">Editor</SelectItem>
+                        <SelectItem value="viewer">Viewer</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select
+                      value={statusFilter}
+                      onValueChange={(v: "all" | "active" | "inactive") => setStatusFilter(v)}
+                    >
+                      <SelectTrigger className="w-[160px]">
+                        <SelectValue placeholder="All Status" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All Status</SelectItem>
+                        <SelectItem value="active">Active</SelectItem>
+                        <SelectItem value="inactive">Deactivated</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="rounded-md border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead className="w-[40px]">
+                          <Checkbox checked={allVisibleSelected} onCheckedChange={(v) => toggleSelectAllVisible(!!v)} />
+                        </TableHead>
+                        <TableHead>USER</TableHead>
+                        <TableHead>ROLE</TableHead>
+                        <TableHead>STATUS</TableHead>
+                        <TableHead>CREATED</TableHead>
+                        <TableHead className="text-right">ACTIONS</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredUsers.map((user) => (
+                        <TableRow key={user.id}>
+                          <TableCell>
+                            <Checkbox
+                              checked={!!selectedIds[normalizeId(user.id)]}
+                              onCheckedChange={(v) =>
+                                setSelectedIds((prev) => ({ ...prev, [normalizeId(user.id)]: !!v }))
+                              }
+                            />
+                          </TableCell>
+                          <TableCell>
+                            <div className="flex items-center gap-3">
+                              <div className="h-8 w-8 rounded-full bg-green-600/10 border border-green-600/20 flex items-center justify-center text-green-700 font-semibold text-xs">
+                                {getInitials(user.name)}
+                              </div>
+                              <div className="flex flex-col">
+                                <span className="font-medium">{user.name}</span>
+                                <span className="text-xs text-muted-foreground">{user.email}</span>
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant="outline">{user.role.charAt(0).toUpperCase() + user.role.slice(1)}</Badge>
+                          </TableCell>
+                          <TableCell>
+                            <Badge
+                              className={
+                                user.status === "active"
+                                  ? "bg-green-600/10 text-green-700 border border-green-600/20 hover:bg-green-600/10"
+                                  : "bg-red-600/10 text-red-700 border border-red-600/20 hover:bg-red-600/10"
+                              }
+                              variant="outline"
+                            >
+                              {user.status === "active" ? "Active" : "Deactivated"}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>{formatCreated(user)}</TableCell>
+                          <TableCell>
+                            <div className="flex items-center justify-end gap-2">
+                              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(user)}>
+                                <Pencil className="h-4 w-4" />
+                                <span className="sr-only">Edit user</span>
+                              </Button>
+                              <Button variant="ghost" size="icon" className="h-8 w-8">
+                                <Eye className="h-4 w-4" />
+                                <span className="sr-only">View user</span>
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                className="h-8 w-8 text-red-600 hover:text-red-700"
+                                onClick={() => openDelete(user)}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                                <span className="sr-only">Delete user</span>
+                              </Button>
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+            <DialogContent className="sm:max-w-xl">
+              <DialogHeader>
+                <DialogTitle>Create User</DialogTitle>
+                <DialogDescription>Add a new user account.</DialogDescription>
+              </DialogHeader>
+
+              <form
+                onSubmit={async (e) => {
+                  if (newUserPassword !== newUserPasswordConfirm) {
+                    e.preventDefault()
+                    toast({
+                      title: "Error",
+                      description: "Passwords do not match",
+                      variant: "destructive",
+                    })
+                    return
+                  }
+                  await handleAddUser(e)
+                  // Close only on success (toast handled by effect)
+                  // addUserState updates async; close optimistically if no errors were returned by addUser()
+                  setCreateOpen(false)
+                }}
+                className="space-y-6"
+              >
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="newUserName">Full Name</Label>
+                    <Input
+                      id="newUserName"
+                      name="name"
+                      placeholder="Example: John Doe"
+                      required
+                      value={newUserName}
+                      onChange={(e) => setNewUserName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="newUserEmail">Email Address</Label>
+                    <Input
+                      id="newUserEmail"
+                      name="email"
+                      type="email"
+                      placeholder="Example: john.doe@example.com"
+                      required
+                      value={newUserEmail}
+                      onChange={(e) => setNewUserEmail(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="newUserRole">Role</Label>
+                    <Select value={newUserRole} onValueChange={(value: UserRole) => setNewUserRole(value)} required>
+                      <SelectTrigger className="data-[state=open]:border-primary data-[state=open]:ring-primary">
+                        <SelectValue placeholder="Select role" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="admin">Admin</SelectItem>
+                        <SelectItem value="editor">Editor</SelectItem>
+                        <SelectItem value="viewer">Viewer</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="newUserStatus">Status</Label>
+                    <Select
+                      value={newUserStatus}
+                      onValueChange={(value: "active" | "inactive") => setNewUserStatus(value)}
+                      required
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select status" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="active">Active</SelectItem>
+                        <SelectItem value="inactive">Deactivated</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="newUserPassword">Password</Label>
+                    <Input
+                      id="newUserPassword"
+                      type="password"
+                      placeholder="Minimum 8 characters"
+                      required
+                      value={newUserPassword}
+                      onChange={(e) => setNewUserPassword(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="newUserPasswordConfirm">Confirm Password</Label>
+                    <Input
+                      id="newUserPasswordConfirm"
+                      type="password"
+                      placeholder="Re-enter password"
+                      required
+                      value={newUserPasswordConfirm}
+                      onChange={(e) => setNewUserPasswordConfirm(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={isAddingUser} className="bg-green-600 hover:bg-green-700">
+                    <Check className="mr-2 h-4 w-4" />
+                    {isAddingUser ? "Saving..." : "Save User"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog
+            open={editOpen}
+            onOpenChange={(open) => {
+              setEditOpen(open)
+              if (!open) {
+                setEditingUser(null)
+                setEditPassword("")
+                setEditPasswordConfirm("")
+              }
+            }}
+          >
+            <DialogContent className="sm:max-w-xl">
+              <DialogHeader>
+                <DialogTitle>Edit User</DialogTitle>
+                <DialogDescription>Update user details.</DialogDescription>
+              </DialogHeader>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault()
+                  if (!editingUser) return
+
+                  if (editPassword !== editPasswordConfirm) {
+                    toast({
+                      title: "Error",
+                      description: "Passwords do not match",
+                      variant: "destructive",
+                    })
+                    return
+                  }
+
+                  setIsEditingUser(true)
+                  const res = await updateUser(editingUser.id, {
+                    name: editName,
+                    email: editEmail,
+                    role: editRole,
+                    password: editPassword.trim().length ? editPassword : undefined,
+                  })
+
+                  if (!res.success) {
+                    setIsEditingUser(false)
+                    toast({
+                      title: "Error",
+                      description: res.message || "Failed to update user",
+                      variant: "destructive",
+                    })
+                    return
+                  }
+
+                  const desiredActive = editStatus === "active"
+                  if (desiredActive !== (editingUser.status === "active")) {
+                    const statusRes = await setUserStatus(editingUser.id, desiredActive)
+                    if (!statusRes.success) {
+                      setIsEditingUser(false)
+                      toast({
+                        title: "Error",
+                        description: statusRes.message || "Failed to update user status",
+                        variant: "destructive",
+                      })
+                      return
+                    }
+                  }
+
+                  const fetched = await getUsers()
+                  setUsers(fetched)
+                  setIsEditingUser(false)
+                  setEditOpen(false)
+                  toast({
+                    title: "Updated",
+                    description: "User updated successfully",
+                    variant: "default",
+                  })
+                }}
+                className="space-y-6"
+              >
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="editUserName">Full Name</Label>
+                    <Input
+                      id="editUserName"
+                      placeholder="Example: John Doe"
+                      required
+                      value={editName}
+                      onChange={(e) => setEditName(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="editUserEmail">Email Address</Label>
+                    <Input
+                      id="editUserEmail"
+                      type="email"
+                      placeholder="Example: john.doe@example.com"
+                      required
+                      value={editEmail}
+                      onChange={(e) => setEditEmail(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="editUserStatus">Status</Label>
+                    <Select value={editStatus} onValueChange={(v: "active" | "inactive") => setEditStatus(v)}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select status" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="active">Active</SelectItem>
+                        <SelectItem value="inactive">Deactivated</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <Label>Role</Label>
+                    <Select value={editRole} onValueChange={(v: UserRole) => setEditRole(v)}>
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select role" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="admin">Admin</SelectItem>
+                        <SelectItem value="editor">Editor</SelectItem>
+                        <SelectItem value="viewer">Viewer</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor="editUserPassword">New Password (optional)</Label>
+                    <Input
+                      id="editUserPassword"
+                      type="password"
+                      placeholder="Leave blank to keep existing"
+                      value={editPassword}
+                      onChange={(e) => setEditPassword(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="editUserPasswordConfirm">Confirm Password</Label>
+                    <Input
+                      id="editUserPasswordConfirm"
+                      type="password"
+                      placeholder="Re-enter new password"
+                      value={editPasswordConfirm}
+                      onChange={(e) => setEditPasswordConfirm(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <DialogFooter>
+                  <Button type="button" variant="outline" onClick={() => setEditOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button type="submit" disabled={isEditingUser} className="bg-green-600 hover:bg-green-700">
+                    <Check className="mr-2 h-4 w-4" />
+                    {isEditingUser ? "Saving..." : "Save Changes"}
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog
+            open={deleteOpen}
+            onOpenChange={(open) => {
+              setDeleteOpen(open)
+              if (!open) setDeletingUser(null)
+            }}
+          >
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Delete User</DialogTitle>
+                <DialogDescription>
+                  {deletingUser
+                    ? `Are you sure you want to delete ${deletingUser.name} (${deletingUser.email})? This action cannot be undone.`
+                    : "Are you sure you want to delete this user? This action cannot be undone."}
+                </DialogDescription>
+              </DialogHeader>
+
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setDeleteOpen(false)}>
                   Cancel
                 </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={!deletingUser || isDeletingUser}
+                  onClick={async () => {
+                    if (!deletingUser) return
+                    setIsDeletingUser(true)
+                    const res = await deleteUser(deletingUser.id)
+                    if (!res.success) {
+                      setIsDeletingUser(false)
+                      toast({
+                        title: "Error",
+                        description: res.message || "Failed to delete user",
+                        variant: "destructive",
+                      })
+                      return
+                    }
+
+                    const fetched = await getUsers()
+                    setUsers(fetched)
+                    setIsDeletingUser(false)
+                    setDeleteOpen(false)
+                    toast({
+                      title: "Deleted",
+                      description: "User deleted successfully",
+                      variant: "default",
+                    })
+                  }}
+                >
+                  {isDeletingUser ? "Deleting..." : "Delete"}
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+        </>
+      )}
+
+      {settingsTab === "integrations" && (
+        <div className="space-y-6">
+          {activeIntegration === null ? (
+            <>
+              <div className="space-y-1">
+                <h3 className="text-2xl font-semibold tracking-tight">Integrations</h3>
+                <p className="text-sm text-muted-foreground">
+                  Configure integrations and authentication for secure user access.
+                </p>
               </div>
-            </form>
-          </div>
 
-          <Separator />
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6">
+                <button
+                  type="button"
+                  onClick={() => setActiveIntegration("sso")}
+                  className="text-left rounded-2xl border bg-white/60 hover:bg-white transition-colors shadow-sm p-10 min-h-[220px] md:col-span-2 xl:col-span-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <div className="flex flex-col items-center text-center gap-5 h-full justify-center">
+                    <div className="h-14 w-14 rounded-full bg-green-600/10 border border-green-600/20 flex items-center justify-center">
+                      <Shield className="h-7 w-7 text-green-700" />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-xl font-semibold tracking-tight">SSO</div>
+                      <div className="text-base text-muted-foreground max-w-[44ch]">
+                        Configure Single Sign-On (SAML/OIDC) authentication for secure user access.
+                      </div>
+                    </div>
+                  </div>
+                </button>
+              </div>
+            </>
+          ) : (
+            <div className="space-y-6">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                <div className="flex items-center gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setActiveIntegration(null)}
+                    className="h-10 px-3"
+                  >
+                    <ChevronLeft className="h-4 w-4 mr-1" />
+                    Back
+                  </Button>
+                  <div>
+                    <h3 className="text-2xl font-semibold tracking-tight">SSO Details</h3>
+                  </div>
+                </div>
 
-          {/* Existing Users Section */}
-          <div className="space-y-4">
-            <h4 className="text-xl font-semibold">Existing Users</h4>
-            <div className="rounded-md border">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Name</TableHead>
-                    <TableHead>Email</TableHead>
-                    <TableHead>Role</TableHead>
-                    <TableHead>Status</TableHead> {/* Added Status column */}
-                    <TableHead>Features</TableHead>
-                    <TableHead>Actions</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {users.map((user) => (
-                    <TableRow key={user.id}>
-                      <TableCell className="font-medium">{user.name}</TableCell>
-                      <TableCell>{user.email}</TableCell>
-                      <TableCell>
-                        <Badge variant="outline">{user.role.charAt(0).toUpperCase() + user.role.slice(1)}</Badge>
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant={user.status === "active" ? "default" : "secondary"}>
-                          {user.status.charAt(0).toUpperCase() + user.status.slice(1)}
-                        </Badge>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex flex-wrap gap-1">
-                          {user.features.map((feature) => (
-                            <Badge key={feature} variant="default" className="text-xs">
-                              {feature
-                                .split("-")
-                                .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
-                                .join(" ")}
-                            </Badge>
-                          ))}
+                <div className="flex items-center gap-3 flex-wrap justify-end">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setSsoBasicOpen((v) => !v)}
+                    className="h-10"
+                  >
+                    {ssoBasicOpen ? <ChevronUp className="h-4 w-4 mr-2" /> : <ChevronDown className="h-4 w-4 mr-2" />}
+                    Collapse All
+                  </Button>
+
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    onClick={() => {
+                      setSsoEnabled(false)
+                      setSsoEntryPointUrl("")
+                      setSsoIssuerEntityId("")
+                      setSsoAcsUrl("")
+                      setSsoSloUrl("")
+                      toast({
+                        title: "SSO Disabled",
+                        description: "SSO configuration has been disabled.",
+                        variant: "default",
+                      })
+                    }}
+                    className="h-10"
+                  >
+                    <Trash2 className="h-4 w-4 mr-2" />
+                    Disable SSO
+                  </Button>
+
+                  <Button
+                    type="button"
+                    onClick={() => {
+                      if (ssoEnabled) {
+                        const missing: string[] = []
+                        if (!ssoEntryPointUrl.trim()) missing.push("Entry Point URL")
+                        if (!ssoIssuerEntityId.trim()) missing.push("Issuer/Entity ID")
+                        if (!ssoAcsUrl.trim()) missing.push("Callback URL")
+
+                        if (missing.length) {
+                          toast({
+                            title: "Missing required fields",
+                            description: `Please fill: ${missing.join(", ")}`,
+                            variant: "destructive",
+                          })
+                          return
+                        }
+                      }
+
+                      toast({
+                        title: "Saved",
+                        description: "SSO configuration saved successfully.",
+                        variant: "default",
+                      })
+                    }}
+                    className="h-10 bg-green-600 hover:bg-green-700"
+                  >
+                    <Save className="h-4 w-4 mr-2" />
+                    Save
+                  </Button>
+                </div>
+              </div>
+
+              <div className="rounded-2xl border bg-white/60 shadow-sm overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setSsoBasicOpen((v) => !v)}
+                  className="w-full text-left px-6 py-4 flex items-center justify-between hover:bg-white transition-colors"
+                >
+                  <div className="text-base font-semibold">Basic Configuration</div>
+                  {ssoBasicOpen ? (
+                    <ChevronUp className="h-5 w-5 text-muted-foreground" />
+                  ) : (
+                    <ChevronDown className="h-5 w-5 text-muted-foreground" />
+                  )}
+                </button>
+
+                {ssoBasicOpen && (
+                  <div className="px-6 pb-6 space-y-6">
+                    <div className="flex items-center gap-3 pt-2">
+                      <Checkbox
+                        id="ssoEnabled"
+                        checked={ssoEnabled}
+                        onCheckedChange={(v) => setSsoEnabled(Boolean(v))}
+                      />
+                      <Label htmlFor="ssoEnabled" className="cursor-pointer">
+                        Enable SSO Authentication
+                      </Label>
+                    </div>
+
+                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                      <div className="space-y-2">
+                        <Label htmlFor="ssoEntryPointUrl">
+                          Entry Point URL (IdP SSO URL) <span className="text-red-500">*</span>
+                        </Label>
+                        <Input
+                          id="ssoEntryPointUrl"
+                          value={ssoEntryPointUrl}
+                          onChange={(e) => setSsoEntryPointUrl(e.target.value)}
+                          placeholder=""
+                          disabled={!ssoEnabled}
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="ssoIssuerEntityId">
+                          Issuer/Entity ID (SP Entity ID) <span className="text-red-500">*</span>
+                        </Label>
+                        <Input
+                          id="ssoIssuerEntityId"
+                          value={ssoIssuerEntityId}
+                          onChange={(e) => setSsoIssuerEntityId(e.target.value)}
+                          placeholder=""
+                          disabled={!ssoEnabled}
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <Label htmlFor="ssoAcsUrl">
+                          Callback URL (ACS URL) <span className="text-red-500">*</span>
+                        </Label>
+                        <Input
+                          id="ssoAcsUrl"
+                          value={ssoAcsUrl}
+                          onChange={(e) => setSsoAcsUrl(e.target.value)}
+                          placeholder=""
+                          disabled={!ssoEnabled}
+                        />
+                      </div>
+
+                      <div className="space-y-2">
+                        <div className="flex items-baseline gap-2">
+                          <Label htmlFor="ssoSloUrl">Logout URL (SLO URL)</Label>
+                          <span className="text-xs text-muted-foreground">(optional)</span>
                         </div>
-                      </TableCell>
-                      <TableCell>
-                        <div className="flex items-center space-x-2">
-                          <Button variant="ghost" size="sm">
-                            <Edit className="h-4 w-4" />
-                            <span className="sr-only">Edit user</span>
-                          </Button>
-                          <Button variant="ghost" size="sm">
-                            <FileText className="h-4 w-4" />
-                            <span className="sr-only">View user log</span>
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
+                        <Input
+                          id="ssoSloUrl"
+                          value={ssoSloUrl}
+                          onChange={(e) => setSsoSloUrl(e.target.value)}
+                          placeholder=""
+                          disabled={!ssoEnabled}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
-          </div>
-        </TabsContent>
-      </Tabs>
+          )}
+        </div>
+      )}
     </div>
   )
 }

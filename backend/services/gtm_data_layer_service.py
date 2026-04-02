@@ -207,7 +207,9 @@ class GtmDataLayerService:
                 try:
                     await page.goto(url, timeout=30000)
                     await page.wait_for_load_state("load", timeout=30000)
-                    await asyncio.sleep(2)
+                    # Give GTM/GA4 enough time to initialize and emit delayed events
+                    # (some sites fire form_start/user_engagement a few seconds after load).
+                    await asyncio.sleep(6)
 
                     data_layer = await page.evaluate("() => window.dataLayer || []")
                     if not isinstance(data_layer, list):

@@ -1138,7 +1138,9 @@ class AepWebSdkAuditEngine:
         """Run 404 tracking analysis (already has Web SDK detection)."""
         try:
             from services.page404_tracking_engine import run_404_tracking_analysis
-            return await run_404_tracking_analysis(base_url, self.audit_logger)
+            return await run_404_tracking_analysis(
+                base_url, self.audit_logger, audit_mode="aep"
+            )
         except Exception as e:
             self.audit_logger.error(f"404 tracking analysis failed: {e}")
             return None
