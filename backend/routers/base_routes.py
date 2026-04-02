@@ -3,6 +3,7 @@ from fastapi.responses import Response
 from sqlmodel import Session, select, desc, delete
 from datetime import datetime
 from typing import List, Optional, Dict, Any
+from sqlalchemy import func
 from database import get_db
 import asyncio
 import sys
@@ -12,12 +13,13 @@ from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
     UserDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
-    AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
+    AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB,
+    utc_now
 )
 from schemas import (
     Project, ProjectCreate, ProjectUpdate,
     CategoryCreate, CategoryUpdate, Platform,
-    Environment, AnalyticsTool, User, UserCreate, UserLogin,
+    Environment, AnalyticsTool, User, UserCreate, UserLogin, UserUpdate, UserStatusUpdate, BulkDeleteUsersRequest, TokenResponse,
     EventCreate, EventUpdate, Category, IndustryResponse, IndustryCreateRequest,
     Audit, AuditCreate, AuditUpdate, AuditLog, AuditLogCreate, AuditLogUpdate,
     AnalyticsPresenceAudit, AnalyticsPresenceAuditCreate, AnalyticsPresenceAuditUpdate,
@@ -28,6 +30,7 @@ from schemas import (
     DetectLaunchersRequest, DetectLaunchersResponse,
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
+from jwt_auth import create_access_token, get_current_user
 from services.comprehensive_audit_service import ComprehensiveAuditService
 import json
 import traceback
@@ -282,15 +285,21 @@ def init_admin_user(db: Session):
 
     existing = db.exec(select(UserDB).where(UserDB.email == admin_email)).first()
     if existing:
-        # Keep it simple for local dev: ensure password matches configured default
-        desired_hash = get_password_hash(admin_password)
-        if getattr(existing, "hashed_password", None) != desired_hash:
-            existing.hashed_password = desired_hash
-            # Optionally align role/name if env vars are set
-            existing.role = admin_role or existing.role
-            existing.name = admin_name or existing.name
-            db.add(existing)
-            db.commit()
+        # Keep it simple for local dev: ensure password matches configured default.
+        # IMPORTANT: bcrypt hashes are salted; never compare hashes directly.
+        try:
+            password_ok = verify_password(admin_password, getattr(existing, "hashed_password", None))
+        except Exception:
+            password_ok = False
+
+        if not password_ok:
+            existing.hashed_password = get_password_hash(admin_password)
+
+        # Optionally align role/name if env vars are set
+        existing.role = admin_role or existing.role
+        existing.name = admin_name or existing.name
+        db.add(existing)
+        db.commit()
         return
 
     admin_user = UserDB(
@@ -887,29 +896,47 @@ def update_project_status(project_id: int, status_update: Dict[str, Any], db: Se
 
 # User Management endpoints
 @router.post("/api/register", response_model=User, tags=["Users"])
-def register_user(user: UserCreate, db: Session = Depends(get_db)):
-    """Register a new user"""
+def register_user(
+    user: UserCreate,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
+    """Admin-only: create a new user (legacy endpoint)."""
+    user.role = "admin"
     # Check if user with email already exists
-    statement = select(UserDB).where(UserDB.email == user.email)
+    normalized_email = str(user.email).strip().lower()
+    statement = select(UserDB).where(func.lower(UserDB.email) == normalized_email)
     db_user = db.exec(statement).first()
     if db_user:
         raise HTTPException(status_code=400, detail="Email already registered")
     
     # Create new user
-    return create_user(db, user)
+    created = create_user(db, user)
+    created.is_active = True
+    db.add(created)
+    db.commit()
+    db.refresh(created)
+    return created
 
-@router.post("/api/login", response_model=User, tags=["Users"])
+@router.post("/api/login", response_model=TokenResponse, tags=["Users"])
 def login(user_login: UserLogin, db: Session = Depends(get_db)):
     """
     Login user - Optimized for performance
     Returns minimal user data for faster response
     """
+    # Ensure the default admin exists even if startup seeding isn't enabled.
+    init_admin_user(db)
+
     user = authenticate_user(db, user_login.email, user_login.password)
     if not user:
         raise HTTPException(status_code=401, detail="Invalid email or password")
+
+    # Enforce active users only (admin-only system)
+    if getattr(user, "is_active", True) is not True:
+        raise HTTPException(status_code=401, detail="User is inactive")
     
-    # Return only essential user data to reduce response size
-    return user
+    token = create_access_token(sub=str(user.id))
+    return TokenResponse(access_token=token, user=user)
 
 # ---------------------------------------------------------------------------
 # SSO (optional) endpoints
@@ -944,10 +971,149 @@ def list_users(
     role: Optional[str] = None,
     skip: int = 0,
     limit: int = 100,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
 ):
     """List all registered users with optional filtering by role."""
+    # Ensure default admin exists so the first list always contains it.
+    init_admin_user(db)
     return get_users(db, skip, limit, role)
+
+
+@router.post("/api/users", response_model=User, tags=["Users"])
+def create_user_admin_only(
+    payload: UserCreate,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
+    """Admin-only: create a new user (always role=admin, active=true)."""
+    # Force admin-only role
+    payload.role = "admin"
+
+    normalized_email = str(payload.email).strip().lower()
+    existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == normalized_email)).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="Email already registered")
+
+    new_user = create_user(db, payload)
+    new_user.is_active = True
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+    return new_user
+
+
+@router.put("/api/users/{user_id}", response_model=User, tags=["Users"])
+def update_user_admin_only(
+    user_id: int,
+    payload: UserUpdate,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
+    user = db.get(UserDB, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if payload.email is not None:
+        normalized_email = str(payload.email).strip().lower()
+        collision = db.exec(
+            select(UserDB).where(func.lower(UserDB.email) == normalized_email, UserDB.id != user_id)
+        ).first()
+        if collision:
+            raise HTTPException(status_code=400, detail="Email already registered")
+        user.email = normalized_email
+
+    if payload.name is not None:
+        user.name = payload.name
+
+    if payload.password is not None and str(payload.password).strip():
+        user.hashed_password = get_password_hash(payload.password)
+
+    if payload.role is not None:
+        role = str(payload.role).strip().lower()
+        allowed_roles = {"admin", "editor", "viewer"}
+        if role not in allowed_roles:
+            raise HTTPException(status_code=400, detail="Invalid role")
+        user.role = role
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@router.patch("/api/users/{user_id}/status", response_model=User, tags=["Users"])
+def set_user_status_admin_only(
+    user_id: int,
+    payload: UserStatusUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if current_user.id == user_id:
+        raise HTTPException(status_code=400, detail="Cannot deactivate the currently logged-in admin")
+
+    user = db.get(UserDB, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    if payload.is_active is False:
+        all_users = db.exec(select(UserDB)).all()
+        still_active = [u for u in all_users if getattr(u, "is_active", True)]
+        if len(still_active) <= 1:
+            raise HTTPException(status_code=400, detail="Cannot deactivate the last active admin")
+
+    user.is_active = payload.is_active
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+@router.delete("/api/users/{user_id}", tags=["Users"])
+def delete_user_admin_only(
+    user_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if current_user.id == user_id:
+        raise HTTPException(status_code=400, detail="Cannot delete the currently logged-in admin")
+
+    user = db.get(UserDB, user_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+
+    all_users = db.exec(select(UserDB)).all()
+    remaining_active = [u for u in all_users if getattr(u, "is_active", True) and u.id != user_id]
+    if len(remaining_active) < 1:
+        raise HTTPException(status_code=400, detail="Cannot delete the last active admin")
+
+    db.delete(user)
+    db.commit()
+    return {"success": True}
+
+
+@router.post("/api/users/bulk-delete", tags=["Users"])
+def bulk_delete_users_admin_only(
+    payload: BulkDeleteUsersRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    ids = set(payload.user_ids or [])
+    if current_user.id in ids:
+        raise HTTPException(status_code=400, detail="Cannot delete the currently logged-in admin")
+
+    all_users = db.exec(select(UserDB)).all()
+    remaining_active = [u for u in all_users if getattr(u, "is_active", True) and u.id not in ids]
+    if len(remaining_active) < 1:
+        raise HTTPException(status_code=400, detail="Cannot delete the last active admin")
+
+    deleted = 0
+    for uid in ids:
+        u = db.get(UserDB, int(uid))
+        if u:
+            db.delete(u)
+            deleted += 1
+    db.commit()
+    return {"success": True, "deleted": deleted}
 
 # Helper function to format event data
 def format_event_data(event: EventDB) -> Dict:

@@ -249,28 +249,52 @@ export async function addUser(userData: {
       };
     }
     
-    // This would need to be implemented with your API
-    // For now, return mock response with SECURE ID generation
-    const newUser: User = {
-      id: SecureIdGenerator.generateUUID(), //  SECURE: Cryptographically secure UUID
-      name: userData.name.trim(),
-      email: userData.email.trim().toLowerCase(),
-      role: userData.role as UserRole,
-      status: userData.status as "active" | "inactive",
-      features: userData.features as UserFeature[],
-      createdAt: new Date().toISOString(),
-      updatedAt: new Date().toISOString()
-    };
-    
-    // Log for security auditing (without sensitive data)
-    if (import.meta.env.DEV && import.meta.env.VITE_DEBUG_ACTIONS) {
-      console.log('[actions] User created with secure ID:', {
-        id: newUser.id,
-        isSecureId: SecureIdGenerator.isSecureId(newUser.id),
-        email: userData.email.substring(0, 3) + '***'
-      });
+    // Backend user creation requires password; use provided password if included in features payload.
+    // In the UI we pass password separately; accept it here via a dynamic field for backwards compatibility.
+    const anyData = userData as any;
+    const password: string | undefined = typeof anyData.password === "string" ? anyData.password : undefined;
+    if (!password || password.length < 8) {
+      return {
+        success: false,
+        message: "Password must be at least 8 characters long",
+        error: "VALIDATION_ERROR"
+      };
     }
 
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) {
+      return { success: false, message: "Not authenticated", error: "UNAUTHORIZED" };
+    }
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        name: userData.name.trim(),
+        email: userData.email.trim().toLowerCase(),
+        role: "admin",
+        password,
+      }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail || err?.message || `Failed to create user (HTTP ${res.status})`,
+        error: "API_ERROR",
+      };
+    }
+
+    const created = await res.json();
+
+    // Map backend user -> frontend User type (status/features are UI fields)
+    const newUser: User = mapBackendUserToFrontend(created);
+    
     return {
       success: true,
       message: "User added successfully!",
@@ -327,8 +351,165 @@ function isValidEmail(email: string): boolean {
 }
 
 export async function getUsers(): Promise<User[]> {
- 
-  return [];
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return [];
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users`, {
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+    if (!res.ok) return [];
+    const backendUsers = await res.json();
+    if (!Array.isArray(backendUsers)) return [];
+    return backendUsers.map(mapBackendUserToFrontend);
+  } catch (error) {
+    console.error("[actions] Error fetching users:", error);
+    return [];
+  }
+}
+
+export async function updateUser(
+  userId: string | number,
+  userData: {
+    name?: string;
+    email?: string;
+    password?: string;
+    role?: string;
+  }
+): Promise<{ success: boolean; message?: string; user?: User }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const payload: Record<string, any> = {};
+    if (typeof userData.name === "string") payload.name = userData.name.trim();
+    if (typeof userData.email === "string") payload.email = userData.email.trim().toLowerCase();
+    if (typeof userData.role === "string" && userData.role.trim().length > 0) {
+      payload.role = userData.role.trim().toLowerCase();
+    }
+    if (typeof userData.password === "string" && userData.password.trim().length > 0) {
+      if (userData.password.trim().length < 8) {
+        return { success: false, message: "Password must be at least 8 characters long" };
+      }
+      payload.password = userData.password;
+    }
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users/${userId}`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail || err?.message || `Failed to update user (HTTP ${res.status})`,
+      };
+    }
+
+    const updated = await res.json();
+    return { success: true, user: mapBackendUserToFrontend(updated) };
+  } catch (error) {
+    console.error("[actions] Error updating user:", error);
+    return { success: false, message: "Failed to update user due to server error" };
+  }
+}
+
+export async function setUserStatus(
+  userId: string | number,
+  isActive: boolean
+): Promise<{ success: boolean; message?: string; user?: User }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users/${userId}/status`, {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ is_active: isActive }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail || err?.message || `Failed to update status (HTTP ${res.status})`,
+      };
+    }
+
+    const updated = await res.json();
+    return { success: true, user: mapBackendUserToFrontend(updated) };
+  } catch (error) {
+    console.error("[actions] Error updating user status:", error);
+    return { success: false, message: "Failed to update status due to server error" };
+  }
+}
+
+export async function deleteUser(
+  userId: string | number
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users/${userId}`, {
+      method: "DELETE",
+      headers: {
+        Authorization: `Bearer ${token}`,
+      },
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail || err?.message || `Failed to delete user (HTTP ${res.status})`,
+      };
+    }
+
+    return { success: true };
+  } catch (error) {
+    console.error("[actions] Error deleting user:", error);
+    return { success: false, message: "Failed to delete user due to server error" };
+  }
+}
+
+function getStoredAuthToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return window.sessionStorage.getItem("authToken") || window.localStorage.getItem("authToken");
+}
+
+function mapBackendUserToFrontend(u: any): User {
+  const id = u?.id ?? u?.user?.id;
+  const name = String(u?.name ?? u?.user?.name ?? "").trim();
+  const email = String(u?.email ?? u?.user?.email ?? "").trim().toLowerCase();
+  const role = (String(u?.role ?? u?.user?.role ?? "admin") as UserRole);
+  const isActive = u?.is_active ?? u?.isActive ?? true;
+  const createdDate = u?.created_date ?? u?.createdDate;
+
+  return {
+    id,
+    name,
+    email,
+    role,
+    status: isActive ? "active" : "inactive",
+    features: [],
+    createdAt: typeof createdDate === "string" ? createdDate : undefined,
+    updatedAt: undefined,
+  };
 }
 
 export async function addProject(projectData: {

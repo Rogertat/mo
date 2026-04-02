@@ -1,7 +1,7 @@
 """
 404 Landing Page Finder with Multi-Analytics Validation
 Automatically finds 404 landing pages by appending junk characters to domain URLs
-and validates Adobe Analytics, Web SDK, and Google Analytics tracking.
+and validates tracking using the active audit mode: Adobe Analytics, GTM/GA4, or AEP Web SDK.
 """
 import asyncio
 import logging
@@ -9,6 +9,10 @@ from typing import Dict, List, Optional, Any
 from urllib.parse import urlparse, parse_qs, urljoin
 from datetime import datetime
 from playwright.async_api import async_playwright, BrowserContext, Page
+
+
+# Normalized audit_mode values from audit engines
+_PAGE404_AUDIT_MODES = frozenset({"adobe", "gtm", "aep"})
 
 
 class FourOhFourFinder:
@@ -39,9 +43,11 @@ class FourOhFourFinder:
         base_url = self._normalize_url(base_url)
         return urljoin(base_url, self.JUNK_STRING)
     
-    async def find_404_page(self, base_url: str) -> Dict[str, Any]:
+    async def find_404_page(self, base_url: str, audit_mode: str = "adobe") -> Dict[str, Any]:
         """
         Find and validate 404 landing page by testing with junk URL.
+        
+        audit_mode: "adobe" (AppMeasurement + pageType), "gtm" (GTM/GA4 on error flow), or "aep" (Web SDK).
         
         Process:
         1. Load base domain URL first
@@ -156,7 +162,8 @@ class FourOhFourFinder:
                     adobe_requests=adobe_requests,
                     web_sdk_requests=web_sdk_requests,
                     ga_gtm_requests=ga_gtm_requests,
-                    http_status=response.status if response else None
+                    http_status=response.status if response else None,
+                    audit_mode=audit_mode,
                 )
                 
                 await browser.close()
@@ -165,32 +172,27 @@ class FourOhFourFinder:
             except Exception as e:
                 self.logger.error(f"Error: {str(e)}")
                 await browser.close()
+                mode = (audit_mode or "adobe").strip().lower()
+                if mode not in _PAGE404_AUDIT_MODES:
+                    mode = "adobe"
                 return {
                     'base_url': base_url,
                     'error': str(e),
-                    'timestamp': datetime.now().isoformat()
+                    'timestamp': datetime.now().isoformat(),
+                    'audit_mode': mode,
+                    'validation': {
+                        'status': 'unknown',
+                        'message': f'404 analysis failed: {e}',
+                    },
                 }
     
-    def _analyze_results(
+    def _base_result(
         self,
         base_url: str,
         junk_url: str,
-        adobe_requests: List[Dict],
-        web_sdk_requests: List[Dict],
-        ga_gtm_requests: List[Dict],
-        http_status: Optional[int]
+        http_status: Optional[int],
     ) -> Dict[str, Any]:
-        """
-        Analyze network results to determine 404 landing page status.
-        
-        Priority Logic:
-        1. Adobe Analytics detected → Landing page exists (validate tagging)
-        2. Web SDK detected → Landing page exists (no pageType validation)
-        3. Google Analytics/GTM detected → Landing page exists
-        4. No analytics + HTTP 200 → Landing page exists, no analytics
-        5. No analytics + HTTP 404 → No landing page exists
-        """
-        result = {
+        return {
             'base_url': base_url,
             'junk_url': junk_url,
             'timestamp': datetime.now().isoformat(),
@@ -199,29 +201,77 @@ class FourOhFourFinder:
             'analytics_detected': {
                 'adobe': False,
                 'web_sdk': False,
-                'google_analytics': False
+                'google_analytics': False,
             },
             'pageType': None,
-            'validation': {}
+            'validation': {},
         }
-        
-        # PRIORITY 1: Adobe Analytics detected
+
+    def _analyze_results(
+        self,
+        base_url: str,
+        junk_url: str,
+        adobe_requests: List[Dict],
+        web_sdk_requests: List[Dict],
+        ga_gtm_requests: List[Dict],
+        http_status: Optional[int],
+        audit_mode: str = "adobe",
+    ) -> Dict[str, Any]:
+        """
+        Analyze network results using audit_mode-specific pass/fail rules.
+        """
+        mode = (audit_mode or "adobe").strip().lower()
+        if mode not in _PAGE404_AUDIT_MODES:
+            mode = "adobe"
+
+        if mode == "gtm":
+            result = self._analyze_results_gtm(
+                base_url, junk_url, adobe_requests, web_sdk_requests, ga_gtm_requests, http_status
+            )
+        elif mode == "aep":
+            result = self._analyze_results_aep(
+                base_url, junk_url, adobe_requests, web_sdk_requests, ga_gtm_requests, http_status
+            )
+        else:
+            result = self._analyze_results_adobe(
+                base_url, junk_url, adobe_requests, web_sdk_requests, ga_gtm_requests, http_status
+            )
+        result["audit_mode"] = mode
+        return result
+
+    def _analyze_results_adobe(
+        self,
+        base_url: str,
+        junk_url: str,
+        adobe_requests: List[Dict],
+        web_sdk_requests: List[Dict],
+        ga_gtm_requests: List[Dict],
+        http_status: Optional[int],
+    ) -> Dict[str, Any]:
+        """
+        Adobe Analytics priority:
+        1. Adobe Analytics → validate pageType
+        2. Web SDK → FAIL (classic AA expected)
+        3. GA/GTM → FAIL
+        4. HTTP 200, no analytics → FAIL
+        5. HTTP 404 → no soft landing page
+        """
+        result = self._base_result(base_url, junk_url, http_status)
+
         if adobe_requests:
             result['has_landing_page'] = True
             result['analytics_detected']['adobe'] = True
-            
-            # Check pageType parameter
+
             pageType_found = False
             pageType_value = None
-            
+
             for req in adobe_requests:
                 if req.get('pageType'):
                     pageType_found = True
                     pageType_value = req['pageType']
                     result['pageType'] = pageType_value
                     break
-            
-            # Validate pageType
+
             if pageType_value == 'errorPage':
                 result['validation'] = {
                     'status': 'correct',
@@ -237,10 +287,9 @@ class FourOhFourFinder:
                     'status': 'missing_pageType',
                     'message': '404 Landing Page Found, incorrect pageType tracking.'
                 }
-            
+
             return result
-        
-        # PRIORITY 2: Web SDK detected
+
         if web_sdk_requests:
             result['has_landing_page'] = True
             result['analytics_detected']['web_sdk'] = True
@@ -249,8 +298,7 @@ class FourOhFourFinder:
                 'message': '404 Landing Page Found, Adobe Analytics not implemented.'
             }
             return result
-        
-        # PRIORITY 3: Google Analytics/GTM detected
+
         if ga_gtm_requests:
             result['has_landing_page'] = True
             result['analytics_detected']['google_analytics'] = True
@@ -259,8 +307,7 @@ class FourOhFourFinder:
                 'message': '404 Landing Page Found, Adobe Analytics not implemented.'
             }
             return result
-        
-        # PRIORITY 4: No analytics + HTTP 200
+
         if http_status == 200:
             result['has_landing_page'] = True
             result['validation'] = {
@@ -268,8 +315,7 @@ class FourOhFourFinder:
                 'message': '404 Landing Page Found, Adobe Analytics not implemented.'
             }
             return result
-        
-        # PRIORITY 5: No analytics + HTTP 404
+
         if http_status == 404:
             result['has_landing_page'] = False
             result['validation'] = {
@@ -277,41 +323,178 @@ class FourOhFourFinder:
                 'message': 'No 404 Landing Page found.'
             }
             return result
-        
-        # Fallback for other status codes
+
         result['validation'] = {
             'status': 'unknown',
             'message': 'No 404 Landing Page found.'
+        }
+        return result
+
+    def _analyze_results_gtm(
+        self,
+        base_url: str,
+        junk_url: str,
+        adobe_requests: List[Dict],
+        web_sdk_requests: List[Dict],
+        ga_gtm_requests: List[Dict],
+        http_status: Optional[int],
+    ) -> Dict[str, Any]:
+        """
+        GTM/GA4 priority: treat GA/GTM hits on the error flow as success.
+        """
+        result = self._base_result(base_url, junk_url, http_status)
+
+        if ga_gtm_requests:
+            result['has_landing_page'] = True
+            result['analytics_detected']['google_analytics'] = True
+            result['validation'] = {
+                'status': 'correct',
+                'message': '404 landing page found; GTM and/or GA4 network activity detected on the error flow.'
+            }
+            return result
+
+        if adobe_requests:
+            result['has_landing_page'] = True
+            result['analytics_detected']['adobe'] = True
+            result['validation'] = {
+                'status': 'gtm_expected_adobe_only',
+                'message': '404 landing page found; GTM/GA4 not detected (Adobe Analytics beacons only).'
+            }
+            return result
+
+        if web_sdk_requests:
+            result['has_landing_page'] = True
+            result['analytics_detected']['web_sdk'] = True
+            result['validation'] = {
+                'status': 'gtm_expected_websdk_only',
+                'message': '404 landing page found; GTM/GA4 not detected (Adobe Experience Platform Web SDK only).'
+            }
+            return result
+
+        if http_status == 200:
+            result['has_landing_page'] = True
+            result['validation'] = {
+                'status': 'landing_page_no_analytics',
+                'message': '404 landing page found; no GTM or GA4 network activity detected on the error flow.'
+            }
+            return result
+
+        if http_status == 404:
+            result['has_landing_page'] = False
+            result['validation'] = {
+                'status': 'no_landing_page',
+                'message': 'No soft 404 landing page found (hard 404 response).'
+            }
+            return result
+
+        result['validation'] = {
+            'status': 'unknown',
+            'message': 'Could not confirm a 404 landing page or GTM/GA4 activity.'
+        }
+        return result
+
+    def _analyze_results_aep(
+        self,
+        base_url: str,
+        junk_url: str,
+        adobe_requests: List[Dict],
+        web_sdk_requests: List[Dict],
+        ga_gtm_requests: List[Dict],
+        http_status: Optional[int],
+    ) -> Dict[str, Any]:
+        """
+        AEP Web SDK priority: Edge / interact requests on the error flow count as success.
+        """
+        result = self._base_result(base_url, junk_url, http_status)
+
+        if web_sdk_requests:
+            result['has_landing_page'] = True
+            result['analytics_detected']['web_sdk'] = True
+            result['validation'] = {
+                'status': 'correct',
+                'message': '404 landing page found; AEP Web SDK (Edge) network activity detected on the error flow.'
+            }
+            return result
+
+        if adobe_requests:
+            result['has_landing_page'] = True
+            result['analytics_detected']['adobe'] = True
+            result['validation'] = {
+                'status': 'aep_expected_classic_adobe',
+                'message': '404 landing page found; AEP Web SDK not detected (classic Adobe Analytics /b/ss/ only).'
+            }
+            return result
+
+        if ga_gtm_requests:
+            result['has_landing_page'] = True
+            result['analytics_detected']['google_analytics'] = True
+            result['validation'] = {
+                'status': 'aep_expected_ga_only',
+                'message': '404 landing page found; AEP Web SDK not detected (Google Analytics/GTM only).'
+            }
+            return result
+
+        if http_status == 200:
+            result['has_landing_page'] = True
+            result['validation'] = {
+                'status': 'landing_page_no_analytics',
+                'message': '404 landing page found; no AEP Web SDK or other analytics network activity detected.'
+            }
+            return result
+
+        if http_status == 404:
+            result['has_landing_page'] = False
+            result['validation'] = {
+                'status': 'no_landing_page',
+                'message': 'No soft 404 landing page found (hard 404 response).'
+            }
+            return result
+
+        result['validation'] = {
+            'status': 'unknown',
+            'message': 'Could not confirm a 404 landing page or AEP Web SDK activity.'
         }
         return result
     
 # ============================================================================
 # INTEGRATION FUNCTION FOR AUDIT ENGINE
 # ============================================================================
-async def run_404_tracking_analysis(base_url: str, audit_logger=None) -> Optional[Dict[str, Any]]:
+async def run_404_tracking_analysis(
+    base_url: str,
+    audit_logger=None,
+    audit_mode: str = "adobe",
+) -> Optional[Dict[str, Any]]:
     """
     Run 404 tracking analysis and return scenario result for audit system integration.
     
     Args:
         base_url: Base URL to test for 404 error page tagging
         audit_logger: Optional logger instance for audit logging
+        audit_mode: "adobe" | "gtm" | "aep" — controls which stack counts as PASS/FAIL copy.
         
     Returns:
         Dict containing scenario data in audit system format, or None if error
     """
     try:
+        mode = (audit_mode or "adobe").strip().lower()
+        if mode not in _PAGE404_AUDIT_MODES:
+            mode = "adobe"
+
         if audit_logger:
-            audit_logger.info(f"Starting 404 error page tagging analysis for {base_url}")
+            audit_logger.info(
+                f"Starting 404 error page tagging analysis for {base_url} (mode={mode})"
+            )
             audit_logger.info(
                 "404 analysis: preparing junk URL navigation",
                 {
                     "event": "page404_start",
                     "base_url": base_url,
+                    "audit_mode": mode,
                 },
             )
         
         finder = FourOhFourFinder()
-        result = await finder.find_404_page(base_url)
+        result = await finder.find_404_page(base_url, audit_mode=mode)
         
         # Convert result to scenario format
         scenario = _convert_to_scenario(result)
@@ -328,6 +511,7 @@ async def run_404_tracking_analysis(base_url: str, audit_logger=None) -> Optiona
                     "has_landing_page": result.get("has_landing_page"),
                     "analytics_detected": result.get("analytics_detected"),
                     "validation_status": (result.get("validation") or {}).get("status"),
+                    "audit_mode": result.get("audit_mode"),
                 },
             )
         
@@ -337,6 +521,75 @@ async def run_404_tracking_analysis(base_url: str, audit_logger=None) -> Optiona
         if audit_logger:
             audit_logger.error(f"404 tracking analysis failed: {e}")
         return None
+
+
+def _scenario_status_for_validation(status: str) -> str:
+    """Map engine validation status to PASS / FAIL."""
+    if status == "correct":
+        return "PASS"
+    if status in (
+        "incorrect_value",
+        "missing_pageType",
+        "web_sdk_detected",
+        "google_analytics_detected",
+        "no_landing_page",
+        "unknown",
+        "landing_page_no_analytics",
+        "gtm_expected_adobe_only",
+        "gtm_expected_websdk_only",
+        "aep_expected_classic_adobe",
+        "aep_expected_ga_only",
+    ):
+        return "FAIL"
+    return "FAIL"
+
+
+def _build_evidence(result: Dict[str, Any]) -> List[str]:
+    evidence: List[str] = []
+    evidence.append(f"HTTP Status: {result.get('http_status', 'N/A')}")
+    evidence.append(f"Has Landing Page: {result.get('has_landing_page', False)}")
+
+    audit_mode = result.get("audit_mode", "adobe")
+    ad = result.get("analytics_detected") or {}
+
+    if audit_mode == "gtm":
+        if ad.get("google_analytics"):
+            evidence.append("GTM/GA4: Detected on error-page navigation")
+        elif ad.get("adobe"):
+            evidence.append("Adobe Analytics: Detected (GTM/GA4 not detected on this flow)")
+        elif ad.get("web_sdk"):
+            evidence.append("AEP Web SDK: Detected (GTM/GA4 not detected on this flow)")
+        else:
+            evidence.append("GTM/GA4: Not detected on this flow")
+        return evidence
+
+    if audit_mode == "aep":
+        if ad.get("web_sdk"):
+            evidence.append("AEP Web SDK: Detected on error-page navigation")
+        elif ad.get("adobe"):
+            evidence.append("Adobe Analytics (/b/ss/): Detected (AEP Web SDK not detected on this flow)")
+        elif ad.get("google_analytics"):
+            evidence.append("Google Analytics/GTM: Detected (AEP Web SDK not detected on this flow)")
+        else:
+            evidence.append("AEP Web SDK: Not detected on this flow")
+        return evidence
+
+    # adobe (default)
+    if ad.get("adobe"):
+        evidence.append("Adobe Analytics: Detected")
+        page_type = result.get("pageType")
+        if page_type:
+            evidence.append(f"PageType Value: {page_type}")
+        else:
+            evidence.append("PageType Value: Missing")
+    elif ad.get("web_sdk"):
+        evidence.append("Adobe Web SDK: Detected (Adobe Analytics not implemented)")
+    elif ad.get("google_analytics"):
+        evidence.append("Google Analytics/GTM: Detected (Adobe Analytics not implemented)")
+    else:
+        evidence.append("Adobe Analytics: Not detected")
+
+    return evidence
 
 
 def _convert_to_scenario(result: Dict[str, Any]) -> Dict[str, Any]:
@@ -351,42 +604,9 @@ def _convert_to_scenario(result: Dict[str, Any]) -> Dict[str, Any]:
     """
     validation = result.get('validation', {})
     status = validation.get('status', 'unknown')
-    
-    # Map validation status to scenario status
-    scenario_status = 'PASS'
-    if status == 'incorrect_value' or status == 'missing_pageType':
-        scenario_status = 'FAIL'
-    elif status == 'web_sdk_detected' or status == 'google_analytics_detected':
-        scenario_status = 'FAIL'  # Not using Adobe Analytics
-    elif status == 'no_landing_page' or status == 'unknown':
-        scenario_status = 'FAIL'
-    elif status == 'landing_page_no_analytics':
-        scenario_status = 'FAIL'  # Landing page exists but no analytics
-    elif status == 'correct':
-        scenario_status = 'PASS'
-    else:
-        scenario_status = 'FAIL'  # Default to FAIL for unknown statuses
-    
-    # Build evidence array
-    evidence = []
-    evidence.append(f"HTTP Status: {result.get('http_status', 'N/A')}")
-    evidence.append(f"Has Landing Page: {result.get('has_landing_page', False)}")
-    
-    analytics_detected = result.get('analytics_detected', {})
-    if analytics_detected.get('adobe', False):
-        evidence.append("Adobe Analytics: Detected")
-        pageType = result.get('pageType')
-        if pageType:
-            evidence.append(f"PageType Value: {pageType}")
-        else:
-            evidence.append("PageType Value: Missing")
-    elif analytics_detected.get('web_sdk', False):
-        evidence.append("Adobe Web SDK: Detected (Adobe Analytics not implemented)")
-    elif analytics_detected.get('google_analytics', False):
-        evidence.append("Google Analytics: Detected (Adobe Analytics not implemented)")
-    else:
-        evidence.append("Adobe Analytics: Not detected")
-    
+    scenario_status = _scenario_status_for_validation(status)
+    evidence = _build_evidence(result)
+
     # Create scenario data
     scenario = {
         'scenario_id': 'page404_error_tagging',
@@ -413,24 +633,101 @@ def _generate_recommendation(result: Dict[str, Any]) -> str:
     """
     validation = result.get('validation', {})
     status = validation.get('status', 'unknown')
-    
+    audit_mode = result.get('audit_mode', 'adobe')
+
     if status == 'correct':
+        if audit_mode == 'gtm':
+            return (
+                "GTM/GA4 appears to fire on the error-page flow. Confirm in Tag Assistant or "
+                "DebugView that page views or events on the 404 template match your spec."
+            )
+        if audit_mode == 'aep':
+            return (
+                "AEP Web SDK traffic appears on the error-page flow. Validate error-page rules "
+                "and datastream mapping in Experience Platform."
+            )
         return "404 error page tagging is correctly implemented with pageType='errorPage'."
-    elif status == 'incorrect_value':
-        pageType = result.get('pageType', 'N/A')
-        return f"404 error page exists but pageType parameter has incorrect value '{pageType}'. Update pageType to 'errorPage'."
-    elif status == 'missing_pageType':
-        return "404 error page exists but pageType parameter is missing. Add pageType='errorPage' to Adobe Analytics tracking."
-    elif status == 'no_landing_page':
-        return "No 404 landing page found. Create a custom 404 error page and implement proper Adobe Analytics tracking with pageType='errorPage'."
-    elif status == 'web_sdk_detected':
+
+    if status == 'incorrect_value':
+        page_type = result.get('pageType', 'N/A')
+        return (
+            f"404 error page exists but pageType parameter has incorrect value '{page_type}'. "
+            "Update pageType to 'errorPage'."
+        )
+    if status == 'missing_pageType':
+        return (
+            "404 error page exists but pageType parameter is missing. "
+            "Add pageType='errorPage' to Adobe Analytics tracking."
+        )
+    if status == 'no_landing_page':
+        if audit_mode == 'gtm':
+            return (
+                "No soft 404 experience detected. Add a user-friendly 404 page and ensure "
+                "GTM/GA4 loads on that template so error traffic is measurable."
+            )
+        if audit_mode == 'aep':
+            return (
+                "No soft 404 experience detected. Add a user-friendly 404 page and ensure "
+                "the AEP Web SDK loads on that template."
+            )
+        return (
+            "No 404 landing page found. Create a custom 404 error page and implement proper "
+            "Adobe Analytics tracking with pageType='errorPage'."
+        )
+    if status == 'web_sdk_detected':
         return "404 error page exists but using Adobe Web SDK instead of Adobe Analytics."
-    elif status == 'google_analytics_detected':
+    if status == 'google_analytics_detected':
         return "404 error page exists but using Google Analytics instead of Adobe Analytics."
-    elif status == 'landing_page_no_analytics':
-        return "404 error page exists but no analytics tracking detected. Implement Adobe Analytics tracking with pageType='errorPage'."
-    else:
-        return "Unable to determine 404 error page tagging status. Please verify manually and ensure pageType='errorPage' is set for 404 pages."
+    if status == 'landing_page_no_analytics':
+        if audit_mode == 'gtm':
+            return (
+                "404-style URL returned HTTP 200 but no GTM/GA4 requests were captured. "
+                "Ensure the container loads on the error template and consent allows tags to fire."
+            )
+        if audit_mode == 'aep':
+            return (
+                "404-style URL returned HTTP 200 but no AEP Web SDK requests were captured. "
+                "Ensure the alloy/embed loads on the error template and consent allows the SDK."
+            )
+        return (
+            "404 error page exists but no analytics tracking detected. "
+            "Implement Adobe Analytics tracking with pageType='errorPage'."
+        )
+    if status == 'gtm_expected_adobe_only':
+        return (
+            "This audit expects GTM/GA4. Only Adobe Analytics beacons were seen on the error flow—"
+            "deploy or fire your Google container/GA4 tags on the 404 template."
+        )
+    if status == 'gtm_expected_websdk_only':
+        return (
+            "This audit expects GTM/GA4. Only AEP Web SDK calls were seen—add GTM/GA4 on the 404 "
+            "template if Google is your stack for this property."
+        )
+    if status == 'aep_expected_classic_adobe':
+        return (
+            "This audit expects AEP Web SDK. Only classic Adobe Analytics (/b/ss/) was detected—"
+            "migrate or add the Web SDK on the 404 template per your AEP setup."
+        )
+    if status == 'aep_expected_ga_only':
+        return (
+            "This audit expects AEP Web SDK. Only Google Analytics/GTM was detected on the error flow—"
+            "install and fire the Web SDK on the 404 template if AEP is required."
+        )
+
+    if audit_mode == 'gtm':
+        return (
+            "Unable to determine 404 / GTM/GA4 status automatically. "
+            "Verify the junk URL path manually in the browser and Tag Assistant."
+        )
+    if audit_mode == 'aep':
+        return (
+            "Unable to determine 404 / AEP Web SDK status automatically. "
+            "Verify the junk URL path manually and Adobe Experience Platform Debugger."
+        )
+    return (
+        "Unable to determine 404 error page tagging status. Please verify manually and ensure "
+        "pageType='errorPage' is set for 404 pages."
+    )
 
 
 # Note: This module is integrated into the audit system.

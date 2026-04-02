@@ -216,8 +216,11 @@ const NewLogin = () => {
 
       if (response.ok) {
         const userData = await response.json();
-        const sessionToken = `auth-token-${Date.now()}`;
-        sessionStorage.setItem('authToken', sessionToken);
+        // SSO verify currently returns user info only; keep a placeholder token if backend doesn't issue JWT here yet.
+        // Prefer an actual access token if provided by backend in future.
+        const accessToken = (userData as any)?.access_token as string | undefined;
+        const tokenToStore = accessToken || sessionStorage.getItem('authToken') || localStorage.getItem('authToken') || `auth-token-${Date.now()}`;
+        sessionStorage.setItem('authToken', tokenToStore);
         sessionStorage.setItem('user', JSON.stringify({
           id: userData.id,
           name: userData.name,
@@ -403,10 +406,17 @@ const NewLogin = () => {
       });
 
       if (response.ok) {
-        const userData = await response.json();
-        
-        const sessionToken = `auth-token-${Date.now()}`;
-        sessionStorage.setItem('authToken', sessionToken);
+        const authResponse = await response.json();
+        // Backend returns { access_token, token_type, user }
+        const accessToken = authResponse?.access_token as string | undefined;
+        const userData = authResponse?.user ?? authResponse;
+
+        if (!accessToken) {
+          setSubmitError('Login succeeded but no access token was returned.');
+          return;
+        }
+
+        sessionStorage.setItem('authToken', accessToken);
         sessionStorage.setItem('user', JSON.stringify({
           id: userData.id,
           name: userData.name,
@@ -420,7 +430,7 @@ const NewLogin = () => {
         sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
         
         if (rememberMe) {
-          localStorage.setItem('authToken', sessionToken);
+          localStorage.setItem('authToken', accessToken);
           localStorage.setItem('user', JSON.stringify({
             id: userData.id,
             name: userData.name,

@@ -114,6 +114,7 @@ def build_export_data(
     evidence_summary = audit.evidence_summary or {}
     total_pages_scanned = evidence_summary.get("total_pages_scanned") or 0
     total_issues_found = evidence_summary.get("total_issues_found") or 0
+    all_issues = evidence_summary.get("all_issues") or []
 
     pages_by_url = _get_pages_by_url(scenarios, audit.url or "")
     analyzed_urls = sorted(pages_by_url.keys())
@@ -204,6 +205,7 @@ def build_export_data(
         "analyzed_urls": analyzed_urls,
         "scroll_depth_metrics": scroll_depth_metrics,
         "per_url_scroll_depth_metrics": per_url_scroll_depth_metrics,
+        "all_issues": all_issues,
     }
 
 
@@ -215,6 +217,7 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
     wb = Workbook()
     header = export_data["header"]
     summary = export_data["summary"]
+    all_issues = (export_data.get("all_issues") or []) if isinstance(export_data, dict) else []
     pages_by_url = export_data["pages_by_url"]
     analyzed_urls = export_data["analyzed_urls"]
     scroll_depth_metrics = export_data.get("scroll_depth_metrics") or {}
@@ -303,6 +306,57 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
                 ws_pages.cell(row=row_num, column=12, value="")
             row_num += 1
         row_num += 1  # empty row between URL groups
+
+    # ----- Sheet 3: Issue List (UI parity) -----
+    # The UI Issue List is based on `all_issues` (stored under evidence_summary / technical_details),
+    # not only scenario rows. Export it so Excel matches UI.
+    ws_issues = wb.create_sheet("Issue List", index=2)
+    issue_headers = [
+        "Category",
+        "Issue Title",
+        "Impact",
+        "Status",
+        "Page",
+        "Evidence",
+        "Recommendation",
+        "Scenario ID",
+    ]
+    for col_idx, h in enumerate(issue_headers, start=1):
+        ws_issues.cell(row=1, column=col_idx, value=h)
+
+    def _join_evidence(ev: Any) -> str:
+        if ev is None:
+            return ""
+        if isinstance(ev, list):
+            try:
+                return "; ".join([str(x) for x in ev if x is not None])[:2000]
+            except Exception:
+                return str(ev)[:2000]
+        return str(ev)[:2000]
+
+    issue_row = 2
+    if isinstance(all_issues, list):
+        for it in all_issues:
+            if not isinstance(it, dict):
+                continue
+            scenario_id = (it.get("scenarioId") or it.get("scenario_id") or "").strip()
+            status = (it.get("status") or "").strip() or "Issue"
+            category = (it.get("tag") or it.get("category") or "Other").strip()
+            title = (it.get("issue") or it.get("title") or it.get("description") or "").strip()
+            page = (it.get("page") or it.get("url") or "/").strip()
+            recommendation = (it.get("recommendation") or "").strip()
+            evidence_text = _join_evidence(it.get("evidence"))
+            impact = _get_impact(scenario_id, "FAIL" if status.upper() != "PASS" else "PASS")
+
+            ws_issues.cell(row=issue_row, column=1, value=category[:255])
+            ws_issues.cell(row=issue_row, column=2, value=title[:255])
+            ws_issues.cell(row=issue_row, column=3, value=impact[:1000])
+            ws_issues.cell(row=issue_row, column=4, value=status[:50])
+            ws_issues.cell(row=issue_row, column=5, value=page[:500])
+            ws_issues.cell(row=issue_row, column=6, value=evidence_text)
+            ws_issues.cell(row=issue_row, column=7, value=recommendation[:1000])
+            ws_issues.cell(row=issue_row, column=8, value=(scenario_id or "N/A")[:255])
+            issue_row += 1
 
     buffer = io.BytesIO()
     wb.save(buffer)

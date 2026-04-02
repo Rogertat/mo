@@ -4,19 +4,45 @@ from database import get_db
 from models import UserDB
 import warnings
 
+# Central password context:
+# - `bcrypt_sha256` supports long passwords safely (pre-hash + bcrypt)
+# - `bcrypt` kept for backwards compatibility with existing hashes
+try:
+    from passlib.context import CryptContext
+
+    _PWD_CONTEXT = CryptContext(schemes=["bcrypt_sha256", "bcrypt"], deprecated="auto")
+except Exception:
+    _PWD_CONTEXT = None
+
 # Helper functions for password
 def verify_password(plain_password, hashed_password):
     """Verify a plain password against a hashed password."""
+    if not plain_password or not hashed_password:
+        return False
+
+    # Prefer passlib for any modern hash format (bcrypt / bcrypt_sha256).
+    # Fall back to legacy SHA-256 hashes already stored in DB.
+    if _PWD_CONTEXT and isinstance(hashed_password, str) and hashed_password.startswith("$"):
+        try:
+            return _PWD_CONTEXT.verify(plain_password, hashed_password)
+        except Exception:
+            # Fall back to legacy verification below.
+            pass
+
     import hashlib
-    # Use simple SHA-256 for now (can be upgraded to bcrypt later)
     password_hash = hashlib.sha256(plain_password.encode()).hexdigest()
     return password_hash == hashed_password
 
 def get_password_hash(password):
     """Hash a password for storing in the database."""
-    import hashlib
-    # Use simple SHA-256 for now (can be upgraded to bcrypt later)
-    return hashlib.sha256(password.encode()).hexdigest()
+    if not password:
+        raise ValueError("Password is required")
+
+    if not _PWD_CONTEXT:
+        raise RuntimeError("passlib is required for password hashing but is not installed")
+
+    # Use bcrypt_sha256 by default (first scheme) to avoid bcrypt 72-byte limit.
+    return _PWD_CONTEXT.hash(password)
 
 # User operations
 def create_user(db: Session, user):
@@ -25,7 +51,7 @@ def create_user(db: Session, user):
     db_user = UserDB(
         name=user.name,
         email=user.email,
-        role=user.role,
+        role=getattr(user, "role", None) or "admin",
         hashed_password=hashed_password
     )
     db.add(db_user)
