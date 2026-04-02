@@ -214,6 +214,12 @@ const fetchDashboardData = async () => {
     [projects]
   )
 
+  // Same rule as the Status column (xdrStatus === 100); avoids mismatch with API aggregates.
+  const goalsDefinedProjectCount = useMemo(
+    () => projects.filter((p) => getGoalStatus(p.xdrStatus) === "Goal Defined").length,
+    [projects]
+  )
+
   // Calculate paginated projects
   const paginatedProjects = useMemo(() => {
     const startIdx = (currentPage - 1) * pageSize;
@@ -305,7 +311,7 @@ const fetchDashboardData = async () => {
             <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">{dashboardCounts.total_goals_mapped}</div>
+            <div className="text-xl font-bold">{goalsDefinedProjectCount}</div>
           </CardContent>
         </Card>
         {/* <Card>
