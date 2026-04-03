@@ -284,7 +284,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     // Close modal first
     onSuccess()
     // Redirect to Design page
-    navigate('/xdr')
+    navigate('/define-goal')
   }
 
   return (

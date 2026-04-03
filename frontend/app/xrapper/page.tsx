@@ -400,7 +400,7 @@ export default function XrapperPage() {
           validation_type: validationType,
         }
         if (!startValidationRequest(validationPayload)) return
-        navigate('/xrapper/results')
+        navigate('/validate/results')
         setIsRunXrapperModalOpen(false)
       } catch (error) {
         setValidationError(error instanceof Error ? error.message : 'Validation failed')
@@ -801,7 +801,7 @@ export default function XrapperPage() {
               onClick={() => {
                 console.info("Validation error dismiss: redirecting to validate log page")
                 setValidationError(null)
-                navigate("/xrapper/results")
+                navigate("/validate/results")
               }}
             >
               Dismiss
@@ -1010,7 +1010,7 @@ export default function XrapperPage() {
                             sessionStorage.setItem("xrapper_project_domain", project.domain)
                           }
                           sessionStorage.setItem("xrapper_view_only", "1")
-                          navigate("/xrapper/results")
+                          navigate("/validate/results")
                         }}
                       >
                         <Eye className="h-4 w-4" />
@@ -1047,7 +1047,7 @@ export default function XrapperPage() {
                             validation_type: analyticsToolToValidationType(project.analyticsTool),
                           }
                           if (!startValidationRequest(validationPayload)) return
-                          navigate('/xrapper/results')
+                          navigate('/validate/results')
                         } catch (error) {
                           setValidationError(error instanceof Error ? error.message : 'Validation failed')
                         }

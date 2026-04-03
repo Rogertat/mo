@@ -1422,7 +1422,7 @@ export default function GoalDefinition() {
         className: "border-green-200 bg-green-50 text-green-800",
       });
       // Remove the query param to prevent the message from showing again
-      navigate(`/xdr/goals/${projectId}`, { replace: true });
+      navigate(`/define-goal/goals/${projectId}`, { replace: true });
     }
   }, [searchParams, navigate, projectId, toast]);
 
@@ -2585,7 +2585,7 @@ export default function GoalDefinition() {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center space-x-2">
-        <Link to="/xdr">
+        <Link to="/define-goal">
           <Button variant="ghost" size="sm">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to Design

@@ -1644,9 +1644,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         // In-app redirect so React Router navigates to the correct page (avoids popup blockers)
                         const queryString = params.toString();
                         if (projectId) {
-                          navigate(`/xdr/goals/${projectId}${queryString ? `?${queryString}` : ''}`);
+                          navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ''}`);
                         } else {
-                          navigate(`/xdr${queryString ? `?${queryString}` : ''}`);
+                          navigate(`/define-goal${queryString ? `?${queryString}` : ''}`);
                         }
                       }}
                     >
@@ -1673,7 +1673,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         }
                         
                         const queryString = params.toString();
-                        navigate(`/xdr${queryString ? `?${queryString}` : ''}`);
+                        navigate(`/define-goal${queryString ? `?${queryString}` : ''}`);
                       }}
                     >
                       Design Now
