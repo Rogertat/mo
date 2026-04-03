@@ -112,7 +112,7 @@ def normalize_field_names(data):
             elif key == "searchresultClick":
                 normalized_key = "searchResultClick"
             elif key == "internalcampaignClick":
-                normalized_key = "internalCampaignClick"
+                normalized_key = "internalcampaignClick"
             # Handle nested object keys for events
             elif key == "form" or key == "search" or key == "cta" or key == "internalCampaign":
                 normalized_key = key  # Keep these as they are already correct
