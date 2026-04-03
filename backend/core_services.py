@@ -1114,7 +1114,7 @@ class ExactValidationService:
         """Validate internal campaign clicks"""
         if "internalcampaign" in str(data_layer).lower():
             for xdr_data_vaue in data_layer:
-                if xdr_data_vaue["event"] == "internalCampaignClick":
+                if xdr_data_vaue["event"] == "internalcampaignClick":
                     xdr_cta_dimension = xdr_data_vaue.get("internalCampaign", xdr_data_vaue.get("cta", {}))
                     for internal_click in value["internal_campaign_clicks"]:
                         if all(str(k).lower() in str(xdr_cta_dimension).lower() for k in internal_click["data"]["internalCampaign"].keys() if k != "href"):
