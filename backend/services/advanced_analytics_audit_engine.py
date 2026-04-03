@@ -1539,6 +1539,63 @@ class AdvancedAnalyticsAuditEngine:
                 return False
             return False
 
+        def _queued_matches_cta_text(queued: List[Dict[str, Any]], cta_text: str) -> Tuple[bool, str]:
+            """
+            Match a clicked CTA against queued gtag/dataLayer evidence captured via add_init_script.
+            Returns (matched, evidence_line).
+            """
+            try:
+                t = (cta_text or "").strip().lower()
+                if not t:
+                    return (False, "")
+
+                # Prefer gtag.event records, then fall back to scanning any queued payload strings.
+                for e in queued or []:
+                    if not isinstance(e, dict):
+                        continue
+                    src = str(e.get("src") or "")
+                    payload = e.get("payload")
+                    if src == "gtag.event" and isinstance(payload, dict):
+                        ev_name = str(payload.get("eventName") or "").strip()
+                        params = payload.get("params") if isinstance(payload.get("params"), dict) else {}
+                        # Match by common CTA text params, then scan all string params.
+                        for k in (
+                            "event_details",
+                            "event_detail",
+                            "event_label",
+                            "link_text",
+                            "link_name",
+                            "cta_text",
+                            "cta",
+                            "button_text",
+                        ):
+                            v = params.get(k)
+                            if isinstance(v, str) and t in v.lower():
+                                return (True, f'Queued gtag.event "{ev_name or "unknown_event"}" matched via {k}')
+                        for k, v in (params or {}).items():
+                            if isinstance(v, str) and t in v.lower():
+                                return (True, f'Queued gtag.event "{ev_name or "unknown_event"}" matched via params.{k}')
+
+                        # Some implementations embed CTA text in the event name itself.
+                        if ev_name and t in ev_name.lower():
+                            return (True, f'Queued gtag.event name "{ev_name}" contained CTA text')
+
+                # Fallback: stringify payloads (best-effort) for dataLayer.push or generic gtag calls.
+                for e in queued or []:
+                    if not isinstance(e, dict):
+                        continue
+                    src = str(e.get("src") or "")
+                    payload = e.get("payload")
+                    try:
+                        s = json.dumps(payload, ensure_ascii=False) if not isinstance(payload, str) else payload
+                    except Exception:
+                        s = str(payload or "")
+                    if s and t in s.lower():
+                        return (True, f"Queued {src or 'event'} payload contained CTA text")
+            except Exception:
+                return (False, "")
+            return (False, "")
+
         async def _cta_click_signature(btn) -> List[str]:
             """
             Return compact evidence lines to identify which CTA instance was clicked,
@@ -1942,7 +1999,8 @@ class AdvancedAnalyticsAuditEngine:
             # to WARN/FAIL logic below.
 
             if not new_events:
-                # If GA4 hit is delayed/missed but we saw a queued push for THIS click, flag as WARN.
+                # If GA4 network collection is blocked/delayed (CMP/adblock/new tab),
+                # fall back to queued gtag/dataLayer evidence captured in-page.
                 try:
                     queued_after_click = await page.evaluate(
                         """(t0) => {
@@ -1961,6 +2019,49 @@ class AdvancedAnalyticsAuditEngine:
                     )
                 except Exception:
                     queued_after_click = 0
+
+                queued_events: List[Dict[str, Any]] = []
+                if queued_after_click and int(queued_after_click) > 0:
+                    try:
+                        queued_events = await page.evaluate(
+                            """(t0) => {
+                              try {
+                                const evs = Array.isArray(window.__xdrQueuedEvents) ? window.__xdrQueuedEvents : [];
+                                const t = (typeof t0 === 'number') ? t0 : 0;
+                                const out = [];
+                                for (const e of evs) {
+                                  if (!e || typeof e.ts !== 'number') continue;
+                                  if (e.ts >= t) out.push(e);
+                                }
+                                // Return last few for compact evidence
+                                return out.slice(-12);
+                              } catch (e) { return []; }
+                            }""",
+                            click_t0,
+                        )
+                    except Exception:
+                        queued_events = []
+
+                matched_queued, queued_evidence = _queued_matches_cta_text(queued_events or [], text)
+                if matched_queued:
+                    scenarios.append({
+                        "scenario_id": "gtm_cta_tracking",
+                        "scenario_title": "GTM CTA tracking via GA4",
+                        "status": "PASS",
+                        "evidence": [
+                            f'CTA "{text}" matched queued tracking evidence (no GA4 collect observed)',
+                            queued_evidence,
+                        ] + (sig_lines or []),
+                        "details": (
+                            f'CTA "{text}" click produced queued GTM/gtag activity, but no GA4 collect hit was detected '
+                            f"within the audit window."
+                        ),
+                        "recommendation": (
+                            "CTA tracking logic is firing in-page. If GA4 collection is expected, verify consent/CMP gating, "
+                            "adblock, and whether the CTA opens a new tab (collection may occur in a different page context)."
+                        ),
+                    })
+                    continue
 
                 # STRICT MODE: If no GA4 collect hit is observed, treat as FAIL (even for submit-style controls).
                 if was_submit_cta and (not queued_after_click or int(queued_after_click) <= 0):

@@ -6,16 +6,17 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp } from "lucide-react"
+import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect } from "react"
 import { addUser, deleteUser, getUsers, setUserStatus, updateUser, type User, type UserRole } from "@/app/actions"
 import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
+import { SettingsActivityLog } from "@/components/settings-activity-log"
 
 export default function SettingsPage() {
-  const [settingsTab, setSettingsTab] = useState<"users" | "integrations">("users")
+  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity">("users")
   const [users, setUsers] = useState<User[]>([])
   const [addUserState, setAddUserState] = useState<{ success?: boolean; message?: string } | null>(null)
   const [isAddingUser, setIsAddingUser] = useState(false)
@@ -199,6 +200,20 @@ export default function SettingsPage() {
             >
               <Settings className="h-4 w-4" />
               Integrations
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSettingsTab("activity")}
+              className={[
+                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                settingsTab === "activity"
+                  ? "bg-green-600 text-white shadow"
+                  : "text-muted-foreground hover:text-foreground",
+              ].join(" ")}
+            >
+              <ScrollText className="h-4 w-4" />
+              Activity
             </button>
           </div>
         </div>
@@ -688,6 +703,12 @@ export default function SettingsPage() {
             </DialogContent>
           </Dialog>
         </>
+      )}
+
+      {settingsTab === "activity" && (
+        <div className="space-y-6">
+          <SettingsActivityLog />
+        </div>
       )}
 
       {settingsTab === "integrations" && (

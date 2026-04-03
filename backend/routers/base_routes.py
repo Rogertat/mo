@@ -1,10 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, Body
 from fastapi.responses import Response
-from sqlmodel import Session, select, desc, delete
+from sqlmodel import Session, select, desc, delete, SQLModel
 from datetime import datetime
 from typing import List, Optional, Dict, Any
 from sqlalchemy import func
-from database import get_db
+from database import get_db, engine
 import asyncio
 import sys
 import os
@@ -12,7 +12,7 @@ import platform
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
-    UserDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
+    UserDB, ActivityLogDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
     AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB,
     utc_now
 )
@@ -50,6 +50,74 @@ KPI_CATEGORY_NOT_FOUND = "KPI category not found"
 KPI_NOT_FOUND = "KPI not found"
 
 router = APIRouter()
+
+# Best-effort schema check to avoid 500s in local dev when new tables were added.
+_activity_schema_checked = False
+
+def _ensure_activity_schema(db: Session) -> None:
+    global _activity_schema_checked
+    if _activity_schema_checked:
+        return
+    try:
+        from sqlalchemy import inspect
+        insp = inspect(db.get_bind())
+        tables = set(insp.get_table_names())
+        if "activity_logs" not in tables:
+            # Create missing tables (includes activity_logs).
+            import models  # ensure models are loaded
+            SQLModel.metadata.create_all(engine)
+    except Exception as e:
+        logger.warning(f"[activity] schema check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _activity_schema_checked = True
+
+# -----------------------------------------------------------------------------
+# Activity logging (global)
+# -----------------------------------------------------------------------------
+
+def _safe_json_string(value: Any) -> str:
+    try:
+        return json.dumps(value, ensure_ascii=False, default=str)
+    except Exception:
+        try:
+            return str(value)
+        except Exception:
+            return ""
+
+
+def log_activity(
+    db: Session,
+    *,
+    actor: Optional[UserDB],
+    category: str,
+    action: str,
+    description: str,
+    details: Optional[Dict[str, Any]] = None,
+) -> None:
+    """
+    Best-effort activity write. Must never break the calling request.
+    """
+    try:
+        entry = ActivityLogDB(
+            actor_user_id=getattr(actor, "id", None) if actor else None,
+            actor_email=getattr(actor, "email", None) if actor else None,
+            category=str(category),
+            action=str(action),
+            description=str(description)[:500],
+            details=details or None,
+        )
+        db.add(entry)
+        db.commit()
+    except Exception as e:
+        try:
+            db.rollback()
+        except Exception:
+            pass
+        logger.warning(f"[activity] failed to write activity: {e}")
 
 # Sample data for metadata (unchanged)
 SAMPLE_METADATA = {
@@ -656,7 +724,11 @@ def get_project(project_id: int, db: Session = Depends(get_db)):
     }
 
 @router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
-def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
+def create_project(
+    project: ProjectCreate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Create a new project"""
     # Debug logging
     logger.info("📝 Creating project - Received data:")
@@ -718,6 +790,20 @@ def create_project(project: ProjectCreate, db: Session = Depends(get_db)):
     db.add(db_project)
     db.commit()
     db.refresh(db_project)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="project",
+        action="PROJECT_CREATE",
+        description=f"Created project: {db_project.project_name or db_project.title or f'Project {db_project.id}'}",
+        details={
+            "project_id": db_project.id,
+            "name": db_project.project_name or db_project.title,
+            "domain": db_project.project_domain_url,
+            "platform": db_project.project_platform or db_project.project_type,
+        },
+    )
     
     return {
         'id': db_project.id,
@@ -791,7 +877,12 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
                 setattr(db_project, db_field, update_value)
 
 @router.put("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
-def update_project(project_id: int, project_update: ProjectUpdate, db: Session = Depends(get_db)):
+def update_project(
+    project_id: int,
+    project_update: ProjectUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Update an existing project"""
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
@@ -803,6 +894,28 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
     db.add(db_project)
     db.commit()
     db.refresh(db_project)
+
+    changed_fields: List[str] = []
+    try:
+        for k, v in project_update.model_dump(exclude_unset=True).items():  # pydantic v2
+            if v is not None:
+                changed_fields.append(k)
+    except Exception:
+        try:
+            for k, v in project_update.dict(exclude_unset=True).items():  # pydantic v1 fallback
+                if v is not None:
+                    changed_fields.append(k)
+        except Exception:
+            changed_fields = []
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="project",
+        action="PROJECT_UPDATE",
+        description=f"Updated project: {db_project.project_name or db_project.title or f'Project {db_project.id}'}",
+        details={"project_id": db_project.id, "changed_fields": changed_fields},
+    )
     
     return {
         'id': db_project.id,
@@ -825,7 +938,11 @@ def update_project(project_id: int, project_update: ProjectUpdate, db: Session =
     }
 
 @router.delete("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
-def delete_project(project_id: int, db: Session = Depends(get_db)):
+def delete_project(
+    project_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Soft delete a project by marking it inactive, and delete dependent KPI structured details."""
     try:
         # Step 1: Check if project exists
@@ -840,6 +957,15 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
         db_project.is_active = False
         db.commit()
 
+        log_activity(
+            db,
+            actor=current_user,
+            category="project",
+            action="PROJECT_DELETE",
+            description=f"Deleted project: {db_project.project_name or db_project.title or f'Project {db_project.id}'}",
+            details={"project_id": project_id, "name": db_project.project_name or db_project.title},
+        )
+
         return {"message": f"Project ID {project_id} marked as inactive instead of deletion."}
 
     except HTTPException:
@@ -853,31 +979,62 @@ def delete_project(project_id: int, db: Session = Depends(get_db)):
         )
 
 @router.put("/api/projects/{project_id}/status", response_model=Dict, tags=["Projects"])
-def update_project_status(project_id: int, status_update: Dict[str, Any], db: Session = Depends(get_db)):
+def update_project_status(
+    project_id: int,
+    status_update: Dict[str, Any],
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Update project status and stage based on completion milestones"""
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
     try:
+        changed: Dict[str, Any] = {}
+
         # Update XDR status when goals are saved
         if "xdr_status" in status_update:
             db_project.xdr_status = status_update["xdr_status"]
+            changed["xdr_status"] = status_update["xdr_status"]
             logger.info(f"Updated XDR status for project {project_id} to {status_update['xdr_status']}")
         
         # Update Auto-Tag status when Auto-Tag button is clicked
         if "tagxpert_status" in status_update:
             db_project.tagxpert_status = status_update["tagxpert_status"]
+            changed["tagxpert_status"] = status_update["tagxpert_status"]
             logger.info(f"Updated TagXpert status for project {project_id} to {status_update['tagxpert_status']}")
         
         # Update Validate status when validation is performed
         if "validate_status" in status_update:
             db_project.validate_status = status_update["validate_status"]
+            changed["validate_status"] = status_update["validate_status"]
             logger.info(f"Updated Validate status for project {project_id} to {status_update['validate_status']}")
         
         db.add(db_project)
         db.commit()
         db.refresh(db_project)
+
+        if changed:
+            # Use category based on what changed (single-event, but keeps UI grouped)
+            if "validate_status" in changed:
+                cat = "validate"
+                act = "VALIDATE_STATUS_UPDATE"
+            elif "tagxpert_status" in changed:
+                cat = "deploy"
+                act = "DEPLOY_STATUS_UPDATE"
+            else:
+                cat = "project"
+                act = "PROJECT_STATUS_UPDATE"
+
+            log_activity(
+                db,
+                actor=current_user,
+                category=cat,
+                action=act,
+                description=f"Updated project status: {db_project.project_name or db_project.title or f'Project {db_project.id}'}",
+                details={"project_id": db_project.id, **changed},
+            )
         
         logger.info(f"Project {project_id} status updated successfully - XDR: {db_project.xdr_status}, TagXpert: {db_project.tagxpert_status}, Validate: {db_project.validate_status}")
         
@@ -936,6 +1093,15 @@ def login(user_login: UserLogin, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="User is inactive")
     
     token = create_access_token(sub=str(user.id))
+    # Log successful login
+    log_activity(
+        db,
+        actor=user,
+        category="auth",
+        action="AUTH_LOGIN",
+        description=f"{(user.name or user.email or 'User')} logged in",
+        details={"email": user.email, "role": getattr(user, "role", None)},
+    )
     return TokenResponse(access_token=token, user=user)
 
 # ---------------------------------------------------------------------------
@@ -966,6 +1132,64 @@ def verify_sso_token(payload: Dict[str, Any] = Body(...)):
         raise HTTPException(status_code=400, detail="Missing token")
     raise HTTPException(status_code=501, detail="SSO is not configured on this backend")
 
+
+@router.get("/api/activity", response_model=Dict, tags=["Activity"])
+def get_activity_log(
+    category: str = Query("all"),
+    search: Optional[str] = Query(None),
+    skip: int = 0,
+    limit: int = 100,
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
+    """
+    Global activity log for Settings/User actions + Project actions.
+    """
+    try:
+        limit = max(1, min(int(limit), 500))
+        skip = max(0, int(skip))
+    except Exception:
+        limit = 100
+        skip = 0
+
+    stmt = select(ActivityLogDB)
+    if category and category != "all":
+        stmt = stmt.where(ActivityLogDB.category == category)
+    stmt = stmt.order_by(desc(ActivityLogDB.created_at))
+
+    # Fetch a bounded window then filter in Python for details search.
+    _ensure_activity_schema(db)
+    window = db.exec(stmt.offset(skip).limit(limit)).all()
+
+    q = (search or "").strip().lower()
+    if q:
+        filtered = []
+        for row in window:
+            desc_text = (row.description or "").lower()
+            details_text = _safe_json_string(row.details or {}).lower()
+            if q in desc_text or q in details_text:
+                filtered.append(row)
+        window = filtered
+
+    activities = [
+        {
+            "id": r.id,
+            "created_at": (
+                (r.created_at.isoformat().replace("+00:00", "Z"))
+                if getattr(r, "created_at", None)
+                else None
+            ),
+            "actor_user_id": r.actor_user_id,
+            "actor_email": r.actor_email,
+            "category": r.category,
+            "action": r.action,
+            "description": r.description,
+            "details": r.details or {},
+        }
+        for r in window
+    ]
+    return {"count": len(activities), "activities": activities}
+
 @router.get("/api/users", response_model=List[User], tags=["Users"])
 def list_users(
     role: Optional[str] = None,
@@ -984,7 +1208,7 @@ def list_users(
 def create_user_admin_only(
     payload: UserCreate,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(get_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Admin-only: create a new user (always role=admin, active=true)."""
     # Force admin-only role
@@ -1000,6 +1224,15 @@ def create_user_admin_only(
     db.add(new_user)
     db.commit()
     db.refresh(new_user)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="user",
+        action="USER_CREATE",
+        description=f"Created user: {new_user.email}",
+        details={"target_user_id": new_user.id, "target_email": new_user.email, "role": new_user.role, "is_active": new_user.is_active},
+    )
     return new_user
 
 
@@ -1008,7 +1241,7 @@ def update_user_admin_only(
     user_id: int,
     payload: UserUpdate,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(get_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
     user = db.get(UserDB, user_id)
     if not user:
@@ -1038,6 +1271,24 @@ def update_user_admin_only(
     db.add(user)
     db.commit()
     db.refresh(user)
+
+    changed_fields: List[str] = []
+    try:
+        changed_fields = list(payload.model_dump(exclude_unset=True).keys())
+    except Exception:
+        try:
+            changed_fields = list(payload.dict(exclude_unset=True).keys())
+        except Exception:
+            changed_fields = []
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="user",
+        action="USER_UPDATE",
+        description=f"Updated user: {user.email}",
+        details={"target_user_id": user.id, "target_email": user.email, "changed_fields": changed_fields},
+    )
     return user
 
 
@@ -1065,6 +1316,15 @@ def set_user_status_admin_only(
     db.add(user)
     db.commit()
     db.refresh(user)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="user",
+        action="USER_STATUS_CHANGE",
+        description=f"{'Activated' if user.is_active else 'Deactivated'} user: {user.email}",
+        details={"target_user_id": user.id, "target_email": user.email, "is_active": user.is_active},
+    )
     return user
 
 
@@ -1088,6 +1348,14 @@ def delete_user_admin_only(
 
     db.delete(user)
     db.commit()
+    log_activity(
+        db,
+        actor=current_user,
+        category="user",
+        action="USER_DELETE",
+        description=f"Deleted user: {user.email}",
+        details={"target_user_id": user_id, "target_email": user.email},
+    )
     return {"success": True}
 
 
@@ -1107,12 +1375,26 @@ def bulk_delete_users_admin_only(
         raise HTTPException(status_code=400, detail="Cannot delete the last active admin")
 
     deleted = 0
+    deleted_emails: List[str] = []
     for uid in ids:
         u = db.get(UserDB, int(uid))
         if u:
+            try:
+                deleted_emails.append(u.email)
+            except Exception:
+                pass
             db.delete(u)
             deleted += 1
     db.commit()
+    if deleted:
+        log_activity(
+            db,
+            actor=current_user,
+            category="user",
+            action="USER_BULK_DELETE",
+            description=f"Bulk deleted {deleted} user(s)",
+            details={"deleted_count": deleted, "deleted_emails": deleted_emails[:50]},
+        )
     return {"success": True, "deleted": deleted}
 
 # Helper function to format event data

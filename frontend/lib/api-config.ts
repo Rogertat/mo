@@ -256,6 +256,19 @@ export class ApiClient {
       signal: controller.signal,
     };
 
+    // Attach auth token automatically when available.
+    try {
+      const token =
+        sessionStorage.getItem("authToken") ||
+        localStorage.getItem("authToken") ||
+        undefined
+      if (token) {
+        ;(requestConfig.headers as Record<string, string>)["Authorization"] = `Bearer ${token}`
+      }
+    } catch {
+      // ignore storage access errors
+    }
+
     try {
       const response = await fetch(url, requestConfig);
       
@@ -317,8 +330,15 @@ export class ApiClient {
     params?: Record<string, any>,
     fetchOptions?: { timeoutMs?: number }
   ): Promise<T> {
-    const url = params 
-      ? `${endpoint}?${new URLSearchParams(params).toString()}`
+    const cleanedParams: Record<string, string> | undefined = params
+      ? Object.fromEntries(
+          Object.entries(params)
+            .filter(([, v]) => v !== undefined && v !== null && v !== "undefined")
+            .map(([k, v]) => [k, String(v)])
+        )
+      : undefined
+    const url = cleanedParams
+      ? `${endpoint}?${new URLSearchParams(cleanedParams).toString()}`
       : endpoint;
     return this.request<T>(url, { method: 'GET', ...fetchOptions });
   }
