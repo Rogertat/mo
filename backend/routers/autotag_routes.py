@@ -3018,6 +3018,31 @@ def _sanitize_dlv_path(value: str) -> str:
     return sanitized or "na"
 
 
+def _gtm_trigger_event_name(value: str) -> str:
+    """
+    GTM Custom Event trigger matching is case-sensitive.
+    Preserve the canonical dataLayer casing (ex: formLoad) when creating triggers.
+    """
+    raw = str(value or "").strip()
+    lower = raw.lower()
+    # Canonical mappings used by our dataLayer/event documents.
+    mapping = {
+        "formload": "formLoad",
+        "formstart": "formStart",
+        "formcomplete": "formComplete",
+        "formstepscomplete": "formStepsComplete",
+        "formcompletiontime": "formCompletionTime",
+        "validationerrors": "validationErrors",
+        # Note: dataLayer doc uses lower 'c' in 'campaign' for this event name.
+        "internalcampaignclick": "internalcampaignClick",
+        "searcheswithresult": "searchesWithResult",
+        "searcheswithoutresult": "searchesWithoutResult",
+        "searchresultclick": "searchResultClick",
+        # "abandonment" is already canonical in lower-case.
+    }
+    return mapping.get(lower, raw)
+
+
 def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional[ProjectDB] = None) -> str:
     # Preferred naming: project-based key for readability
     # Example target: embedur_ai_web
@@ -3318,6 +3343,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             updated_triggers = 0
             for event_def in event_definitions:
                 event_name = str(event_def["event_name"])
+                trigger_event_name = _gtm_trigger_event_name(event_name)
                 trigger_name = f"AA|TRG|{project_key}|{_sanitize_key(event_name)}"
                 trigger_payload = {
                     "name": trigger_name,
@@ -3327,7 +3353,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                             "type": "equals",
                             "parameter": [
                                 {"type": "template", "key": "arg0", "value": "{{_event}}"},
-                                {"type": "template", "key": "arg1", "value": event_name},
+                                {"type": "template", "key": "arg1", "value": trigger_event_name},
                             ],
                         }
                     ],
@@ -3396,6 +3422,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             updated_tags = 0
             for event_def in event_definitions:
                 event_name = str(event_def["event_name"])
+                tag_event_name = _gtm_trigger_event_name(event_name)
                 params: Dict[str, str] = event_def["parameters"]
                 event_settings_list = []
                 for param_name, dl_path in params.items():
@@ -3419,7 +3446,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     "parameter": [
                         {"type": "boolean", "key": "sendEcommerceData", "value": "false"},
                         {"type": "list", "key": "eventSettingsTable", "list": event_settings_list},
-                        {"type": "template", "key": "eventName", "value": event_name},
+                        {"type": "template", "key": "eventName", "value": tag_event_name},
                         {"type": "template", "key": "measurementIdOverride", "value": measurement_id},
                     ],
                     "firingTriggerId": [trigger_map.get(event_name)] if trigger_map.get(event_name) else [],

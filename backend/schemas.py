@@ -747,7 +747,7 @@ class XrapperUpdateRequest(BaseModel):
                             "ctaText": "<Internal Campaign CTA Text>",
                             "category": "<Internal Campaign Category>"
                         },
-                        "event": "internalCampaignClick",
+                        "event": "internalcampaignClick",
                         "label": "Internal Campaign Click"
                     }
                 ]
