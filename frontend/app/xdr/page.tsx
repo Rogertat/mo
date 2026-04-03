@@ -477,7 +477,7 @@ const fetchDashboardData = async () => {
                   </TableCell>
                   <TableCell className="text-center">
                     <div className="flex items-center justify-center space-x-2">
-                      <Link to={`/xdr/goals/${project.id}`}>
+                      <Link to={`/define-goal/goals/${project.id}`}>
                         <Button variant="ghost" size="sm" className="text-primary">
                           Define Goals
                         </Button>

@@ -742,7 +742,7 @@ export function AutoTagConfigureForm({
 
   /** Single fixed path so Google Cloud Console needs one redirect URI per environment, not per project. */
   const getGtmOAuthRedirectUri = () =>
-    `${window.location.origin}/auto-tag/gtm-oauth-callback`;
+    `${window.location.origin}/deploy/gtm-oauth-callback`;
 
   const handleStartGtmOAuth = async () => {
     if (!gtmClientId.trim() || !gtmClientSecret.trim()) {
@@ -946,7 +946,7 @@ export function AutoTagConfigureForm({
         variant: "default",
       });
 
-      navigate(`/auto-tag/process/${projectId}`);
+      navigate(`/deploy/process/${projectId}`);
     } catch (error) {
       console.error('❌ Session storage error:', error);
       toast({
@@ -1266,7 +1266,7 @@ export function AutoTagConfigureForm({
           description: "GTM deploy has started. You can monitor logs in the process page.",
           variant: "default",
         });
-        navigate(`/auto-tag/process/${projectId}?implementationId=${triggerData.implementation_id}`);
+        navigate(`/deploy/process/${projectId}?implementationId=${triggerData.implementation_id}`);
         return;
       }
 
@@ -1328,7 +1328,7 @@ export function AutoTagConfigureForm({
       });
       
       // Redirect to process page with implementation id
-      navigate(`/auto-tag/process/${projectId}?implementationId=${dynamicResult.implementation_id}`);
+      navigate(`/deploy/process/${projectId}?implementationId=${dynamicResult.implementation_id}`);
       
     } catch (error) {
       console.error('❌ Error processing configuration:', error);

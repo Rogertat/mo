@@ -59,7 +59,7 @@ export default function AutoTagConfigurePage() {
     return (
       <div className="flex-1 p-4 md:p-8 pt-6 flex flex-col items-center justify-center gap-4">
         <p className="text-red-500">{error}</p>
-        <Link to="/auto-tag">
+        <Link to="/deploy">
           <Button variant="outline" size="sm">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to Deploy Dashboard
@@ -72,7 +72,7 @@ export default function AutoTagConfigurePage() {
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center space-x-2">
-        <Link to="/auto-tag">
+        <Link to="/deploy">
           <Button variant="ghost" size="sm">
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to Deploy Dashboard
@@ -85,7 +85,7 @@ export default function AutoTagConfigurePage() {
 
       <AutoTagConfigureForm
         projectId={projectId}
-        onClose={() => navigate("/auto-tag")}
+        onClose={() => navigate("/deploy")}
       />
     </div>
   );
