@@ -248,7 +248,7 @@ export default function AutoTagPage() {
     if (matches.length === 1) {
       const m = matches[0];
       navigate(
-        `/auto-tag/process/${m.project_id}?implementationId=${encodeURIComponent(m.implementation_id)}`,
+        `/deploy/process/${m.project_id}?implementationId=${encodeURIComponent(m.implementation_id)}`,
         { replace: true }
       );
     }
@@ -401,7 +401,7 @@ export default function AutoTagPage() {
     );
     if (active) {
       navigate(
-        `/auto-tag/process/${project.id}?implementationId=${encodeURIComponent(active.implementation_id)}`
+        `/deploy/process/${project.id}?implementationId=${encodeURIComponent(active.implementation_id)}`
       );
       return;
     }
@@ -732,7 +732,7 @@ export default function AutoTagPage() {
                             );
                             if (a) {
                               navigate(
-                                `/auto-tag/process/${project.id}?implementationId=${encodeURIComponent(a.implementation_id)}`
+                                `/deploy/process/${project.id}?implementationId=${encodeURIComponent(a.implementation_id)}`
                               );
                             }
                           }}

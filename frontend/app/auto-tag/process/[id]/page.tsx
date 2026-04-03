@@ -125,7 +125,7 @@ export default function AutoTagProcessPage() {
     setCurrentSubStep(isCompleted ? "paste-code" : "configure");
   }, [setCurrentMainStep, setCurrentSubStep, isCompleted]);
 
-  // Restore ?implementationId when user returns via /auto-tag/process/:id (e.g. configure "Create Deploy" or stale bookmark).
+  // Restore ?implementationId when user returns via /deploy/process/:id (e.g. configure "Create Deploy" or stale bookmark).
   useEffect(() => {
     if (implementationId || projectId == null) return;
     let cancelled = false;
@@ -135,7 +135,7 @@ export default function AutoTagProcessPage() {
         const found = list.find((a) => a.project_id === projectId);
         if (!cancelled && found) {
           navigate(
-            `/auto-tag/process/${projectId}?implementationId=${encodeURIComponent(found.implementation_id)}`,
+            `/deploy/process/${projectId}?implementationId=${encodeURIComponent(found.implementation_id)}`,
             { replace: true }
           );
         }
@@ -395,7 +395,7 @@ export default function AutoTagProcessPage() {
   const handleProceedToXrapper = () => {
     setIsManualStepModalOpen(false);
     // Navigate to Xrapper page
-    window.location.href = "/xrapper";
+    window.location.href = "/validate";
   };
 
   // Function to render success screen
@@ -453,7 +453,7 @@ export default function AutoTagProcessPage() {
 
           <div className="flex gap-4">
             <Button asChild variant="outline">
-              <Link to={`/auto-tag`}>
+              <Link to={`/deploy`}>
                 <ArrowLeft className="mr-2 h-4 w-4" />
                 Back to Deploy
               </Link>
@@ -521,7 +521,7 @@ export default function AutoTagProcessPage() {
                   Proceed to next step
                 </Button>
                 <Button asChild variant="outline">
-                  <Link to={`/auto-tag`}>
+                  <Link to={`/deploy`}>
                     <ArrowLeft className="mr-2 h-4 w-4" />
                     Back to Deploy
                   </Link>
@@ -611,7 +611,7 @@ export default function AutoTagProcessPage() {
                     Continue to Launch Configuration
                   </Button>
                   <Button asChild variant="outline">
-                    <Link to={`/auto-tag`}>
+                    <Link to={`/deploy`}>
                       <ArrowLeft className="mr-2 h-4 w-4" />
                       Back to Deploy
                     </Link>
@@ -634,7 +634,7 @@ export default function AutoTagProcessPage() {
             ensure the environment details are correctly configured.
           </p>
           <Button asChild variant="outline">
-            <Link to={`/auto-tag`}>
+            <Link to={`/deploy`}>
               <ArrowLeft className="mr-2 h-4 w-4" />
               Back to Deploy
             </Link>
@@ -743,7 +743,7 @@ export default function AutoTagProcessPage() {
         {/* Action Buttons */}
         <div className="flex gap-4">
           <Button asChild variant="outline">
-            <Link to={`/auto-tag`}>
+            <Link to={`/deploy`}>
               <ArrowLeft className="mr-2 h-4 w-4" />
               Back to Deploy
             </Link>
@@ -928,7 +928,7 @@ export default function AutoTagProcessPage() {
   return (
     <div className="container py-6 space-y-6">
       <div className="flex items-center gap-2">
-        <Link to="/auto-tag" className="hover:opacity-80">
+        <Link to="/deploy" className="hover:opacity-80">
           <ArrowLeft className="h-6 w-6" />
         </Link>
         <h1 className="text-2xl font-semibold">Deploy Process: {id}</h1>

@@ -17,8 +17,11 @@ export default function ClientLayout({ children }: ClientLayoutProps) {
 
   // Define paths where the status bar should be displayed
   const showStatusBar =
-    pathname.startsWith("/xdr") || 
-    pathname.startsWith("/auto-tag") || 
+    pathname.startsWith("/define-goal") ||
+    pathname.startsWith("/xdr") ||
+    pathname.startsWith("/deploy") ||
+    pathname.startsWith("/auto-tag") ||
+    pathname.startsWith("/validate") ||
     pathname.startsWith("/xrapper")
 
   return (
