@@ -316,7 +316,7 @@ export default function XrapperResultsPage() {
   }
 
   const handleBackToXrapper = () => {
-    navigate('/xrapper')
+    navigate('/validate')
   }
 
   return (

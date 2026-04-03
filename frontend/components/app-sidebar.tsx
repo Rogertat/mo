@@ -71,21 +71,21 @@ export function AppSidebar() {
     },
     {
       title: "Define Goals",
-      url: "/xdr",
+      url: "/define-goal",
       icon: FileText,
-      matchPaths: ["/xdr", "/xdr/goals"] // Match XDR and goals pages
+      matchPaths: ["/define-goal", "/xdr"] // goals live under /define-goal/goals/:id
     },
     {
       title: "Deploy",
-      url: "/auto-tag",
+      url: "/deploy",
       icon: Tag,
-      matchPaths: ["/auto-tag"] // Match auto-tag pages
+      matchPaths: ["/deploy", "/auto-tag"]
     },
     {
       title: "Validate",
-      url: "/xrapper",
+      url: "/validate",
       icon: CheckCircle,
-      matchPaths: ["/xrapper"] // Match xrapper pages
+      matchPaths: ["/validate", "/xrapper"]
     },
   ]
 

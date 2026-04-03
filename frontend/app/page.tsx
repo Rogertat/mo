@@ -794,7 +794,7 @@ export default function Dashboard() {
 
   // Handle Start with KPIs
   const handleStartKPIs = () => {
-    navigate('/xdr');
+    navigate('/define-goal');
   };
 
 

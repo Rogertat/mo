@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { API_CONFIG } from "@/lib/api-config";
 
-const GTM_OAUTH_REDIRECT_PATH = "/auto-tag/gtm-oauth-callback";
+const GTM_OAUTH_REDIRECT_PATH = "/deploy/gtm-oauth-callback";
 const STORAGE_RETURN_PROJECT = "gtm_oauth_return_project_id";
 /** Populated after exchange; configure page reads and clears. */
 const STORAGE_PENDING_OAUTH = "gtm_oauth_pending_result";
@@ -45,7 +45,7 @@ export default function GtmOAuthCallbackPage() {
         if (Number(p.project_id) === returnProjectId && p.refresh_token) {
           sessionStorage.removeItem(STORAGE_RETURN_PROJECT);
           window.history.replaceState({}, document.title, window.location.pathname);
-          navigate(`/auto-tag/configure/${returnProjectId}`, { replace: true });
+          navigate(`/deploy/configure/${returnProjectId}`, { replace: true });
           return;
         }
       } catch {
@@ -80,7 +80,7 @@ export default function GtmOAuthCallbackPage() {
         );
         sessionStorage.removeItem(STORAGE_RETURN_PROJECT);
         window.history.replaceState({}, document.title, window.location.pathname);
-        navigate(`/auto-tag/configure/${returnProjectId}`, { replace: true });
+        navigate(`/deploy/configure/${returnProjectId}`, { replace: true });
       } catch (e) {
         setMessage(e instanceof Error ? e.message : "OAuth exchange failed.");
         sessionStorage.removeItem(STORAGE_RETURN_PROJECT);
