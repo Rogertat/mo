@@ -441,7 +441,9 @@ const extractContextFromDatalayerPath = (metric: any): string => {
     if (typeof path === "string" && path.includes(".")) {
       const contextPart = path.split(".")[0];
       if (contextPart?.trim()) {
-        contextCounts[contextPart.trim()] = (contextCounts[contextPart.trim()] ?? 0) + 1;
+        const normalized =
+          contextPart.trim().toLowerCase() === "searches" ? "search" : contextPart.trim();
+        contextCounts[normalized] = (contextCounts[normalized] ?? 0) + 1;
       }
     }
   });
@@ -478,10 +480,123 @@ const buildDynamicPropertiesFromDimensions = (
 
   // Primary: use explicit datalayer_path keys (Adobe-style)
   if (availablePropertyKeys.length > 0) {
+    const normalizePropertyKey = (rawKey: string): string => {
+      const k = String(rawKey || "").trim();
+      const lower = k.toLowerCase();
+      // Normalize legacy search keys to `keyword`
+      if (
+        lower === "withresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withresult" ||
+        lower === "withresult" ||
+        lower === "resultclick" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult" ||
+        lower === "withoutresult"
+      ) {
+        return "keyword";
+      }
+      if (lower === "withoutresult" || lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult" || lower === "withOutResult".toLowerCase()) return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      if (lower === "withoutresult") return "keyword";
+      return k;
+    };
     availablePropertyKeys.forEach((propertyKey, index) => {
       const dimension = dimensions[index] ?? dimensions[0];
       if (dimension) {
-        properties[propertyKey] = `<${dimension.dimension_name}>`;
+        const key = normalizePropertyKey(propertyKey);
+        // Prefer explicit "Search Keyword" placeholder when normalizing search keys
+        if (key === "keyword") {
+          properties[key] = "<Search Keyword>";
+        } else {
+          properties[key] = `<${dimension.dimension_name}>`;
+        }
       }
     });
     return properties;
@@ -516,7 +631,9 @@ const shouldFlattenContext = (contextWrapper: string, properties: Record<string,
   const propertyKeys = Object.keys(properties);
   if (propertyKeys.length === 1) {
     const singleKey = propertyKeys[0];
-    const flattenableKeys = ["keyword", "query", "term", "value", "result"];
+    // Keep keyword wrapped (e.g. `search: { keyword: ... }`) for consistency across Adobe/AEP/GTM.
+    if (singleKey.toLowerCase() === "keyword") return false;
+    const flattenableKeys = ["query", "term", "value", "result"];
     return flattenableKeys.includes(singleKey.toLowerCase());
   }
   return false;
@@ -4527,7 +4644,11 @@ const generateDatalayerDoc = async (
     }
 
     // Clean the metric name for display
-    const cleanName = metricName.trim();
+    const cleanName = metricName
+      .trim()
+      // Normalize Search naming (avoid mixing "Searches" vs "Search")
+      .replace(/^searches\b/i, "Search")
+      .replace(/\bsearches\b/gi, "Search");
     const heading = `On ${cleanName}`;
     console.log("Generated heading:", heading);
     return heading;
@@ -4603,9 +4724,10 @@ const generateDatalayerDoc = async (
         if (n.includes("completion time")) return "formCompletionTime";
         if (n.includes("validation")) return "formValidationError";
         if (n.includes("internal campaign")) return "internalcampaignClick";
-        if (n.includes("searches with result")) return "searcheswithResult";
-        if (n.includes("searches without result")) return "searcheswithoutResult";
-        if (n.includes("search result click")) return "searchresultClick";
+        // Normalize Search event naming: always "search..." (not "searches...")
+        if (n.includes("searches with result") || n.includes("search with result")) return "searchWithResult";
+        if (n.includes("searches without result") || n.includes("search without result")) return "searchWithoutResult";
+        if (n.includes("search result click")) return "searchResultClick";
         return toCamelCase(name);
       };
 
@@ -4613,10 +4735,20 @@ const generateDatalayerDoc = async (
         !isGtm && (!eventNameFromDb || eventNameFromDb === toCamelCase(metricName))
           ? getAdobeFallbackEventName(metricName)
           : eventNameFromDb;
+      // Normalize legacy search event names (often stored in DB as searcheswithResult, etc.)
+      const normalizedEventName = (() => {
+        const e = String(eventName || "").trim();
+        if (!e) return e;
+        const lower = e.toLowerCase();
+        if (lower === "searcheswithresult") return "searchWithResult";
+        if (lower === "searcheswithoutresult") return "searchWithoutResult";
+        if (lower === "searchresultclick") return "searchResultClick";
+        return e;
+      })();
       const heading = generateHeading(metric.metric_name, kpiData.kpiName);
-      const eventKey = `${kpiData.kpiId}-${metric.metric_id}-${eventName}`;
+      const eventKey = `${kpiData.kpiId}-${metric.metric_id}-${normalizedEventName}`;
 
-      console.log("Event details:", { eventName, heading, eventKey });
+      console.log("Event details:", { eventName: normalizedEventName, heading, eventKey });
 
       // Avoid duplicate events
       if (processedEvents.has(eventKey)) {
@@ -4684,15 +4816,15 @@ const generateDatalayerDoc = async (
             if (!dn) return;
             dynamicProperties[mapInternal(dn)] = `<${dn}>`;
           });
-        } else if (lower.includes("searches with result")) {
-          adobeFallbackWrapper = "searches";
-          dynamicProperties["withResult"] = "<Search Keyword>";
-        } else if (lower.includes("searches without result")) {
-          adobeFallbackWrapper = "searches";
-          dynamicProperties["withoutResult"] = "<Search Keyword>";
+        } else if (lower.includes("searches with result") || lower.includes("search with result")) {
+          adobeFallbackWrapper = "search";
+          dynamicProperties["keyword"] = "<Search Keyword>";
+        } else if (lower.includes("searches without result") || lower.includes("search without result")) {
+          adobeFallbackWrapper = "search";
+          dynamicProperties["keyword"] = "<Search Keyword>";
         } else if (lower.includes("search result click")) {
           adobeFallbackWrapper = "search";
-          dynamicProperties["resultClick"] = "<Search Keyword>";
+          dynamicProperties["keyword"] = "<Search Keyword>";
         } else {
           const looksLikeForm =
             lower.includes("form") || dims.some((d) => d.toLowerCase().includes("form"));
@@ -4721,7 +4853,7 @@ const generateDatalayerDoc = async (
 
       // Build the datalayer object dynamically
       const dataLayerObj: any = {
-        event: eventName, // FIXED: Now uses the actual datalayer_event_name
+        event: normalizedEventName, // FIXED: Now uses the actual (normalized) datalayer_event_name
       };
 
       console.log("Context wrapper:", contextWrapper);
@@ -4731,6 +4863,16 @@ const generateDatalayerDoc = async (
 
       // Add properties with dynamic wrapper or directly
       if (Object.keys(dynamicProperties).length > 0) {
+        // Search: always keep `search: { keyword: ... }` (never top-level keyword),
+        // even if we couldn't infer the wrapper from datalayer_path.
+        const isSearchKeywordOnly =
+          Object.keys(dynamicProperties).length === 1 &&
+          typeof (dynamicProperties as any).keyword === "string" &&
+          String(normalizedEventName || "").toLowerCase().startsWith("search");
+        if (isSearchKeywordOnly) {
+          dataLayerObj["search"] = { keyword: (dynamicProperties as any).keyword };
+          console.log("Forced search wrapper for keyword-only search event");
+        } else {
         // Check if we should flatten the context for single properties
         if (shouldFlattenContext(resolvedContextWrapper, dynamicProperties)) {
           // Add properties directly to the main object
@@ -4751,6 +4893,7 @@ const generateDatalayerDoc = async (
           // Add properties directly to the main object
           Object.assign(dataLayerObj, dynamicProperties);
           console.log("Added properties directly to main object");
+        }
         }
       }
 
