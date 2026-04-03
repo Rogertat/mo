@@ -182,6 +182,7 @@ export function AutoTagConfigureForm({
   const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">(
     "adobe"
   );
+  const [deployOptionTouched, setDeployOptionTouched] = useState(false);
 
   const selectedAnalyticsTool =
     deployOption === "tealium"
@@ -479,6 +480,17 @@ export function AutoTagConfigureForm({
       fetchProject()
     }
   }, [projectId])
+
+  // Auto-select Analytical Platform from the project's analytics tool (do not override manual user selection).
+  useEffect(() => {
+    if (!project || deployOptionTouched) return;
+    const tool = project.analyticsTool;
+    const next: typeof deployOption =
+      isGtm(tool) ? "gtm" : isTealium(tool) ? "tealium" : isWebSdk(tool) ? "websdk" : "adobe";
+    if (next !== deployOption) {
+      setDeployOption(next);
+    }
+  }, [project, deployOptionTouched, deployOption]);
 
   // Sync Launch property name + domain from project when creating a new property (skip if DB schema already applied).
   useEffect(() => {
@@ -1402,6 +1414,7 @@ export function AutoTagConfigureForm({
                         <Select
                           value={deployOption}
                           onValueChange={(value) => {
+                            setDeployOptionTouched(true);
                             setDeployOption(value as "adobe" | "websdk" | "tealium" | "gtm");
                           }}
                           disabled={step !== 1}
