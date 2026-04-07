@@ -993,6 +993,70 @@ def _has_web_interaction_in_payload(post_data: str) -> Tuple[bool, Optional[str]
     return False, None, None
 
 
+def _extract_web_interaction_details_from_payload(
+    post_data: str,
+) -> Tuple[Optional[str], Optional[str], Optional[int], Optional[str]]:
+    """
+    Extract AEP Web SDK webInteraction fields from payload.
+    Returns (link_name, link_url, link_clicks_value, page_url).
+    Mirrors the extraction logic used by aepaudit.py.
+    """
+    if not post_data:
+        return None, None, None, None
+    try:
+        payload = json.loads(post_data) if isinstance(post_data, str) else post_data
+        if not isinstance(payload, dict):
+            return None, None, None, None
+
+        def extract_from_xdm(xdm: Any) -> Tuple[Optional[str], Optional[str], Optional[int], Optional[str]]:
+            if not isinstance(xdm, dict):
+                return None, None, None, None
+            web = xdm.get("web")
+            if not isinstance(web, dict):
+                return None, None, None, None
+
+            # web.webInteraction
+            wi = web.get("webInteraction")
+            link_name = None
+            link_url = None
+            link_clicks_value = None
+            if isinstance(wi, dict):
+                name = wi.get("name") or wi.get("linkName")
+                url_val = wi.get("URL") or wi.get("linkUrl")
+                if name:
+                    link_name = str(name)
+                if url_val:
+                    link_url = str(url_val)
+                lc = wi.get("linkClicks")
+                if isinstance(lc, dict) and isinstance(lc.get("value"), (int, float)):
+                    link_clicks_value = int(lc["value"])
+
+            # web.webPageDetails.URL
+            page_url = None
+            wpd = web.get("webPageDetails")
+            if isinstance(wpd, dict) and wpd.get("URL"):
+                page_url = str(wpd["URL"])
+
+            return link_name, link_url, link_clicks_value, page_url
+
+        # Typical Edge payloads: {"events":[{"xdm":{...}}]}
+        events = payload.get("events")
+        if isinstance(events, list):
+            for ev in events:
+                if not isinstance(ev, dict):
+                    continue
+                link_name, link_url, lc_value, page_url = extract_from_xdm(ev.get("xdm"))
+                if link_name or link_url or lc_value is not None or page_url:
+                    return link_name, link_url, lc_value, page_url
+
+        link_name, link_url, lc_value, page_url = extract_from_xdm(payload.get("xdm"))
+        if link_name or link_url or lc_value is not None or page_url:
+            return link_name, link_url, lc_value, page_url
+    except (json.JSONDecodeError, TypeError, KeyError):
+        pass
+    return None, None, None, None
+
+
 def _extract_event_type_from_payload(post_data: str) -> Optional[str]:
     """Extract eventType from AEP POST payload for duplicate detection."""
     if not post_data:
@@ -1036,6 +1100,7 @@ def _detect_duplicates_within_window(hits: List[Dict], window_secs: float = 1.0)
 async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None) -> Dict[str, Any]:
     """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
     AEP_PATHS = ("/interact", "/ee")
+    EXPECTED_EVENT_TYPE = "web.webinteraction.linkClicks"
     captured = []
     MAX_BUTTONS = 5
     PAGE_LOAD_WAIT_SECS = 5.0
@@ -1050,13 +1115,16 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
             return
         post_data = req.post_data
         has_wi, name, link_url = _has_web_interaction_in_payload(post_data)
+        d_name, d_url, lc_value, page_url = _extract_web_interaction_details_from_payload(post_data)
         event_type = _extract_event_type_from_payload(post_data)
         captured.append({
             "ts": time.time(),
             "url": req.url,
             "has_web_interaction": has_wi,
-            "link_name": name,
-            "link_url": link_url,
+            "link_name": d_name or name,
+            "link_url": d_url or link_url,
+            "link_clicks_value": lc_value,
+            "page_url": page_url,
             "event_type": event_type,
         })
 
@@ -1077,6 +1145,52 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
         successful = 0
         with_payload = 0
         scenarios = []
+
+        async def _get_clean_cta_label(el) -> str:
+            """
+            Align backend CTA naming with aepaudit.py:
+            - strip '(opens in a new tab)' (tolerate newlines/extra spaces)
+            - collapse whitespace
+            - fall back to aria-label/title/img alt/href-derived label
+            """
+            try:
+                info = await el.evaluate(
+                    """
+                    (node) => {
+                      const normalize = (s) =>
+                        String(s || "")
+                          .replace(/\\(\\s*opens\\s+in\\s+a\\s+new\\s+tab\\s*\\)/gi, "")
+                          .replace(/\\s+/g, " ")
+                          .trim();
+
+                      const txt = normalize((node.innerText || node.textContent || "").trim());
+                      const aria = normalize(node.getAttribute("aria-label") || "");
+                      const title = normalize(node.getAttribute("title") || "");
+                      const href = String(node.href || "").trim();
+
+                      const img = node.querySelector && node.querySelector("img[alt]");
+                      const imgAlt = img ? normalize(img.getAttribute("alt") || "") : "";
+
+                      let hrefHint = "";
+                      try {
+                        if (href) {
+                          const u = new URL(href, window.location.href);
+                          const parts = (u.pathname || "").split("/").filter(Boolean);
+                          hrefHint = parts.length ? parts[parts.length - 1] : "";
+                          hrefHint = normalize(decodeURIComponent(hrefHint));
+                        }
+                      } catch (e) {}
+
+                      const label = txt || aria || title || imgAlt || hrefHint || href || "<cta>";
+                      return { label };
+                    }
+                    """
+                )
+                label = (info or {}).get("label") or "<cta>"
+                return str(label)[:120]
+            except Exception:
+                return "<cta>"
+
         for i, btn in enumerate(buttons):
             try:
                 t0 = time.time()
@@ -1089,45 +1203,81 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
                 hits = [c for c in captured if t0 <= c["ts"] <= t1]
                 has_call = len(hits) > 0
                 has_wi = any(h.get("has_web_interaction") for h in hits)
+                matched_event_type = any(
+                    isinstance(h.get("event_type"), str)
+                    and (h["event_type"] or "").strip().lower() == EXPECTED_EVENT_TYPE.lower()
+                    for h in hits
+                )
+                matched_link_clicks_value_1 = any(h.get("link_clicks_value") == 1 for h in hits)
                 is_duplicate, dup_count = _detect_duplicates_within_window(hits, DUPLICATE_WINDOW_SECS)
                 if has_call:
                     successful += 1
                 if has_wi:
                     with_payload += 1
                 btn_info = await get_comprehensive_button_info(btn)
-                ev = hits[0] if hits else {}
-                evidence = [f"linkName={ev.get('link_name') or 'N/A'}", f"linkUrl={ev.get('link_url') or 'N/A'}"] if ev else []
+                btn_label = await _get_clean_cta_label(btn)
+                # Evidence call: prefer expected eventType, else first call (matches aepaudit.py strategy)
+                ev = {}
+                if hits:
+                    ev = next(
+                        (h for h in hits if isinstance(h.get("event_type"), str) and (h["event_type"] or "").strip().lower() == EXPECTED_EVENT_TYPE.lower()),
+                        hits[0],
+                    )
+                evidence = []
+                if ev:
+                    evidence = [
+                        f"expected_event_type={EXPECTED_EVENT_TYPE}",
+                        f"eventType={ev.get('event_type') or 'N/A'}",
+                        f"linkClicks.value={ev.get('link_clicks_value') if ev.get('link_clicks_value') is not None else 'N/A'}",
+                        f"linkName={ev.get('link_name') or 'N/A'}",
+                        f"linkUrl={ev.get('link_url') or 'N/A'}",
+                    ]
                 if is_duplicate:
                     evidence.append(f"DUPLICATE: {dup_count} calls same event_type within 1 sec")
                     if audit_logger:
                         audit_logger.info(f"AEP CTA button {i+1}: duplicate detected, {dup_count} calls same event_type within 1s")
-                if has_wi and not is_duplicate:
-                    status = "PASS"
-                    details = f"web.webInteraction: {ev.get('link_name') or ev.get('link_url') or 'found'}"
-                    recommendation = "Button tracking correct"
-                elif has_wi and is_duplicate:
-                    status = "WARN"
-                    details = f"web.webInteraction present but {dup_count} duplicate call(s) (same event_type within 1 sec)"
-                    recommendation = "Review event handlers to avoid multiple sendEvent for single click"
-                elif has_call and not is_duplicate:
-                    status = "WARN"
-                    details = f"web.webInteraction: {ev.get('link_name') or ev.get('link_url') or 'not found'}"
-                    recommendation = "Add web.webInteraction with name and URL to sendEvent"
-                elif has_call and is_duplicate:
-                    status = "WARN"
-                    details = f"AEP call(s) captured but duplicate ({dup_count} same event_type within 1 sec), no web.webInteraction"
-                    recommendation = "Fix duplicate firing and add web.webInteraction"
-                else:
+                # Status aligned to aepaudit.py signals:
+                # - Must have /interact|/ee call in click window
+                # - eventType must match web.webinteraction.linkClicks
+                # - linkClicks.value should be 1
+                # - web.webInteraction context should exist (name/URL)
+                if not has_call:
                     status = "FAIL"
-                    details = "No /interact or /ee request"
-                    recommendation = "Implement button click tracking with AEP sendEvent"
+                    details = "No /interact or /ee request in click window"
+                    recommendation = "Implement CTA click tracking with AEP sendEvent (/interact or /ee)."
+                elif matched_event_type and matched_link_clicks_value_1 and has_wi:
+                    status = "PASS" if not is_duplicate else "WARN"
+                    details = "Captured expected CTA click eventType with web.webInteraction and linkClicks.value=1"
+                    recommendation = (
+                        "CTA click tracking looks correct."
+                        if not is_duplicate
+                        else "CTA click tracking present, but duplicates detected; ensure only one sendEvent fires per click."
+                    )
+                elif matched_event_type and has_wi and not matched_link_clicks_value_1:
+                    status = "WARN"
+                    details = "eventType matched and web.webInteraction present, but linkClicks.value!=1 (or missing)"
+                    recommendation = "Set web.webInteraction.linkClicks.value=1 for linkClicks events."
+                elif has_wi and not matched_event_type:
+                    status = "WARN"
+                    details = "web.webInteraction present but eventType did not match expected linkClicks"
+                    recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE}."
+                else:
+                    status = "WARN"
+                    details = "AEP call captured but missing expected CTA click fields (eventType/webInteraction/linkClicks.value)"
+                    recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE} with web.webInteraction name/URL and linkClicks.value=1."
                 scenarios.append({
                     "scenario_id": f"aep_cta_{i+1}",
-                    "scenario_title": f"AEP Button Click - {_extract_button_name(btn_info)}",
+                    "scenario_title": f"AEP Button Click - {btn_label}",
                     "status": status,
-                    "evidence": evidence[:3],
+                    "evidence": evidence[:6],
                     "details": details,
                     "recommendation": recommendation,
+                    "debug": {
+                        "aep_calls_in_window": len(hits),
+                        "matched_event_type": matched_event_type,
+                        "matched_link_clicks_value_1": matched_link_clicks_value_1,
+                        "has_web_interaction": has_wi,
+                    },
                 })
             except Exception as e:
                 logger.debug(f"AEP CTA click {i+1} failed: {e}")
@@ -1163,6 +1313,19 @@ def _extract_button_name(button_info: str) -> str:
     Similar to the format used in cta.py reference
     """
     try:
+        def _normalize_label(s: str) -> str:
+            """
+            Match aepaudit.py label cleanup:
+            - strip '(opens in a new tab)' (case-insensitive)
+            - collapse whitespace/newlines
+            """
+            import re
+
+            s = str(s or "")
+            s = re.sub(r"\(opens in a new tab\)", "", s, flags=re.IGNORECASE)
+            s = re.sub(r"\s+", " ", s).strip()
+            return s
+
         # Parse the button_info string to extract the main identifier
         # Format is typically: <tag> "text" pos=(x,y) or <tag> [attr="value"] pos=(x,y)
         
@@ -1170,34 +1333,44 @@ def _extract_button_name(button_info: str) -> str:
         import re
         quoted_match = re.search(r'"([^"]+)"', button_info)
         if quoted_match:
-            return f'<{button_info.split()[0][1:-1]}> "{quoted_match.group(1)}"'
+            cleaned = _normalize_label(quoted_match.group(1))
+            if cleaned:
+                return f'<{button_info.split()[0][1:-1]}> "{cleaned}"'
         
         # Look for aria-label
         aria_match = re.search(r'\[aria-label="([^"]+)"\]', button_info)
         if aria_match:
-            return f'<{button_info.split()[0][1:-1]}> [aria-label="{aria_match.group(1)}"]'
+            cleaned = _normalize_label(aria_match.group(1))
+            if cleaned:
+                return f'<{button_info.split()[0][1:-1]}> [aria-label="{cleaned}"]'
         
         # Look for title attribute
         title_match = re.search(r'\[title="([^"]+)"\]', button_info)
         if title_match:
-            return f'<{button_info.split()[0][1:-1]}> [title="{title_match.group(1)}"]'
+            cleaned = _normalize_label(title_match.group(1))
+            if cleaned:
+                return f'<{button_info.split()[0][1:-1]}> [title="{cleaned}"]'
         
         # Look for value attribute
         value_match = re.search(r'\[value="([^"]+)"\]', button_info)
         if value_match:
-            return f'<{button_info.split()[0][1:-1]}> [value="{value_match.group(1)}"]'
+            cleaned = _normalize_label(value_match.group(1))
+            if cleaned:
+                return f'<{button_info.split()[0][1:-1]}> [value="{cleaned}"]'
         
         # Look for id attribute
         id_match = re.search(r'\[id="([^"]+)"\]', button_info)
         if id_match:
-            return f'<{button_info.split()[0][1:-1]}> [id="{id_match.group(1)}"]'
+            cleaned = _normalize_label(id_match.group(1))
+            if cleaned:
+                return f'<{button_info.split()[0][1:-1]}> [id="{cleaned}"]'
         
         # Fallback to first part of button_info
         parts = button_info.split()
         if len(parts) >= 2:
-            return f'{parts[0]} {parts[1]}'
+            return _normalize_label(f'{parts[0]} {parts[1]}') or f'{parts[0]} {parts[1]}'
         
-        return button_info
+        return _normalize_label(button_info) or button_info
         
     except Exception:
         # If parsing fails, return the original string
