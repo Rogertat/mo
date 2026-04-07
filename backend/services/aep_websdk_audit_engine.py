@@ -324,7 +324,9 @@ class AepWebSdkAuditEngine:
                 ui_cta_scenarios = [
                     s
                     for s in cta_results.get("cta_scenarios", [])
-                    if s.get("status") in ["FAIL", "WARN"] and not s.get("csv_only", False)
+                    # Include PASS/WARN/FAIL CTA scenarios in the audit so Excel exports
+                    # show every CTA tested (Option A).
+                    if not s.get("csv_only", False)
                 ]
                 scenario_results.extend(ui_cta_scenarios)
 
@@ -538,7 +540,6 @@ class AepWebSdkAuditEngine:
         ee_event_records: List[Dict[str, Any]] = []
         ee_event_issues: List[str] = []
         ee_classification_counts: Dict[str, int] = {}
-        alloy_configure_called = False
         ee_interact_calls = 0
         internal_search_attempted = False
         failed_requests = []  # Track failed /interact or /ee requests
@@ -871,49 +872,6 @@ class AepWebSdkAuditEngine:
         self.page.on("console", handle_console)
 
         try:
-            # Best-effort hook to detect alloy("configure") usage.
-            # We install this before navigation so early initialization is observed.
-            try:
-                await self.page.add_init_script("""
-                    (() => {
-                      try {
-                        window.__xdr_alloy_configure_called = false;
-                        const wrap = (fn) => {
-                          if (typeof fn !== 'function') return fn;
-                          if (fn.__xdr_wrapped) return fn;
-                          const wrapped = function(...args) {
-                            try {
-                              const first = (args && args.length) ? String(args[0]).toLowerCase() : '';
-                              if (first === 'configure') window.__xdr_alloy_configure_called = true;
-                            } catch (e) {}
-                            return fn.apply(this, args);
-                          };
-                          wrapped.__xdr_wrapped = true;
-                          return wrapped;
-                        };
-
-                        // If alloy already exists, wrap it.
-                        if (typeof window.alloy === 'function') {
-                          window.alloy = wrap(window.alloy);
-                          return;
-                        }
-
-                        // Otherwise, intercept assignment to window.alloy.
-                        let _alloy;
-                        Object.defineProperty(window, 'alloy', {
-                          configurable: true,
-                          enumerable: true,
-                          get() { return _alloy; },
-                          set(v) {
-                            _alloy = wrap(v);
-                          }
-                        });
-                      } catch (e) {}
-                    })();
-                """)
-            except Exception:
-                pass
-
             await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
             await asyncio.sleep(5)
 
@@ -987,12 +945,6 @@ class AepWebSdkAuditEngine:
             if not aep_org_id and org_id_console:
                 aep_org_id = org_id_console
 
-            # Best-effort: detect whether alloy("configure") was invoked during this session
-            try:
-                alloy_configure_called = bool(await self.page.evaluate("() => !!window.__xdr_alloy_configure_called"))  # type: ignore[misc]
-            except Exception:
-                alloy_configure_called = False
-
             # AEP Web SDK: (Launch AND window.alloy) AND /interact or /ee
             has_launch_and_alloy = launch_present and alloy_object_present
             has_interact_ee = len(interact_ee_requests) > 0
@@ -1052,7 +1004,6 @@ class AepWebSdkAuditEngine:
                 "ee_event_records": ee_event_records[:500],  # cap to avoid huge DB payloads
                 "ee_event_issues": ee_event_issues[:200],
                 "ee_classification_counts": ee_classification_counts,
-                "alloy_configure_called": alloy_configure_called,
                 "tag_firing_analysis": tag_firing_analysis,
                 "stability_analysis": stability_analysis,
                 "failed_requests": failed_requests,
@@ -1086,7 +1037,6 @@ class AepWebSdkAuditEngine:
                 "ee_event_records": [],
                 "ee_event_issues": ["detection_failed"],
                 "ee_classification_counts": {},
-                "alloy_configure_called": False,
                 "tag_firing_analysis": {
                     "duplicate_events": False,
                     "multiple_datastreams": False,
@@ -1486,18 +1436,6 @@ class AepWebSdkAuditEngine:
         # ------------------------------------------------------------------
         # Tag / library validation signals
         # ------------------------------------------------------------------
-        scenarios.append({
-            "scenario_id": "aep_alloy_configure_called",
-            "scenario_title": "Alloy SDK Initialized (alloy('configure') called)",
-            "status": "PASS" if detection.get("alloy_configure_called") else "WARN",
-            "evidence": [
-                "configure called" if detection.get("alloy_configure_called") else "configure not observed",
-                "window.alloy present" if detection.get("alloy_object_present") else "window.alloy missing",
-            ],
-            "details": "Observed alloy('configure') invocation in page context" if detection.get("alloy_configure_called") else "Did not observe alloy('configure') being called during the audit session",
-            "recommendation": "SDK initialization observed" if detection.get("alloy_configure_called") else "Ensure alloy('configure', ...) is executed on page load before firing events",
-        })
-
         # AEP Web SDK: window.alloy AND Launch + /interact or /ee
         ev = detection.get("launch_scripts") or detection.get("interact_ee_requests", [])
         scenarios.append({
@@ -1767,9 +1705,7 @@ class AepWebSdkAuditEngine:
             cta_like_requests = [
                 req for req in aep_requests
                 if isinstance(req.get("event_type"), str)
-                and "web" in req["event_type"]
-                and "webinteraction" in req["event_type"]
-                and "link" in req["event_type"]
+                and (req["event_type"] or "").strip().lower() == "web.webinteraction.linkclicks"
             ]
             total_cta_like_requests = len(cta_like_requests)
 
