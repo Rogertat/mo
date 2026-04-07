@@ -52,6 +52,7 @@ import {
 } from "@/lib/audit-export-utils"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
+import { ProjectsApi } from "@/lib/api/projects-api"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -228,6 +229,12 @@ const getCategoryImpact = (
 export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
+  const [johariFilter, setJohariFilter] = useState<"all" | "open" | "blind" | "hidden" | "unknown">("all")
+  const [definedSignals, setDefinedSignals] = useState<{
+    loaded: boolean
+    expectedContexts: Set<string>
+    expectedEventNames: Set<string>
+  }>({ loaded: false, expectedContexts: new Set(), expectedEventNames: new Set() })
   
   // Real API state
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
@@ -246,6 +253,114 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const downloadButtonRef = React.useRef<HTMLButtonElement>(null)
   const [dropdownWidth, setDropdownWidth] = useState<number | undefined>(undefined)
+
+  // Load Define Goals contract (if projectId present) for Johari classification
+  useEffect(() => {
+    let cancelled = false
+    const load = async () => {
+      if (!projectId) {
+        setDefinedSignals({ loaded: true, expectedContexts: new Set(), expectedEventNames: new Set() })
+        return
+      }
+      try {
+        const res = await ProjectsApi.getProjectCompleteDetails(projectId)
+        const projectData = (res as any)?.details || (res as any)?.project_data || (res as any)?.projectData || (res as any) || {}
+        const expectedContexts = new Set<string>()
+        const expectedEventNames = new Set<string>()
+
+        const goals = Array.isArray(projectData?.goals) ? projectData.goals : []
+        goals.forEach((g: any) => {
+          const cats = Array.isArray(g?.kpi_categories) ? g.kpi_categories : []
+          cats.forEach((c: any) => {
+            const kpis = Array.isArray(c?.kpis) ? c.kpis : []
+            kpis.forEach((k: any) => {
+              const metrics = Array.isArray(k?.metrics) ? k.metrics : []
+              metrics.forEach((m: any) => {
+                const events = Array.isArray(m?.events) ? m.events : []
+                events.forEach((ev: any) => {
+                  const name =
+                    ev?.datalayer_event_name ||
+                    ev?.event_datalayer_event_name ||
+                    ev?.eventName ||
+                    ev?.event_name
+                  if (typeof name === "string" && name.trim()) {
+                    expectedEventNames.add(name.trim())
+                  }
+                })
+              })
+
+              const dims = Array.isArray(k?.dimensions) ? k.dimensions : []
+              dims.forEach((d: any) => {
+                const evars = Array.isArray(d?.evars) ? d.evars : []
+                evars.forEach((e: any) => {
+                  const paths = e?.data_layer_path || e?.datalayer_path
+                  const first = Array.isArray(paths) ? paths.find((p: any) => typeof p === "string" && p.includes(".")) : null
+                  const ctx = typeof first === "string" ? first.split(".")[0] : null
+                  if (ctx) expectedContexts.add(ctx)
+                })
+              })
+            })
+          })
+        })
+
+        if (!cancelled) {
+          setDefinedSignals({ loaded: true, expectedContexts, expectedEventNames })
+        }
+      } catch {
+        if (!cancelled) {
+          setDefinedSignals({ loaded: true, expectedContexts: new Set(), expectedEventNames: new Set() })
+        }
+      }
+    }
+    load()
+    return () => {
+      cancelled = true
+    }
+  }, [projectId])
+
+  const isExpectedScenario = React.useCallback(
+    (row: { scenario_id?: string; scenario_title?: string; details?: string }) => {
+      const id = String(row.scenario_id || "").toLowerCase()
+      const title = String(row.scenario_title || "").toLowerCase()
+      const details = String(row.details || "").toLowerCase()
+
+      // If we have explicit event names from Define Goals, match those first.
+      for (const ev of definedSignals.expectedEventNames) {
+        const needle = ev.toLowerCase()
+        if (needle && (title.includes(needle) || details.includes(needle))) return true
+      }
+
+      // Otherwise match by expected context (form/search/internalCampaign/etc.)
+      for (const ctx of definedSignals.expectedContexts) {
+        const needle = ctx.toLowerCase()
+        if (!needle) continue
+        if (title.includes(needle) || details.includes(needle)) return true
+      }
+
+      // Conservative fallback: if nothing loaded, treat as "unknown to you"
+      if (!definedSignals.loaded) return false
+
+      // If nothing defined, treat as not expected.
+      return false
+    },
+    [definedSignals]
+  )
+
+  const johariQuadrantForRow = React.useCallback(
+    (row: { scenario_id?: string; scenario_title?: string; status?: string; details?: string }) => {
+      const expected = isExpectedScenario(row)
+      const status = String(row.status || "").toUpperCase()
+      const observedPass = status === "PASS"
+      const observedNonPass = status === "FAIL" || status === "WARN" || status === "INFO" || status === "UNKNOWN"
+
+      // Johari mapping (first-pass heuristic)
+      if (expected && observedPass) return "open"
+      if (expected && observedNonPass) return "hidden"
+      if (!expected && observedNonPass) return "blind"
+      return "unknown"
+    },
+    [isExpectedScenario]
+  )
 
   // Helper: Find matching benefit for a recommendation
   const findMatchingBenefit = (recLower: string, benefitMap: Record<string, string>, seenBenefits: Set<string>): string | null => {
@@ -1474,6 +1589,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return getBenefitsFromRecommendations(auditData.recommendations)
   }, [auditData?.recommendations])
 
+  const johariCounts = React.useMemo(() => {
+    const allRows = urlGroups.flatMap((ug: any) =>
+      (ug.allCategories || []).flatMap((cat: any) =>
+        (cat.iterations || []).map((it: any) => ({
+          scenario_id: it.scenario_id,
+          scenario_title: it.scenario_title,
+          status: it.status,
+          details: (it.ui_details || it.details || "").toString(),
+        }))
+      )
+    )
+
+    const counts = { open: 0, blind: 0, hidden: 0, unknown: 0 }
+    allRows.forEach((r: any) => {
+      const q = johariQuadrantForRow(r)
+      counts[q as keyof typeof counts] += 1
+    })
+    return counts
+  }, [urlGroups, johariQuadrantForRow])
+
   if (loading) {
     return (
       <div className="p-8">
@@ -1742,6 +1877,57 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </CardContent>
       </Card>
 
+      {/* Johari Window (first-pass) */}
+      <Card className="mb-4">
+        <CardHeader className="pb-3">
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <CardTitle className="text-base font-bold">Johari Window (Audit)</CardTitle>
+              <p className="mt-1 text-xs text-gray-600">
+                A first-pass view of what’s expected (Define Goals) vs what was observed in the audit. Click a quadrant to filter scenario rows.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Button
+                size="sm"
+                variant={johariFilter === "all" ? "default" : "outline"}
+                onClick={() => setJohariFilter("all")}
+              >
+                All
+              </Button>
+            </div>
+          </div>
+        </CardHeader>
+        <CardContent className="pt-0">
+          <div className="grid gap-3 md:grid-cols-2">
+            {[
+              { key: "open", title: "Open", desc: "Expected + observed (PASS)", color: "bg-green-50 border-green-200", count: johariCounts.open },
+              { key: "blind", title: "Blind spot", desc: "Unexpected but observed (WARN/FAIL/INFO)", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+              { key: "hidden", title: "Hidden", desc: "Expected but not confirmed (not PASS)", color: "bg-blue-50 border-blue-200", count: johariCounts.hidden },
+              { key: "unknown", title: "Unknown", desc: "Not expected + not clearly observed", color: "bg-slate-50 border-slate-200", count: johariCounts.unknown },
+            ].map((q: any) => (
+              <button
+                key={q.key}
+                type="button"
+                onClick={() => setJohariFilter(q.key)}
+                className={`text-left rounded-lg border p-4 transition-shadow hover:shadow-sm ${q.color} ${
+                  johariFilter === q.key ? "ring-2 ring-indigo-500/40" : ""
+                }`}
+              >
+                <div className="flex items-center justify-between">
+                  <div className="text-sm font-semibold text-gray-900">{q.title}</div>
+                  <div className="text-lg font-bold text-gray-900">{q.count}</div>
+                </div>
+                <div className="mt-1 text-xs text-gray-600">{q.desc}</div>
+              </button>
+            ))}
+          </div>
+          <div className="mt-3 text-xs text-gray-500">
+            Expected signals are inferred from project Define Goals when available. If Define Goals is empty/missing, most items will fall under “Blind/Unknown.”
+          </div>
+        </CardContent>
+      </Card>
+
       {/* Row 3: Issue List - Full Width with Lazy Loading */}
       <Card>
         <CardHeader>
@@ -1869,7 +2055,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         </thead>
                         <tbody>
                           {(() => {
-                            const allRows = (ug.allCategories || []).flatMap((cat: any) =>
+                            const allRowsUnfiltered = (ug.allCategories || []).flatMap((cat: any) =>
                               (cat.iterations || []).map((it: any) => ({
                                 category: cat.category,
                                 scenario_id: it.scenario_id,
@@ -1879,6 +2065,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 recommendation: (it.recommendation || '').toString(),
                               }))
                             )
+
+                            const allRows =
+                              johariFilter === "all"
+                                ? allRowsUnfiltered
+                                : allRowsUnfiltered.filter((r: any) => johariQuadrantForRow(r) === johariFilter)
 
                             const currentPage = Math.max(1, scenarioPageByUrl[ug.url] || 1)
                             const totalPages = Math.max(1, Math.ceil(allRows.length / ISSUE_LIST_SCENARIO_PAGE_SIZE))
