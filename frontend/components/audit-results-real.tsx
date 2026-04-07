@@ -240,9 +240,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [displayError, setDisplayError] = useState<string | null>(null)
   
   // Lazy loading state for Issue List
-  const [visibleUrlCount, setVisibleUrlCount] = useState(10) // Initial items to show
-  const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const loadMoreTriggerRef = React.useRef<HTMLDivElement>(null)
+  const [issueListPage, setIssueListPage] = useState(1)
+  const ISSUE_LIST_PAGE_SIZE = 10
   const downloadButtonRef = React.useRef<HTMLButtonElement>(null)
   const [dropdownWidth, setDropdownWidth] = useState<number | undefined>(undefined)
 
@@ -255,6 +254,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
     return null;
   };
+
+  const getScenarioImpact = (category: string, scenarioId: string | undefined, status: string): string => {
+    const id = String(scenarioId || '').trim()
+    const s = String(status || '').toUpperCase()
+    if (s === 'PASS') return PASS_IMPACT
+    if (id && SCENARIO_BUSINESS_IMPACT[id]) return SCENARIO_BUSINESS_IMPACT[id]
+    const fallback = CATEGORY_IMPACT[category]
+    return fallback || DEFAULT_IMPACT
+  }
 
   // Helper: Get default benefits when no matches found
   const getDefaultBenefits = (recommendations: string[]): string[] => {
@@ -1289,9 +1297,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return allUrls.length > 0 && allUrls.every((url) => expandedUrls.has(url));
   }, [urlGroups, expandedUrls]);
 
-  // Reset visible count when urlGroups changes (new audit data loaded)
+  // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
-    setVisibleUrlCount(10); // Reset to initial count when data changes
+    setIssueListPage(1)
   }, [urlGroups.length]);
 
   // Match dropdown width to button width
@@ -1302,41 +1310,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
   }, []);
 
-  // Intersection Observer for lazy loading Issue List
-  useEffect(() => {
-    if (!loadMoreTriggerRef.current || visibleUrlCount >= urlGroups.length) return;
+  const issueListTotalPages = React.useMemo(() => {
+    return Math.max(1, Math.ceil(urlGroups.length / ISSUE_LIST_PAGE_SIZE))
+  }, [urlGroups.length])
 
-    const handleLoadMore = () => {
-      setIsLoadingMore(true);
-      // Simulate slight delay for smooth UX
-      setTimeout(() => {
-        setVisibleUrlCount((prev) => Math.min(prev + 10, urlGroups.length));
-        setIsLoadingMore(false);
-      }, 300);
-    };
+  const issueListPageSafe = Math.min(Math.max(1, issueListPage), issueListTotalPages)
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && !isLoadingMore && visibleUrlCount < urlGroups.length) {
-          handleLoadMore();
-        }
-      },
-      { threshold: 0.1, rootMargin: '100px' }
-    );
-
-    observer.observe(loadMoreTriggerRef.current);
-
-    return () => {
-      if (loadMoreTriggerRef.current) {
-        observer.unobserve(loadMoreTriggerRef.current);
-      }
-    };
-  }, [visibleUrlCount, urlGroups.length, isLoadingMore]);
-
-  // Get visible URL groups for lazy loading
   const visibleUrlGroups = React.useMemo(() => {
-    return urlGroups.slice(0, visibleUrlCount);
-  }, [urlGroups, visibleUrlCount]);
+    const start = (issueListPageSafe - 1) * ISSUE_LIST_PAGE_SIZE
+    const end = start + ISSUE_LIST_PAGE_SIZE
+    return urlGroups.slice(start, end)
+  }, [urlGroups, issueListPageSafe])
 
   // Category normalization to group synonymous names
   const CATEGORY_ALIASES: Record<string, string> = {
@@ -1617,15 +1601,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <div className="grid gap-3 xl:grid-cols-[220px_minmax(260px,1fr)_minmax(260px,1fr)] items-stretch">
         {/* Analytic score */}
         <Card className="h-[200px] min-w-0">
-          <CardContent className="p-4 h-full flex flex-col">
-            <div className="mb-2">
-              <h2 className="text-lg font-bold text-gray-900 text-center">Analytic score</h2>
+          <CardContent className="px-4 pb-3 pt-2 h-full flex flex-col">
+            <div className="mb-0.5">
+              <h2 className="text-lg font-bold leading-none text-gray-900 text-center">Analytic score</h2>
             </div>
 
             <div className="flex-1 flex items-center justify-center">
               <div className="flex flex-col items-center w-full">
-                <div className="relative mb-2 w-full flex justify-center">
-                  <svg width="170" height="86" viewBox="0 0 240 120" className="overflow-visible">
+                <div className="relative mb-1 w-full flex justify-center">
+                  <svg width="160" height="80" viewBox="0 0 240 120" className="overflow-visible">
                     <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
 
                     {overallScore !== null && (
@@ -1653,12 +1637,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   </svg>
                 </div>
 
-                <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor} text-xs px-2 py-0.5`}>
+                <Badge className={`mb-1 ${scoreStatus.bgColor} ${scoreStatus.textColor} text-xs px-2 py-0.5`}>
                   {scoreStatus.label}
                 </Badge>
 
                 {scoreStatus.description && (
-                  <p className="mb-0 px-2 text-center text-[11px] leading-snug text-gray-600 line-clamp-2">
+                  <p className="mb-0 px-2 text-center text-[10px] leading-tight text-gray-600 break-words">
                     {scoreStatus.description}
                   </p>
                 )}
@@ -1840,90 +1824,136 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     })()}
                   </a>
                 </div>
-                <div className="text-sm text-gray-500">
-                  {ug.categories.length} failing category(ies)
-                </div>
+              <div className="text-sm text-gray-500">
+                {(() => {
+                  const allCats = ug.allCategories || []
+                  const totalScenarios = allCats.reduce(
+                    (acc: number, c: any) => acc + ((c?.iterations?.length as number) || 0),
+                    0
+                  )
+                  const failCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'FAIL').length
+                  const warnCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'WARN').length
+                  const suffix = warnCats > 0 ? ` · ${warnCats} warn` : ''
+                  return `${totalScenarios} scenario(s) · ${failCats} fail${suffix}`
+                })()}
+              </div>
               </div>
 
               {/* URL content */}
               {expandedUrls.has(ug.url) && (
                 <div id={`url-box-${uIdx}`} className="divide-y divide-gray-100">
-                  {ug.categories.length === 0 && (
+                  {(!ug.allCategories || ug.allCategories.length === 0) && (
                     <div className="px-4 py-3 text-sm text-gray-500">
-                      No failing categories for this URL.
+                      No scenario rows found for this URL.
                     </div>
                   )}
 
-                  {/* Table structure for categories */}
-                  {ug.categories.length > 0 && (
+                  {/* Table structure for scenarios (Page Results sheet) */}
+                  {ug.allCategories && ug.allCategories.length > 0 && (
                     <div className="overflow-x-auto">
                       <table className="w-full border-collapse">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[180px]">
-                              Category
-                            </th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[280px]">
-                              Issue Title
-                            </th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[250px] max-w-[300px] w-[300px]">
-                              Impact
-                            </th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">
-                              Status
-                            </th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[180px]">Category</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[140px]">Scenario ID</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[260px]">Scenario Title</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">Status</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Details</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[240px]">Recommendation</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Impact</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {ug.categories.map((cat, cIdx) => {
-                            const impact = getCategoryImpact(cat.category, cat.iterations);
-                            return (
-                              <tr 
-                                key={cat.category + '-' + cIdx} 
-                                className="border-b border-gray-100 hover:bg-gray-50"
-                              >
-                                {/* Category column */}
-                                <td className="px-4 py-3 align-top">
-                                  <Badge variant="outline" className="font-normal whitespace-nowrap">
-                                    {cat.category}
-                                  </Badge>
-                                </td>
-                                
-                                {/* Issue Title column */}
-                                <td className="px-4 py-3 align-top">
-                                  <div className="text-sm font-semibold text-gray-900">
-                                    {cat.displayTitle}
-                                  </div>
-                                </td>
-                                
-                                {/* Impact column with line-clamp and tooltip */}
-                                <td className="px-4 py-3 align-top">
-                                  <TooltipProvider>
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <div className="text-sm text-gray-700 line-clamp-2 cursor-help">
-                                          {impact}
-                                        </div>
-                                      </TooltipTrigger>
-                                      <TooltipContent 
-                                        side="top" 
-                                        className="max-w-md p-3 text-sm bg-gray-900 text-white z-50"
-                                      >
-                                        <p className="whitespace-normal">{impact}</p>
-                                      </TooltipContent>
-                                    </Tooltip>
-                                  </TooltipProvider>
-                                </td>
-                                
-                                {/* Status column */}
-                                <td className="px-4 py-3 align-top">
-                                  <span className={`${cat.groupStatus === 'FAIL' ? 'text-red-600' : 'text-yellow-600'} text-sm font-semibold whitespace-nowrap`}>
-                                    {cat.groupStatus}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          })}
+                          {ug.allCategories
+                            .flatMap((cat: any) =>
+                              (cat.iterations || []).map((it: any, idx: number) => ({
+                                category: cat.category,
+                                scenario_id: it.scenario_id,
+                                scenario_title: it.scenario_title,
+                                status: it.status,
+                                details: (it.ui_details || it.details || '').toString(),
+                                recommendation: (it.recommendation || '').toString(),
+                              }))
+                            )
+                            .map((row: any, rIdx: number) => {
+                              const impact = getScenarioImpact(row.category, row.scenario_id, row.status)
+                              const status = String(row.status || '').toUpperCase()
+                              const statusClass =
+                                status === 'FAIL'
+                                  ? 'text-red-600'
+                                  : status === 'WARN'
+                                    ? 'text-yellow-600'
+                                    : status === 'PASS'
+                                      ? 'text-green-600'
+                                      : 'text-gray-600'
+                              return (
+                                <tr
+                                  key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
+                                  className="border-b border-gray-100 hover:bg-gray-50"
+                                >
+                                  <td className="px-4 py-3 align-top">
+                                    <Badge variant="outline" className="font-normal whitespace-nowrap">
+                                      {row.category}
+                                    </Badge>
+                                  </td>
+                                  <td className="px-4 py-3 align-top font-mono text-xs text-gray-700 whitespace-nowrap">
+                                    {row.scenario_id || '—'}
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <div className="text-sm font-semibold text-gray-900">
+                                      {row.scenario_title || '—'}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <span className={`${statusClass} text-sm font-semibold whitespace-nowrap`}>
+                                      {status || '—'}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <div className="text-sm text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                            {row.details || '—'}
+                                          </div>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
+                                          <p className="whitespace-pre-line">{row.details || '—'}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <div className="text-sm text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                            {row.recommendation || '—'}
+                                          </div>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
+                                          <p className="whitespace-pre-line">{row.recommendation || '—'}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <div className="text-sm text-gray-700 line-clamp-3 cursor-help">
+                                            {impact}
+                                          </div>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
+                                          <p className="whitespace-normal">{impact}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  </td>
+                                </tr>
+                              )
+                            })}
                         </tbody>
                       </table>
                     </div>
@@ -1933,19 +1963,36 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </div>
           ))}
 
-          {/* Lazy Loading Trigger */}
-          {visibleUrlCount < urlGroups.length && (
-            <div ref={loadMoreTriggerRef} className="flex items-center justify-center py-4">
-              {isLoadingMore ? (
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600"></div>
-                  <span>Loading more URLs...</span>
-                </div>
-              ) : (
-                <div className="text-sm text-gray-500">
-                  Scroll to load more ({urlGroups.length - visibleUrlCount} remaining)
-                </div>
-              )}
+          {/* Pagination */}
+          {urlGroups.length > ISSUE_LIST_PAGE_SIZE && (
+            <div className="flex flex-col gap-2 pt-2">
+              <div className="flex items-center justify-between text-xs text-gray-500">
+                <span>
+                  Showing {Math.min((issueListPageSafe - 1) * ISSUE_LIST_PAGE_SIZE + 1, urlGroups.length)}–
+                  {Math.min(issueListPageSafe * ISSUE_LIST_PAGE_SIZE, urlGroups.length)} of {urlGroups.length} URLs
+                </span>
+                <span>
+                  Page {issueListPageSafe} of {issueListTotalPages}
+                </span>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIssueListPage((p) => Math.max(1, p - 1))}
+                  disabled={issueListPageSafe <= 1}
+                >
+                  Prev
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIssueListPage((p) => Math.min(issueListTotalPages, p + 1))}
+                  disabled={issueListPageSafe >= issueListTotalPages}
+                >
+                  Next
+                </Button>
+              </div>
             </div>
           )}
         </CardContent>
