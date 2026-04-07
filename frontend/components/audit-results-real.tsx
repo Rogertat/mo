@@ -1549,40 +1549,101 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </div>
       ) : null}
 
-      {/* Row 1: Analytic score (left) and Analytical Issues by Category (right) - More compact */}
-      <div className="mb-4 grid gap-4 lg:grid-cols-[200px_1fr]">
-        {/* Left: Analytic score */}
-        <Card className="h-full">
+      {/* Row 1: Analytic score, Audit Summary, Benefits (single row) + Fix Now */}
+      <div className="mb-4">
+        <div className="mb-3 flex items-center justify-end">
+          {overallScore !== null && overallScore <= 90 && (
+            <div className="relative overflow-hidden rounded-md animate-button-bounce">
+              {overallScore > 50 && overallScore <= 90 ? (
+                <Button
+                  size="sm"
+                  className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
+                  onClick={() => {
+                    const categoriesWithIssues = categoryGroups
+                      .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
+                      .map(group => group.category)
+
+                    if (categoriesWithIssues.length === 0) {
+                      console.warn('No categories with issues found')
+                      return
+                    }
+
+                    const params = new URLSearchParams({
+                      autoSelect: 'true',
+                      auditCategories: categoriesWithIssues.join(','),
+                    })
+
+                    if (auditSessionId) {
+                      params.append('auditSessionId', auditSessionId)
+                    }
+                    if (auditId) {
+                      params.append('auditId', auditId.toString())
+                    }
+
+                    const queryString = params.toString()
+                    if (projectId) {
+                      navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ''}`)
+                    } else {
+                      navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
+                    }
+                  }}
+                >
+                  Fix Now
+                </Button>
+              ) : overallScore <= 50 ? (
+                <Button
+                  size="sm"
+                  className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
+                  onClick={() => {
+                    const params = new URLSearchParams()
+                    const sessionId = auditSessionId || searchParams.get('auditSessionId')
+                    const id = auditId?.toString() || searchParams.get('auditId')
+
+                    if (sessionId) params.append('auditSessionId', sessionId)
+                    if (id) params.append('auditId', id)
+
+                    const queryString = params.toString()
+                    navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
+                  }}
+                >
+                  Design Now
+                </Button>
+              ) : null}
+              <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none" />
+            </div>
+          )}
+        </div>
+
+        <div className="grid gap-3 xl:grid-cols-[220px_minmax(260px,1fr)_minmax(260px,1fr)] items-stretch">
+        {/* Analytic score */}
+        <Card className="h-[200px] min-w-0">
           <CardContent className="p-4 h-full flex flex-col">
-            <div className="mb-3">
+            <div className="mb-2">
               <h2 className="text-lg font-bold text-gray-900 text-center">Analytic score</h2>
             </div>
-            
+
             <div className="flex-1 flex items-center justify-center">
               <div className="flex flex-col items-center w-full">
-                <div className="relative mb-3 w-full flex justify-center">
-                  <svg width="180" height="90" viewBox="0 0 240 120" className="overflow-visible">
-                    {/* Background arc */}
+                <div className="relative mb-2 w-full flex justify-center">
+                  <svg width="170" height="86" viewBox="0 0 240 120" className="overflow-visible">
                     <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
 
-                    {/* Active score arc with PRD-based color coding */}
                     {overallScore !== null && (
                       <path
                         d={getArcPath(0, scoreAngle)}
                         fill="none"
                         stroke={
-                          overallScore >= 90 ? "#22c55e" :  // Excellent - Green
-                          overallScore >= 75 ? "#84cc16" :  // Good - Light Green
-                          overallScore >= 60 ? "#eab308" :  // Fair - Yellow
-                          overallScore >= 40 ? "#f97316" :  // Poor - Orange
-                          "#ef4444"                         // Critical - Red
+                          overallScore >= 90 ? "#22c55e" :
+                          overallScore >= 75 ? "#84cc16" :
+                          overallScore >= 60 ? "#eab308" :
+                          overallScore >= 40 ? "#f97316" :
+                          "#ef4444"
                         }
                         strokeWidth="20"
                         strokeLinecap="round"
                       />
                     )}
 
-                    {/* Score text */}
                     <text x="120" y="82" textAnchor="middle" className="text-4xl font-bold" fill="#1f2937">
                       {overallScore !== null ? overallScore : '--'}
                     </text>
@@ -1592,11 +1653,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   </svg>
                 </div>
 
-                <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor} text-xs px-2 py-0.5`}>{scoreStatus.label}</Badge>
-                
-                {/* PRD-based status description */}
+                <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor} text-xs px-2 py-0.5`}>
+                  {scoreStatus.label}
+                </Badge>
+
                 {scoreStatus.description && (
-                  <p className="mb-0 text-center text-xs text-gray-600">
+                  <p className="mb-0 px-2 text-center text-[11px] leading-snug text-gray-600 line-clamp-2">
                     {scoreStatus.description}
                   </p>
                 )}
@@ -1605,126 +1667,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </CardContent>
         </Card>
 
-        {/* Right: Analytical Issues by Category */}
-        <Card className="h-full">
-          <CardContent className="p-2.5">
-            <div className="flex items-center justify-between mb-1">
-              <h2 className="text-sm font-bold text-gray-900">Analytical Issues by Category</h2>
-              {overallScore !== null && overallScore <= 90 && (
-                <div className="relative overflow-hidden rounded-md animate-button-bounce">
-                  {overallScore > 50 && overallScore <= 90 ? (
-                    <Button 
-                      size="sm"
-                      className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
-                      onClick={() => {
-                        // Extract categories with FAIL/WARN issues
-                        const categoriesWithIssues = categoryGroups
-                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
-                          .map(group => group.category);
-
-                        if (categoriesWithIssues.length === 0) {
-                          console.warn('No categories with issues found');
-                          return;
-                        }
-
-                        // Build URL with query params - include audit context for AuthGuard
-                        const params = new URLSearchParams({
-                          autoSelect: 'true',
-                          auditCategories: categoriesWithIssues.join(',')
-                        });
-
-                        // Add audit context (auditSessionId and/or auditId) to allow access via AuthGuard
-                        if (auditSessionId) {
-                          params.append('auditSessionId', auditSessionId);
-                        }
-                        if (auditId) {
-                          params.append('auditId', auditId.toString());
-                        }
-
-                        // In-app redirect so React Router navigates to the correct page (avoids popup blockers)
-                        const queryString = params.toString();
-                        if (projectId) {
-                          navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ''}`);
-                        } else {
-                          navigate(`/define-goal${queryString ? `?${queryString}` : ''}`);
-                        }
-                      }}
-                    >
-                      Fix Now
-                    </Button>
-                  ) : overallScore <= 50 ? (
-                    <Button 
-                      size="sm"
-                      className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
-                      onClick={() => {
-                        // Build URL with audit context params for AuthGuard bypass
-                        // Get audit params from props first, then fallback to URL params
-                        const params = new URLSearchParams();
-                        
-                        // Try props first, then fallback to URL params
-                        const sessionId = auditSessionId || searchParams.get('auditSessionId');
-                        const id = auditId?.toString() || searchParams.get('auditId');
-                        
-                        if (sessionId) {
-                          params.append('auditSessionId', sessionId);
-                        }
-                        if (id) {
-                          params.append('auditId', id);
-                        }
-                        
-                        const queryString = params.toString();
-                        navigate(`/define-goal${queryString ? `?${queryString}` : ''}`);
-                      }}
-                    >
-                      Design Now
-                    </Button>
-                  ) : null}
-                  <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none"></div>
-                </div>
-              )}
-            </div>
-            <p className="mb-2 text-xs text-gray-600">Each card shows the number of issues found in that category.</p>
-            <div className="grid gap-2 md:grid-cols-3 auto-rows-auto items-stretch">
-              {dynamicIssueCategories.map((category) => {
-                const Icon = category.icon
-                return (
-                  <Card
-                    key={category.name}
-                    className="cursor-pointer transition-shadow hover:shadow-md h-full min-h-[48px] max-h-[48px]"
-                  >
-                    <CardContent className="px-2.5 py-1.5 h-full flex items-center">
-                      <div className="flex flex-row items-center gap-2 w-full">
-                        <div className={`flex h-6 w-6 items-center justify-center rounded-lg flex-shrink-0 ${category.color}`}>
-                          <Icon className="h-3.5 w-3.5" />
-                        </div>
-                        <div className="flex flex-col justify-center min-w-0 flex-1">
-                          <p className="text-[11px] font-medium text-gray-700 line-clamp-2 leading-tight">
-                            {category.name}
-                          </p>
-                          <div
-                            className="mt-0.5 flex items-baseline gap-1"
-                            title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}
-                          >
-                            <span className="text-xs font-semibold text-gray-900">{category.count}</span>
-                            <span className="text-[9px] text-gray-600">
-                              {category.count === 1 ? 'issue' : 'issues'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )
-              })}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Row 2: Audit Summary, Recommendations, and Benefits - Fixed Height */}
-      <div className="mb-4 grid gap-4 lg:grid-cols-3">
-        {/* Left: Audit Summary */}
-        <Card className="h-[200px]">
+        {/* Audit Summary */}
+        <Card className="h-[200px] min-w-0">
           <CardHeader className="pb-3">
             <CardTitle className="text-base font-bold">Audit Summary</CardTitle>
           </CardHeader>
@@ -1744,37 +1688,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </CardContent>
         </Card>
 
-        {/* Center: Recommendations */}
-        <Card className="h-[200px] flex flex-col">
-          <CardHeader className="pb-3 pt-3">
-            <CardTitle className="text-base font-bold">Recommendations</CardTitle>
-          </CardHeader>
-          <CardContent className="flex-1 overflow-hidden pt-0">
-            <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-              {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
-                auditData!.recommendations.map((rec, idx) => {
-                  const auditType = auditData?.technical_details?.audit_type;
-                  const transformedRec = transformRecommendationForAuditType(rec, auditType);
-                  // Use AlertCircle for error-related recommendations, CheckCircle for others
-                  const isErrorRelated = transformedRec.toLowerCase().includes('error') || transformedRec.toLowerCase().includes('404');
-                  const IconComponent = isErrorRelated ? AlertCircle : CheckCircle;
-                  
-                  return (
-                    <div key={`recommendation-${idx}-${rec.substring(0, 30)}`} className="flex gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2">
-                      <IconComponent className="h-3.5 w-3.5 flex-shrink-0 text-blue-600 mt-0.5" />
-                      <div className="text-xs text-blue-700 leading-snug break-words min-w-0 flex-1">{transformedRec}</div>
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="text-xs text-gray-500">No recommendations available.</div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Right: Benefits */}
-        <Card className="h-[200px] flex flex-col">
+        {/* Benefits */}
+        <Card className="h-[200px] flex flex-col min-w-0">
           <CardHeader className="pb-3 pt-3">
             <CardTitle className="text-base font-bold">Benefits</CardTitle>
           </CardHeader>
@@ -1788,12 +1703,56 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   </div>
                 ))
               ) : (
-                <div className="text-xs text-gray-500">No benefits available. Benefits will be displayed here once recommendations are available.</div>
+                <div className="text-xs text-gray-500">No benefits available.</div>
               )}
             </div>
           </CardContent>
         </Card>
+        </div>
       </div>
+
+      {/* Row 2: Analytical Issues by Category (full width) */}
+      <Card className="mb-4">
+        <CardContent className="p-2.5">
+          <div className="flex items-center justify-between mb-1">
+            <h2 className="text-sm font-bold text-gray-900">Analytical Issues by Category</h2>
+          </div>
+          <p className="mb-2 text-xs text-gray-600">Each card shows the number of issues found in that category.</p>
+          <div className="grid gap-2 md:grid-cols-3 auto-rows-auto items-stretch">
+            {dynamicIssueCategories.map((category) => {
+              const Icon = category.icon
+              return (
+                <Card
+                  key={category.name}
+                  className="cursor-pointer transition-shadow hover:shadow-md h-full min-h-[48px] max-h-[48px]"
+                >
+                  <CardContent className="px-2.5 py-1.5 h-full flex items-center">
+                    <div className="flex flex-row items-center gap-2 w-full">
+                      <div className={`flex h-6 w-6 items-center justify-center rounded-lg flex-shrink-0 ${category.color}`}>
+                        <Icon className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="flex flex-col justify-center min-w-0 flex-1">
+                        <p className="text-[11px] font-medium text-gray-700 line-clamp-2 leading-tight">
+                          {category.name}
+                        </p>
+                        <div
+                          className="mt-0.5 flex items-baseline gap-1"
+                          title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}
+                        >
+                          <span className="text-xs font-semibold text-gray-900">{category.count}</span>
+                          <span className="text-[9px] text-gray-600">
+                            {category.count === 1 ? 'issue' : 'issues'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )
+            })}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Row 3: Issue List - Full Width with Lazy Loading */}
       <Card>
