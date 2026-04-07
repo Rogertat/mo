@@ -240,9 +240,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [displayError, setDisplayError] = useState<string | null>(null)
   
   // Lazy loading state for Issue List
-  const [visibleUrlCount, setVisibleUrlCount] = useState(10) // Initial items to show
-  const [isLoadingMore, setIsLoadingMore] = useState(false)
-  const loadMoreTriggerRef = React.useRef<HTMLDivElement>(null)
+  const [issueListPage, setIssueListPage] = useState(1)
+  const ISSUE_LIST_PAGE_SIZE = 10
+  const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
+  const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const downloadButtonRef = React.useRef<HTMLButtonElement>(null)
   const [dropdownWidth, setDropdownWidth] = useState<number | undefined>(undefined)
 
@@ -255,6 +256,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
     return null;
   };
+
+  const getScenarioImpact = (category: string, scenarioId: string | undefined, status: string): string => {
+    const id = String(scenarioId || '').trim()
+    const s = String(status || '').toUpperCase()
+    if (s === 'PASS') return PASS_IMPACT
+    if (id && SCENARIO_BUSINESS_IMPACT[id]) return SCENARIO_BUSINESS_IMPACT[id]
+    const fallback = CATEGORY_IMPACT[category]
+    return fallback || DEFAULT_IMPACT
+  }
 
   // Helper: Get default benefits when no matches found
   const getDefaultBenefits = (recommendations: string[]): string[] => {
@@ -1265,6 +1275,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       }
       return next;
     });
+    // Reset scenario pagination for this URL when toggling open
+    setScenarioPageByUrl((prev) => ({ ...prev, [url]: 1 }))
   };
 
   // Toggle all URL groups (expand/collapse)
@@ -1289,9 +1301,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return allUrls.length > 0 && allUrls.every((url) => expandedUrls.has(url));
   }, [urlGroups, expandedUrls]);
 
-  // Reset visible count when urlGroups changes (new audit data loaded)
+  // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
-    setVisibleUrlCount(10); // Reset to initial count when data changes
+    setIssueListPage(1)
   }, [urlGroups.length]);
 
   // Match dropdown width to button width
@@ -1302,41 +1314,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
   }, []);
 
-  // Intersection Observer for lazy loading Issue List
-  useEffect(() => {
-    if (!loadMoreTriggerRef.current || visibleUrlCount >= urlGroups.length) return;
+  const issueListTotalPages = React.useMemo(() => {
+    return Math.max(1, Math.ceil(urlGroups.length / ISSUE_LIST_PAGE_SIZE))
+  }, [urlGroups.length])
 
-    const handleLoadMore = () => {
-      setIsLoadingMore(true);
-      // Simulate slight delay for smooth UX
-      setTimeout(() => {
-        setVisibleUrlCount((prev) => Math.min(prev + 10, urlGroups.length));
-        setIsLoadingMore(false);
-      }, 300);
-    };
+  const issueListPageSafe = Math.min(Math.max(1, issueListPage), issueListTotalPages)
 
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0].isIntersecting && !isLoadingMore && visibleUrlCount < urlGroups.length) {
-          handleLoadMore();
-        }
-      },
-      { threshold: 0.1, rootMargin: '100px' }
-    );
-
-    observer.observe(loadMoreTriggerRef.current);
-
-    return () => {
-      if (loadMoreTriggerRef.current) {
-        observer.unobserve(loadMoreTriggerRef.current);
-      }
-    };
-  }, [visibleUrlCount, urlGroups.length, isLoadingMore]);
-
-  // Get visible URL groups for lazy loading
   const visibleUrlGroups = React.useMemo(() => {
-    return urlGroups.slice(0, visibleUrlCount);
-  }, [urlGroups, visibleUrlCount]);
+    const start = (issueListPageSafe - 1) * ISSUE_LIST_PAGE_SIZE
+    const end = start + ISSUE_LIST_PAGE_SIZE
+    return urlGroups.slice(start, end)
+  }, [urlGroups, issueListPageSafe])
 
   // Category normalization to group synonymous names
   const CATEGORY_ALIASES: Record<string, string> = {
@@ -1549,40 +1537,101 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </div>
       ) : null}
 
-      {/* Row 1: Analytic score (left) and Analytical Issues by Category (right) - More compact */}
-      <div className="mb-4 grid gap-4 lg:grid-cols-[200px_1fr]">
-        {/* Left: Analytic score */}
-        <Card className="h-full">
-          <CardContent className="p-4 h-full flex flex-col">
-            <div className="mb-3">
-              <h2 className="text-lg font-bold text-gray-900 text-center">Analytic score</h2>
+      {/* Row 1: Analytic score, Audit Summary, Benefits (single row) + Fix Now */}
+      <div className="mb-4">
+        <div className="mb-3 flex items-center justify-end">
+          {overallScore !== null && overallScore <= 90 && (
+            <div className="relative overflow-hidden rounded-md animate-button-bounce">
+              {overallScore > 50 && overallScore <= 90 ? (
+                <Button
+                  size="sm"
+                  className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
+                  onClick={() => {
+                    const categoriesWithIssues = categoryGroups
+                      .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
+                      .map(group => group.category)
+
+                    if (categoriesWithIssues.length === 0) {
+                      console.warn('No categories with issues found')
+                      return
+                    }
+
+                    const params = new URLSearchParams({
+                      autoSelect: 'true',
+                      auditCategories: categoriesWithIssues.join(','),
+                    })
+
+                    if (auditSessionId) {
+                      params.append('auditSessionId', auditSessionId)
+                    }
+                    if (auditId) {
+                      params.append('auditId', auditId.toString())
+                    }
+
+                    const queryString = params.toString()
+                    if (projectId) {
+                      navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ''}`)
+                    } else {
+                      navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
+                    }
+                  }}
+                >
+                  Fix Now
+                </Button>
+              ) : overallScore <= 50 ? (
+                <Button
+                  size="sm"
+                  className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
+                  onClick={() => {
+                    const params = new URLSearchParams()
+                    const sessionId = auditSessionId || searchParams.get('auditSessionId')
+                    const id = auditId?.toString() || searchParams.get('auditId')
+
+                    if (sessionId) params.append('auditSessionId', sessionId)
+                    if (id) params.append('auditId', id)
+
+                    const queryString = params.toString()
+                    navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
+                  }}
+                >
+                  Design Now
+                </Button>
+              ) : null}
+              <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none" />
             </div>
-            
+          )}
+        </div>
+
+        <div className="grid gap-3 xl:grid-cols-[220px_minmax(260px,1fr)_minmax(260px,1fr)] items-stretch">
+        {/* Analytic score */}
+        <Card className="h-[200px] min-w-0">
+          <CardContent className="px-4 pb-3 pt-2 h-full flex flex-col">
+            <div className="mb-0.5">
+              <h2 className="text-lg font-bold leading-none text-gray-900 text-center">Analytic score</h2>
+            </div>
+
             <div className="flex-1 flex items-center justify-center">
               <div className="flex flex-col items-center w-full">
-                <div className="relative mb-3 w-full flex justify-center">
-                  <svg width="180" height="90" viewBox="0 0 240 120" className="overflow-visible">
-                    {/* Background arc */}
+                <div className="relative mb-1 w-full flex justify-center">
+                  <svg width="160" height="80" viewBox="0 0 240 120" className="overflow-visible">
                     <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
 
-                    {/* Active score arc with PRD-based color coding */}
                     {overallScore !== null && (
                       <path
                         d={getArcPath(0, scoreAngle)}
                         fill="none"
                         stroke={
-                          overallScore >= 90 ? "#22c55e" :  // Excellent - Green
-                          overallScore >= 75 ? "#84cc16" :  // Good - Light Green
-                          overallScore >= 60 ? "#eab308" :  // Fair - Yellow
-                          overallScore >= 40 ? "#f97316" :  // Poor - Orange
-                          "#ef4444"                         // Critical - Red
+                          overallScore >= 90 ? "#22c55e" :
+                          overallScore >= 75 ? "#84cc16" :
+                          overallScore >= 60 ? "#eab308" :
+                          overallScore >= 40 ? "#f97316" :
+                          "#ef4444"
                         }
                         strokeWidth="20"
                         strokeLinecap="round"
                       />
                     )}
 
-                    {/* Score text */}
                     <text x="120" y="82" textAnchor="middle" className="text-4xl font-bold" fill="#1f2937">
                       {overallScore !== null ? overallScore : '--'}
                     </text>
@@ -1592,11 +1641,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   </svg>
                 </div>
 
-                <Badge className={`mb-2 ${scoreStatus.bgColor} ${scoreStatus.textColor} text-xs px-2 py-0.5`}>{scoreStatus.label}</Badge>
-                
-                {/* PRD-based status description */}
+                <Badge className={`mb-1 ${scoreStatus.bgColor} ${scoreStatus.textColor} text-xs px-2 py-0.5`}>
+                  {scoreStatus.label}
+                </Badge>
+
                 {scoreStatus.description && (
-                  <p className="mb-0 text-center text-xs text-gray-600">
+                  <p className="mb-0 px-2 text-center text-[10px] leading-tight text-gray-600 break-words">
                     {scoreStatus.description}
                   </p>
                 )}
@@ -1605,126 +1655,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </CardContent>
         </Card>
 
-        {/* Right: Analytical Issues by Category */}
-        <Card className="h-full">
-          <CardContent className="p-2.5">
-            <div className="flex items-center justify-between mb-1">
-              <h2 className="text-sm font-bold text-gray-900">Analytical Issues by Category</h2>
-              {overallScore !== null && overallScore <= 90 && (
-                <div className="relative overflow-hidden rounded-md animate-button-bounce">
-                  {overallScore > 50 && overallScore <= 90 ? (
-                    <Button 
-                      size="sm"
-                      className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
-                      onClick={() => {
-                        // Extract categories with FAIL/WARN issues
-                        const categoriesWithIssues = categoryGroups
-                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
-                          .map(group => group.category);
-
-                        if (categoriesWithIssues.length === 0) {
-                          console.warn('No categories with issues found');
-                          return;
-                        }
-
-                        // Build URL with query params - include audit context for AuthGuard
-                        const params = new URLSearchParams({
-                          autoSelect: 'true',
-                          auditCategories: categoriesWithIssues.join(',')
-                        });
-
-                        // Add audit context (auditSessionId and/or auditId) to allow access via AuthGuard
-                        if (auditSessionId) {
-                          params.append('auditSessionId', auditSessionId);
-                        }
-                        if (auditId) {
-                          params.append('auditId', auditId.toString());
-                        }
-
-                        // In-app redirect so React Router navigates to the correct page (avoids popup blockers)
-                        const queryString = params.toString();
-                        if (projectId) {
-                          navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ''}`);
-                        } else {
-                          navigate(`/define-goal${queryString ? `?${queryString}` : ''}`);
-                        }
-                      }}
-                    >
-                      Fix Now
-                    </Button>
-                  ) : overallScore <= 50 ? (
-                    <Button 
-                      size="sm"
-                      className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
-                      onClick={() => {
-                        // Build URL with audit context params for AuthGuard bypass
-                        // Get audit params from props first, then fallback to URL params
-                        const params = new URLSearchParams();
-                        
-                        // Try props first, then fallback to URL params
-                        const sessionId = auditSessionId || searchParams.get('auditSessionId');
-                        const id = auditId?.toString() || searchParams.get('auditId');
-                        
-                        if (sessionId) {
-                          params.append('auditSessionId', sessionId);
-                        }
-                        if (id) {
-                          params.append('auditId', id);
-                        }
-                        
-                        const queryString = params.toString();
-                        navigate(`/define-goal${queryString ? `?${queryString}` : ''}`);
-                      }}
-                    >
-                      Design Now
-                    </Button>
-                  ) : null}
-                  <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none"></div>
-                </div>
-              )}
-            </div>
-            <p className="mb-2 text-xs text-gray-600">Each card shows the number of issues found in that category.</p>
-            <div className="grid gap-2 md:grid-cols-3 auto-rows-auto items-stretch">
-              {dynamicIssueCategories.map((category) => {
-                const Icon = category.icon
-                return (
-                  <Card
-                    key={category.name}
-                    className="cursor-pointer transition-shadow hover:shadow-md h-full min-h-[48px] max-h-[48px]"
-                  >
-                    <CardContent className="px-2.5 py-1.5 h-full flex items-center">
-                      <div className="flex flex-row items-center gap-2 w-full">
-                        <div className={`flex h-6 w-6 items-center justify-center rounded-lg flex-shrink-0 ${category.color}`}>
-                          <Icon className="h-3.5 w-3.5" />
-                        </div>
-                        <div className="flex flex-col justify-center min-w-0 flex-1">
-                          <p className="text-[11px] font-medium text-gray-700 line-clamp-2 leading-tight">
-                            {category.name}
-                          </p>
-                          <div
-                            className="mt-0.5 flex items-baseline gap-1"
-                            title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}
-                          >
-                            <span className="text-xs font-semibold text-gray-900">{category.count}</span>
-                            <span className="text-[9px] text-gray-600">
-                              {category.count === 1 ? 'issue' : 'issues'}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                )
-              })}
-            </div>
-          </CardContent>
-        </Card>
-      </div>
-
-      {/* Row 2: Audit Summary, Recommendations, and Benefits - Fixed Height */}
-      <div className="mb-4 grid gap-4 lg:grid-cols-3">
-        {/* Left: Audit Summary */}
-        <Card className="h-[200px]">
+        {/* Audit Summary */}
+        <Card className="h-[200px] min-w-0">
           <CardHeader className="pb-3">
             <CardTitle className="text-base font-bold">Audit Summary</CardTitle>
           </CardHeader>
@@ -1744,37 +1676,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </CardContent>
         </Card>
 
-        {/* Center: Recommendations */}
-        <Card className="h-[200px] flex flex-col">
-          <CardHeader className="pb-3 pt-3">
-            <CardTitle className="text-base font-bold">Recommendations</CardTitle>
-          </CardHeader>
-          <CardContent className="flex-1 overflow-hidden pt-0">
-            <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-              {Array.isArray(auditData?.recommendations) && auditData!.recommendations.length > 0 ? (
-                auditData!.recommendations.map((rec, idx) => {
-                  const auditType = auditData?.technical_details?.audit_type;
-                  const transformedRec = transformRecommendationForAuditType(rec, auditType);
-                  // Use AlertCircle for error-related recommendations, CheckCircle for others
-                  const isErrorRelated = transformedRec.toLowerCase().includes('error') || transformedRec.toLowerCase().includes('404');
-                  const IconComponent = isErrorRelated ? AlertCircle : CheckCircle;
-                  
-                  return (
-                    <div key={`recommendation-${idx}-${rec.substring(0, 30)}`} className="flex gap-2 rounded-lg border border-blue-200 bg-blue-50 p-2">
-                      <IconComponent className="h-3.5 w-3.5 flex-shrink-0 text-blue-600 mt-0.5" />
-                      <div className="text-xs text-blue-700 leading-snug break-words min-w-0 flex-1">{transformedRec}</div>
-                    </div>
-                  );
-                })
-              ) : (
-                <div className="text-xs text-gray-500">No recommendations available.</div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
-
-        {/* Right: Benefits */}
-        <Card className="h-[200px] flex flex-col">
+        {/* Benefits */}
+        <Card className="h-[200px] flex flex-col min-w-0">
           <CardHeader className="pb-3 pt-3">
             <CardTitle className="text-base font-bold">Benefits</CardTitle>
           </CardHeader>
@@ -1788,12 +1691,56 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   </div>
                 ))
               ) : (
-                <div className="text-xs text-gray-500">No benefits available. Benefits will be displayed here once recommendations are available.</div>
+                <div className="text-xs text-gray-500">No benefits available.</div>
               )}
             </div>
           </CardContent>
         </Card>
+        </div>
       </div>
+
+      {/* Row 2: Analytical Issues by Category (full width) */}
+      <Card className="mb-4">
+        <CardContent className="p-2.5">
+          <div className="flex items-center justify-between mb-1">
+            <h2 className="text-sm font-bold text-gray-900">Analytical Issues by Category</h2>
+          </div>
+          <p className="mb-2 text-xs text-gray-600">Each card shows the number of issues found in that category.</p>
+          <div className="grid gap-2 md:grid-cols-3 auto-rows-auto items-stretch">
+            {dynamicIssueCategories.map((category) => {
+              const Icon = category.icon
+              return (
+                <Card
+                  key={category.name}
+                  className="cursor-pointer transition-shadow hover:shadow-md h-full min-h-[48px] max-h-[48px]"
+                >
+                  <CardContent className="px-2.5 py-1.5 h-full flex items-center">
+                    <div className="flex flex-row items-center gap-2 w-full">
+                      <div className={`flex h-6 w-6 items-center justify-center rounded-lg flex-shrink-0 ${category.color}`}>
+                        <Icon className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="flex flex-col justify-center min-w-0 flex-1">
+                        <p className="text-[11px] font-medium text-gray-700 line-clamp-2 leading-tight">
+                          {category.name}
+                        </p>
+                        <div
+                          className="mt-0.5 flex items-baseline gap-1"
+                          title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}
+                        >
+                          <span className="text-xs font-semibold text-gray-900">{category.count}</span>
+                          <span className="text-[9px] text-gray-600">
+                            {category.count === 1 ? 'issue' : 'issues'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )
+            })}
+          </div>
+        </CardContent>
+      </Card>
 
       {/* Row 3: Issue List - Full Width with Lazy Loading */}
       <Card>
@@ -1881,90 +1828,191 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     })()}
                   </a>
                 </div>
-                <div className="text-sm text-gray-500">
-                  {ug.categories.length} failing category(ies)
-                </div>
+              <div className="text-sm text-gray-500">
+                {(() => {
+                  const allCats = ug.allCategories || []
+                  const totalScenarios = allCats.reduce(
+                    (acc: number, c: any) => acc + ((c?.iterations?.length as number) || 0),
+                    0
+                  )
+                  const failCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'FAIL').length
+                  const warnCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'WARN').length
+                  const suffix = warnCats > 0 ? ` · ${warnCats} warn` : ''
+                  return `${totalScenarios} scenario(s) · ${failCats} fail${suffix}`
+                })()}
+              </div>
               </div>
 
               {/* URL content */}
               {expandedUrls.has(ug.url) && (
                 <div id={`url-box-${uIdx}`} className="divide-y divide-gray-100">
-                  {ug.categories.length === 0 && (
+                  {(!ug.allCategories || ug.allCategories.length === 0) && (
                     <div className="px-4 py-3 text-sm text-gray-500">
-                      No failing categories for this URL.
+                      No scenario rows found for this URL.
                     </div>
                   )}
 
-                  {/* Table structure for categories */}
-                  {ug.categories.length > 0 && (
+                  {/* Table structure for scenarios (Page Results sheet) */}
+                  {ug.allCategories && ug.allCategories.length > 0 && (
                     <div className="overflow-x-auto">
                       <table className="w-full border-collapse">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[180px]">
-                              Category
-                            </th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[280px]">
-                              Issue Title
-                            </th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[250px] max-w-[300px] w-[300px]">
-                              Impact
-                            </th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">
-                              Status
-                            </th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[180px]">Category</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[140px]">Scenario ID</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[260px]">Scenario Title</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">Status</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Details</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[240px]">Recommendation</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Impact</th>
                           </tr>
                         </thead>
                         <tbody>
-                          {ug.categories.map((cat, cIdx) => {
-                            const impact = getCategoryImpact(cat.category, cat.iterations);
+                          {(() => {
+                            const allRows = (ug.allCategories || []).flatMap((cat: any) =>
+                              (cat.iterations || []).map((it: any) => ({
+                                category: cat.category,
+                                scenario_id: it.scenario_id,
+                                scenario_title: it.scenario_title,
+                                status: it.status,
+                                details: (it.ui_details || it.details || '').toString(),
+                                recommendation: (it.recommendation || '').toString(),
+                              }))
+                            )
+
+                            const currentPage = Math.max(1, scenarioPageByUrl[ug.url] || 1)
+                            const totalPages = Math.max(1, Math.ceil(allRows.length / ISSUE_LIST_SCENARIO_PAGE_SIZE))
+                            const pageSafe = Math.min(currentPage, totalPages)
+                            const start = (pageSafe - 1) * ISSUE_LIST_SCENARIO_PAGE_SIZE
+                            const end = start + ISSUE_LIST_SCENARIO_PAGE_SIZE
+                            const pageRows = allRows.slice(start, end)
+
                             return (
-                              <tr 
-                                key={cat.category + '-' + cIdx} 
-                                className="border-b border-gray-100 hover:bg-gray-50"
-                              >
-                                {/* Category column */}
-                                <td className="px-4 py-3 align-top">
-                                  <Badge variant="outline" className="font-normal whitespace-nowrap">
-                                    {cat.category}
-                                  </Badge>
-                                </td>
-                                
-                                {/* Issue Title column */}
-                                <td className="px-4 py-3 align-top">
-                                  <div className="text-sm font-semibold text-gray-900">
-                                    {cat.displayTitle}
-                                  </div>
-                                </td>
-                                
-                                {/* Impact column with line-clamp and tooltip */}
-                                <td className="px-4 py-3 align-top">
-                                  <TooltipProvider>
-                                    <Tooltip>
-                                      <TooltipTrigger asChild>
-                                        <div className="text-sm text-gray-700 line-clamp-2 cursor-help">
-                                          {impact}
+                              <>
+                                {pageRows.map((row: any, rIdx: number) => {
+                              const impact = getScenarioImpact(row.category, row.scenario_id, row.status)
+                              const status = String(row.status || '').toUpperCase()
+                              const statusClass =
+                                status === 'FAIL'
+                                  ? 'text-red-600'
+                                  : status === 'WARN'
+                                    ? 'text-yellow-600'
+                                    : status === 'PASS'
+                                      ? 'text-green-600'
+                                      : 'text-gray-600'
+                              return (
+                                <tr
+                                  key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
+                                  className="border-b border-gray-100 hover:bg-gray-50"
+                                >
+                                  <td className="px-4 py-3 align-top">
+                                    <Badge variant="outline" className="font-normal whitespace-nowrap">
+                                      {row.category}
+                                    </Badge>
+                                  </td>
+                                  <td className="px-4 py-3 align-top font-mono text-xs text-gray-700 whitespace-nowrap">
+                                    {row.scenario_id || '—'}
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <div className="text-sm font-semibold text-gray-900">
+                                      {row.scenario_title || '—'}
+                                    </div>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <span className={`${statusClass} text-sm font-semibold whitespace-nowrap`}>
+                                      {status || '—'}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <div className="text-sm text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                            {row.details || '—'}
+                                          </div>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
+                                          <p className="whitespace-pre-line">{row.details || '—'}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <div className="text-sm text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                            {row.recommendation || '—'}
+                                          </div>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
+                                          <p className="whitespace-pre-line">{row.recommendation || '—'}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <div className="text-sm text-gray-700 line-clamp-3 cursor-help">
+                                            {impact}
+                                          </div>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
+                                          <p className="whitespace-normal">{impact}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  </td>
+                                </tr>
+                              )
+                                })}
+                                {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
+                                  <tr>
+                                    <td colSpan={7} className="px-4 py-3">
+                                      <div className="flex items-center justify-between text-xs text-gray-500">
+                                        <span>
+                                          Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                          <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() =>
+                                              setScenarioPageByUrl((prev) => ({
+                                                ...prev,
+                                                [ug.url]: Math.max(1, pageSafe - 1),
+                                              }))
+                                            }
+                                            disabled={pageSafe <= 1}
+                                          >
+                                            Prev
+                                          </Button>
+                                          <span>
+                                            Page {pageSafe} of {totalPages}
+                                          </span>
+                                          <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() =>
+                                              setScenarioPageByUrl((prev) => ({
+                                                ...prev,
+                                                [ug.url]: Math.min(totalPages, pageSafe + 1),
+                                              }))
+                                            }
+                                            disabled={pageSafe >= totalPages}
+                                          >
+                                            Next
+                                          </Button>
                                         </div>
-                                      </TooltipTrigger>
-                                      <TooltipContent 
-                                        side="top" 
-                                        className="max-w-md p-3 text-sm bg-gray-900 text-white z-50"
-                                      >
-                                        <p className="whitespace-normal">{impact}</p>
-                                      </TooltipContent>
-                                    </Tooltip>
-                                  </TooltipProvider>
-                                </td>
-                                
-                                {/* Status column */}
-                                <td className="px-4 py-3 align-top">
-                                  <span className={`${cat.groupStatus === 'FAIL' ? 'text-red-600' : 'text-yellow-600'} text-sm font-semibold whitespace-nowrap`}>
-                                    {cat.groupStatus}
-                                  </span>
-                                </td>
-                              </tr>
-                            );
-                          })}
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </>
+                            )
+                          })()}
                         </tbody>
                       </table>
                     </div>
@@ -1974,19 +2022,36 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             </div>
           ))}
 
-          {/* Lazy Loading Trigger */}
-          {visibleUrlCount < urlGroups.length && (
-            <div ref={loadMoreTriggerRef} className="flex items-center justify-center py-4">
-              {isLoadingMore ? (
-                <div className="flex items-center gap-2 text-sm text-gray-600">
-                  <div className="h-4 w-4 animate-spin rounded-full border-2 border-gray-300 border-t-gray-600"></div>
-                  <span>Loading more URLs...</span>
-                </div>
-              ) : (
-                <div className="text-sm text-gray-500">
-                  Scroll to load more ({urlGroups.length - visibleUrlCount} remaining)
-                </div>
-              )}
+          {/* Pagination */}
+          {urlGroups.length > ISSUE_LIST_PAGE_SIZE && (
+            <div className="flex flex-col gap-2 pt-2">
+              <div className="flex items-center justify-between text-xs text-gray-500">
+                <span>
+                  Showing {Math.min((issueListPageSafe - 1) * ISSUE_LIST_PAGE_SIZE + 1, urlGroups.length)}–
+                  {Math.min(issueListPageSafe * ISSUE_LIST_PAGE_SIZE, urlGroups.length)} of {urlGroups.length} URLs
+                </span>
+                <span>
+                  Page {issueListPageSafe} of {issueListTotalPages}
+                </span>
+              </div>
+              <div className="flex items-center justify-end gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIssueListPage((p) => Math.max(1, p - 1))}
+                  disabled={issueListPageSafe <= 1}
+                >
+                  Prev
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setIssueListPage((p) => Math.min(issueListTotalPages, p + 1))}
+                  disabled={issueListPageSafe >= issueListTotalPages}
+                >
+                  Next
+                </Button>
+              </div>
             </div>
           )}
         </CardContent>

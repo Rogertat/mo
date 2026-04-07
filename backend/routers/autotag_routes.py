@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, B
 from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict, Any
 from database import get_db, engine
-from models import AutotagDB, ProjectDB, AutotagConfigureDB
+from models import AutotagDB, ProjectDB, AutotagConfigureDB, ProjectCompleteDetailsDB
 from schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
 import httpx
 import logging
@@ -18,6 +18,7 @@ import urllib.parse
 
 # Import from autotag_main for implementation
 from autotag_main import ImplementationRequest, AdobeCredentials
+from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
 
 # Define dynamic implementation request model
 class DynamicImplementationRequest(BaseModel):
@@ -3011,8 +3012,13 @@ def _sanitize_key(value: str) -> str:
 
 
 def _sanitize_dlv_path(value: str) -> str:
-    """Allow dot notation in DLV display names, sanitize other chars."""
-    sanitized = re.sub(r"[^a-z0-9.]+", "_", (value or "").strip().lower())
+    """
+    Allow dot notation in DLV display names, sanitize other chars.
+
+    IMPORTANT: Preserve original casing because data layer keys are case-sensitive
+    and we want GTM variable names to match the documented paths (e.g. form.applicationStatus).
+    """
+    sanitized = re.sub(r"[^A-Za-z0-9.]+", "_", (value or "").strip())
     sanitized = re.sub(r"_+", "_", sanitized).strip("_")
     sanitized = re.sub(r"\.+", ".", sanitized).strip(".")
     return sanitized or "na"
@@ -3119,106 +3125,28 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
         base = f"https://tagmanager.googleapis.com/tagmanager/v2/accounts/{account_id}/containers/{container_id}/workspaces/{workspace_id}"
 
         with httpx.Client(timeout=30.0) as client:
-            # Canonical event catalog from GTM logic document
-            event_definitions = [
-                {
-                    "event_name": "formload",
-                    "parameters": {
-                        "formName": "form.name",
-                        "formCategory": "form.category",
-                        "applicationStatus": "form.applicationstatus",
-                        "fieldAbandonment": "form.fieldabandonment",
-                        "validationError": "form.validationerror",
-                    },
-                },
-                {
-                    "event_name": "formstart",
-                    "parameters": {
-                        "formName": "form.name",
-                        "formCategory": "form.category",
-                        "applicationStatus": "form.applicationstatus",
-                        "fieldAbandonment": "form.fieldabandonment",
-                        "validationError": "form.validationerror",
-                    },
-                },
-                {
-                    "event_name": "formcomplete",
-                    "parameters": {
-                        "formName": "form.name",
-                        "formCategory": "form.category",
-                        "applicationStatus": "form.applicationstatus",
-                        "fieldAbandonment": "form.fieldabandonment",
-                        "validationError": "form.validationerror",
-                    },
-                },
-                {
-                    "event_name": "formstepscomplete",
-                    "parameters": {
-                        "formName": "form.name",
-                        "formCategory": "form.category",
-                        "applicationStatus": "form.applicationstatus",
-                        "fieldAbandonment": "form.fieldabandonment",
-                        "validationError": "form.validationerror",
-                    },
-                },
-                {
-                    "event_name": "abandonment",
-                    "parameters": {
-                        "formName": "form.name",
-                        "formCategory": "form.category",
-                        "applicationStatus": "form.applicationstatus",
-                        "fieldAbandonment": "form.fieldabandonment",
-                        "validationError": "form.validationerror",
-                    },
-                },
-                {
-                    "event_name": "formcompletiontime",
-                    "parameters": {
-                        "formName": "form.name",
-                        "formCategory": "form.category",
-                        "applicationStatus": "form.applicationstatus",
-                        "fieldAbandonment": "form.fieldabandonment",
-                        "validationError": "form.validationerror",
-                    },
-                },
-                {
-                    "event_name": "validationerrors",
-                    "parameters": {
-                        "formName": "form.name",
-                        "formCategory": "form.category",
-                        "applicationStatus": "form.applicationstatus",
-                        "fieldAbandonment": "form.fieldabandonment",
-                        "validationError": "form.validationerror",
-                    },
-                },
-                {
-                    "event_name": "internalcampaignclick",
-                    "parameters": {
-                        "internalCampaignCategory": "internalcampaign.category",
-                        "internalCampaignTitle": "internalcampaign.title",
-                        "internalCampaignCtaText": "internalcampaign.ctatext",
-                        "internalCampaignSlot": "internalcampaign.slot",
-                    },
-                },
-                {
-                    "event_name": "searcheswithresult",
-                    "parameters": {
-                        "keyword": "searches.withresult",
-                    },
-                },
-                {
-                    "event_name": "searcheswithoutresult",
-                    "parameters": {
-                        "keyword": "searches.withoutresult",
-                    },
-                },
-                {
-                    "event_name": "searchresultclick",
-                    "parameters": {
-                        "keyword": "search.resultclick",
-                    },
-                },
-            ]
+            # Build deploy catalog from "Define Goals" saved structure (no more/less than what's defined).
+            complete_details = (
+                db.exec(
+                    select(ProjectCompleteDetailsDB).where(
+                        ProjectCompleteDetailsDB.project_id == config.project_id,
+                        ProjectCompleteDetailsDB.is_active == True,
+                    )
+                ).first()
+                if config.project_id
+                else None
+            )
+            project_data = (
+                complete_details.project_data
+                if complete_details and isinstance(complete_details.project_data, dict)
+                else {}
+            )
+            event_definitions = build_gtm_event_definitions_from_project_data(project_data)
+            if not event_definitions:
+                raise RuntimeError(
+                    "No deployable GTM events found from Define Goals. "
+                    "Please complete Define Goals and ensure events have datalayer_event_name and dimensions have data_layer_path."
+                )
 
             # Step 2: workspace verification
             steps[1] = _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access", "running")
