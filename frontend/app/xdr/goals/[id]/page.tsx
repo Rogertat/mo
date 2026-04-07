@@ -604,8 +604,18 @@ const buildDynamicPropertiesFromDimensions = (
 
   // GTM fallback: derive keys from dimension names (so doc isn't just `{ event: ... }`)
   if (options?.isGtm) {
+    const metricName = String(metric?.metric_name || "").trim().toLowerCase();
+    const isInternalCampaign = metricName.includes("internal campaign");
+
     const gtmKeyForDimension = (dimensionName: string): string => {
       const n = (dimensionName || "").trim().toLowerCase();
+      // Internal campaign: match the documented nested object keys
+      if (isInternalCampaign) {
+        if (n.includes("category")) return "category";
+        if (n.includes("title")) return "title";
+        if (n.includes("cta") && n.includes("text")) return "ctatext";
+        if (n.includes("slot")) return "slot";
+      }
       if (n === "form name") return "name";
       if (n === "form category") return "category";
       if (n === "application status") return "applicationStatus";
@@ -4846,6 +4856,7 @@ const generateDatalayerDoc = async (
                 .map((d: any) => String(d?.dimension_name || "").toLowerCase())
                 .join(" ");
               if (metricName.includes("form") || dimNames.includes("form")) return "form";
+              if (metricName.includes("internal campaign") || dimNames.includes("internal campaign")) return "internalCampaign";
               if (metricName.includes("search") || dimNames.includes("search")) return "search";
               return "data";
             })()

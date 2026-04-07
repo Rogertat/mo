@@ -17,6 +17,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import { cn } from "@/lib/utils"
 
 type AuditType = "adobe_launch" | "gtm" | "aep_websdk" | "launch"
 
@@ -25,6 +26,98 @@ const AUDIT_TYPE_LABELS: Record<string, string> = {
   gtm: "Google Tag Manager (GTM)",
   aep_websdk: "Adobe Experience Platform Web SDK",
   launch: "Adobe Launch",
+}
+
+/** Visual scan grid: 4×3 tiles, fill order follows overall progress % */
+const AUDIT_GRID_COLS = 4
+const AUDIT_GRID_ROWS = 3
+const AUDIT_GRID_TOTAL = AUDIT_GRID_COLS * AUDIT_GRID_ROWS
+
+function AuditProgressGrid({
+  progress,
+  totalUrls,
+  currentUrlIndex,
+  depth,
+  isCancelled,
+}: {
+  progress: number
+  totalUrls: number
+  currentUrlIndex: number
+  depth: string
+  isCancelled: boolean
+}) {
+  const p = Math.min(100, Math.max(0, progress))
+  const filledCount =
+    p >= 100
+      ? AUDIT_GRID_TOTAL
+      : Math.min(AUDIT_GRID_TOTAL, Math.floor((p / 100) * AUDIT_GRID_TOTAL))
+
+  const isSingle = depth === "single"
+  const pageLabel =
+    totalUrls > 1 ? Math.max(1, currentUrlIndex || 1) : 1
+  const caption = isSingle
+    ? `${filledCount} of ${AUDIT_GRID_TOTAL} scan segments complete`
+    : totalUrls > 1
+      ? `Page ${pageLabel} of ${totalUrls} · ${filledCount} of ${AUDIT_GRID_TOTAL} segments`
+      : `${filledCount} of ${AUDIT_GRID_TOTAL} scan segments · ${depth} pages`
+
+  return (
+    <div
+      className="mt-6 flex flex-col items-center"
+      aria-label="Audit scan progress"
+    >
+      <p className="mb-3 text-xs font-medium uppercase tracking-wide text-gray-400">
+        Live scan coverage
+      </p>
+      <div
+        className={cn(
+          "grid gap-1.5 rounded-xl border border-gray-200/80 bg-gradient-to-b from-slate-50/90 to-white p-3 shadow-sm",
+          isCancelled && "opacity-50 grayscale"
+        )}
+        style={{
+          gridTemplateColumns: `repeat(${AUDIT_GRID_COLS}, minmax(0, 1fr))`,
+        }}
+      >
+        {Array.from({ length: AUDIT_GRID_TOTAL }, (_, i) => {
+          const done = i < filledCount
+          const active =
+            !isCancelled &&
+            p > 0 &&
+            p < 100 &&
+            i === filledCount &&
+            filledCount < AUDIT_GRID_TOTAL
+          const pending = !done && !active
+
+          return (
+            <div
+              key={i}
+              className={cn(
+                "aspect-square min-h-[2.25rem] max-h-10 rounded-md border transition-all duration-500 ease-out sm:min-h-[2.5rem] sm:max-h-11",
+                done &&
+                  "border-blue-400/60 bg-gradient-to-br from-blue-500 to-blue-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]",
+                active &&
+                  "border-blue-300 bg-blue-100/90 shadow-inner ring-2 ring-blue-400/40 ring-offset-1 ring-offset-white animate-pulse",
+                pending && "border-gray-200 bg-gray-100/80"
+              )}
+              title={
+                done
+                  ? "Complete"
+                  : active
+                    ? "In progress"
+                    : "Pending"
+              }
+            />
+          )
+        })}
+      </div>
+      <p
+        className="mt-3 max-w-sm text-center text-xs text-gray-500"
+        aria-live="polite"
+      >
+        {caption}
+      </p>
+    </div>
+  )
 }
 
 interface AuditLoadingProps {
@@ -40,7 +133,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     new Date(d ?? Date.now()).toLocaleTimeString(undefined, { hour12: true})
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
-  const [activity, setActivity] = useState<string>("Initializing...")
+  const [activity, setActivity] = useState<string>("Auditing")
   const [totalUrls, setTotalUrls] = useState<number>(1)
   const [currentUrlIndex, setCurrentUrlIndex] = useState<number>(0)
   const [isCancelling, setIsCancelling] = useState<boolean>(false)
@@ -139,7 +232,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     ])
     // Start at 5% immediately; remaining progress will range 5–99 until finalization
     setProgress(5)
-    setActivity("Starting...")
+    setActivity("Auditing")
     console.log('🔍 Audit depth:', depth, '| Multi-URL:', isMultiUrl)
   }, [depth, auditSessionId])
 
@@ -197,7 +290,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     // Helper: Update activity based on progress
     const updateActivityFromProgress = (progress: number) => {
       if (progress === 0) {
-        setActivity("Starting audit...")
+        setActivity("Auditing")
       } else if (progress < 100) {
         setActivity(`Processing URLs... ${progress}% complete`)
       } else if (progress === 100) {
@@ -466,7 +559,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
     // Update activity based on progress
     if (computedProgress === 0) {
-      setActivity("Starting audit...")
+      setActivity("Auditing")
     } else if (computedProgress < 100) {
       setActivity(`Processing URLs... ${computedProgress}% complete`)
     } else if (computedProgress === 100) {
@@ -596,6 +689,14 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
               </p>
             )}
           </div>
+
+          <AuditProgressGrid
+            progress={progress}
+            totalUrls={totalUrls}
+            currentUrlIndex={currentUrlIndex}
+            depth={depth}
+            isCancelled={isCancelled}
+          />
         </div>
 
         <div className="space-y-2 mb-6">

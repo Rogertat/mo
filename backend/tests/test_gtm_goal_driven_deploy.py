@@ -1,0 +1,170 @@
+import pytest
+
+
+def test_build_gtm_event_definitions_from_project_data_preserves_casing():
+    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+
+    project_data = {
+        "project_title": "X",
+        "goals": [
+            {
+                "goal_id": 1,
+                "goal_name": "G1",
+                "kpi_categories": [
+                    {
+                        "kpi_category_id": 1,
+                        "kpi_category_name": "C1",
+                        "kpis": [
+                            {
+                                "kpi_id": 1,
+                                "kpi_name": "K1",
+                                "metrics": [
+                                    {
+                                        "metric_id": 1,
+                                        "metric_name": "M1",
+                                        "events": [
+                                            {
+                                                "event_id": 1,
+                                                "event_name": "event40",
+                                                "datalayer_event_name": "formLoad",
+                                                "datalayer_path": ["form"],
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "dimensions": [
+                                    {
+                                        "dimension_id": 1,
+                                        "dimension_name": "Application Status",
+                                        "evars": [
+                                            {
+                                                "evar_id": 1,
+                                                "evar_name": "eVar1",
+                                                "data_layer_path": ["form.applicationStatus"],
+                                            }
+                                        ],
+                                        "properties": [],
+                                    },
+                                    {
+                                        "dimension_id": 2,
+                                        "dimension_name": "Form Name",
+                                        "evars": [
+                                            {
+                                                "evar_id": 2,
+                                                "evar_name": "eVar2",
+                                                "data_layer_path": ["form.name"],
+                                            }
+                                        ],
+                                        "properties": [],
+                                    },
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+    defs = build_gtm_event_definitions_from_project_data(project_data)
+    assert isinstance(defs, list)
+    assert len(defs) == 1
+    assert defs[0]["event_name"] == "formLoad"
+    assert defs[0]["parameters"]["applicationStatus"] == "form.applicationStatus"
+    assert defs[0]["parameters"]["formName"] == "form.name"
+
+
+def test_build_gtm_event_definitions_from_project_data_only_defined_events():
+    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+
+    project_data = {
+        "goals": [
+            {
+                "kpi_categories": [
+                    {
+                        "kpis": [
+                            {
+                                "metrics": [
+                                    {
+                                        "events": [
+                                            {"datalayer_event_name": "searchResultClick"},
+                                        ]
+                                    }
+                                ],
+                                "dimensions": [
+                                    {
+                                        "dimension_name": "Keyword",
+                                        "evars": [{"data_layer_path": ["search.keyword"]}],
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+
+    defs = build_gtm_event_definitions_from_project_data(project_data)
+    assert {d["event_name"] for d in defs} == {"searchResultClick"}
+    assert defs[0]["parameters"]["keyword"] == "search.keyword"
+
+
+def test_build_gtm_event_definitions_normalizes_legacy_searches_paths():
+    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+
+    project_data = {
+        "goals": [
+            {
+                "kpi_categories": [
+                    {
+                        "kpis": [
+                            {
+                                "metrics": [{"events": [{"datalayer_event_name": "searchWithResult"}]}],
+                                "dimensions": [
+                                    {
+                                        "dimension_name": "Keyword",
+                                        "evars": [{"data_layer_path": ["searches.withResult"]}],
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+
+    defs = build_gtm_event_definitions_from_project_data(project_data)
+    assert defs[0]["parameters"]["keyword"] == "search.keyword"
+
+
+def test_build_gtm_event_definitions_fallbacks_form_name_when_missing_path():
+    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+
+    project_data = {
+        "goals": [
+            {
+                "kpi_categories": [
+                    {
+                        "kpis": [
+                            {
+                                "metrics": [{"events": [{"datalayer_event_name": "formLoad"}]}],
+                                "dimensions": [
+                                    {
+                                        "dimension_name": "Form Name",
+                                        # Path missing in some saved configs
+                                        "evars": [{"data_layer_path": []}],
+                                    }
+                                ],
+                            }
+                        ]
+                    }
+                ]
+            }
+        ]
+    }
+
+    defs = build_gtm_event_definitions_from_project_data(project_data)
+    assert defs[0]["parameters"]["formName"] == "form.name"
+
