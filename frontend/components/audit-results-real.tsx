@@ -242,6 +242,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   // Lazy loading state for Issue List
   const [issueListPage, setIssueListPage] = useState(1)
   const ISSUE_LIST_PAGE_SIZE = 10
+  const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
+  const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const downloadButtonRef = React.useRef<HTMLButtonElement>(null)
   const [dropdownWidth, setDropdownWidth] = useState<number | undefined>(undefined)
 
@@ -1273,6 +1275,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       }
       return next;
     });
+    // Reset scenario pagination for this URL when toggling open
+    setScenarioPageByUrl((prev) => ({ ...prev, [url]: 1 }))
   };
 
   // Toggle all URL groups (expand/collapse)
@@ -1864,9 +1868,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                           </tr>
                         </thead>
                         <tbody>
-                          {ug.allCategories
-                            .flatMap((cat: any) =>
-                              (cat.iterations || []).map((it: any, idx: number) => ({
+                          {(() => {
+                            const allRows = (ug.allCategories || []).flatMap((cat: any) =>
+                              (cat.iterations || []).map((it: any) => ({
                                 category: cat.category,
                                 scenario_id: it.scenario_id,
                                 scenario_title: it.scenario_title,
@@ -1875,7 +1879,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 recommendation: (it.recommendation || '').toString(),
                               }))
                             )
-                            .map((row: any, rIdx: number) => {
+
+                            const currentPage = Math.max(1, scenarioPageByUrl[ug.url] || 1)
+                            const totalPages = Math.max(1, Math.ceil(allRows.length / ISSUE_LIST_SCENARIO_PAGE_SIZE))
+                            const pageSafe = Math.min(currentPage, totalPages)
+                            const start = (pageSafe - 1) * ISSUE_LIST_SCENARIO_PAGE_SIZE
+                            const end = start + ISSUE_LIST_SCENARIO_PAGE_SIZE
+                            const pageRows = allRows.slice(start, end)
+
+                            return (
+                              <>
+                                {pageRows.map((row: any, rIdx: number) => {
                               const impact = getScenarioImpact(row.category, row.scenario_id, row.status)
                               const status = String(row.status || '').toUpperCase()
                               const statusClass =
@@ -1953,7 +1967,52 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                   </td>
                                 </tr>
                               )
-                            })}
+                                })}
+                                {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
+                                  <tr>
+                                    <td colSpan={7} className="px-4 py-3">
+                                      <div className="flex items-center justify-between text-xs text-gray-500">
+                                        <span>
+                                          Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios
+                                        </span>
+                                        <div className="flex items-center gap-2">
+                                          <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() =>
+                                              setScenarioPageByUrl((prev) => ({
+                                                ...prev,
+                                                [ug.url]: Math.max(1, pageSafe - 1),
+                                              }))
+                                            }
+                                            disabled={pageSafe <= 1}
+                                          >
+                                            Prev
+                                          </Button>
+                                          <span>
+                                            Page {pageSafe} of {totalPages}
+                                          </span>
+                                          <Button
+                                            variant="outline"
+                                            size="sm"
+                                            onClick={() =>
+                                              setScenarioPageByUrl((prev) => ({
+                                                ...prev,
+                                                [ug.url]: Math.min(totalPages, pageSafe + 1),
+                                              }))
+                                            }
+                                            disabled={pageSafe >= totalPages}
+                                          >
+                                            Next
+                                          </Button>
+                                        </div>
+                                      </div>
+                                    </td>
+                                  </tr>
+                                )}
+                              </>
+                            )
+                          })()}
                         </tbody>
                       </table>
                     </div>
