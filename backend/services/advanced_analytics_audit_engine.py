@@ -2587,11 +2587,24 @@ class AdvancedAnalyticsAuditEngine:
         websdk_calls: List[str] = []
         launch_scripts = []
         dtm_scripts = []
+        # De-dupe containers: same Launch/DTM file may be requested multiple times
+        # (retries, redirects, iframes, preloads). We want unique script assets in reports.
+        launch_script_keys = set()
+        dtm_script_keys = set()
         all_requests = []
         rsids_found = set()
         pagenames_found = []
         alloy_versions_found: List[str] = []
         beacon_seen_event: asyncio.Event = asyncio.Event()
+
+        def _dedupe_key(u: str) -> str:
+            """Normalize URL for de-duping repeated requests (strip query/hash)."""
+            try:
+                base = (u or "").split("#", 1)[0]
+                base = base.split("?", 1)[0]
+                return base.strip()
+            except Exception:
+                return (u or "").strip()
 
         async def _wait_for_beacon(*, timeout_seconds: float, phase: str) -> bool:
             """Wait until an Adobe beacon/WebSDK call is observed."""
@@ -2727,7 +2740,6 @@ class AdvancedAnalyticsAuditEngine:
             is_websdk_call = (
                 ("edge.adobedc.net" in url_str)
                 or ("/ee/" in url_str)
-                or ("/collect" in url_str)
                 or ("/interact" in url_str)
             )
             if is_websdk_call:
@@ -2760,11 +2772,17 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for Adobe Launch Container
             if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', url_str):
-                launch_scripts.append(url_str)
+                key = _dedupe_key(url_str)
+                if key and key not in launch_script_keys:
+                    launch_script_keys.add(key)
+                    launch_scripts.append(url_str)
             
             # Check for DTM (Dynamic Tag Management)
             if re.search(r'satelliteLib-[a-zA-Z0-9]+(?:\.min)?\.js', url_str):
-                dtm_scripts.append(url_str)
+                key = _dedupe_key(url_str)
+                if key and key not in dtm_script_keys:
+                    dtm_script_keys.add(key)
+                    dtm_scripts.append(url_str)
 
             # GA4 via GTM - capture all GA4 collect hits (regional hosts, /g/collect and /mp/collect)
             try:
@@ -3360,8 +3378,9 @@ class AdvancedAnalyticsAuditEngine:
             "scenario_id": "adobe_analytics_beacons",
             "scenario_title": "Adobe Analytics Beacons Detection",
             "status": "PASS" if detection_results['adobe_analytics_beacons'] else "FAIL",
-            "evidence": detection_results['beacon_urls'] if detection_results['adobe_analytics_beacons'] else [],
-            "details": f"Found {len(detection_results['beacon_urls'])} Adobe Analytics beacons" if detection_results['adobe_analytics_beacons'] else "No Adobe Analytics beacons found",
+            # Strictly use /b/ss/ calls for Adobe Analytics beacons (Launch/AppMeasurement).
+            "evidence": detection_results.get('ss_beacon_urls', []) if detection_results['adobe_analytics_beacons'] else [],
+            "details": f"Found {len(detection_results.get('ss_beacon_urls', []))} Adobe Analytics beacons" if detection_results['adobe_analytics_beacons'] else "No Adobe Analytics beacons found",
             "recommendation": "Adobe Analytics beacons are properly configured" if detection_results['adobe_analytics_beacons'] else "Implement Adobe Analytics beacon tracking"
         })
         
