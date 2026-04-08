@@ -211,15 +211,22 @@ class AnalyticsPresenceService:
             # Create scenario records - Only save FAIL and WARN scenarios to DB
             # Note: All scenarios (PASS/FAIL/WARN) are included in report generation above
             # but only FAIL/WARN scenarios are stored in database for UI display
+            always_persist_scenarios = {
+                # Scroll needs to appear in Excel even when PASS.
+                "scroll_depth_tracking",
+                "aep_scroll_depth",
+                "aep_scroll_tracking_classified",
+            }
             scenario_count = 0
             for scenario_id, scenario_data in scenarios.items():
                 status = scenario_data.get("status", "UNKNOWN")
+                sid = (scenario_data.get("scenario_id", scenario_id) or "").strip()
                 
                 # Only save FAIL and WARN scenarios to database for UI display
-                if status in ['FAIL', 'WARN']:
+                if status in ['FAIL', 'WARN'] or sid in always_persist_scenarios:
                     scenario = AnalyticsPresenceScenarioDB(
                         audit_id=audit.id,
-                        scenario_id=scenario_data.get("scenario_id", scenario_id),
+                        scenario_id=sid or scenario_id,
                         scenario_title=scenario_data.get("title", ""),
                         status=status,
                         evidence=scenario_data.get("evidence", []),
