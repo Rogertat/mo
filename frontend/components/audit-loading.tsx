@@ -777,11 +777,6 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
             <p className="text-sm text-gray-500">
               Audit Depth: {depth === "single" ? "1 page (single)" : `${depth} pages`}
             </p>
-            {totalUrls > 1 && (
-              <p className="text-sm font-medium text-blue-600">
-                🔄 Multi-URL audit: Processing page {currentUrlIndex} of {totalUrls}
-              </p>
-            )}
           </div>
 
           <AuditPageProgressGrid
