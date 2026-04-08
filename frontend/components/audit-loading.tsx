@@ -28,94 +28,149 @@ const AUDIT_TYPE_LABELS: Record<string, string> = {
   launch: "Adobe Launch",
 }
 
-/** Visual scan grid: 4×3 tiles, fill order follows overall progress % */
-const AUDIT_GRID_COLS = 4
-const AUDIT_GRID_ROWS = 3
-const AUDIT_GRID_TOTAL = AUDIT_GRID_COLS * AUDIT_GRID_ROWS
+/** Latest URL counters from audit log rows (engine writes these in `data`). */
+function extractLatestUrlStatsFromRawLogs(serverLogs: unknown[]): {
+  totalUrls?: number
+  completedUrls?: number
+  currentUrlIndex?: number
+} {
+  let totalUrls: number | undefined
+  let completedUrls: number | undefined
+  let currentUrlIndex: number | undefined
+  for (let i = serverLogs.length - 1; i >= 0; i--) {
+    const row = serverLogs[i] as { data?: unknown }
+    const d = row?.data
+    if (!d || typeof d !== "object") continue
+    const data = d as Record<string, unknown>
+    if (completedUrls === undefined && data.completed_urls != null) {
+      const v = Number(data.completed_urls)
+      if (Number.isFinite(v) && v >= 0) completedUrls = Math.floor(v)
+    }
+    if (totalUrls === undefined && data.total_urls != null) {
+      const v = Number(data.total_urls)
+      if (Number.isFinite(v) && v > 0) totalUrls = Math.floor(v)
+    }
+    if (currentUrlIndex === undefined && data.current_url_index != null) {
+      const v = Number(data.current_url_index)
+      if (Number.isFinite(v) && v >= 1) currentUrlIndex = Math.floor(v)
+    }
+    if (
+      totalUrls !== undefined &&
+      completedUrls !== undefined &&
+      currentUrlIndex !== undefined
+    ) {
+      break
+    }
+  }
+  return { totalUrls, completedUrls, currentUrlIndex }
+}
 
-function AuditProgressGrid({
-  progress,
-  totalUrls,
-  currentUrlIndex,
-  depth,
+function extractUrlStatsFromFormattedLogs(logs: string[]): {
+  totalUrls?: number
+  completedUrls?: number
+  currentUrlIndex?: number
+} {
+  let totalUrls: number | undefined
+  let completedUrls = 0
+
+  // Patterns we see in backend logs:
+  // - "Completed 2/5 URLs..."
+  // - "Successfully completed URL 2/5"
+  // - "Processing URL 2/5"
+  for (const line of logs) {
+    const a = /completed\s+(\d+)\s*\/\s*(\d+)\s+urls/i.exec(line)
+    if (a) {
+      const c = Number(a[1])
+      const t = Number(a[2])
+      if (Number.isFinite(t) && t > 0) totalUrls = t
+      if (Number.isFinite(c) && c >= 0) completedUrls = Math.max(completedUrls, c)
+      continue
+    }
+
+    const b = /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (b) {
+      const idx = Number(b[1])
+      const t = Number(b[2])
+      if (Number.isFinite(t) && t > 0) totalUrls = t
+      if (Number.isFinite(idx) && idx >= 0) completedUrls = Math.max(completedUrls, idx)
+      continue
+    }
+
+    const any = /\/(\d+)\b/.exec(line)
+    if (any && totalUrls === undefined) {
+      const t = Number(any[1])
+      if (Number.isFinite(t) && t > 0) totalUrls = t
+    }
+  }
+
+  // Best-effort "current URL" extraction (e.g. "Processing URL 2/5", "Completed URL 2/5")
+  let currentUrlIndex: number | undefined
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const line = logs[i]
+    const m = /\burl\s+(\d+)\s*\/\s*(\d+)\b/i.exec(line)
+    if (!m) continue
+    const idx = Number(m[1])
+    if (Number.isFinite(idx) && idx >= 1) {
+      currentUrlIndex = Math.floor(idx)
+      break
+    }
+  }
+
+  return {
+    totalUrls: totalUrls !== undefined ? Math.floor(totalUrls) : undefined,
+    completedUrls: Math.max(0, Math.floor(completedUrls)),
+    currentUrlIndex,
+  }
+}
+
+function AuditPageProgressGrid({
+  totalPages,
+  completedPages,
+  inProgressPages,
+  pagesCrawled,
   isCancelled,
 }: {
-  progress: number
-  totalUrls: number
-  currentUrlIndex: number
-  depth: string
+  totalPages: number
+  completedPages: number
+  inProgressPages: number
+  pagesCrawled: number
   isCancelled: boolean
 }) {
-  const p = Math.min(100, Math.max(0, progress))
-  const filledCount =
-    p >= 100
-      ? AUDIT_GRID_TOTAL
-      : Math.min(AUDIT_GRID_TOTAL, Math.floor((p / 100) * AUDIT_GRID_TOTAL))
-
-  const isSingle = depth === "single"
-  const pageLabel =
-    totalUrls > 1 ? Math.max(1, currentUrlIndex || 1) : 1
-  const caption = isSingle
-    ? `${filledCount} of ${AUDIT_GRID_TOTAL} scan segments complete`
-    : totalUrls > 1
-      ? `Page ${pageLabel} of ${totalUrls} · ${filledCount} of ${AUDIT_GRID_TOTAL} segments`
-      : `${filledCount} of ${AUDIT_GRID_TOTAL} scan segments · ${depth} pages`
-
   return (
     <div
-      className="mt-6 flex flex-col items-center"
-      aria-label="Audit scan progress"
+      className={cn(
+        "mt-6 grid grid-cols-1 gap-3 rounded-xl border border-gray-200/80 bg-gradient-to-b from-slate-50/90 to-white p-4 text-left shadow-sm sm:grid-cols-3",
+        isCancelled && "opacity-60"
+      )}
+      aria-label="Audit page progress"
     >
-      <p className="mb-3 text-xs font-medium uppercase tracking-wide text-gray-400">
-        Live scan coverage
-      </p>
-      <div
-        className={cn(
-          "grid gap-1.5 rounded-xl border border-gray-200/80 bg-gradient-to-b from-slate-50/90 to-white p-3 shadow-sm",
-          isCancelled && "opacity-50 grayscale"
-        )}
-        style={{
-          gridTemplateColumns: `repeat(${AUDIT_GRID_COLS}, minmax(0, 1fr))`,
-        }}
-      >
-        {Array.from({ length: AUDIT_GRID_TOTAL }, (_, i) => {
-          const done = i < filledCount
-          const active =
-            !isCancelled &&
-            p > 0 &&
-            p < 100 &&
-            i === filledCount &&
-            filledCount < AUDIT_GRID_TOTAL
-          const pending = !done && !active
-
-          return (
-            <div
-              key={i}
-              className={cn(
-                "aspect-square min-h-[2.25rem] max-h-10 rounded-md border transition-all duration-500 ease-out sm:min-h-[2.5rem] sm:max-h-11",
-                done &&
-                  "border-blue-400/60 bg-gradient-to-br from-blue-500 to-blue-600 shadow-[inset_0_1px_0_rgba(255,255,255,0.25)]",
-                active &&
-                  "border-blue-300 bg-blue-100/90 shadow-inner ring-2 ring-blue-400/40 ring-offset-1 ring-offset-white animate-pulse",
-                pending && "border-gray-200 bg-gray-100/80"
-              )}
-              title={
-                done
-                  ? "Complete"
-                  : active
-                    ? "In progress"
-                    : "Pending"
-              }
-            />
-          )
-        })}
+      <div className="rounded-lg border border-gray-100 bg-white/90 px-3 py-4 text-center">
+        <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
+          Pages crawled
+        </p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums text-gray-900">
+          {pagesCrawled}
+        </p>
+        <p className="mt-1 text-xs text-gray-500">Of {totalPages} planned</p>
       </div>
-      <p
-        className="mt-3 max-w-sm text-center text-xs text-gray-500"
-        aria-live="polite"
-      >
-        {caption}
-      </p>
+      <div className="rounded-lg border border-gray-100 bg-white/90 px-3 py-4 text-center">
+        <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
+          In progress
+        </p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums text-blue-600">
+          {inProgressPages}
+        </p>
+        <p className="mt-1 text-xs text-gray-500">Active page jobs</p>
+      </div>
+      <div className="rounded-lg border border-gray-100 bg-white/90 px-3 py-4 text-center">
+        <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
+          Completed
+        </p>
+        <p className="mt-1 text-2xl font-semibold tabular-nums text-emerald-600">
+          {completedPages}
+        </p>
+        <p className="mt-1 text-xs text-gray-500">Finished pages</p>
+      </div>
     </div>
   )
 }
@@ -135,6 +190,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Auditing")
   const [totalUrls, setTotalUrls] = useState<number>(1)
+  const [completedUrls, setCompletedUrls] = useState<number>(0)
   const [currentUrlIndex, setCurrentUrlIndex] = useState<number>(0)
   const [isCancelling, setIsCancelling] = useState<boolean>(false)
   const [isCancelled, setIsCancelled] = useState<boolean>(false)
@@ -142,6 +198,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
+  const totalUrlsRef = useRef(1)
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
 
@@ -233,8 +290,17 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     // Start at 5% immediately; remaining progress will range 5–99 until finalization
     setProgress(5)
     setActivity("Auditing")
+    const plannedPages =
+      depth === "single" ? 1 : Math.max(1, Number.parseInt(String(depth), 10) || 10)
+    setTotalUrls(plannedPages)
+    setCompletedUrls(0)
+    setCurrentUrlIndex(0)
     console.log('🔍 Audit depth:', depth, '| Multi-URL:', isMultiUrl)
   }, [depth, auditSessionId])
+
+  useEffect(() => {
+    totalUrlsRef.current = totalUrls
+  }, [totalUrls])
 
   // Helper function to create delayed log update
     const createDelayedLogUpdate = (logLine: string, delay: number) => {
@@ -325,22 +391,33 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
         
         const logData = await logResponse.json()
         const serverLogs = logData.logs || []
-        
+
+        const allFormattedLogs = formatLogs(serverLogs)
+
+        // Prefer structured counters if present, else fall back to parsing "x/y" log messages.
+        const fromData = extractLatestUrlStatsFromRawLogs(serverLogs)
+        const fromText = extractUrlStatsFromFormattedLogs(allFormattedLogs)
+
+        const totalNext = fromData.totalUrls ?? fromText.totalUrls
+        const completedNext = fromData.completedUrls ?? fromText.completedUrls
+        const currentIdxNext = fromData.currentUrlIndex ?? fromText.currentUrlIndex
+
+        if (totalNext !== undefined) setTotalUrls(totalNext)
+        if (completedNext !== undefined) setCompletedUrls(completedNext)
+        if (currentIdxNext !== undefined) setCurrentUrlIndex(currentIdxNext)
+
+        // Always recompute progress, even if no new log lines arrived.
+        const newProgress = updateProgressFromLogs(allFormattedLogs)
+        if (newProgress > currentProgressRef.current) {
+          updateActivityFromProgress(newProgress)
+        }
+
         if (serverLogs.length <= lastLogIndexRef.current) return
         
         const delta = serverLogs.slice(lastLogIndexRef.current)
         const formatted = formatLogs(delta)
         addLogsWithDelay(formatted)
         lastLogIndexRef.current = serverLogs.length
-        
-        // Update progress based on all logs
-        const allFormattedLogs = formatLogs(serverLogs)
-        const newProgress = updateProgressFromLogs(allFormattedLogs)
-        
-        // Update activity based on new progress
-        if (newProgress > currentProgressRef.current) {
-          updateActivityFromProgress(newProgress)
-        }
       } catch (error) {
         console.error('Error fetching logs:', error)
       }
@@ -520,6 +597,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       setProgress(100)
       setActivity("Completed")
     }
+    setCompletedUrls(totalUrlsRef.current)
     emitCompletionEvents(auditId)
   }
 
@@ -574,11 +652,17 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
   // Helper: Update URL information from status
   const updateUrlInformation = (statusData: any) => {
-    if (statusData.total_urls) {
-      setTotalUrls(statusData.total_urls)
+    if (statusData.total_urls != null) {
+      const v = Number(statusData.total_urls)
+      if (Number.isFinite(v) && v > 0) setTotalUrls(Math.floor(v))
     }
-    if (statusData.current_url_index) {
-      setCurrentUrlIndex(statusData.current_url_index)
+    if (statusData.current_url_index != null) {
+      const v = Number(statusData.current_url_index)
+      if (Number.isFinite(v) && v >= 0) setCurrentUrlIndex(Math.floor(v))
+    }
+    if (statusData.completed_urls != null) {
+      const v = Number(statusData.completed_urls)
+      if (Number.isFinite(v) && v >= 0) setCompletedUrls(Math.floor(v))
     }
   }
 
@@ -670,6 +754,16 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     }
   }, [logs])
 
+  const totalPagesSafe = Math.max(1, totalUrls)
+  const completedSafe = Math.min(Math.max(0, completedUrls), totalPagesSafe)
+  const auditStillRunning =
+    !isCancelled && progress < 100 && activity !== "Completed"
+  const inProgressPages =
+    auditStillRunning && completedSafe < totalPagesSafe
+      ? Math.min(1, totalPagesSafe - completedSafe)
+      : 0
+  const pagesCrawled = Math.min(totalPagesSafe, completedSafe + inProgressPages)
+
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
       <Card className="w-full max-w-3xl p-8">
@@ -683,18 +777,13 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
             <p className="text-sm text-gray-500">
               Audit Depth: {depth === "single" ? "1 page (single)" : `${depth} pages`}
             </p>
-            {totalUrls > 1 && (
-              <p className="text-sm font-medium text-blue-600">
-                🔄 Multi-URL audit: Processing page {currentUrlIndex} of {totalUrls}
-              </p>
-            )}
           </div>
 
-          <AuditProgressGrid
-            progress={progress}
-            totalUrls={totalUrls}
-            currentUrlIndex={currentUrlIndex}
-            depth={depth}
+          <AuditPageProgressGrid
+            totalPages={totalPagesSafe}
+            completedPages={completedSafe}
+            inProgressPages={inProgressPages}
+            pagesCrawled={pagesCrawled}
             isCancelled={isCancelled}
           />
         </div>

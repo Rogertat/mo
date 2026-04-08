@@ -161,8 +161,24 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         (platformFilter === "mobile" && project.project_platform === "Mobile")
       
       // Analytics Tool filter
-      const analyticsToolMatch = !analyticsToolFilter || 
-        (project.project_analytics_tool === analyticsToolFilter)
+      const matchesAnalyticsToolFilter = (projectToolRaw: unknown, filter: string): boolean => {
+        if (!filter) return true
+        const projectTool = String(projectToolRaw || "").trim().toLowerCase()
+        const f = String(filter || "").trim().toLowerCase()
+
+        if (f === "google tag manager") return projectTool.includes("google tag manager") || projectTool === "gtm"
+        if (f === "adobe experience platform web sdk") return projectTool.includes("web sdk") || projectTool.includes("aep")
+        if (f === "adobe analytics") return projectTool.includes("adobe analytics")
+        if (f === "no analytics") return projectTool.includes("no analytics")
+
+        // Fallback: exact match on raw value
+        return String(projectToolRaw || "") === filter
+      }
+
+      const analyticsToolMatch = matchesAnalyticsToolFilter(
+        project.project_analytics_tool,
+        analyticsToolFilter
+      )
       
       // Status filter
       const projectStatus = project.latest_status || 'Yet to start'
@@ -229,11 +245,24 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   // Extract unique analytics tools for filter
-  const uniqueAnalyticsTools = Array.from(new Set(
-    projects
-      .map((p: any) => p.project_analytics_tool)
-      .filter((tool): tool is string => Boolean(tool))
-  ))
+  const FIXED_ANALYTICS_TOOL_FILTERS = [
+    "Google Tag Manager",
+    "Adobe Experience Platform Web SDK",
+    "Adobe Analytics",
+    "No analytics",
+  ] as const
+
+  const uniqueAnalyticsTools = Array.from(
+    new Set(
+      projects
+        .map((p: any) => p.project_analytics_tool)
+        .filter((tool): tool is string => Boolean(tool))
+    )
+  )
+
+  const analyticsToolOptions = Array.from(
+    new Set<string>([...FIXED_ANALYTICS_TOOL_FILTERS, ...uniqueAnalyticsTools])
+  )
 
   // Reset to first page when filters change
   useEffect(() => {
@@ -1031,7 +1060,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   <DropdownMenuSubContent>
                     <DropdownMenuRadioGroup value={analyticsToolFilter} onValueChange={setAnalyticsToolFilter}>
                       <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
-                      {uniqueAnalyticsTools.map((tool) => (
+                      {analyticsToolOptions.map((tool) => (
                         <DropdownMenuRadioItem key={tool} value={tool}>
                           {tool}
                         </DropdownMenuRadioItem>
