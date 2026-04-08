@@ -229,7 +229,9 @@ const getCategoryImpact = (
 export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
-  const [johariFilter, setJohariFilter] = useState<"all" | "open" | "blind" | "hidden" | "unknown">("all")
+  const [johariFilter, setJohariFilter] = useState<
+    "all" | "open" | "blind" | "hiddenUnknown"
+  >("all")
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     expectedContexts: Set<string>
@@ -1601,13 +1603,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       )
     )
 
-    const counts = { open: 0, blind: 0, hidden: 0, unknown: 0 }
+    const counts = { open: 0, blind: 0, hiddenUnknown: 0 }
     allRows.forEach((r: any) => {
-      const q = johariQuadrantForRow(r)
-      counts[q as keyof typeof counts] += 1
+      const status = String(r.status || "").toUpperCase()
+      if (status === "PASS") counts.open += 1
+      else if (status === "WARN") counts.blind += 1
+      else if (status === "FAIL") counts.hiddenUnknown += 1
     })
     return counts
-  }, [urlGroups, johariQuadrantForRow])
+  }, [urlGroups])
 
   if (loading) {
     return (
@@ -1881,12 +1885,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       <Card className="mb-4">
         <CardHeader className="pb-3">
           <div className="flex items-start justify-between gap-3">
-            <div>
-              <CardTitle className="text-base font-bold">Johari Window (Audit)</CardTitle>
-              <p className="mt-1 text-xs text-gray-600">
-                A first-pass view of what’s expected (Define Goals) vs what was observed in the audit. Click a quadrant to filter scenario rows.
-              </p>
-            </div>
+            <div />
             <div className="flex items-center gap-2">
               <Button
                 size="sm"
@@ -1899,12 +1898,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </div>
         </CardHeader>
         <CardContent className="pt-0">
-          <div className="grid gap-3 md:grid-cols-2">
+          <div className="grid gap-3 md:grid-cols-3">
             {[
               { key: "open", title: "Open", desc: "Expected + observed (PASS)", color: "bg-green-50 border-green-200", count: johariCounts.open },
-              { key: "blind", title: "Blind spot", desc: "Unexpected but observed (WARN/FAIL/INFO)", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-              { key: "hidden", title: "Hidden", desc: "Expected but not confirmed (not PASS)", color: "bg-blue-50 border-blue-200", count: johariCounts.hidden },
-              { key: "unknown", title: "Unknown", desc: "Not expected + not clearly observed", color: "bg-slate-50 border-slate-200", count: johariCounts.unknown },
+              { key: "blind", title: "Blind spot", desc: "Unexpected but observed (WARN)", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+              { key: "hiddenUnknown", title: "Hidden / Unknown", desc: "Expected but not confirmed (FAIL)", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
             ].map((q: any) => (
               <button
                 key={q.key}
@@ -1921,9 +1919,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 <div className="mt-1 text-xs text-gray-600">{q.desc}</div>
               </button>
             ))}
-          </div>
-          <div className="mt-3 text-xs text-gray-500">
-            Expected signals are inferred from project Define Goals when available. If Define Goals is empty/missing, most items will fall under “Blind/Unknown.”
           </div>
         </CardContent>
       </Card>
@@ -2069,7 +2064,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             const allRows =
                               johariFilter === "all"
                                 ? allRowsUnfiltered
-                                : allRowsUnfiltered.filter((r: any) => johariQuadrantForRow(r) === johariFilter)
+                                : allRowsUnfiltered.filter((r: any) => {
+                                    const status = String(r.status || "").toUpperCase()
+                                    if (johariFilter === "open") return status === "PASS"
+                                    if (johariFilter === "blind") return status === "WARN"
+                                    if (johariFilter === "hiddenUnknown") return status === "FAIL"
+                                    return true
+                                  })
 
                             const currentPage = Math.max(1, scenarioPageByUrl[ug.url] || 1)
                             const totalPages = Math.max(1, Math.ceil(allRows.length / ISSUE_LIST_SCENARIO_PAGE_SIZE))
