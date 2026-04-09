@@ -292,6 +292,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return tool.includes("no analytics")
   }
 
+  const handleOpenTrends = (project: any) => (e: React.MouseEvent) => {
+    e.stopPropagation()
+    if (!project?.id) return
+    navigate(`/audit-trends/${project.id}`)
+  }
+
   // Handle cancel audit click - show dialog
   // Helper function to handle viewing audit with session ID
   const handleViewAuditWithSessionId = (project: any) => async (e: React.MouseEvent) => {

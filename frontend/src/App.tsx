@@ -52,6 +52,14 @@ const router = createBrowserRouter([
       { path: "login", lazy: () => import("@/app/login/page").then((m) => ({ Component: m.default })) },
       { path: "audit", lazy: () => import("@/app/audit/page").then((m) => ({ Component: m.default })) },
       { path: "audit/environments", lazy: () => import("@/app/audit/environments/page").then((m) => ({ Component: m.default })) },
+      {
+        path: "audit-trends",
+        lazy: () => import("@/app/audit-trends/page").then((m) => ({ Component: m.default })),
+      },
+      {
+        path: "audit-trends/:projectId",
+        lazy: () => import("@/app/audit-trends/page").then((m) => ({ Component: m.default })),
+      },
 
       { path: "define-goal", lazy: () => import("@/app/xdr/page").then((m) => ({ Component: m.default })) },
       { path: "define-goal/goals/:id", lazy: () => import("@/app/xdr/goals/[id]/page").then((m) => ({ Component: m.default })) },

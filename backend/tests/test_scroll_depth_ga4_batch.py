@@ -1,6 +1,7 @@
 """Tests for GA4 batched collect scroll detection (scroll_depth_analyzer)."""
 
 from services.scroll_depth_analyzer import (
+    _compute_websdk_scroll_milestones,
     _ga4_request_contains_scroll_event,
     _is_ga4_scroll_hit,
     _parse_ga4_event_from_request,
@@ -37,3 +38,21 @@ def test_is_ga4_scroll_hit_uses_batch_not_only_first_parsed():
     )
     assert parsed.get("event_name") == "other_event"
     assert _is_ga4_scroll_hit("https://www.google-analytics.com/g/collect?v=2", body, parsed)
+
+
+def test_websdk_milestones_from_percent_only():
+    m = _compute_websdk_scroll_milestones([80], [])
+    assert m["websdk_scroll_milestones"] == {"25": True, "75": True, "100": False}
+    assert m["websdk_scroll_milestones_met_count"] == 2
+    assert m["websdk_scroll_milestones_all_met"] is False
+
+
+def test_websdk_milestones_all_from_buckets():
+    m = _compute_websdk_scroll_milestones([], [25, 75, 100])
+    assert m["websdk_scroll_milestones_all_met"] is True
+    assert m["websdk_scroll_milestones_met_count"] == 3
+
+
+def test_websdk_milestones_bucket_25_covers_first_threshold_only():
+    m = _compute_websdk_scroll_milestones([], [25])
+    assert m["websdk_scroll_milestones"] == {"25": True, "75": False, "100": False}

@@ -483,11 +483,22 @@ class AdvancedAnalyticsAuditEngine:
                 if scroll_results:
                     technical_details["scroll_depth_analysis"] = {
                         "result": scroll_results.get('result'),
+                        "audit_mode": scroll_results.get("audit_mode"),
                         "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                         "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
                         "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
+                        "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
+                        "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
+                        "websdk_scroll_milestones": scroll_results.get('websdk_scroll_milestones', {}),
+                        "websdk_scroll_milestones_met_count": scroll_results.get('websdk_scroll_milestones_met_count', 0),
+                        "websdk_scroll_milestones_all_met": scroll_results.get('websdk_scroll_milestones_all_met', False),
+                        "websdk_scroll_milestones_summary": scroll_results.get('websdk_scroll_milestones_summary', ''),
                         "ga4_scroll_count": scroll_results.get('ga4_scroll_count', 0),
                         "ga4_scroll_percents": scroll_results.get('ga4_scroll_percents', []),
+                        "ga4_scroll_milestones": scroll_results.get("ga4_scroll_milestones", {}),
+                        "ga4_scroll_milestones_met_count": scroll_results.get("ga4_scroll_milestones_met_count", 0),
+                        "ga4_scroll_milestones_all_met": scroll_results.get("ga4_scroll_milestones_all_met", False),
+                        "ga4_scroll_milestones_summary": scroll_results.get("ga4_scroll_milestones_summary", ""),
                     }
                 recommendations = []
                 recommendation_counts: Dict[str, int] = {}
@@ -739,11 +750,22 @@ class AdvancedAnalyticsAuditEngine:
             if scroll_results:
                 technical_details["scroll_depth_analysis"] = {
                     "result": scroll_results.get('result'),
+                    "audit_mode": scroll_results.get("audit_mode"),
                     "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                     "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
                     "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
+                    "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
+                    "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
+                    "websdk_scroll_milestones": scroll_results.get('websdk_scroll_milestones', {}),
+                    "websdk_scroll_milestones_met_count": scroll_results.get('websdk_scroll_milestones_met_count', 0),
+                    "websdk_scroll_milestones_all_met": scroll_results.get('websdk_scroll_milestones_all_met', False),
+                    "websdk_scroll_milestones_summary": scroll_results.get('websdk_scroll_milestones_summary', ''),
                     "ga4_scroll_count": scroll_results.get('ga4_scroll_count', 0),
                     "ga4_scroll_percents": scroll_results.get('ga4_scroll_percents', []),
+                    "ga4_scroll_milestones": scroll_results.get("ga4_scroll_milestones", {}),
+                    "ga4_scroll_milestones_met_count": scroll_results.get("ga4_scroll_milestones_met_count", 0),
+                    "ga4_scroll_milestones_all_met": scroll_results.get("ga4_scroll_milestones_all_met", False),
+                    "ga4_scroll_milestones_summary": scroll_results.get("ga4_scroll_milestones_summary", ""),
                 }
             
             audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
@@ -2587,11 +2609,24 @@ class AdvancedAnalyticsAuditEngine:
         websdk_calls: List[str] = []
         launch_scripts = []
         dtm_scripts = []
+        # De-dupe containers: same Launch/DTM file may be requested multiple times
+        # (retries, redirects, iframes, preloads). We want unique script assets in reports.
+        launch_script_keys = set()
+        dtm_script_keys = set()
         all_requests = []
         rsids_found = set()
         pagenames_found = []
         alloy_versions_found: List[str] = []
         beacon_seen_event: asyncio.Event = asyncio.Event()
+
+        def _dedupe_key(u: str) -> str:
+            """Normalize URL for de-duping repeated requests (strip query/hash)."""
+            try:
+                base = (u or "").split("#", 1)[0]
+                base = base.split("?", 1)[0]
+                return base.strip()
+            except Exception:
+                return (u or "").strip()
 
         async def _wait_for_beacon(*, timeout_seconds: float, phase: str) -> bool:
             """Wait until an Adobe beacon/WebSDK call is observed."""
@@ -2727,7 +2762,6 @@ class AdvancedAnalyticsAuditEngine:
             is_websdk_call = (
                 ("edge.adobedc.net" in url_str)
                 or ("/ee/" in url_str)
-                or ("/collect" in url_str)
                 or ("/interact" in url_str)
             )
             if is_websdk_call:
@@ -2760,11 +2794,17 @@ class AdvancedAnalyticsAuditEngine:
             
             # Check for Adobe Launch Container
             if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', url_str):
-                launch_scripts.append(url_str)
+                key = _dedupe_key(url_str)
+                if key and key not in launch_script_keys:
+                    launch_script_keys.add(key)
+                    launch_scripts.append(url_str)
             
             # Check for DTM (Dynamic Tag Management)
             if re.search(r'satelliteLib-[a-zA-Z0-9]+(?:\.min)?\.js', url_str):
-                dtm_scripts.append(url_str)
+                key = _dedupe_key(url_str)
+                if key and key not in dtm_script_keys:
+                    dtm_script_keys.add(key)
+                    dtm_scripts.append(url_str)
 
             # GA4 via GTM - capture all GA4 collect hits (regional hosts, /g/collect and /mp/collect)
             try:
@@ -3360,8 +3400,9 @@ class AdvancedAnalyticsAuditEngine:
             "scenario_id": "adobe_analytics_beacons",
             "scenario_title": "Adobe Analytics Beacons Detection",
             "status": "PASS" if detection_results['adobe_analytics_beacons'] else "FAIL",
-            "evidence": detection_results['beacon_urls'] if detection_results['adobe_analytics_beacons'] else [],
-            "details": f"Found {len(detection_results['beacon_urls'])} Adobe Analytics beacons" if detection_results['adobe_analytics_beacons'] else "No Adobe Analytics beacons found",
+            # Strictly use /b/ss/ calls for Adobe Analytics beacons (Launch/AppMeasurement).
+            "evidence": detection_results.get('ss_beacon_urls', []) if detection_results['adobe_analytics_beacons'] else [],
+            "details": f"Found {len(detection_results.get('ss_beacon_urls', []))} Adobe Analytics beacons" if detection_results['adobe_analytics_beacons'] else "No Adobe Analytics beacons found",
             "recommendation": "Adobe Analytics beacons are properly configured" if detection_results['adobe_analytics_beacons'] else "Implement Adobe Analytics beacon tracking"
         })
         
@@ -3542,16 +3583,23 @@ class AdvancedAnalyticsAuditEngine:
                 "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate scroll tracking manually for this page."
             }
 
+        audit_mode = (scroll_results.get("audit_mode") or ("gtm" if self.audit_type == "gtm" else "adobe")).strip().lower()
         scroll_result = scroll_results.get('result')
         scroll_events = scroll_results.get('scroll_events_count', 0)
         aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
         websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
         ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
         ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
+        ws_ms_summary = (scroll_results.get("websdk_scroll_milestones_summary") or "").strip()
+        ga4_ms_summary = (scroll_results.get("ga4_scroll_milestones_summary") or "").strip()
         status = "PASS" if scroll_result == 'PASS' else "FAIL"
 
         if status == "PASS":
             details = "Scroll depth analysis completed"
+            if audit_mode == "gtm" and ga4_ms_summary:
+                details = f"{details}. {ga4_ms_summary}"
+            elif audit_mode != "gtm" and ws_ms_summary:
+                details = f"{details}. {ws_ms_summary}"
         else:
             details = (
                 "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
@@ -3562,17 +3610,25 @@ class AdvancedAnalyticsAuditEngine:
                 f" GA4 scroll calls={ga4_scroll}."
             )
 
+        evidence = [
+            f"Scroll events: {scroll_events}",
+            f"Adobe Analytics: {aa_scroll}",
+            f"WebSDK: {websdk_scroll}",
+            f"GA4: {ga4_scroll}",
+            f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
+        ]
+        if audit_mode == "gtm":
+            if ga4_ms_summary:
+                evidence.append(f"GA4 depth milestones: {ga4_ms_summary}")
+        else:
+            if ws_ms_summary:
+                evidence.append(f"WebSDK depth milestones: {ws_ms_summary}")
+
         return {
             "scenario_id": "scroll_depth_tracking",
             "scenario_title": "Scroll Depth Tracking",
             "status": status,
-            "evidence": [
-                f"Scroll events: {scroll_events}",
-                f"Adobe Analytics: {aa_scroll}",
-                f"WebSDK: {websdk_scroll}",
-                f"GA4: {ga4_scroll}",
-                f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
-            ],
+            "evidence": evidence,
             "details": details,
             "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
         }
@@ -3759,7 +3815,10 @@ class AdvancedAnalyticsAuditEngine:
                     pass
                 await asyncio.sleep(2)
 
-            results = await run_scroll_depth_analysis(self.page, url, self.audit_logger)
+            # Scroll depth analyzer is shared between Adobe and GTM audits; pass mode so
+            # GTM audits validate GA4 milestones instead of requiring Adobe beacons.
+            mode = "gtm" if self.audit_type == "gtm" else "adobe"
+            results = await run_scroll_depth_analysis(self.page, url, self.audit_logger, audit_mode=mode)
             self.audit_logger.info(
                 f"Scroll depth analysis completed: result={results.get('result')} events={results.get('scroll_events_count', 0)}"
             )

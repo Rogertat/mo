@@ -15,6 +15,7 @@ import {
   MousePointer,
   TrendingUp,
   Tag,
+  FileBarChart,
   ChevronUp,
   ChevronDown,
   Settings,
@@ -255,6 +256,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const downloadButtonRef = React.useRef<HTMLButtonElement>(null)
   const [dropdownWidth, setDropdownWidth] = useState<number | undefined>(undefined)
+  const [hasMultipleAudits, setHasMultipleAudits] = useState<boolean>(false)
 
   // Load Define Goals contract (if projectId present) for Johari classification
   useEffect(() => {
@@ -534,6 +536,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }, 1500) // 1.5s debounce window
     return () => clearTimeout(timer)
   }, [error])
+
+  // Only show Periodic Analysis if the project has 2+ audits
+  useEffect(() => {
+    let cancelled = false
+    const load = async () => {
+      if (!projectId) {
+        setHasMultipleAudits(false)
+        return
+      }
+      try {
+        const res = await AuditApiService.getProjectAudits(projectId)
+        if (cancelled) return
+        const count = Number((res as any)?.count ?? (res as any)?.audits?.length ?? 0)
+        setHasMultipleAudits(Number.isFinite(count) && count > 1)
+      } catch {
+        if (!cancelled) setHasMultipleAudits(false)
+      }
+    }
+    load()
+    return () => {
+      cancelled = true
+    }
+  }, [projectId])
 
   // WebSocket connection for real-time updates
   useEffect(() => {
@@ -1603,13 +1628,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       )
     )
 
-    const counts = { open: 0, blind: 0, hiddenUnknown: 0 }
+    const counts = { total: 0, open: 0, blind: 0, hiddenUnknown: 0 }
     allRows.forEach((r: any) => {
       const status = String(r.status || "").toUpperCase()
       if (status === "PASS") counts.open += 1
       else if (status === "WARN") counts.blind += 1
       else if (status === "FAIL") counts.hiddenUnknown += 1
     })
+    counts.total = counts.open + counts.blind + counts.hiddenUnknown
     return counts
   }, [urlGroups])
 
@@ -1652,18 +1678,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <ArrowLeft className="mr-2 h-4 w-4" />
             Back to Dashboard
           </Button>
-          <div className="flex items-center justify-between">
-            <div>
-              <h1 className="mb-2 text-3xl font-bold text-gray-900 flex items-center gap-2">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
                 Audit Results
                 {auditData?.technical_details?.audit_type === "aep_websdk" && (
                   <Badge variant="secondary" className="text-xs">AEP Web SDK</Badge>
                 )}
               </h1>
-              <p className="text-sm text-gray-600 mb-0">
-                Complete analysis of your website's analytics implementation
-              </p>
+              {hasMultipleAudits && projectId ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  onClick={() => {
+                    navigate(`/audit-trends/${projectId}`)
+                  }}
+                  title="Open periodic analysis for this project"
+                >
+                  <FileBarChart className="mr-2 h-4 w-4" />
+                  Periodic Analysis
+                </Button>
+              ) : null}
             </div>
+            <p className="text-sm text-gray-600 mb-0">
+              Complete analysis of your website's analytics implementation
+            </p>
           </div>
         </div>
 
@@ -1881,48 +1921,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </CardContent>
       </Card>
 
-      {/* Johari Window (first-pass) */}
-      <Card className="mb-4">
-        <CardHeader className="pb-3">
-          <div className="flex items-start justify-between gap-3">
-            <div />
-            <div className="flex items-center gap-2">
-              <Button
-                size="sm"
-                variant={johariFilter === "all" ? "default" : "outline"}
-                onClick={() => setJohariFilter("all")}
-              >
-                All
-              </Button>
-            </div>
-          </div>
-        </CardHeader>
-        <CardContent className="pt-0">
-          <div className="grid gap-3 md:grid-cols-3">
-            {[
-              { key: "open", title: "Open", desc: "Expected + observed (PASS)", color: "bg-green-50 border-green-200", count: johariCounts.open },
-              { key: "blind", title: "Blind spot", desc: "Unexpected but observed (WARN)", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-              { key: "hiddenUnknown", title: "Hidden / Unknown", desc: "Expected but not confirmed (FAIL)", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
-            ].map((q: any) => (
-              <button
-                key={q.key}
-                type="button"
-                onClick={() => setJohariFilter(q.key)}
-                className={`text-left rounded-lg border p-4 transition-shadow hover:shadow-sm ${q.color} ${
-                  johariFilter === q.key ? "ring-2 ring-indigo-500/40" : ""
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div className="text-sm font-semibold text-gray-900">{q.title}</div>
-                  <div className="text-lg font-bold text-gray-900">{q.count}</div>
-                </div>
-                <div className="mt-1 text-xs text-gray-600">{q.desc}</div>
-              </button>
-            ))}
-          </div>
-        </CardContent>
-      </Card>
-
       {/* Row 3: Issue List - Full Width with Lazy Loading */}
       <Card>
         <CardHeader>
@@ -1963,6 +1961,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          <div className="rounded-lg border border-gray-200 bg-white p-3">
+            <div className="grid gap-3 md:grid-cols-4">
+              {[
+                { key: "all", title: "Overview", desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
+                { key: "open", title: "Well Done 👍", desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
+                { key: "blind", title: "Inconsistent", desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+                { key: "hiddenUnknown", title: "Blind Spot", desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+              ].map((q: any) => (
+                <button
+                  key={q.key}
+                  type="button"
+                  onClick={() => setJohariFilter(q.key)}
+                  className={`text-left rounded-lg border p-4 transition-shadow hover:shadow-sm ${q.color} ${
+                    johariFilter === q.key ? "ring-2 ring-indigo-500/40" : ""
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="text-sm font-semibold text-gray-900">{q.title}</div>
+                    <div className="text-lg font-bold text-gray-900">{q.count}</div>
+                  </div>
+                  <div className="mt-1 text-xs text-gray-600">{q.desc}</div>
+                </button>
+              ))}
+            </div>
+          </div>
+
           {urlGroups.length === 0 && (
             <div className="text-sm text-gray-500">No issues found across URLs.</div>
           )}

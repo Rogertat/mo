@@ -42,7 +42,19 @@ def _all_qs_values(qs: dict, key: str) -> list:
 
 
 # GA4 event names that count as scroll-depth for audit PASS (any batched `en` may match).
-GA4_SCROLL_EVENT_NAMES = frozenset({"scroll", "scroll depth", "page_scroll"})
+# Keep a small allowlist but include common GTM template variants.
+GA4_SCROLL_EVENT_NAMES = frozenset(
+    {
+        "scroll",
+        "scroll depth",
+        "scroll_depth",
+        "page_scroll",
+        "page scroll",
+        "page_scroll_depth",
+        "scrolldepth",
+        "scrolldepth",
+    }
+)
 
 def _extract_percent(value: str):
     """Extract numeric scroll percent from a free-form label/value."""
@@ -56,6 +68,199 @@ def _extract_percent(value: str):
     if not m:
         return None
     return m.group(1)
+
+
+def _parse_percent_int(value):
+    """Parse a percent-like value into an int 0-100 when possible."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        v = int(value)
+        return v if 0 <= v <= 100 else None
+    text = str(value).strip()
+    if not text:
+        return None
+    m = re.search(r"(\d{1,3})(?:\.\d+)?\s*%?", text)
+    if not m:
+        return None
+    v = int(m.group(1))
+    return v if 0 <= v <= 100 else None
+
+
+def _bucket_scroll_percent(pct):
+    """Bucket percent into 25/75/100 using thresholds."""
+    if pct is None:
+        return None
+    try:
+        pct = int(pct)
+    except Exception:
+        return None
+    if pct >= 100:
+        return 100
+    if pct >= 75:
+        return 75
+    if pct >= 25:
+        return 25
+    return None
+
+
+def _compute_websdk_scroll_milestones(websdk_percents, websdk_buckets):
+    """
+    Infer whether 25%, 75%, and 100% scroll depth was reflected in Web SDK payloads.
+    Uses parsed percents (>= threshold) and/or bucket values from _bucket_scroll_percent.
+    """
+    percents = []
+    for p in websdk_percents or []:
+        try:
+            percents.append(int(p))
+        except (TypeError, ValueError):
+            continue
+    buckets = set()
+    for b in websdk_buckets or []:
+        try:
+            buckets.add(int(b))
+        except (TypeError, ValueError):
+            continue
+
+    m25 = any(p >= 25 for p in percents) or bool(buckets & {25, 75, 100})
+    m75 = any(p >= 75 for p in percents) or bool(buckets & {75, 100})
+    m100 = any(p >= 100 for p in percents) or (100 in buckets)
+
+    milestones = {"25": m25, "75": m75, "100": m100}
+    met_count = sum(1 for v in milestones.values() if v)
+    yn = lambda ok: "yes" if ok else "no"
+    summary = f"25%={yn(m25)}, 75%={yn(m75)}, 100%={yn(m100)}"
+
+    return {
+        "websdk_scroll_milestones": milestones,
+        "websdk_scroll_milestones_met_count": met_count,
+        "websdk_scroll_milestones_all_met": met_count == 3,
+        "websdk_scroll_milestones_summary": summary,
+    }
+
+
+def _compute_ga4_scroll_milestones(ga4_percents):
+    """
+    Infer whether 25%, 50%, 75%, and 100% scroll depth was reflected in GA4 payloads.
+    Uses parsed percent values (>= threshold).
+    """
+    percents = []
+    for p in ga4_percents or []:
+        try:
+            percents.append(int(p))
+        except (TypeError, ValueError):
+            continue
+
+    m25 = any(pct >= 25 for pct in percents)
+    m50 = any(pct >= 50 for pct in percents)
+    m75 = any(pct >= 75 for pct in percents)
+    m100 = any(pct >= 100 for pct in percents)
+
+    milestones = {"25": m25, "50": m50, "75": m75, "100": m100}
+    met_count = sum(1 for v in milestones.values() if v)
+    yn = lambda ok: "yes" if ok else "no"
+    summary = f"25%={yn(m25)}, 50%={yn(m50)}, 75%={yn(m75)}, 100%={yn(m100)}"
+
+    return {
+        "ga4_scroll_milestones": milestones,
+        "ga4_scroll_milestones_met_count": met_count,
+        "ga4_scroll_milestones_all_met": met_count == 4,
+        "ga4_scroll_milestones_summary": summary,
+    }
+
+
+def _deep_find_first_key_value(root, keys=("eVar171", "prop71"), max_nodes=20000):
+    """
+    Deep-scan dict/list JSON for the first occurrence of any key in `keys`.
+    Returns (value, path).
+    """
+    seen = 0
+    stack = [(root, "$")]
+    while stack and seen < max_nodes:
+        cur, path = stack.pop()
+        seen += 1
+        if isinstance(cur, dict):
+            for k, v in cur.items():
+                p = f"{path}.{k}"
+                if k in keys:
+                    return v, p
+                if isinstance(v, (dict, list)):
+                    stack.append((v, p))
+        elif isinstance(cur, list):
+            for i, v in enumerate(cur):
+                p = f"{path}[{i}]"
+                if isinstance(v, (dict, list)):
+                    stack.append((v, p))
+    return None, None
+
+
+def _extract_websdk_scroll_percent_from_request(req_url: str, post_data: str = None):
+    """
+    Best-effort: parse WebSDK (/interact|/ee) request JSON and extract scroll percent.
+    Returns dict with percent/bucket/found_at and a compact expanded snippet when available.
+    """
+    if not isinstance(post_data, str) or not post_data.strip():
+        return {"scroll_percent": None, "scroll_bucket": None, "scroll_found_at": None, "expanded": None}
+    try:
+        payload = json.loads(post_data)
+    except Exception:
+        return {"scroll_percent": None, "scroll_bucket": None, "scroll_found_at": None, "expanded": None}
+    if not isinstance(payload, dict):
+        return {"scroll_percent": None, "scroll_bucket": None, "scroll_found_at": None, "expanded": None}
+
+    # Pass 1 (preferred): exact scroll-percent keys
+    val, found_at = _deep_find_first_key_value(payload, keys=("prop71", "eVar171"))
+    pct = _parse_percent_int(val)
+
+    # Pass 2 (fallback): sometimes templates mirror percent into eVar27
+    if pct is None:
+        val2, found_at2 = _deep_find_first_key_value(payload, keys=("eVar27",))
+        pct2 = _parse_percent_int(val2)
+        if pct2 is not None:
+            pct = pct2
+            found_at = found_at2
+
+    bucket = _bucket_scroll_percent(pct)
+
+    def _dig_any(root, path):
+        cur = root
+        for k in path:
+            if isinstance(k, int):
+                if not isinstance(cur, list) or k < 0 or k >= len(cur):
+                    return None
+                cur = cur[k]
+                continue
+            if not isinstance(cur, dict):
+                return None
+            cur = cur.get(k)
+        return cur
+
+    expanded = {
+        "xdm": {
+            "eventType": _dig_any(payload, ["events", 0, "xdm", "eventType"]),
+            "webInteractionName": _dig_any(payload, ["events", 0, "xdm", "web", "webInteraction", "name"]),
+            "webPageURL": _dig_any(payload, ["events", 0, "xdm", "web", "webPageDetails", "URL"]),
+        },
+        "_experience": {
+            "eVars": {
+                "eVar169": _dig_any(payload, ["_experience", "analytics", "customDimensions", "eVars", "eVar169"]),
+                "eVar170": _dig_any(payload, ["_experience", "analytics", "customDimensions", "eVars", "eVar170"]),
+                "eVar171": _dig_any(payload, ["_experience", "analytics", "customDimensions", "eVars", "eVar171"]),
+                "eVar27": _dig_any(payload, ["_experience", "analytics", "customDimensions", "eVars", "eVar27"]),
+            },
+            "props": {
+                "prop69": _dig_any(payload, ["_experience", "analytics", "customDimensions", "props", "prop69"]),
+                "prop70": _dig_any(payload, ["_experience", "analytics", "customDimensions", "props", "prop70"]),
+                "prop71": _dig_any(payload, ["_experience", "analytics", "customDimensions", "props", "prop71"]),
+            },
+        },
+        "deep_found": {
+            "scroll_percent": pct,
+            "found_at": found_at,
+        },
+    }
+
+    return {"scroll_percent": pct, "scroll_bucket": bucket, "scroll_found_at": found_at, "expanded": expanded}
 
 def _merge_qs_from_url_and_post_data(u: str, post_data: str = None) -> dict:
     """Merge GA4 query params with form-encoded POST payload when available."""
@@ -89,11 +294,38 @@ def _parse_ga4_event_from_request(u: str, post_data: str = None) -> dict:
 
         # Common ways scroll depth may be encoded by implementations/templates
         raw_percent = (
-            _first(qs, "epn.percent_scrolled") or _first(qs, "ep.percent_scrolled") or
-            _first(qs, "epn.scroll_percent") or _first(qs, "ep.scroll_percent") or
-            label
+            _first(qs, "epn.percent_scrolled")
+            or _first(qs, "ep.percent_scrolled")
+            or _first(qs, "epn.scroll_percent")
+            or _first(qs, "ep.scroll_percent")
+            or _first(qs, "ep.scroll_depth")
+            or _first(qs, "ep.scrollDepth")
+            or _first(qs, "ep.percent")
+            or _first(qs, "ep.scroll_percentage")
+            or _first(qs, "ep.scrollPercentage")
+            or label
         )
         percent = _extract_percent(raw_percent) if raw_percent else None
+
+        # Fallback: scan ep.* values for a percent-like token when scroll is implied.
+        if percent is None:
+            implied_scroll = False
+            en_low = str(event_name or "").strip().lower()
+            if en_low and ("scroll" in en_low):
+                implied_scroll = True
+            if (not implied_scroll) and (("scroll" in str(category or "").lower()) or ("scroll" in str(action or "").lower())):
+                implied_scroll = True
+            if implied_scroll:
+                for k, vals in (qs or {}).items():
+                    if not str(k).startswith("ep."):
+                        continue
+                    for v in (vals if isinstance(vals, list) else [vals]):
+                        cand = _extract_percent(v)
+                        if cand is not None:
+                            percent = cand
+                            break
+                    if percent is not None:
+                        break
 
         return {
             "event_name": event_name,
@@ -346,7 +578,13 @@ async def _ensure_navigation(page, url: str) -> None:
     normalized_target = _strip_protocol(url)
     
     if normalized_current != normalized_target and not normalized_current.startswith(normalized_target):
-        await page.goto(url, wait_until="networkidle", timeout=60000)
+        # Some sites never reach "networkidle" quickly due to long-polling/background requests.
+        # Navigate on domcontentloaded, then best-effort wait for networkidle.
+        await page.goto(url, wait_until="domcontentloaded", timeout=120000)
+        try:
+            await page.wait_for_load_state("networkidle", timeout=15000)
+        except Exception:
+            pass
     else:
         try:
             await page.wait_for_load_state("networkidle", timeout=10000)
@@ -364,15 +602,21 @@ async def _perform_scroll_sequence(page) -> None:
         )
         await asyncio.sleep(2)
 
-def _build_analysis_result(page_load_events: list, scroll_events: list) -> dict:
-    """Build analysis result dictionary"""
-    # Only count GA4 hits that are semantically scroll events.
-    effective_scroll_events = [
-        e for e in scroll_events
-        if e.get('type') != GA4_TYPE or e.get('is_scroll_event')
-    ]
-    result = "PASS" if len(effective_scroll_events) > 0 else "FAIL"
-    adobe_scroll = sum(1 for e in scroll_events if e['type'] == ADOBE_ANALYTICS_TYPE)
+def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mode: str = "adobe") -> dict:
+    """Build analysis result dictionary.
+
+    audit_mode:
+      - "gtm": evaluate scroll depth using GA4 scroll events + percent milestones
+      - "adobe": evaluate scroll depth using Adobe Analytics (/b/ss/) beacons during scroll
+    """
+    audit_mode = (audit_mode or "adobe").strip().lower()
+
+    # Adobe Analytics scroll signal: classic collection calls (/b/ss/)
+    adobe_scroll = sum(
+        1
+        for e in scroll_events
+        if e.get("type") == ADOBE_ANALYTICS_TYPE and "/b/ss/" in (e.get("url") or "")
+    )
     websdk_scroll = sum(1 for e in scroll_events if e['type'] == WEBSDK_TYPE)
     ga4_scroll = sum(1 for e in scroll_events if e.get('type') == GA4_TYPE and e.get('is_scroll_event'))
 
@@ -380,20 +624,79 @@ def _build_analysis_result(page_load_events: list, scroll_events: list) -> dict:
     for e in scroll_events:
         if e.get('type') == GA4_TYPE and e.get('is_scroll_event') and e.get('percent'):
             ga4_percents.append(str(e.get('percent')))
-    
+
+    websdk_percents = []
+    websdk_buckets = []
+    websdk_scroll_event_samples = []
+    for e in scroll_events:
+        if e.get('type') == WEBSDK_TYPE and e.get('scroll_percent') is not None:
+            websdk_percents.append(int(e.get('scroll_percent')))
+        if e.get('type') == WEBSDK_TYPE and e.get('scroll_bucket') is not None:
+            websdk_buckets.append(int(e.get('scroll_bucket')))
+
+        expanded = e.get("expanded") or {}
+        xdm = expanded.get("xdm") if isinstance(expanded, dict) else {}
+        wi_name = ""
+        if isinstance(xdm, dict):
+            wi_name = str(xdm.get("webInteractionName") or "")
+        is_scroll_by_name = "scroll" in wi_name.lower()
+
+        if (
+            e.get("type") == WEBSDK_TYPE
+            and e.get("expanded")
+            and (is_scroll_by_name or e.get("scroll_percent") is not None or e.get("scroll_bucket") is not None)
+            and len(websdk_scroll_event_samples) < 10
+        ):
+            websdk_scroll_event_samples.append(
+                {
+                    "url": e.get("url"),
+                    "scroll_percent": e.get("scroll_percent"),
+                    "scroll_bucket": e.get("scroll_bucket"),
+                    "scroll_found_at": e.get("scroll_found_at"),
+                    "expanded": e.get("expanded"),
+                }
+            )
+
+    websdk_pct_sorted = sorted(set(websdk_percents))
+    websdk_bkt_sorted = sorted(set(websdk_buckets))
+    milestone_meta = _compute_websdk_scroll_milestones(websdk_pct_sorted, websdk_bkt_sorted)
+
+    # GA4 milestone computation (GTM audit mode expects 25/50/75/100)
+    ga4_pct_ints = []
+    for p in ga4_percents:
+        try:
+            ga4_pct_ints.append(int(str(p).strip()))
+        except Exception:
+            continue
+    ga4_milestone_meta = _compute_ga4_scroll_milestones(sorted(set(ga4_pct_ints)))
+
+    if audit_mode == "gtm":
+        # GTM mode: treat any GA4 scroll event as PASS. Milestones are recorded as evidence
+        # (many implementations don't send percent_scrolled consistently).
+        result = "PASS" if ga4_scroll > 0 else "FAIL"
+    else:
+        # Adobe mode: PASS only when Adobe Analytics beacon fires during scroll
+        result = "PASS" if adobe_scroll > 0 else "FAIL"
+
     return {
         'result': result,
+        'audit_mode': audit_mode,
         'page_load_events': page_load_events,
         'scroll_events': scroll_events,
         'scroll_events_count': len(scroll_events),
         'adobe_analytics_scroll_count': adobe_scroll,
         'websdk_scroll_count': websdk_scroll,
+        'websdk_scroll_percents': websdk_pct_sorted,
+        'websdk_scroll_buckets': websdk_bkt_sorted,
+        'websdk_scroll_event_samples': websdk_scroll_event_samples,
+        **milestone_meta,
         'ga4_scroll_count': ga4_scroll,
         'ga4_scroll_percents': sorted(set(ga4_percents)),
+        **ga4_milestone_meta,
     }
 
 # New reusable function for integration with existing Playwright Page
-async def run_scroll_depth_analysis(page, url, logger=None):
+async def run_scroll_depth_analysis(page, url, logger=None, audit_mode: str = "adobe"):
     """Run scroll depth analysis on an existing Playwright Page.
 
     Returns a dict shaped similarly to the standalone output logic so it can
@@ -404,7 +707,9 @@ async def run_scroll_depth_analysis(page, url, logger=None):
     page_loaded = False
 
     def _is_adobe_analytics(u: str) -> bool:
-        return any(x in u for x in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net'])
+        # Strict Adobe Analytics beacon detection:
+        # only treat classic collection calls as Adobe Analytics for scroll PASS.
+        return "/b/ss/" in (u or "")
 
     def _is_websdk(u: str) -> bool:
         return (any(x in u for x in ['interact', 'collect', 'edge']) and
@@ -423,7 +728,16 @@ async def run_scroll_depth_analysis(page, url, logger=None):
             else:
                 page_load_events.append(event)
         elif _is_websdk(req_url):
-            event = {'type': WEBSDK_TYPE, 'url': req_url}
+            pd = getattr(request, "post_data", None)
+            scroll_meta = _extract_websdk_scroll_percent_from_request(req_url, pd)
+            event = {
+                'type': WEBSDK_TYPE,
+                'url': req_url,
+                'scroll_percent': scroll_meta.get("scroll_percent"),
+                'scroll_bucket': scroll_meta.get("scroll_bucket"),
+                'scroll_found_at': scroll_meta.get("scroll_found_at"),
+                'expanded': scroll_meta.get("expanded"),
+            }
             if page_loaded:
                 scroll_events.append(event)
             else:
@@ -475,7 +789,7 @@ async def run_scroll_depth_analysis(page, url, logger=None):
         await _perform_scroll_sequence(page)
 
         # Build and return result
-        result_dict = _build_analysis_result(page_load_events, scroll_events)
+        result_dict = _build_analysis_result(page_load_events, scroll_events, audit_mode=audit_mode)
         
         if logger:
             logger.info(

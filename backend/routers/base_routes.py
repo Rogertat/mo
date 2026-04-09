@@ -760,6 +760,16 @@ def create_project(
     domain_url = normalize_url(project.project_domain_url)
     dev_url = normalize_url(project.project_dev_url)
     qa_url = normalize_url(project.project_qa_url)
+
+    # Enforce uniqueness by production domain URL (canonical host)
+    # Note: normalize_url strips scheme + leading www; we additionally compare only by stored canonical value.
+    if domain_url:
+        existing = db.query(ProjectDB).filter(ProjectDB.project_domain_url == domain_url).first()
+        if existing is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=f"A project with this URL already exists (project_id={existing.id}).",
+            )
     
     # Debug logging after normalization
     logger.info("📝 After normalization:")
