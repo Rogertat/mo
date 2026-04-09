@@ -535,13 +535,14 @@ async def _perform_scroll_sequence(page) -> None:
 
 def _build_analysis_result(page_load_events: list, scroll_events: list) -> dict:
     """Build analysis result dictionary"""
-    # Only count GA4 hits that are semantically scroll events.
-    effective_scroll_events = [
-        e for e in scroll_events
-        if e.get('type') != GA4_TYPE or e.get('is_scroll_event')
-    ]
-    result = "PASS" if len(effective_scroll_events) > 0 else "FAIL"
-    adobe_scroll = sum(1 for e in scroll_events if e['type'] == ADOBE_ANALYTICS_TYPE)
+    # Strict Adobe Launch mode expectation:
+    # PASS only when a classic Adobe Analytics beacon (/b/ss/) fires during scroll.
+    adobe_scroll = sum(
+        1
+        for e in scroll_events
+        if e.get("type") == ADOBE_ANALYTICS_TYPE and "/b/ss/" in (e.get("url") or "")
+    )
+    result = "PASS" if adobe_scroll > 0 else "FAIL"
     websdk_scroll = sum(1 for e in scroll_events if e['type'] == WEBSDK_TYPE)
     ga4_scroll = sum(1 for e in scroll_events if e.get('type') == GA4_TYPE and e.get('is_scroll_event'))
 
@@ -613,7 +614,9 @@ async def run_scroll_depth_analysis(page, url, logger=None):
     page_loaded = False
 
     def _is_adobe_analytics(u: str) -> bool:
-        return any(x in u for x in ['/b/ss/', 'omtrdc.net', 'sc.omtrdc.net'])
+        # Strict Adobe Analytics beacon detection:
+        # only treat classic collection calls as Adobe Analytics for scroll PASS.
+        return "/b/ss/" in (u or "")
 
     def _is_websdk(u: str) -> bool:
         return (any(x in u for x in ['interact', 'collect', 'edge']) and
