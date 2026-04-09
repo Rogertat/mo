@@ -262,6 +262,12 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
         "Scroll Events",
         "Adobe Scroll Calls",
         "WebSDK Scroll Calls",
+        "WebSDK Scroll Percents",
+        "WebSDK Scroll Buckets",
+        "WebSDK 25% detected",
+        "WebSDK 75% detected",
+        "WebSDK 100% detected",
+        "WebSDK milestones summary",
         "GA4 Scroll Calls",
         "GA4 Scroll Percents",
     ]
@@ -289,21 +295,38 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             ws_pages.cell(row=row_num, column=6, value=(scenario.recommendation or "")[:1000])
             ws_pages.cell(row=row_num, column=7, value=impact[:1000])
             # Populate structured scroll-depth metrics only for scroll scenario rows.
+            # Note: some audits classify scroll tracking from /ee payloads without producing a full scroll-depth run,
+            # so include the classified scenario id as well for Excel visibility.
             scenario_id = (scenario.scenario_id or "")
-            if scenario_id in ("scroll_depth_tracking", "aep_scroll_depth"):
+            if scenario_id in ("scroll_depth_tracking", "aep_scroll_depth", "aep_scroll_tracking_classified"):
                 ga4_percents = url_scroll_depth.get("ga4_scroll_percents") or []
                 ga4_percents_text = ", ".join([str(p) for p in ga4_percents]) if ga4_percents else "N/A"
+                websdk_percents = url_scroll_depth.get("websdk_scroll_percents") or []
+                websdk_buckets = url_scroll_depth.get("websdk_scroll_buckets") or []
+                websdk_percents_text = ", ".join([str(p) for p in websdk_percents]) if websdk_percents else "N/A"
+                websdk_buckets_text = ", ".join([str(p) for p in websdk_buckets]) if websdk_buckets else "N/A"
+                milestones = url_scroll_depth.get("websdk_scroll_milestones") or {}
+                if not isinstance(milestones, dict):
+                    milestones = {}
+                m25 = milestones.get("25")
+                m75 = milestones.get("75")
+                m100 = milestones.get("100")
+                yn = lambda v: "yes" if v else "no" if v is False else ""
+                ms_summary = (url_scroll_depth.get("websdk_scroll_milestones_summary") or "")[:1000]
                 ws_pages.cell(row=row_num, column=8, value=url_scroll_depth.get("scroll_events_count", 0))
                 ws_pages.cell(row=row_num, column=9, value=url_scroll_depth.get("adobe_analytics_scroll_count", 0))
                 ws_pages.cell(row=row_num, column=10, value=url_scroll_depth.get("websdk_scroll_count", 0))
-                ws_pages.cell(row=row_num, column=11, value=url_scroll_depth.get("ga4_scroll_count", 0))
-                ws_pages.cell(row=row_num, column=12, value=ga4_percents_text[:1000])
+                ws_pages.cell(row=row_num, column=11, value=websdk_percents_text[:1000])
+                ws_pages.cell(row=row_num, column=12, value=websdk_buckets_text[:1000])
+                ws_pages.cell(row=row_num, column=13, value=yn(m25))
+                ws_pages.cell(row=row_num, column=14, value=yn(m75))
+                ws_pages.cell(row=row_num, column=15, value=yn(m100))
+                ws_pages.cell(row=row_num, column=16, value=ms_summary)
+                ws_pages.cell(row=row_num, column=17, value=url_scroll_depth.get("ga4_scroll_count", 0))
+                ws_pages.cell(row=row_num, column=18, value=ga4_percents_text[:1000])
             else:
-                ws_pages.cell(row=row_num, column=8, value="")
-                ws_pages.cell(row=row_num, column=9, value="")
-                ws_pages.cell(row=row_num, column=10, value="")
-                ws_pages.cell(row=row_num, column=11, value="")
-                ws_pages.cell(row=row_num, column=12, value="")
+                for c in range(8, 19):
+                    ws_pages.cell(row=row_num, column=c, value="")
             row_num += 1
         row_num += 1  # empty row between URL groups
 
