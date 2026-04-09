@@ -1964,10 +1964,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           <div className="rounded-lg border border-gray-200 bg-white p-3">
             <div className="grid gap-3 md:grid-cols-4">
               {[
-                { key: "all", title: "Overview", desc: "All issues (PASS/WARN/FAIL)", color: "bg-white border-gray-200", count: johariCounts.total },
-                { key: "open", title: "Well Done 👍", desc: "Expected + observed (PASS)", color: "bg-green-50 border-green-200", count: johariCounts.open },
-                { key: "blind", title: "Inconsistent", desc: "Unexpected but observed (WARN)", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-                { key: "hiddenUnknown", title: "Blind Spot", desc: "Expected but not confirmed (FAIL)", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+                { key: "all", title: "Overview", desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
+                { key: "open", title: "Well Done 👍", desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
+                { key: "blind", title: "Inconsistent", desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+                { key: "hiddenUnknown", title: "Blind Spot", desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
               ].map((q: any) => (
                 <button
                   key={q.key}
