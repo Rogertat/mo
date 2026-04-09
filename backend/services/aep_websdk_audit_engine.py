@@ -387,9 +387,17 @@ class AepWebSdkAuditEngine:
             # Store per-URL scroll depth metrics so exports can show different values per page
             if scroll_results:
                 technical_details["scroll_depth_analysis"] = {
+                    "result": scroll_results.get("result"),
                     "scroll_events_count": scroll_results.get("scroll_events_count", 0),
                     "adobe_analytics_scroll_count": scroll_results.get("adobe_analytics_scroll_count", 0),
                     "websdk_scroll_count": scroll_results.get("websdk_scroll_count", 0),
+                    "websdk_scroll_percents": scroll_results.get("websdk_scroll_percents", []),
+                    "websdk_scroll_buckets": scroll_results.get("websdk_scroll_buckets", []),
+                    "websdk_scroll_event_samples": scroll_results.get("websdk_scroll_event_samples", []),
+                    "websdk_scroll_milestones": scroll_results.get("websdk_scroll_milestones", {}),
+                    "websdk_scroll_milestones_met_count": scroll_results.get("websdk_scroll_milestones_met_count", 0),
+                    "websdk_scroll_milestones_all_met": scroll_results.get("websdk_scroll_milestones_all_met", False),
+                    "websdk_scroll_milestones_summary": scroll_results.get("websdk_scroll_milestones_summary", ""),
                     "ga4_scroll_count": scroll_results.get("ga4_scroll_count", 0),
                     "ga4_scroll_percents": scroll_results.get("ga4_scroll_percents", []),
                 }
@@ -1584,21 +1592,43 @@ class AepWebSdkAuditEngine:
 
         # Scroll depth (AEP Web SDK)
         if scroll_results:
-            scroll_analysis_completed = bool(scroll_results.get("result"))
+            scroll_pass = scroll_results.get("result") == "PASS"
+            ms_summary = scroll_results.get("websdk_scroll_milestones_summary") or ""
+            websdk_n = int(scroll_results.get("websdk_scroll_count", 0) or 0)
+            all_ms = bool(scroll_results.get("websdk_scroll_milestones_all_met"))
+            evidence = [
+                f"Scroll events: {scroll_results.get('scroll_events_count', 0)}",
+                f"WebSDK scroll: {websdk_n}",
+            ]
+            if ms_summary:
+                evidence.append(f"WebSDK depth milestones: {ms_summary}")
+            details = "Scroll depth analysis completed for AEP Web SDK"
+            if ms_summary:
+                details = f"{details}. {ms_summary}"
+            rec_ok = "Scroll depth analysis completed successfully"
+            rec_fail = "Implement scroll depth tracking with AEP sendEvent"
+            rec_partial = (
+                "Web SDK scroll hits were captured but 25%/75%/100% depth was not all visible in payload "
+                "(e.g. prop71/eVar171); confirm scroll milestones are sent in XDM or Analytics mapping."
+            )
+            if scroll_pass:
+                if websdk_n > 0 and not all_ms:
+                    scenario_status = "WARN"
+                    recommendation = rec_partial
+                else:
+                    scenario_status = "PASS"
+                    recommendation = rec_ok
+            else:
+                scenario_status = "WARN"
+                recommendation = rec_fail
+
             scenarios.append({
                 "scenario_id": "aep_scroll_depth",
                 "scenario_title": "AEP Scroll Depth Tracking",
-                "status": "PASS" if scroll_analysis_completed else "WARN",
-                "evidence": [
-                    f"Scroll events: {scroll_results.get('scroll_events_count', 0)}",
-                    f"WebSDK scroll: {scroll_results.get('websdk_scroll_count', 0)}",
-                ],
-                "details": "Scroll depth analysis completed for AEP Web SDK",
-                "recommendation": (
-                    "Scroll depth analysis completed successfully"
-                    if scroll_analysis_completed
-                    else "Implement scroll depth tracking with AEP sendEvent"
-                ),
+                "status": scenario_status,
+                "evidence": evidence,
+                "details": details,
+                "recommendation": recommendation,
             })
 
         # Tag Firing Behavior Analysis (button/form-agnostic)

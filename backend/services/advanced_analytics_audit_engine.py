@@ -486,6 +486,12 @@ class AdvancedAnalyticsAuditEngine:
                         "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                         "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
                         "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
+                        "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
+                        "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
+                        "websdk_scroll_milestones": scroll_results.get('websdk_scroll_milestones', {}),
+                        "websdk_scroll_milestones_met_count": scroll_results.get('websdk_scroll_milestones_met_count', 0),
+                        "websdk_scroll_milestones_all_met": scroll_results.get('websdk_scroll_milestones_all_met', False),
+                        "websdk_scroll_milestones_summary": scroll_results.get('websdk_scroll_milestones_summary', ''),
                         "ga4_scroll_count": scroll_results.get('ga4_scroll_count', 0),
                         "ga4_scroll_percents": scroll_results.get('ga4_scroll_percents', []),
                     }
@@ -742,6 +748,12 @@ class AdvancedAnalyticsAuditEngine:
                     "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                     "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
                     "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
+                    "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
+                    "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
+                    "websdk_scroll_milestones": scroll_results.get('websdk_scroll_milestones', {}),
+                    "websdk_scroll_milestones_met_count": scroll_results.get('websdk_scroll_milestones_met_count', 0),
+                    "websdk_scroll_milestones_all_met": scroll_results.get('websdk_scroll_milestones_all_met', False),
+                    "websdk_scroll_milestones_summary": scroll_results.get('websdk_scroll_milestones_summary', ''),
                     "ga4_scroll_count": scroll_results.get('ga4_scroll_count', 0),
                     "ga4_scroll_percents": scroll_results.get('ga4_scroll_percents', []),
                 }
@@ -3548,10 +3560,13 @@ class AdvancedAnalyticsAuditEngine:
         websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
         ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
         ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
+        ms_summary = (scroll_results.get("websdk_scroll_milestones_summary") or "").strip()
         status = "PASS" if scroll_result == 'PASS' else "FAIL"
 
         if status == "PASS":
             details = "Scroll depth analysis completed"
+            if ms_summary:
+                details = f"{details}. {ms_summary}"
         else:
             details = (
                 "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
@@ -3562,17 +3577,21 @@ class AdvancedAnalyticsAuditEngine:
                 f" GA4 scroll calls={ga4_scroll}."
             )
 
+        evidence = [
+            f"Scroll events: {scroll_events}",
+            f"Adobe Analytics: {aa_scroll}",
+            f"WebSDK: {websdk_scroll}",
+            f"GA4: {ga4_scroll}",
+            f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
+        ]
+        if ms_summary:
+            evidence.append(f"WebSDK depth milestones: {ms_summary}")
+
         return {
             "scenario_id": "scroll_depth_tracking",
             "scenario_title": "Scroll Depth Tracking",
             "status": status,
-            "evidence": [
-                f"Scroll events: {scroll_events}",
-                f"Adobe Analytics: {aa_scroll}",
-                f"WebSDK: {websdk_scroll}",
-                f"GA4: {ga4_scroll}",
-                f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
-            ],
+            "evidence": evidence,
             "details": details,
             "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
         }
