@@ -123,6 +123,80 @@ function extractUrlStatsFromFormattedLogs(logs: string[]): {
   }
 }
 
+function extractParallelUrlProgressFromFormattedLogs(logs: string[]): {
+  totalUrls?: number
+  completedCount: number
+  inProgressCount: number
+} {
+  let totalUrls: number | undefined
+  const started = new Set<number>()
+  const completed = new Set<number>()
+
+  const seenTotal = (t: number) => {
+    if (Number.isFinite(t) && t > 0) totalUrls = Math.floor(t)
+  }
+
+  for (const line of logs) {
+    const s1 = /starting analysis for url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (s1) {
+      const idx = Number(s1[1])
+      const t = Number(s1[2])
+      if (Number.isFinite(idx) && idx >= 1) started.add(Math.floor(idx))
+      seenTotal(t)
+      continue
+    }
+
+    const s2 = /processing url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (s2) {
+      const idx = Number(s2[1])
+      const t = Number(s2[2])
+      if (Number.isFinite(idx) && idx >= 1) started.add(Math.floor(idx))
+      seenTotal(t)
+      continue
+    }
+
+    const c1 = /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (c1) {
+      const idx = Number(c1[1])
+      const t = Number(c1[2])
+      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
+      seenTotal(t)
+      continue
+    }
+
+    const c2 = /\bcompleted url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (c2) {
+      const idx = Number(c2[1])
+      const t = Number(c2[2])
+      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
+      seenTotal(t)
+      continue
+    }
+
+    const c3 = /successfully completed analysis for url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (c3) {
+      const idx = Number(c3[1])
+      const t = Number(c3[2])
+      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
+      seenTotal(t)
+      continue
+    }
+  }
+
+  const completedCount = completed.size
+  const totalSafe = totalUrls ?? Math.max(1, completedCount)
+  const inProgressCount = Math.min(
+    Math.max(0, started.size - completedCount),
+    Math.max(0, totalSafe - completedCount)
+  )
+
+  return {
+    totalUrls,
+    completedCount,
+    inProgressCount,
+  }
+}
+
 function AuditPageProgressGrid({
   totalPages,
   completedPages,
@@ -191,6 +265,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const [activity, setActivity] = useState<string>("Auditing")
   const [totalUrls, setTotalUrls] = useState<number>(1)
   const [completedUrls, setCompletedUrls] = useState<number>(0)
+  const [inProgressUrls, setInProgressUrls] = useState<number>(0)
   const [currentUrlIndex, setCurrentUrlIndex] = useState<number>(0)
   const [isCancelling, setIsCancelling] = useState<boolean>(false)
   const [isCancelled, setIsCancelled] = useState<boolean>(false)
@@ -397,14 +472,19 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
         // Prefer structured counters if present, else fall back to parsing "x/y" log messages.
         const fromData = extractLatestUrlStatsFromRawLogs(serverLogs)
         const fromText = extractUrlStatsFromFormattedLogs(allFormattedLogs)
+        const fromParallel = extractParallelUrlProgressFromFormattedLogs(allFormattedLogs)
 
-        const totalNext = fromData.totalUrls ?? fromText.totalUrls
-        const completedNext = fromData.completedUrls ?? fromText.completedUrls
+        const totalNext = fromData.totalUrls ?? fromText.totalUrls ?? fromParallel.totalUrls
+        const completedNext =
+          fromData.completedUrls ??
+          fromParallel.completedCount ??
+          fromText.completedUrls
         const currentIdxNext = fromData.currentUrlIndex ?? fromText.currentUrlIndex
 
         if (totalNext !== undefined) setTotalUrls(totalNext)
         if (completedNext !== undefined) setCompletedUrls(completedNext)
         if (currentIdxNext !== undefined) setCurrentUrlIndex(currentIdxNext)
+        setInProgressUrls(fromParallel.inProgressCount)
 
         // Always recompute progress, even if no new log lines arrived.
         const newProgress = updateProgressFromLogs(allFormattedLogs)
@@ -756,13 +836,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
   const totalPagesSafe = Math.max(1, totalUrls)
   const completedSafe = Math.min(Math.max(0, completedUrls), totalPagesSafe)
-  const auditStillRunning =
-    !isCancelled && progress < 100 && activity !== "Completed"
-  const inProgressPages =
-    auditStillRunning && completedSafe < totalPagesSafe
-      ? Math.min(1, totalPagesSafe - completedSafe)
-      : 0
-  const pagesCrawled = Math.min(totalPagesSafe, completedSafe + inProgressPages)
+  const inProgressSafe = Math.min(
+    Math.max(0, inProgressUrls),
+    Math.max(0, totalPagesSafe - completedSafe)
+  )
+  const pagesCrawled = Math.min(totalPagesSafe, completedSafe + inProgressSafe)
 
   return (
     <div className="flex min-h-screen items-center justify-center p-8">
@@ -782,7 +860,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
           <AuditPageProgressGrid
             totalPages={totalPagesSafe}
             completedPages={completedSafe}
-            inProgressPages={inProgressPages}
+            inProgressPages={inProgressSafe}
             pagesCrawled={pagesCrawled}
             isCancelled={isCancelled}
           />

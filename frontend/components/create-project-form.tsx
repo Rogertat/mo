@@ -44,30 +44,45 @@ const formSchema = z.object({
     .min(3, "Project name must be at least 3 characters")
     .max(100, "Project name must be less than 100 characters")
     .regex(/^[a-zA-Z0-9\s]+$/, "Project name can only contain letters, numbers, and spaces")
-    .refine((val) => !/^(\s+|\s+)$/.test(val), "Project name cannot start or end with spaces")
-    .refine(async (name) => {
-      if (!name || name.trim() === '') return false;
-      
+    .refine((val) => !/^(\s+|\s+)$/.test(val), "Project name cannot start or end with spaces"),
+  prodUrl: z.string()
+    .min(1, "Domain URL is required")
+    .refine(async (url) => {
+      const key = normalizeProjectUrl(url)
+      if (!key) return false
       try {
-        const existingProjects = await getProjects();
-        const nameExists = existingProjects.some(
-          project => project.name.toLowerCase().trim() === name.toLowerCase().trim()
-        );
-        return !nameExists; // Return true if name doesn't exist (valid), false if exists (invalid)
+        const existingProjects = await getProjects()
+        const urlExists = existingProjects.some((p: any) => {
+          const existing = normalizeProjectUrl(p?.project_domain_url || p?.url || "")
+          return existing && existing === key
+        })
+        return !urlExists
       } catch (error) {
-        console.error('Error validating project name:', error);
-        return false;
+        console.error("Error validating project URL:", error)
+        // Don't block project creation if validation fetch fails; backend will still enforce uniqueness.
+        return true
       }
     }, {
-      message: "A project with this name already exists. Please choose a different name.",
+      message: "A project with this URL already exists. Please use a different URL.",
     }),
-  prodUrl: z.string()
-    .min(1, "Domain URL is required"),
   // platform: z.string().min(1, "Please select a platform"),
   industry: z.string().min(1, "Please select an industry"),
   industryId: z.number().optional(),
   // analyticsTool: z.string().min(1, "Please select an analytics tool"),
 })
+
+function normalizeProjectUrl(input: string): string {
+  let s = String(input || "").trim().toLowerCase()
+  if (!s) return ""
+  s = s.replace(/^https?:\/\//, "")
+  s = s.replace(/^www\./, "")
+  // drop query/hash
+  s = s.split("#")[0]
+  s = s.split("?")[0]
+  // keep only host (strip any path)
+  s = s.split("/")[0]
+  return s.trim()
+}
 
 type ProjectFormValues = z.infer<typeof formSchema>
 
