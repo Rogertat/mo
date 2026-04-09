@@ -323,7 +323,13 @@ export default function AuditTrendsPage() {
   }, [chartRows])
 
   const formatVariance = React.useCallback(
-    (args: { pct: number | null; first: number | null; last: number | null }) => {
+    (args: {
+      pct: number | null
+      first: number | null
+      last: number | null
+      /** If true, lower is better (WARN/FAIL). */
+      lowerIsBetter?: boolean
+    }) => {
       const { pct, first, last } = args
       if (first == null || last == null) return "—"
 
@@ -336,7 +342,14 @@ export default function AuditTrendsPage() {
       if (pct == null || !Number.isFinite(pct)) return "—"
       const r = Math.round(pct)
       if (r === 0) return "No change"
-      return `${r >= 0 ? "+" : ""}${r}%`
+      const abs = Math.abs(r)
+      const lib = Boolean(args.lowerIsBetter)
+      // For lower-is-better metrics, decreasing is an improvement.
+      if (lib) {
+        return r < 0 ? `Improved ${abs}%` : `Worse ${abs}%`
+      }
+      // For higher-is-better metrics, increasing is an improvement.
+      return r > 0 ? `Improved ${abs}%` : `Dropped ${abs}%`
     },
     []
   )
@@ -566,6 +579,7 @@ export default function AuditTrendsPage() {
                       pct: johariVariance.inconsistentPct,
                       first: johariVariance.first.inconsistent,
                       last: johariVariance.last.inconsistent,
+                      lowerIsBetter: true,
                     })
                   : "Need 2+ audits"}
               </div>
@@ -607,6 +621,7 @@ export default function AuditTrendsPage() {
                       pct: johariVariance.blindSpotPct,
                       first: johariVariance.first.blindSpot,
                       last: johariVariance.last.blindSpot,
+                      lowerIsBetter: true,
                     })
                   : "Need 2+ audits"}
               </div>
