@@ -24,7 +24,7 @@ type AuditType = "adobe_launch" | "gtm" | "aep_websdk" | "launch"
 const AUDIT_TYPE_LABELS: Record<string, string> = {
   adobe_launch: "Adobe Launch",
   gtm: "Google Tag Manager (GTM)",
-  aep_websdk: "Adobe Experience Platform Web SDK",
+  aep_websdk: "AEP",
   launch: "Adobe Launch",
 }
 

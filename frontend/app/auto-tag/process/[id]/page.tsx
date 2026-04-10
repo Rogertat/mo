@@ -564,7 +564,7 @@ export default function AutoTagProcessPage() {
               <CardHeader>
                 <CardTitle className="text-xl">Datastream Configuration</CardTitle>
                 <CardDescription>
-                  Required for the next steps of AEP Web SDK implementation.
+                  Required for the next steps of AEP implementation.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">

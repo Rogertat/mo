@@ -102,6 +102,34 @@ const getStageColor = (stage: ProjectStage) => {
   }
 }
 
+const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
+  const tool = String(toolRaw ?? "").trim()
+  const lower = tool.toLowerCase()
+  if (
+    lower === "adobe experience platform web sdk" ||
+    lower.includes("experience platform web sdk") ||
+    lower.includes("aep web sdk") ||
+    lower === "adobe web sdk"
+  ) {
+    return "AEP"
+  }
+  return tool
+}
+
+const analyticsToolSearchText = (toolRaw: unknown): string => {
+  const tool = String(toolRaw ?? "").trim()
+  const lower = tool.toLowerCase()
+  if (
+    lower === "adobe experience platform web sdk" ||
+    lower.includes("experience platform web sdk") ||
+    lower.includes("aep web sdk") ||
+    lower === "adobe web sdk"
+  ) {
+    return `${lower} aep`
+  }
+  return lower
+}
+
 export default function XrapperPage() {
   const [projects, setProjects] = useState<Project[]>([])
   const [isRunXrapperModalOpen, setIsRunXrapperModalOpen] = useState(false) // State for the new dialog
@@ -331,7 +359,7 @@ export default function XrapperPage() {
         (project) =>
           project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
           project.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.analyticsTool.toLowerCase().includes(searchTerm.toLowerCase()),
+          analyticsToolSearchText(project.analyticsTool).includes(searchTerm.toLowerCase()),
       )
     }
 
@@ -912,7 +940,7 @@ export default function XrapperPage() {
                       <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
                       {uniqueTools.map((tool) => (
                         <DropdownMenuRadioItem key={tool} value={tool}>
-                          {tool}
+                          {displayAnalyticsToolLabel(tool)}
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>
@@ -987,7 +1015,7 @@ export default function XrapperPage() {
               {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
                   <TableCell className="font-medium pl-7">{project.name}</TableCell>
-                  <TableCell className="text-center">{project.analyticsTool}</TableCell>
+                  <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
                   <TableCell className="text-center">{project.platform}</TableCell>
                   <TableCell className="text-center">{project.industry}</TableCell>
                   <TableCell className="text-center">
