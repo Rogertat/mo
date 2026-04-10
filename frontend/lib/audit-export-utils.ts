@@ -33,7 +33,7 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   hierarchy_language_props: 'Content hierarchy missing; limited segmentation and path analysis.',
   multiple_report_suites: 'Data split across suites; harder to get single view of performance.',
   performance_metrics: 'Cannot measure analytics performance; page speed and reliability unclear.',
-  aep_websdk_loaded: 'AEP Web SDK not loaded; experience events and personalization not available.',
+  aep_websdk_loaded: 'AEP not loaded; experience events and personalization not available.',
   aep_alloy_launch: 'AEP and Launch integration missing; unified data collection incomplete.',
   aep_interact_ee: 'AEP interact/ee requests missing; behavioral data not sent to AEP.',
   aep_config_id: 'AEP config ID missing; datastream routing incorrect.',
@@ -159,7 +159,7 @@ export function transformAuditData(
     }
 
     if (type === 'aep_websdk') {
-      // AEP Web SDK: aep_* scenarios plus 404/error-page tagging from page404_tracking_engine
+      // AEP: aep_* scenarios plus 404/error-page tagging from page404_tracking_engine
       // (scenario_id page404_error_tagging — not aep_-prefixed but part of AEP audit runs)
       return id.startsWith('aep_') || id === 'page404_error_tagging';
     }

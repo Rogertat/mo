@@ -176,7 +176,7 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   hierarchy_language_props: 'Content hierarchy missing; limited segmentation and path analysis.',
   multiple_report_suites: 'Data split across suites; harder to get single view of performance.',
   performance_metrics: 'Cannot measure analytics performance; page speed and reliability unclear.',
-  aep_websdk_loaded: 'AEP Web SDK not loaded; experience events and personalization not available.',
+  aep_websdk_loaded: 'AEP not loaded; experience events and personalization not available.',
   aep_alloy_launch: 'AEP and Launch integration missing; unified data collection incomplete.',
   aep_interact_ee: 'AEP interact/ee requests missing; behavioral data not sent to AEP.',
   aep_config_id: 'AEP config ID missing; datastream routing incorrect.',
@@ -406,14 +406,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return rec;
     }
     
-    // Transform for AEP Web SDK audits
+    // Transform for AEP audits
     let transformed = rec;
     
-    // Replace "Adobe Analytics" with "AEP Web SDK"
-    transformed = transformed.replace(/Adobe Analytics/gi, "AEP Web SDK");
-    transformed = transformed.replace(/adobe analytics/gi, "AEP Web SDK");
+    // Replace "Adobe Analytics" with "AEP"
+    transformed = transformed.replace(/Adobe Analytics/gi, "AEP");
+    transformed = transformed.replace(/adobe analytics/gi, "AEP");
     
-    // Replace pageType='errorPage' instructions with AEP Web SDK instructions
+    // Replace pageType='errorPage' instructions with AEP instructions
     if (transformed.includes("pageType='errorPage'") || transformed.includes('pageType="errorPage"')) {
       transformed = transformed.replace(
         /pageType=['"]errorPage['"]/g,
@@ -429,21 +429,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       );
       transformed = transformed.replace(
         /Add pageType=['"]errorPage['"] to Adobe Analytics tracking/g,
-        "Add error page context to XDM data in AEP Web SDK sendEvent"
+        "Add error page context to XDM data in AEP sendEvent"
       );
       transformed = transformed.replace(
         /implement proper Adobe Analytics tracking with pageType=['"]errorPage['"]/g,
-        "implement AEP Web SDK tracking with error page context in XDM data"
+        "implement AEP tracking with error page context in XDM data"
       );
       transformed = transformed.replace(
         /implement Adobe Analytics tracking with pageType=['"]errorPage['"]/g,
-        "implement AEP Web SDK tracking with error page context in XDM data"
+        "implement AEP tracking with error page context in XDM data"
       );
     }
     
     // Replace other Adobe Analytics specific terms
-    transformed = transformed.replace(/Adobe Analytics tracking/gi, "AEP Web SDK tracking");
-    transformed = transformed.replace(/Adobe Analytics beacons/gi, "AEP Web SDK events");
+    transformed = transformed.replace(/Adobe Analytics tracking/gi, "AEP tracking");
+    transformed = transformed.replace(/Adobe Analytics beacons/gi, "AEP events");
     
     return transformed;
   };
@@ -1686,7 +1686,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
                 Audit Results
                 {auditData?.technical_details?.audit_type === "aep_websdk" && (
-                  <Badge variant="secondary" className="text-xs">AEP Web SDK</Badge>
+                  <Badge variant="secondary" className="text-xs">AEP</Badge>
                 )}
               </h1>
               {hasMultipleAudits && projectId ? (

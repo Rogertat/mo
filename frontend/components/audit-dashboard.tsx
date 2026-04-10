@@ -128,6 +128,17 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return "bg-gray-100 text-gray-700 hover:!bg-gray-100" // Default fallback
   }
 
+  const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
+    const tool = String(toolRaw ?? "").trim()
+    const lower = tool.toLowerCase()
+    // Keep stored values intact, but display a simpler UI label.
+    if (lower === "adobe experience platform web sdk" || lower.includes("experience platform web sdk")) {
+      return "AEP"
+    }
+    if (lower === "aep web sdk" || lower === "adobe web sdk") return "AEP"
+    return tool
+  }
+
   // Filter projects based on selected filters
   const getFilteredProjects = () => {
     const filtered = projects.filter((project: any) => {
@@ -664,7 +675,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <span className="truncate text-sm">{url}</span>
           </div>
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">{project.project_analytics_tool || 'Not specified'}</TableCell>
+        <TableCell className="whitespace-nowrap text-center">
+          {project.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : 'Not specified'}
+        </TableCell>
         <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
         <TableCell className="whitespace-nowrap text-center">--</TableCell>
         <TableCell className="text-center">--</TableCell>
@@ -735,7 +748,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </button>
           </div>
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">{project.project_analytics_tool || 'Not specified'}</TableCell>
+        <TableCell className="whitespace-nowrap text-center">
+          {project.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : 'Not specified'}
+        </TableCell>
         <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
         <TableCell className="whitespace-nowrap text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
         <TableCell className="text-center">
@@ -1068,7 +1083,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                       <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
                       {analyticsToolOptions.map((tool) => (
                         <DropdownMenuRadioItem key={tool} value={tool}>
-                          {tool}
+                          {displayAnalyticsToolLabel(tool)}
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>

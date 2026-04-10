@@ -104,7 +104,7 @@ function formatErrorMessage(error: string): { title: string; message: string; su
 
 /**
  * Calculates scan status based on selected implementation type.
- * AEP Web SDK: websdk_detected (Launch/_satellite/window.alloy + /interact or /ee).
+ * AEP: websdk_detected (Launch/_satellite/window.alloy + /interact or /ee).
  * Adobe Analytics: beacons, Launch, RSIDs, window.s, _satellite, AppMeasurement.
  */
 function calculateScanStatus(
@@ -154,7 +154,7 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
 
   // Check for combinations with GTM/GA first (most specific)
   if (hasGtm && hasLaunch && hasWebSdk) {
-    return "Google Tag Manager + Adobe Launch + AEP Web SDK Detected."
+    return "Google Tag Manager + Adobe Launch + AEP Detected."
   }
   if (hasGtm && hasTealium && hasLaunch) {
     return "Google Tag Manager + Tealium iQ + Adobe Launch Detected."
@@ -166,7 +166,7 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
     return "Google Tag Manager + Adobe Launch Detected."
   }
   if (hasGtm && hasWebSdk) {
-    return "Google Tag Manager + AEP Web SDK Detected."
+    return "Google Tag Manager + AEP Detected."
   }
   if (hasGa && hasLaunch) {
     return "Google Analytics + Adobe Launch Detected."
@@ -177,7 +177,7 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
 
   // Check for all three first (most specific) - existing combinations
   if (hasTealium && hasLaunch && hasWebSdk) {
-    return "Tealium iQ + Adobe Launch + AEP Web SDK Detected."
+    return "Tealium iQ + Adobe Launch + AEP Detected."
   }
 
   // Then check pairs (most specific combinations first)
@@ -185,10 +185,10 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
     return "Tealium iQ + Adobe Launch Detected."
   }
   if (hasTealium && hasWebSdk) {
-    return "Tealium iQ + AEP Web SDK Detected."
+    return "Tealium iQ + AEP Detected."
   }
   if (hasLaunch && hasWebSdk) {
-    return "Adobe Launch + AEP Web SDK Detected."
+    return "Adobe Launch + AEP Detected."
   }
 
   // Then individual
@@ -199,7 +199,7 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
     return "Google Analytics Detected."
   }
   if (hasWebSdk) {
-    return "AEP Web SDK Detected."
+    return "AEP Detected."
   }
   if (hasTealium) {
     return "Tealium iQ Detected."
@@ -232,7 +232,7 @@ function getDetectedTools(scanResults: QuickScanResponse): {
   const tools: Array<{ id: string; label: string; value: string }> = []
   if (hasTealium) tools.push({ id: "tealium", label: "Tealium iQ", value: "Tealium iQ" })
   if (hasLaunch) tools.push({ id: "launch", label: "Adobe Launch", value: "Adobe Analytics" })
-  if (hasWebSdk) tools.push({ id: "websdk", label: "AEP Web SDK", value: "Adobe Experience Platform Web SDK" })
+  if (hasWebSdk) tools.push({ id: "websdk", label: "AEP", value: "Adobe Experience Platform Web SDK" })
   // GTM and GA are usually one stack (container + measurement); one option, store as GTM for downstream checks.
   if (hasGtm && hasGa) {
     tools.push({

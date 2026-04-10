@@ -190,7 +190,7 @@ export function AutoTagConfigureForm({
       : deployOption === "gtm"
       ? "Google Tag Manager"
       : deployOption === "websdk"
-      ? "Adobe Web SDK"
+      ? "AEP"
       : "Adobe Analytics";
 
   // Form states for credentials (Step 1)
@@ -1424,7 +1424,7 @@ export function AutoTagConfigureForm({
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="adobe">Adobe Analytics</SelectItem>
-                            <SelectItem value="websdk">Web SDK</SelectItem>
+                            <SelectItem value="websdk">AEP</SelectItem>
                             <SelectItem value="tealium">Tealium</SelectItem>
                             <SelectItem value="gtm">GTM</SelectItem>
                           </SelectContent>
@@ -1447,7 +1447,7 @@ export function AutoTagConfigureForm({
                     : isGtm(selectedAnalyticsTool)
                     ? "Google Tag Manager Credentials"
                     : isWebSdk(selectedAnalyticsTool)
-                    ? "Adobe Web SDK Credentials"
+                    ? "AEP Credentials"
                     : "Adobe Analytics Credentials"}
                 </CardTitle>
                 <CardDescription>
@@ -1456,7 +1456,7 @@ export function AutoTagConfigureForm({
                     : isGtm(selectedAnalyticsTool)
                     ? "Enter your Google Tag Manager credentials and configuration details."
                     : isWebSdk(selectedAnalyticsTool)
-                    ? "Enter your Adobe Web SDK API credentials to authenticate with Adobe IMS."
+                    ? "Enter your AEP API credentials to authenticate with Adobe IMS."
                     : "Enter your Adobe Analytics API credentials to authenticate with Adobe IMS."}
                 </CardDescription>
               </CardHeader>
