@@ -21,6 +21,9 @@ import {
   Settings,
   AlertTriangle,
   Search,
+  ThumbsUp,
+  LayoutGrid,
+  EyeOff,
 } from "lucide-react"
 import {
   DropdownMenu,
@@ -1964,11 +1967,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           <div className="rounded-lg border border-gray-200 bg-white p-3">
             <div className="grid gap-3 md:grid-cols-4">
               {[
-                { key: "all", title: "Overview", desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
-                { key: "open", title: "Well Done 👍", desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
-                { key: "blind", title: "Inconsistent", desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-                { key: "hiddenUnknown", title: "Blind Spot", desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
-              ].map((q: any) => (
+                { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
+                { key: "open", title: "Well Done", icon: ThumbsUp, desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
+                { key: "blind", title: "Confusion", icon: AlertTriangle, desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+                { key: "hiddenUnknown", title: "DARK", icon: EyeOff, desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+              ].map((q) => {
+                const Icon = q.icon
+                return (
                 <button
                   key={q.key}
                   type="button"
@@ -1977,13 +1982,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     johariFilter === q.key ? "ring-2 ring-indigo-500/40" : ""
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="text-sm font-semibold text-gray-900">{q.title}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold leading-tight text-gray-900">
+                      <span>{q.title}</span>
+                      <Icon className="h-[1.15em] w-[1.15em] shrink-0 text-gray-700" aria-hidden />
+                    </div>
                     <div className="text-lg font-bold text-gray-900">{q.count}</div>
                   </div>
                   <div className="mt-1 text-xs text-gray-600">{q.desc}</div>
                 </button>
-              ))}
+                )
+              })}
             </div>
           </div>
 
@@ -2084,11 +2093,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 recommendation: (it.recommendation || '').toString(),
                               }))
                             )
+                            const allRowsNoInfo = allRowsUnfiltered.filter(
+                              (r: any) => String(r?.status || "").toUpperCase() !== "INFO"
+                            )
 
                             const allRows =
                               johariFilter === "all"
-                                ? allRowsUnfiltered
-                                : allRowsUnfiltered.filter((r: any) => {
+                                ? allRowsNoInfo
+                                : allRowsNoInfo.filter((r: any) => {
                                     const status = String(r.status || "").toUpperCase()
                                     if (johariFilter === "open") return status === "PASS"
                                     if (johariFilter === "blind") return status === "WARN"

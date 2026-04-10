@@ -14,7 +14,7 @@ import {
   CartesianGrid,
   Legend,
 } from "recharts"
-import { ArrowLeft, FileBarChart } from "lucide-react"
+import { ArrowLeft, FileBarChart, ThumbsUp, AlertTriangle, EyeOff } from "lucide-react"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -515,7 +515,10 @@ export default function AuditTrendsPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Well Done 👍</CardTitle>
+            <CardTitle className="text-sm flex items-center gap-1.5 leading-tight">
+              <span>Well Done</span>
+              <ThumbsUp className="h-[1.15em] w-[1.15em] shrink-0 text-gray-700" aria-hidden />
+            </CardTitle>
           </CardHeader>
           <CardContent className="flex items-end justify-between gap-4">
             <div className="space-y-1">
@@ -554,7 +557,10 @@ export default function AuditTrendsPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Inconsistent</CardTitle>
+            <CardTitle className="text-sm flex items-center gap-1.5 leading-tight">
+              <span>Confusion</span>
+              <AlertTriangle className="h-[1.15em] w-[1.15em] shrink-0 text-gray-700" aria-hidden />
+            </CardTitle>
           </CardHeader>
           <CardContent className="flex items-end justify-between gap-4">
             <div className="space-y-1">
@@ -596,7 +602,10 @@ export default function AuditTrendsPage() {
 
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Blind Spot</CardTitle>
+            <CardTitle className="text-sm flex items-center gap-1.5 leading-tight">
+              <span>DARK</span>
+              <EyeOff className="h-[1.15em] w-[1.15em] shrink-0 text-gray-700" aria-hidden />
+            </CardTitle>
           </CardHeader>
           <CardContent className="flex items-end justify-between gap-4">
             <div className="space-y-1">
@@ -724,7 +733,7 @@ export default function AuditTrendsPage() {
                     stroke="#16a34a"
                     strokeWidth={2}
                     dot
-                    name="Well Done 👍"
+                    name="Well Done"
                   />
                   <Line
                     type="monotone"
@@ -732,7 +741,7 @@ export default function AuditTrendsPage() {
                     stroke="#f59e0b"
                     strokeWidth={2}
                     dot
-                    name="Inconsistent"
+                    name="Confusion"
                   />
                   <Line
                     type="monotone"
@@ -740,7 +749,7 @@ export default function AuditTrendsPage() {
                     stroke="#dc2626"
                     strokeWidth={2}
                     dot
-                    name="Blind Spot"
+                    name="DARK"
                   />
                 </LineChart>
               </ResponsiveContainer>
