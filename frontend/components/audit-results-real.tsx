@@ -230,12 +230,12 @@ const getCategoryImpact = (
   return CATEGORY_IMPACT[category] || DEFAULT_IMPACT;
 };
 
+type JohariFilter = "all" | "open" | "blind" | "hiddenUnknown"
+
 export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
-  const [johariFilter, setJohariFilter] = useState<
-    "all" | "open" | "blind" | "hiddenUnknown"
-  >("all")
+  const [johariFilter, setJohariFilter] = useState<JohariFilter>("all")
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     expectedContexts: Set<string>
@@ -1966,12 +1966,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <CardContent className="space-y-4">
           <div className="rounded-lg border border-gray-200 bg-white p-3">
             <div className="grid gap-3 md:grid-cols-4">
-              {[
+              {([
                 { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
                 { key: "open", title: "Well Done", icon: ThumbsUp, desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
                 { key: "blind", title: "Confusion", icon: AlertTriangle, desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
                 { key: "hiddenUnknown", title: "DARK", icon: EyeOff, desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
-              ].map((q) => {
+              ] as const satisfies ReadonlyArray<{
+                key: JohariFilter
+                title: string
+                icon: any
+                desc: string
+                color: string
+                count: number
+              }>).map((q) => {
                 const Icon = q.icon
                 return (
                 <button
