@@ -29,6 +29,7 @@ import {
   formatAuditDate
 } from "@/lib/audit-api"
 import { auditWebSocket } from "@/services/audit-websocket"
+import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 
 // Advanced type definitions with strict typing
 export interface TagPerformance {
@@ -895,7 +896,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
                     return (
                       <div key={`scenario-${scenario.scenario_id}-${scenario.status}`} className="text-xs text-blue-700 flex items-center gap-2">
                         <div className={`w-2 h-2 rounded-full ${statusColor}`} />
-                        <span className="truncate">{scenario.scenario_id}: {scenario.status}</span>
+                        <span className="truncate">{scenario.scenario_id}: {scenarioStatusDisplayLabel(scenario.status)}</span>
                       </div>
                     );
                   })}
