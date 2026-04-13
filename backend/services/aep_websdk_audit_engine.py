@@ -10,11 +10,13 @@ import logging
 import re
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional, Tuple
+from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
 
 logger = logging.getLogger(__name__)
+CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn"
 
 # AEP Web SDK: window.alloy + /interact or /ee (no Edge host filter)
 AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]
@@ -45,6 +47,51 @@ def _dig(d: Any, path: List[str]) -> Any:
 
 def _normalize_event_type(et: Optional[str]) -> str:
     return (et or "").strip()
+
+
+def _normalize_origin_path(raw_url: str) -> str:
+    try:
+        parsed = urlparse(raw_url or "")
+        host = (parsed.hostname or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        path = parsed.path or "/"
+        if path != "/" and path.endswith("/"):
+            path = path[:-1]
+        return f"{host}{path}"
+    except Exception:
+        return str(raw_url or "").strip().lower()
+
+
+async def _filter_out_hashtag_style_links(elements: List[Any]) -> List[Any]:
+    filtered: List[Any] = []
+    for el in elements:
+        try:
+            drop = await el.evaluate(
+                """
+                (node) => {
+                  const tag = (node.tagName || '').toLowerCase();
+                  if (tag !== 'a') return false;
+                  const text = (node.innerText || node.textContent || '').replace(/\\s+/g, ' ').trim();
+                  if (text.startsWith('#')) return true;
+                  const href = String(node.href || node.getAttribute('href') || '');
+                  try {
+                    const u = new URL(href, window.location.href);
+                    const p = (u.pathname || '').toLowerCase();
+                    return p.includes('/explore/tags/') || p.includes('/hashtag/');
+                  } catch (e) {
+                    return false;
+                  }
+                }
+                """
+            )
+            if drop:
+                continue
+            filtered.append(el)
+        except Exception as e:
+            logger.warning("AEP Web SDK CTA hashtag filter failed: %s", e)
+            filtered.append(el)
+    return filtered
 
 
 def _looks_like_scroll_event(et: str, web_interaction: Optional[Dict[str, Any]]) -> bool:
@@ -186,17 +233,16 @@ async def _try_click_interactions(page: Page) -> None:
     Keep this conservative to avoid navigation storms.
     """
     try:
-        candidates = page.locator(
-            "button:visible, a:visible, [role='button']:visible, input[type='button']:visible, input[type='submit']:visible"
-        )
-        count = await candidates.count()
+        candidates = await page.locator(CTA_LOCATOR_SELECTOR).all()
+        candidates = await _filter_out_hashtag_style_links(candidates)
+        count = len(candidates)
         if count <= 0:
             return
 
-        max_clicks = min(count, 5)
+        max_clicks = min(count, 10)
         for i in range(max_clicks):
             try:
-                el = candidates.nth(i)
+                el = candidates[i]
                 txt = ""
                 try:
                     txt = (await el.inner_text()).strip().lower()
@@ -296,6 +342,18 @@ class AepWebSdkAuditEngine:
                 return self._create_cancelled_result(url)
 
             detection_results = await self._detect_aep_websdk(url)
+            requested_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
+            try:
+                landed_url_after_detection = self.page.url or ""
+            except Exception:
+                landed_url_after_detection = ""
+            requested_url_matched_landed_url = (
+                _normalize_origin_path(requested_url) == _normalize_origin_path(landed_url_after_detection)
+            )
+            if not requested_url_matched_landed_url:
+                audit_logger.warning(
+                    f"AEP URL verification mismatch: requested={requested_url}, landed={landed_url_after_detection or 'unknown'}"
+                )
 
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
                 audit_logger.info("Audit cancelled after AEP detection")
@@ -383,6 +441,9 @@ class AepWebSdkAuditEngine:
                 "page_names_found": detection_results.get("page_names_found") or [],
                 "page_urls_found": detection_results.get("page_urls_found") or [],
                 "site_sections_found": detection_results.get("site_sections_found") or [],
+                "requested_url": requested_url,
+                "landed_url_after_detection": landed_url_after_detection,
+                "requested_url_matched_landed_url": requested_url_matched_landed_url,
             }
             # Store per-URL scroll depth metrics so exports can show different values per page
             if scroll_results:
@@ -405,6 +466,10 @@ class AepWebSdkAuditEngine:
             recommendations = self._generate_recommendations(detection_results, health_score)
             if cta_results:
                 recommendations.extend(self._generate_cta_recommendations(cta_results))
+            if not requested_url_matched_landed_url:
+                recommendations.append(
+                    "Requested URL did not match the landed URL during detection; verify redirects/canonical routing before treating this page audit as final."
+                )
 
             return {
                 "audit_session_id": audit_session_id,

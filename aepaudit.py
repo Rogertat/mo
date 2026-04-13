@@ -1,20 +1,32 @@
 import argparse
 import asyncio
 import json
+import logging
 import os
 import re
 import sys
 import time
 from dataclasses import dataclass, asdict
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import urlparse
 
-from playwright.async_api import async_playwright, Page
+from playwright.async_api import BrowserContext, async_playwright, Page
 
 
 REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
 BACKEND_DIR = os.path.join(REPO_ROOT, "backend")
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
+
+logger = logging.getLogger(__name__)
+
+# Native controls and button-like links only; plain <a href> (e.g. hashtags, body copy) is excluded.
+_CTA_LOCATOR_SELECTOR = (
+    "button, "
+    "input[type='button'], input[type='submit'], "
+    "[role='button'], "
+    "a.button, a.btn"
+)
 
 
 def _ensure_http(url: str) -> str:
@@ -406,11 +418,45 @@ async def _import_cta_helpers():
     return handle_cookie_consent, filter_clickable_elements, filter_menu_elements, get_comprehensive_button_info
 
 
+async def _filter_out_hashtag_style_links(elements: List[Any]) -> List[Any]:
+    """Remove anchor links that are hashtag labels or social tag URLs, not real button CTAs."""
+    kept: List[Any] = []
+    for el in elements:
+        try:
+            drop = await el.evaluate(
+                """
+                el => {
+                  const tag = (el.tagName || '').toLowerCase();
+                  if (tag !== 'a') return false;
+                  const t = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+                  if (t.startsWith('#')) return true;
+                  const href = String(el.href || el.getAttribute('href') || '');
+                  try {
+                    const u = new URL(href, window.location.href);
+                    const p = (u.pathname || '').toLowerCase();
+                    if (p.includes('/explore/tags/') || p.includes('/hashtag/')) return true;
+                  } catch (e) { return false; }
+                  return false;
+                }
+                """
+            )
+            if drop:
+                continue
+            kept.append(el)
+        except Exception as ex:
+            logger.warning("aepaudit_cta_filter_eval_failed error=%s", ex)
+            kept.append(el)
+    return kept
+
+
 async def _discover_ctas(page: Page, max_ctas: int) -> List[Any]:
     _, filter_clickable_elements, filter_menu_elements, _ = await _import_cta_helpers()
-    elements = await page.locator("button, a[href], [role='button'], input[type='button'], input[type='submit']").all()
+    elements = await page.locator(_CTA_LOCATOR_SELECTOR).all()
+    logger.info("aepaudit_cta_discover raw_count=%s", len(elements))
     elements = await filter_clickable_elements(elements)
     elements = await filter_menu_elements(elements, page)
+    elements = await _filter_out_hashtag_style_links(elements)
+    logger.info("aepaudit_cta_discover after_filters count=%s max_ctas=%s", len(elements), max_ctas)
     return elements[:max_ctas]
 
 
@@ -477,6 +523,77 @@ def _is_aep_interact_url(u: str, aep_path_substrings: Tuple[str, ...]) -> bool:
     return any(p.lower() in u for p in aep_path_substrings)
 
 
+def _origin_path_key(page_url: str) -> Tuple[str, str]:
+    """Host + path only (no query/fragment) to verify the main tab did not navigate to another document path."""
+    p = urlparse(page_url or "")
+    path = (p.path or "/").rstrip("/") or "/"
+    return (p.netloc.lower(), path)
+
+
+def _anchor_navigates_document(href: str) -> bool:
+    if not (href or "").strip():
+        return False
+    low = href.strip().lower()
+    if low.startswith("javascript:") or low.startswith("mailto:") or low.startswith("tel:"):
+        return False
+    if low.startswith("#"):
+        return False
+    return True
+
+
+async def _click_cta_preserve_entry_page(
+    cta: Any,
+    page: Page,
+    context: BrowserContext,
+) -> Tuple[bool, List[str], Optional[Page]]:
+    """
+    If the CTA is a real navigation link, open it in a new tab (caller waits, then closes popup).
+    Otherwise perform a normal click (in-page hash, button, etc.); returned popup is None.
+    """
+    errors: List[str] = []
+    try:
+        info = await cta.evaluate(
+            """
+            (el) => {
+              const tag = (el.tagName || '').toLowerCase();
+              const raw = el.getAttribute('href');
+              const href = raw == null ? '' : String(raw).trim();
+              const target = (el.getAttribute('target') || '').trim().toLowerCase();
+              return { tag, href, target };
+            }
+            """
+        )
+    except Exception as ex:
+        logger.warning("aepaudit_same_page_linkinfo_failed error=%s", ex)
+        info = {"tag": "", "href": "", "target": ""}
+
+    tag = str(info.get("tag") or "")
+    href = str(info.get("href") or "")
+    target = str(info.get("target") or "")
+
+    if tag == "a" and _anchor_navigates_document(href):
+        try:
+            if target == "_blank":
+                async with context.expect_page(timeout=10000) as new_page_event:
+                    await cta.click(timeout=5000)
+            else:
+                async with context.expect_page(timeout=10000) as new_page_event:
+                    await cta.click(timeout=5000, modifiers=["Control"])
+            popup = await new_page_event.value
+            logger.info("aepaudit_same_page_opened_tab blank=%s", target == "_blank")
+            return True, errors, popup
+        except Exception as ex:
+            errors.append(f"same_page_new_tab_failed: {ex}")
+            return False, errors, None
+
+    try:
+        await cta.click(timeout=5000)
+        return True, errors, None
+    except Exception as ex:
+        errors.append(f"click_failed: {ex}")
+        return False, errors, None
+
+
 async def audit_url_for_cta_aep_events(
     url: str,
     *,
@@ -489,6 +606,7 @@ async def audit_url_for_cta_aep_events(
     scroll_milestones: Tuple[int, ...] = (25, 75, 100),
     scroll_settle_wait_secs: float = 2.0,
     scroll_after_each_wait_secs: float = 2.0,
+    same_page: bool = False,
 ) -> Dict[str, Any]:
     url = _ensure_http(url)
     expected_event_type = (expected_event_type or "").strip()
@@ -552,9 +670,10 @@ async def audit_url_for_cta_aep_events(
                 # Never fail audit due to parsing issues
                 return
 
-        page.on("request", on_request)
+        context.on("request", on_request)
 
         started = time.time()
+        entry_key = _origin_path_key(url)
         await page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
         try:
             await page.wait_for_load_state("networkidle", timeout=min(15000, timeout_ms))
@@ -586,15 +705,28 @@ async def audit_url_for_cta_aep_events(
             t0 = time.time()
             before_len = len(captured)
             clicked = False
+            popup_page: Optional[Page] = None
             try:
                 await cta.scroll_into_view_if_needed()
                 await asyncio.sleep(0.2)
-                await cta.click(timeout=5000)
-                clicked = True
+                if same_page:
+                    clicked, extra_errs, popup_page = await _click_cta_preserve_entry_page(
+                        cta, page, context
+                    )
+                    errors.extend(extra_errs)
+                else:
+                    await cta.click(timeout=5000)
+                    clicked = True
             except Exception as e:
                 errors.append(f"click_failed: {e}")
 
             await asyncio.sleep(post_click_window_secs)
+            if popup_page:
+                try:
+                    await popup_page.close()
+                    logger.info("aepaudit_same_page_closed_tab")
+                except Exception as ex:
+                    logger.warning("aepaudit_same_page_close_tab_failed error=%s", ex)
             t1 = time.time()
 
             new_calls = captured[before_len:]
@@ -657,8 +789,20 @@ async def audit_url_for_cta_aep_events(
         total = len(results)
         passed = sum(1 for r in results if r.matched_event_type)
 
+        main_after = ""
+        try:
+            main_after = page.url
+        except Exception:
+            pass
+        path_preserved: Optional[bool] = None
+        if same_page:
+            path_preserved = entry_key == _origin_path_key(main_after)
+
         report = {
             "url": url,
+            "same_page": same_page,
+            "main_page_url_after_ctas": main_after,
+            "entry_origin_path_preserved": path_preserved,
             "expected_event_type": expected_event_type,
             "max_ctas": max_ctas,
             "headless": headless,
@@ -697,7 +841,7 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default="web.webinteraction.linkClicks",
         help='Expected XDM eventType, e.g. "web.webinteraction.linkClicks"',
     )
-    p.add_argument("--max-ctas", type=int, default=8, help="Max CTA elements to click")
+    p.add_argument("--max-ctas", type=int, default=10, help="Max CTA elements to click")
     p.add_argument("--headful", action="store_true", help="Run browser with UI (not headless)")
     p.add_argument("--timeout-ms", type=int, default=90000, help="Navigation timeout in ms")
     p.add_argument(
@@ -733,6 +877,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         default="",
         help="Optional path to write JSON report (default: print to stdout)",
     )
+    p.add_argument(
+        "--same-page",
+        action="store_true",
+        help="Keep the entry tab on the same document: open navigable <a> links in a new tab, then close it",
+    )
     return p
 
 
@@ -757,6 +906,7 @@ async def _main_async() -> int:
         scroll_milestones=scroll_milestones or (25, 75, 100),
         scroll_settle_wait_secs=max(0.0, float(args.scroll_settle_wait_secs)),
         scroll_after_each_wait_secs=max(0.0, float(args.scroll_after_each_wait_secs)),
+        same_page=bool(args.same_page),
     )
 
     out = json.dumps(report, indent=2, ensure_ascii=False)
@@ -772,6 +922,7 @@ async def _main_async() -> int:
 
 
 def main() -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s %(message)s")
     try:
         return asyncio.run(_main_async())
     except KeyboardInterrupt:
