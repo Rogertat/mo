@@ -220,6 +220,21 @@ def _extract_websdk_scroll_percent_from_request(req_url: str, post_data: str = N
             pct = pct2
             found_at = found_at2
 
+    # Pass 3: XDM custom fields (e.g. scrollInfo.scrollDepthPercentage under vendor namespaces like _azekco)
+    if pct is None:
+        for sk in (
+            "scrollDepthPercentage",
+            "scrollPercentage",
+            "percentScrolled",
+            "scroll_percent",
+        ):
+            val3, found_at3 = _deep_find_first_key_value(payload, keys=(sk,))
+            pct3 = _parse_percent_int(val3)
+            if pct3 is not None:
+                pct = pct3
+                found_at = found_at3
+                break
+
     bucket = _bucket_scroll_percent(pct)
 
     def _dig_any(root, path):
@@ -608,6 +623,7 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     audit_mode:
       - "gtm": evaluate scroll depth using GA4 scroll events + percent milestones
       - "adobe": evaluate scroll depth using Adobe Analytics (/b/ss/) beacons during scroll
+      - "aep_websdk" / "aep": PASS when Web SDK Edge (/interact|/ee) or classic AA fires during scroll
     """
     audit_mode = (audit_mode or "adobe").strip().lower()
 
@@ -674,6 +690,9 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
         # GTM mode: treat any GA4 scroll event as PASS. Milestones are recorded as evidence
         # (many implementations don't send percent_scrolled consistently).
         result = "PASS" if ga4_scroll > 0 else "FAIL"
+    elif audit_mode in ("aep_websdk", "aep"):
+        # AEP Web SDK: Edge requests during scroll phase count; classic /b/ss/ still counts if present
+        result = "PASS" if (websdk_scroll > 0 or adobe_scroll > 0) else "FAIL"
     else:
         # Adobe mode: PASS only when Adobe Analytics beacon fires during scroll
         result = "PASS" if adobe_scroll > 0 else "FAIL"
@@ -701,6 +720,7 @@ async def run_scroll_depth_analysis(page, url, logger=None, audit_mode: str = "a
 
     Returns a dict shaped similarly to the standalone output logic so it can
     be evaluated as PASS when scroll events are captured after initial load.
+    Use audit_mode="aep_websdk" for AEP Edge-only sites (no /b/ss/ during scroll).
     """
     page_load_events = []
     scroll_events = []

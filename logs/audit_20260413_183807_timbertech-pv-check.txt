@@ -1,0 +1,8 @@
+2026-04-13 18:38:24,948 - audit_timbertech-pv-check - INFO - Browser initialized successfully
+2026-04-13 18:38:30,030 - audit_timbertech-pv-check - INFO - Starting AEP Web SDK detection for https://www.timbertech.com/
+2026-04-13 18:38:42,910 - audit_timbertech-pv-check - INFO - AEP Web SDK: no page view evidence in first 8s after domcontentloaded; continuing detection
+2026-04-13 18:39:28,142 - audit_timbertech-pv-check - INFO - AEP Detection: launch_and_alloy=False, interact_ee=13, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe
+2026-04-13 18:39:32,187 - audit_timbertech-pv-check - INFO - AEP Org ID detected via _satellite: 5F88222B6839CDFA0A495C50@AdobeOrg
+2026-04-13 18:39:36,266 - audit_timbertech-pv-check - INFO - Alloy implementation version(s): 2.19.1, 2.31.1+2.34.1
+2026-04-13 18:39:40,349 - audit_timbertech-pv-check - WARNING - Duplicate detected (cross-request): path=/ee, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, timeDiff=0.001s
+2026-04-13 18:39:44,396 - audit_timbertech-pv-check - INFO - Duplicate detection summary: 1 duplicates found out of 13 events processed, 4 unique (base_url, eventType) combinations

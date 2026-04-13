@@ -11,7 +11,7 @@ import logging
 import os
 
 logger = logging.getLogger(__name__)
-CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn"
+CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn, a[href]"
 
 # ============================================================================
 # CONFIGURATION
@@ -1119,8 +1119,8 @@ def _detect_duplicates_within_window(
 ) -> Tuple[bool, int]:
     """
     Detect true CTA duplicates conservatively.
-    A duplicate requires repeated expected CTA click events for the same CTA identity
-    (event_type + normalized link_name/link_url + linkClicks.value=1) within window_secs.
+    Same CTA identity (event_type + link_name/link_url + linkClicks.value=1) must appear
+    at least 3 times within window_secs; pairs of rapid calls are often normal (batching).
     """
     if len(hits) <= 1:
         return False, 0
@@ -1147,7 +1147,7 @@ def _detect_duplicates_within_window(
 
     dup_count = 0
     for _, timestamps in grouped.items():
-        if len(timestamps) < 2:
+        if len(timestamps) < 3:
             continue
         timestamps.sort()
         if timestamps[-1] - timestamps[0] <= window_secs:
@@ -1457,9 +1457,13 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
                         f"landed_url={landed_url or 'N/A'}",
                     ]
                 if is_duplicate:
-                    evidence.append(f"DUPLICATE: {dup_count} calls same event_type within 1 sec")
+                    evidence.append(
+                        f"DUPLICATE: {dup_count} calls same event_type/identity within {DUPLICATE_WINDOW_SECS}s (3+ required)"
+                    )
                     if audit_logger:
-                        audit_logger.info(f"AEP CTA button {i+1}: duplicate detected, {dup_count} calls same event_type within 1s")
+                        audit_logger.info(
+                            f"AEP CTA button {i+1}: duplicate detected, {dup_count} calls same identity within {DUPLICATE_WINDOW_SECS}s"
+                        )
                 # Status aligned to aepaudit.py signals:
                 # - Must have /interact|/ee call in click window
                 # - eventType must match web.webinteraction.linkClicks

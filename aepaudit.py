@@ -18,6 +18,8 @@ BACKEND_DIR = os.path.join(REPO_ROOT, "backend")
 if BACKEND_DIR not in sys.path:
     sys.path.insert(0, BACKEND_DIR)
 
+from services.aep_websdk_audit_engine import _request_post_body_str
+
 logger = logging.getLogger(__name__)
 
 # Native controls and button-like links only; plain <a href> (e.g. hashtags, body copy) is excluded.
@@ -25,7 +27,7 @@ _CTA_LOCATOR_SELECTOR = (
     "button, "
     "input[type='button'], input[type='submit'], "
     "[role='button'], "
-    "a.button, a.btn"
+    "a.button, a.btn, a[href]"
 )
 
 
@@ -375,6 +377,230 @@ async def _run_scroll_audit(
     }
 
 
+_FORM_SNAPSHOT_JS = """
+() => {
+  const isVisible = (el) => {
+    if (!el || el.nodeType !== 1) return false;
+    const st = window.getComputedStyle(el);
+    if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) === 0) return false;
+    const r = el.getBoundingClientRect();
+    if (r.width < 2 && r.height < 2) return false;
+    const vh = window.innerHeight || 0;
+    const vw = window.innerWidth || 0;
+    return r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+  };
+  const skipTypes = new Set(["hidden", "button", "submit", "reset", "image"]);
+  const forms = Array.from(document.querySelectorAll("form"));
+  const out = [];
+  forms.forEach((f, idx) => {
+    const id = (f.id || "").trim();
+    const nm = (f.getAttribute("name") || "").trim();
+    const key = id ? "id:" + id : nm ? "name:" + nm : "index:" + String(idx);
+    const br = f.getBoundingClientRect();
+    const viewport_rect = {
+      x: Math.round(br.x),
+      y: Math.round(br.y),
+      width: Math.round(br.width),
+      height: Math.round(br.height),
+      top: Math.round(br.top),
+      left: Math.round(br.left),
+      bottom: Math.round(br.bottom),
+      right: Math.round(br.right),
+    };
+    let css_selector = null;
+    if (id && window.CSS && typeof CSS.escape === "function") {
+      css_selector = "form#" + CSS.escape(id);
+    } else if (id) {
+      css_selector = "form#" + id;
+    }
+    const controls = f.querySelectorAll("input, textarea, select");
+    let visibleControl = false;
+    const typeCounts = {};
+    controls.forEach((c) => {
+      const tag = (c.tagName || "").toLowerCase();
+      let typ = tag === "input" ? String(c.getAttribute("type") || "text").toLowerCase() : tag;
+      if (skipTypes.has(typ)) return;
+      if (isVisible(c)) visibleControl = true;
+      typeCounts[typ] = (typeCounts[typ] || 0) + 1;
+    });
+    const formBoxVisible = isVisible(f);
+    const visibleNow = formBoxVisible || visibleControl;
+    const action = String(f.getAttribute("action") || "").trim().slice(0, 200);
+    const method = String(f.getAttribute("method") || "get").trim().toLowerCase();
+    out.push({
+      key,
+      form_index: idx,
+      id: id || null,
+      name_attr: nm || null,
+      action,
+      method,
+      visible_in_viewport: visibleNow,
+      visible_form_box: formBoxVisible,
+      field_type_counts: typeCounts,
+      css_selector,
+      playwright_form_nth: idx,
+      viewport_rect,
+    });
+  });
+  return out;
+}
+"""
+
+
+async def _collect_visible_forms_at_viewport(page: Page) -> List[Dict[str, Any]]:
+    """Run in-page snapshot of all forms and whether each intersects the viewport as visible."""
+    try:
+        raw = await page.evaluate(_FORM_SNAPSHOT_JS)
+    except Exception as ex:
+        logger.warning("aepaudit_forms_eval_failed error=%s", ex)
+        raise RuntimeError("visible form snapshot failed") from ex
+    if not isinstance(raw, list):
+        raise RuntimeError("visible form snapshot returned non-list")
+    return [x for x in raw if isinstance(x, dict)]
+
+
+async def _discover_visible_forms(
+    page: Page,
+    *,
+    milestones: List[int],
+    pause_secs: float,
+) -> Dict[str, Any]:
+    # Re-scan at top and each scroll milestone so above/below-fold forms are not missed.
+    ms = sorted({int(m) for m in milestones if isinstance(m, int) or str(m).isdigit()})
+    ms = [m for m in ms if 0 <= m <= 100]
+    scan_at = sorted({0}.union(ms))
+    merged: Dict[str, Dict[str, Any]] = {}
+    for m in scan_at:
+        await _scroll_to_percent(page, m)
+        if pause_secs > 0:
+            await asyncio.sleep(pause_secs)
+        scroll_y_raw = await page.evaluate("() => window.scrollY || window.pageYOffset || 0")
+        try:
+            scroll_y_int = int(float(scroll_y_raw))
+        except (TypeError, ValueError):
+            scroll_y_int = 0
+        chunk = await _collect_visible_forms_at_viewport(page)
+        for row in chunk:
+            key = str(row.get("key") or "")
+            if not key:
+                continue
+            vis = bool(row.get("visible_in_viewport"))
+            if key not in merged:
+                row = dict(row)
+                row["seen_visible"] = vis
+                row["visible_at_milestones"] = [m] if vis else []
+                if vis:
+                    fi = int(row.get("form_index", 0))
+                    vr = row.get("viewport_rect") if isinstance(row.get("viewport_rect"), dict) else {}
+                    top_v = int(vr.get("top", 0))
+                    row["where"] = {
+                        "css_selector": row.get("css_selector"),
+                        "playwright": f'page.locator("form").nth({fi})',
+                        "viewport_rect": row.get("viewport_rect"),
+                        "scroll_y_px": scroll_y_int,
+                        "milestone_percent": m,
+                        "approx_element_document_y_px": scroll_y_int + top_v,
+                    }
+                merged[key] = row
+            else:
+                if vis:
+                    merged[key]["seen_visible"] = True
+                    prev = merged[key].get("visible_at_milestones")
+                    if not isinstance(prev, list):
+                        prev = []
+                    merged[key]["visible_at_milestones"] = sorted(set(prev + [m]))
+                    if not merged[key].get("where"):
+                        fi = int(row.get("form_index", 0))
+                        vr = row.get("viewport_rect") if isinstance(row.get("viewport_rect"), dict) else {}
+                        top_v = int(vr.get("top", 0))
+                        merged[key]["where"] = {
+                            "css_selector": row.get("css_selector"),
+                            "playwright": f'page.locator("form").nth({fi})',
+                            "viewport_rect": row.get("viewport_rect"),
+                            "scroll_y_px": scroll_y_int,
+                            "milestone_percent": m,
+                            "approx_element_document_y_px": scroll_y_int + top_v,
+                        }
+    visible = [v for v in merged.values() if v.get("seen_visible")]
+    logger.info(
+        "aepaudit_forms_scan milestones=%s distinct_forms=%s visible_any_milestone=%s",
+        scan_at,
+        len(merged),
+        len(visible),
+    )
+    return {
+        "milestones_scanned": scan_at,
+        "pause_secs": pause_secs,
+        "distinct_form_count": len(merged),
+        "visible_form_count": len(visible),
+        "forms": list(merged.values()),
+    }
+
+
+async def _screenshot_visible_forms_viewport(
+    page: Page,
+    forms: List[Dict[str, Any]],
+    path: str,
+    *,
+    pause_secs: float,
+) -> None:
+    # Scroll to the earliest milestone where any visible form appears, outline forms, save viewport PNG.
+    indices: List[int] = []
+    first_m = 100
+    for row in forms:
+        if not row.get("seen_visible"):
+            continue
+        indices.append(int(row.get("form_index", 0)))
+        ms = row.get("visible_at_milestones")
+        if isinstance(ms, list) and ms:
+            first_m = min(first_m, min(int(x) for x in ms if isinstance(x, int)))
+    if not indices:
+        logger.info("aepaudit_forms_screenshot skipped reason=no_visible_forms")
+        return
+    out = os.path.abspath(path)
+    parent = os.path.dirname(out)
+    if parent:
+        os.makedirs(parent, exist_ok=True)
+    await _scroll_to_percent(page, first_m)
+    if pause_secs > 0:
+        await asyncio.sleep(pause_secs)
+    await page.evaluate(
+        """
+        (idxs) => {
+          const forms = document.querySelectorAll("form");
+          idxs.forEach((i) => {
+            const f = forms[i];
+            if (!f) return;
+            f.style.outline = "4px solid crimson";
+            f.style.outlineOffset = "2px";
+          });
+        }
+        """,
+        indices,
+    )
+    await page.screenshot(path=out, full_page=False)
+    await page.evaluate(
+        """
+        (idxs) => {
+          const forms = document.querySelectorAll("form");
+          idxs.forEach((i) => {
+            const f = forms[i];
+            if (!f) return;
+            f.style.outline = "";
+            f.style.outlineOffset = "";
+          });
+        }
+        """,
+        indices,
+    )
+    logger.info(
+        "aepaudit_forms_screenshot path=%s scroll_milestone_pct=%s form_indices=%s",
+        out,
+        first_m,
+        indices,
+    )
+
+
 @dataclass
 class CapturedAepRequest:
     ts: float
@@ -607,11 +833,16 @@ async def audit_url_for_cta_aep_events(
     scroll_settle_wait_secs: float = 2.0,
     scroll_after_each_wait_secs: float = 2.0,
     same_page: bool = False,
+    list_forms: bool = False,
+    forms_screenshot: str = "",
 ) -> Dict[str, Any]:
     url = _ensure_http(url)
     expected_event_type = (expected_event_type or "").strip()
     if not expected_event_type:
         raise ValueError("--expected-event-type is required")
+    forms_shot = (forms_screenshot or "").strip()
+    if forms_shot and not list_forms:
+        raise ValueError("--forms-screenshot requires --list-forms")
 
     handle_cookie_consent, _, _, get_comprehensive_button_info = await _import_cta_helpers()
 
@@ -644,7 +875,7 @@ async def audit_url_for_cta_aep_events(
                 if not _is_aep_interact_url(req.url, aep_path_substrings):
                     return
 
-                payload = _safe_json_loads(req.post_data)
+                payload = _safe_json_loads(_request_post_body_str(req))
                 event_type = _extract_xdm_event_type(payload) if payload else None
                 link_name, link_url, lc_value = _extract_web_interaction(payload) if payload else (None, None, None)
                 page_url = _extract_page_url(payload) if payload else None
@@ -690,6 +921,23 @@ async def audit_url_for_cta_aep_events(
             after_each_wait_secs=scroll_after_each_wait_secs,
             settle_wait_secs=scroll_settle_wait_secs,
         )
+
+        form_audit: Optional[Dict[str, Any]] = None
+        if list_forms:
+            pause = min(1.0, max(0.2, float(scroll_after_each_wait_secs)))
+            form_audit = await _discover_visible_forms(
+                page,
+                milestones=list(scroll_milestones),
+                pause_secs=pause,
+            )
+            if forms_shot:
+                await _screenshot_visible_forms_viewport(
+                    page,
+                    list(form_audit.get("forms") or []),
+                    forms_shot,
+                    pause_secs=min(1.0, max(0.2, float(scroll_after_each_wait_secs))),
+                )
+                form_audit["screenshot_viewport_path"] = os.path.abspath(forms_shot)
 
         ctas = await _discover_ctas(page, max_ctas=max_ctas)
         results: List[CtaAuditResult] = []
@@ -806,10 +1054,12 @@ async def audit_url_for_cta_aep_events(
             "expected_event_type": expected_event_type,
             "max_ctas": max_ctas,
             "headless": headless,
+            "browser_note": "headless by default; pass --headful to show the Chromium window",
             "timeout_ms": timeout_ms,
             "post_click_window_secs": post_click_window_secs,
             "aep_path_substrings": list(aep_path_substrings),
             "scroll_audit": scroll_audit,
+            "form_audit": form_audit,
             "summary": {
                 "ctas_tested": total,
                 "ctas_with_expected_event_type": passed,
@@ -842,7 +1092,11 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         help='Expected XDM eventType, e.g. "web.webinteraction.linkClicks"',
     )
     p.add_argument("--max-ctas", type=int, default=10, help="Max CTA elements to click")
-    p.add_argument("--headful", action="store_true", help="Run browser with UI (not headless)")
+    p.add_argument(
+        "--headful",
+        action="store_true",
+        help="Run Chromium with a visible window (default is headless)",
+    )
     p.add_argument("--timeout-ms", type=int, default=90000, help="Navigation timeout in ms")
     p.add_argument(
         "--post-click-window-secs",
@@ -882,6 +1136,16 @@ def _build_arg_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Keep the entry tab on the same document: open navigable <a> links in a new tab, then close it",
     )
+    p.add_argument(
+        "--list-forms",
+        action="store_true",
+        help="After scroll audit, re-scan at 0%% and each scroll milestone for visible <form> elements (viewport intersection)",
+    )
+    p.add_argument(
+        "--forms-screenshot",
+        default="",
+        help="With --list-forms: save a viewport PNG with crimson outlines on visible forms (path to .png)",
+    )
     return p
 
 
@@ -907,6 +1171,8 @@ async def _main_async() -> int:
         scroll_settle_wait_secs=max(0.0, float(args.scroll_settle_wait_secs)),
         scroll_after_each_wait_secs=max(0.0, float(args.scroll_after_each_wait_secs)),
         same_page=bool(args.same_page),
+        list_forms=bool(args.list_forms),
+        forms_screenshot=str(args.forms_screenshot or ""),
     )
 
     out = json.dumps(report, indent=2, ensure_ascii=False)

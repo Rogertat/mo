@@ -3887,7 +3887,13 @@ class AdvancedAnalyticsAuditEngine:
 
             # Scroll depth analyzer is shared between Adobe and GTM audits; pass mode so
             # GTM audits validate GA4 milestones instead of requiring Adobe beacons.
-            mode = "gtm" if self.audit_type == "gtm" else "adobe"
+            mode = (
+                "gtm"
+                if self.audit_type == "gtm"
+                else "aep_websdk"
+                if self.audit_type == "aep_websdk"
+                else "adobe"
+            )
             results = await run_scroll_depth_analysis(self.page, url, self.audit_logger, audit_mode=mode)
             self.audit_logger.info(
                 f"Scroll depth analysis completed: result={results.get('result')} events={results.get('scroll_events_count', 0)}"
