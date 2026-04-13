@@ -1,9 +1,12 @@
 import asyncio
+import json
+import logging
+import sys
 import time
 from playwright.async_api import async_playwright
 from urllib.parse import urljoin, urlparse
-import sys
-import json
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_host(host: str) -> str:
@@ -229,18 +232,32 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                 }
             """)
 
+            raw_candidate_count = len(links) if isinstance(links, list) else 0
             if isinstance(links, list) and len(links) > max_links:
                 # Avoid massive payloads / slowdowns on link-heavy pages
                 links = links[:max_links]
+                logger.info(
+                    "Crawler: link list truncated crawl_url=%s raw_candidates=%s kept=%s max_links=%s",
+                    url,
+                    raw_candidate_count,
+                    len(links),
+                    max_links,
+                )
                 if audit_logger:
                     audit_logger.warning(
                         "Crawler: link list truncated for performance",
                         {
                             "event": "crawler_links_truncated",
                             "max_links": max_links,
-                            "original_count": len(links),
+                            "original_count": raw_candidate_count,
                         },
                     )
+            logger.info(
+                "Crawler: candidate links from DOM crawl_url=%s candidate_count=%s max_links=%s",
+                url,
+                raw_candidate_count,
+                max_links,
+            )
             if audit_logger:
                 audit_logger.info(
                     "Crawler: extracted candidate links",
@@ -289,6 +306,12 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                         filtered_out += 1
             
         except Exception as e:
+            logger.error(
+                "Crawler: error crawling page crawl_url=%s error_type=%s error=%s",
+                url,
+                type(e).__name__,
+                str(e),
+            )
             if audit_logger:
                 audit_logger.error(
                     "Crawler: error crawling page",
@@ -306,8 +329,19 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
     # Convert set to sorted list
     url_list = sorted(list(unique_urls))
 
+    elapsed_ms = int((time.time() - start) * 1000)
+    logger.info(
+        "Crawler: URL discovery completed crawl_url=%s unique_urls=%s elapsed_ms=%s "
+        "filtered_non_http=%s filtered_other_domain=%s filtered_non_analyzable=%s tracking_params_stripped=%s",
+        url,
+        len(url_list),
+        elapsed_ms,
+        non_http,
+        other_domain,
+        non_analyzable,
+        tracking_stripped,
+    )
     if audit_logger:
-        elapsed_ms = int((time.time() - start) * 1000)
         audit_logger.info(
             "Crawler: URL discovery completed",
             {
@@ -325,7 +359,7 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                 "sample_urls": url_list[:10],
             },
         )
-    
+
     return url_list
 
 def main():
@@ -348,7 +382,7 @@ def main():
     
     # Print the JSON list
     print("\n" + urls_json)
-    print(f"\n✓ Successfully crawled {len(url_list)} unique URLs")
+    print(f"\nSuccessfully crawled {len(url_list)} unique URLs")
 
 if __name__ == "__main__":
     main()
