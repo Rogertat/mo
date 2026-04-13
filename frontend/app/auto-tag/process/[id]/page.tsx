@@ -444,7 +444,18 @@ export default function AutoTagProcessPage() {
               )}
               <p className="text-lg">GA4 Tags - Created: {tagsCreated}, Updated: {tagsUpdated}</p>
               <p className="text-lg">Triggers - Created: {triggersCreated}, Updated: {triggersUpdated}</p>
-              <p className="text-lg">Variables - Created: {variablesCreated}, Updated: {variablesUpdated}</p>
+              {isServerGtmSuccess ? (
+                <>
+                  <p className="text-lg">
+                    Custom variables - Created: {variablesCreated}, Updated: {variablesUpdated}
+                  </p>
+                  <p className="text-lg">
+                    Built-in variables enabled: Client Name, Visitor Region
+                  </p>
+                </>
+              ) : (
+                <p className="text-lg">Variables - Created: {variablesCreated}, Updated: {variablesUpdated}</p>
+              )}
             </div>
           </div>
 
@@ -456,7 +467,7 @@ export default function AutoTagProcessPage() {
               <p>Your {gtmDeployTypeLabel.toLowerCase()} flow has completed.</p>
               <p>
                 {isServerGtmSuccess
-                  ? "Server container was verified (and tagging server URL applied when configured), then the server client, built-in Client Name, custom trigger, and a single Google Analytics: GA4 server tag; container version was created and published."
+                  ? "Server container was verified (and tagging server URL applied when configured), then the server client, built-in variables (Client Name for the trigger filter, Visitor Region for the client region field), custom trigger, and a single Google Analytics: GA4 server tag; container version was created and published."
                   : "Variables, triggers, and GA4 tags were processed based on the configured GTM event contract."}
               </p>
             </CardContent>
