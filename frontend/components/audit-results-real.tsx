@@ -2093,10 +2093,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <div className="text-sm text-gray-500">
                 {(() => {
                   const allCats = ug.allCategories || []
-                  const totalScenarios = allCats.reduce(
-                    (acc: number, c: any) => acc + ((c?.iterations?.length as number) || 0),
-                    0
+                  // Match table row count: omit INFO iterations; apply same Johari filter as the scenario list.
+                  const allRowsUnfiltered = allCats.flatMap((c: any) =>
+                    (c.iterations || []).map((it: any) => ({ status: it.status }))
                   )
+                  const allRowsNoInfo = allRowsUnfiltered.filter(
+                    (r: any) => String(r?.status || "").toUpperCase() !== "INFO"
+                  )
+                  const allRows =
+                    johariFilter === "all"
+                      ? allRowsNoInfo
+                      : allRowsNoInfo.filter((r: any) => {
+                          const status = String(r.status || "").toUpperCase()
+                          if (johariFilter === "open") return status === "PASS"
+                          if (johariFilter === "blind") return status === "WARN"
+                          if (johariFilter === "hiddenUnknown") return status === "FAIL"
+                          return true
+                        })
+                  const totalScenarios = allRows.length
                   const failCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'FAIL').length
                   const warnCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'WARN').length
                   const suffix = warnCats > 0 ? ` · ${warnCats} warn` : ''
