@@ -1,7 +1,10 @@
 import asyncio
 import json
+import logging
 import re
 from urllib.parse import urlparse, parse_qs
+
+logger = logging.getLogger(__name__)
 from playwright.async_api import async_playwright
 from .cta_tracking_engine import handle_cookie_consent
 
@@ -621,7 +624,7 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     """Build analysis result dictionary.
 
     audit_mode:
-      - "gtm": evaluate scroll depth using GA4 scroll events + percent milestones
+      - "gtm": GA4 milestones 25/50/75/100 -> PASS all met, WARN partial, FAIL none
       - "adobe": evaluate scroll depth using Adobe Analytics (/b/ss/) beacons during scroll
       - "aep_websdk" / "aep": PASS when Web SDK Edge (/interact|/ee) or classic AA fires during scroll
     """
@@ -687,9 +690,22 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     ga4_milestone_meta = _compute_ga4_scroll_milestones(sorted(set(ga4_pct_ints)))
 
     if audit_mode == "gtm":
-        # GTM mode: treat any GA4 scroll event as PASS. Milestones are recorded as evidence
-        # (many implementations don't send percent_scrolled consistently).
-        result = "PASS" if ga4_scroll > 0 else "FAIL"
+        # GTM: PASS=all four milestones; WARN=some; FAIL=none (maps to Well Done / Confusion / DARK)
+        ga4_met = int(ga4_milestone_meta.get("ga4_scroll_milestones_met_count") or 0)
+        all_ga4_ms = bool(ga4_milestone_meta.get("ga4_scroll_milestones_all_met"))
+        if all_ga4_ms:
+            result = "PASS"
+        elif ga4_met > 0:
+            result = "WARN"
+        else:
+            result = "FAIL"
+        logger.info(
+            "scroll_depth gtm_mode result=%s ga4_scroll_hits=%s milestones_met=%s all_met=%s",
+            result,
+            ga4_scroll,
+            ga4_met,
+            all_ga4_ms,
+        )
     elif audit_mode in ("aep_websdk", "aep"):
         # AEP Web SDK: Edge requests during scroll phase count; classic /b/ss/ still counts if present
         result = "PASS" if (websdk_scroll > 0 or adobe_scroll > 0) else "FAIL"
