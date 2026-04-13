@@ -764,7 +764,12 @@ def create_project(
     # Enforce uniqueness by production domain URL (canonical host)
     # Note: normalize_url strips scheme + leading www; we additionally compare only by stored canonical value.
     if domain_url:
-        existing = db.query(ProjectDB).filter(ProjectDB.project_domain_url == domain_url).first()
+        # Only active projects should block creation.
+        # Soft-deleted projects (is_active = 0) are allowed to be recreated with the same URL.
+        existing = db.query(ProjectDB).filter(
+            ProjectDB.project_domain_url == domain_url,
+            ProjectDB.is_active == True
+        ).first()
         if existing is not None:
             raise HTTPException(
                 status_code=409,
