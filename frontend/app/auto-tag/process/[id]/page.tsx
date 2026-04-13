@@ -468,7 +468,7 @@ export default function AutoTagProcessPage() {
               <p>
                 {isServerGtmSuccess
                   ? "Server container was verified (and tagging server URL applied when configured), then the server client, built-in variables (Client Name for the trigger filter, Visitor Region for the client region field), custom trigger, and a single Google Analytics: GA4 server tag; container version was created and published."
-                  : "Variables, triggers, and GA4 tags were processed based on the configured GTM event contract."}
+                  : "Data layer variables, custom event triggers, an All Pages trigger, a Google Tag (googtag) base for your GA4 measurement ID, GA4 event tags (gaawe), and container version publish were applied per the configured GTM event contract."}
               </p>
             </CardContent>
           </Card>
@@ -812,15 +812,20 @@ export default function AutoTagProcessPage() {
         : 0;
     const completedSteps = Math.max(currentStep, completedFromProgress);
 
-    const gtmStages = [
+    const gtmStagesFallback = [
       "Authentication Validated",
       "Workspace Verified",
       "Data Layer Variables Created",
       "Triggers Created",
-      "GA4 Tags Created",
+      "Base Google Tag Created",
+      "GA4 Event Tags Created",
       "Version Created",
       "Version Published",
     ];
+    const gtmStepsFromApi =
+      isGtmImplementation &&
+      Array.isArray(implementationStatus?.steps) &&
+      implementationStatus.steps.length > 0;
 
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -893,20 +898,28 @@ export default function AutoTagProcessPage() {
             </div>
 
             <div className="space-y-4">
-              {isGtmImplementation && !isServerGtmImplementation ? (
-                gtmStages.map((label, idx) => {
-                  const done = completedSteps >= idx + 1;
-                  return (
-                    <div key={label} className="flex items-center gap-2">
-                      {done ? (
-                        <CheckCircle className="h-5 w-5 text-green-500" />
-                      ) : (
-                        <Clock className="h-5 w-5 text-gray-400" />
-                      )}
-                      <span>{label}</span>
-                    </div>
-                  );
-                })
+              {isGtmImplementation ? (
+                gtmStepsFromApi ? (
+                  renderBackendSteps()
+                ) : isServerGtmImplementation ? (
+                  renderBackendSteps() ?? (
+                    <p className="text-sm text-gray-500">Waiting for deployment steps...</p>
+                  )
+                ) : (
+                  gtmStagesFallback.map((label, idx) => {
+                    const done = completedSteps >= idx + 1;
+                    return (
+                      <div key={label} className="flex items-center gap-2">
+                        {done ? (
+                          <CheckCircle className="h-5 w-5 text-green-500" />
+                        ) : (
+                          <Clock className="h-5 w-5 text-gray-400" />
+                        )}
+                        <span>{label}</span>
+                      </div>
+                    );
+                  })
+                )
               ) : (
                 renderBackendSteps() || (
                   <>

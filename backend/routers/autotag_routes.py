@@ -3463,6 +3463,26 @@ def _server_gtm_client_parameters(web_public_id: str, region_val: str) -> List[D
     ]
 
 
+def _client_googtag_base_parameters(measurement_id: str) -> List[Dict[str, Any]]:
+    # Web GTM googtag per Postman "Create Base Tag (Google Tag) for GA4"; tagId + send_page_view only for client-only deploy.
+    return [
+        {"type": "template", "key": "tagId", "value": measurement_id},
+        {
+            "type": "list",
+            "key": "configSettingsTable",
+            "list": [
+                {
+                    "type": "map",
+                    "map": [
+                        {"type": "template", "key": "parameter", "value": "send_page_view"},
+                        {"type": "template", "key": "parameterValue", "value": "true"},
+                    ],
+                },
+            ],
+        },
+    ]
+
+
 def _parse_tagging_server_url_optional(raw: Optional[str]) -> Optional[str]:
     s = (raw or "").strip()
     if not s:
@@ -3533,12 +3553,17 @@ async def _async_put_container_tagging_server_urls(
 def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id: int) -> None:
     db = Session(engine)
     logs: List[Dict[str, Any]] = []
-    total_steps = 7
+    total_steps = 8
     steps = [
         _gtm_step("validate_auth", "Validate Authentication", "Validate OAuth refresh-token flow"),
         _gtm_step("verify_workspace", "Verify Workspace", "Validate GTM account/container/workspace access"),
         _gtm_step("create_variable", "Create Data Layer Variables", "Create required data layer variables in GTM"),
         _gtm_step("create_trigger", "Create Triggers", "Create custom event triggers in GTM"),
+        _gtm_step(
+            "create_base_googtag",
+            "Create Base Google Tag",
+            "Create Google Tag (googtag) for GA4 with All Pages trigger",
+        ),
         _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM"),
         _gtm_step("create_version", "Create Version", "Create GTM container version"),
         _gtm_step("publish_version", "Publish Version", "Publish GTM container version"),
@@ -4257,6 +4282,47 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                 created_triggers += 1
                 logs.append(_gtm_log("INFO", f"Trigger created for event '{event_name}'"))
 
+            pageview_trigger_name = f"AA|TRG|{project_key}|all_pages"
+            pageview_payload = {"name": pageview_trigger_name, "type": "pageview"}
+            pv_existing = existing_triggers_by_name.get(pageview_trigger_name)
+            pageview_trigger_id = ""
+            if pv_existing and pv_existing.get("triggerId"):
+                pageview_trigger_id = str(pv_existing.get("triggerId"))
+                pv_resp = _gtm_request_with_retry(
+                    client,
+                    "PUT",
+                    f"{base}/triggers/{pageview_trigger_id}",
+                    headers=headers,
+                    json_body=pageview_payload,
+                )
+                if pv_resp.status_code not in [200, 201]:
+                    raise RuntimeError(
+                        f"All Pages trigger update failed: {pv_resp.status_code} {pv_resp.text}"
+                    )
+                updated_triggers += 1
+                logs.append(_gtm_log("INFO", "All Pages trigger updated for Google Tag (googtag) base"))
+            else:
+                pv_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/triggers",
+                    headers=headers,
+                    json_body=pageview_payload,
+                )
+                if pv_resp.status_code not in [200, 201]:
+                    raise RuntimeError(
+                        f"All Pages trigger creation failed: {pv_resp.status_code} {pv_resp.text}"
+                    )
+                pageview_trigger_id = str(pv_resp.json().get("triggerId", "")).strip()
+                if not pageview_trigger_id:
+                    raise RuntimeError("All Pages trigger created but triggerId missing in GTM response")
+                created_triggers += 1
+                existing_triggers_by_name[pageview_trigger_name] = {
+                    "name": pageview_trigger_name,
+                    "triggerId": pageview_trigger_id,
+                }
+                logs.append(_gtm_log("INFO", "All Pages trigger created for Google Tag (googtag) base"))
+
             logs.append(_gtm_log("SUCCESS", f"Triggers synced: created {created_triggers}, updated {updated_triggers}"))
             steps[3] = _gtm_step(
                 "create_trigger",
@@ -4267,11 +4333,19 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             )
             _save_gtm_progress(db, config, status="running", current_step=4, total_steps=total_steps, steps=steps, logs=logs)
 
-            # Step 5: create GA4 tags for all events
-            steps[4] = _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM", "running")
+            # Step 5: Google Tag (googtag) base on All Pages — same shape as Postman "Create Base Tag (Google Tag) for GA4 in Client GTM".
+            steps[4] = _gtm_step(
+                "create_base_googtag",
+                "Create Base Google Tag",
+                "Create Google Tag (googtag) for GA4 with All Pages trigger",
+                "running",
+            )
             _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+            if not re.match(r"^G-[A-Za-z0-9]+$", measurement_id):
+                raise RuntimeError(
+                    "Measurement ID is required and must be G-XXXXX format for client GTM Google Tag base"
+                )
 
-            # Existing tags by name (for deterministic upsert)
             existing_tags_by_name: Dict[str, Dict[str, Any]] = {}
             tags_list_resp = _gtm_request_with_retry(
                 client,
@@ -4285,8 +4359,63 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                     if name:
                         existing_tags_by_name[name] = item
 
+            base_tag_name = f"AA|TAG|{project_key}|google_tag_ga4"
+            googtag_payload: Dict[str, Any] = {
+                "name": base_tag_name,
+                "type": "googtag",
+                "parameter": _client_googtag_base_parameters(measurement_id),
+                "firingTriggerId": [pageview_trigger_id],
+            }
             created_tags = 0
             updated_tags = 0
+            existing_base = existing_tags_by_name.get(base_tag_name)
+            if existing_base and existing_base.get("tagId"):
+                base_tag_id = str(existing_base.get("tagId"))
+                base_resp = _gtm_request_with_retry(
+                    client,
+                    "PUT",
+                    f"{base}/tags/{base_tag_id}",
+                    headers=headers,
+                    json_body=googtag_payload,
+                )
+                if base_resp.status_code not in [200, 201]:
+                    raise RuntimeError(
+                        f"Google Tag base update failed: {base_resp.status_code} {base_resp.text}"
+                    )
+                updated_tags += 1
+                logs.append(_gtm_log("INFO", f"Google Tag (googtag) base updated: {base_tag_name}"))
+            else:
+                base_resp = _gtm_request_with_retry(
+                    client,
+                    "POST",
+                    f"{base}/tags",
+                    headers=headers,
+                    json_body=googtag_payload,
+                )
+                if base_resp.status_code not in [200, 201]:
+                    raise RuntimeError(
+                        f"Google Tag base creation failed: {base_resp.status_code} {base_resp.text}"
+                    )
+                new_base_id = str(base_resp.json().get("tagId", "")).strip()
+                if not new_base_id:
+                    raise RuntimeError("Google Tag base created but tagId missing in GTM response")
+                created_tags += 1
+                existing_tags_by_name[base_tag_name] = {"name": base_tag_name, "tagId": new_base_id}
+                logs.append(_gtm_log("INFO", f"Google Tag (googtag) base created: {base_tag_name}"))
+
+            logs.append(_gtm_log("SUCCESS", "Google Tag (googtag) base synced for GA4"))
+            steps[4] = _gtm_step(
+                "create_base_googtag",
+                "Create Base Google Tag",
+                "Create Google Tag (googtag) for GA4 with All Pages trigger",
+                "completed",
+                result={"base_googtag_name": base_tag_name, "all_pages_trigger_id": pageview_trigger_id},
+            )
+            _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 6: create GA4 event tags (gaawe) for all events
+            steps[5] = _gtm_step("create_tag", "Create GA4 Tags", "Create GA4 event tags in GTM", "running")
+            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
             for event_def in event_definitions:
                 event_name = str(event_def["event_name"])
                 tag_event_name = _gtm_trigger_event_name(event_name)
@@ -4363,18 +4492,18 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                 logs.append(_gtm_log("INFO", f"GA4 tag created for event '{event_name}'"))
 
             logs.append(_gtm_log("SUCCESS", f"Tags synced: created {created_tags}, updated {updated_tags}"))
-            steps[4] = _gtm_step(
+            steps[5] = _gtm_step(
                 "create_tag",
                 "Create GA4 Tags",
                 "Create GA4 event tags in GTM",
                 "completed",
                 result={"tags_created": created_tags, "tags_updated": updated_tags},
             )
-            _save_gtm_progress(db, config, status="running", current_step=5, total_steps=total_steps, steps=steps, logs=logs)
-
-            # Step 6: create container version
-            steps[5] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
             _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 7: create container version
+            steps[6] = _gtm_step("create_version", "Create Version", "Create GTM container version", "running")
+            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
             version_resp = _gtm_request_with_retry(
                 client,
                 "POST",
@@ -4424,18 +4553,18 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                 )
             )
             logs.append(_gtm_log("SUCCESS", f"Container version created: {version_id}"))
-            steps[5] = _gtm_step(
+            steps[6] = _gtm_step(
                 "create_version",
                 "Create Version",
                 "Create GTM container version",
                 "completed",
                 result={"version_id": version_id, "publish_paths": publish_paths},
             )
-            _save_gtm_progress(db, config, status="running", current_step=6, total_steps=total_steps, steps=steps, logs=logs)
-
-            # Step 7: publish version (fallback paths + try without fingerprint before with)
-            steps[6] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
             _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+
+            # Step 8: publish version (fallback paths + try without fingerprint before with)
+            steps[7] = _gtm_step("publish_version", "Publish Version", "Publish GTM container version", "running")
+            _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
             publish_resp = _gtm_request_publish_container_version(
                 client,
                 headers,
@@ -4448,14 +4577,14 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
             if publish_resp.status_code not in [200, 201]:
                 raise RuntimeError(f"Publish failed: {publish_resp.status_code} {publish_resp.text}")
             logs.append(_gtm_log("SUCCESS", f"Published container version: {version_id}"))
-            steps[6] = _gtm_step(
+            steps[7] = _gtm_step(
                 "publish_version",
                 "Publish Version",
                 "Publish GTM container version",
                 "completed",
                 result={"published_version_id": version_id},
             )
-            _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
+            _save_gtm_progress(db, config, status="running", current_step=8, total_steps=total_steps, steps=steps, logs=logs)
 
             results = {
                 "deploy_type": deploy_type,
