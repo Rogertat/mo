@@ -57,6 +57,7 @@ import {
 import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
+import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -2155,7 +2156,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                   </td>
                                   <td className="px-4 py-3 align-top">
                                     <span className={`${statusClass} text-sm font-semibold whitespace-nowrap`}>
-                                      {status || '—'}
+                                      {scenarioStatusDisplayLabel(row.status)}
                                     </span>
                                   </td>
                                   <td className="px-4 py-3 align-top">

@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import re
 import sys
@@ -29,7 +30,8 @@ class _PrintAuditLogger:
 
 
 async def main() -> None:
-    url = "https://www.embedur.ai/"
+    url = sys.argv[1] if len(sys.argv) > 1 else "https://www.embedur.ai/"
+    out_path = sys.argv[2] if len(sys.argv) > 2 else None
     logger = _PrintAuditLogger()
     eng = AdvancedAnalyticsAuditEngine(None, audit_type="gtm")
     res = await eng.run_comprehensive_audit(url, logger, audit_session_id="local")
@@ -45,12 +47,22 @@ async def main() -> None:
     texts = []
     for s in ctas:
         ev0 = (s.get("evidence") or [""])[0]
-        m = re.search(r'CTA\\s+"([^"]+)"', ev0)
+        m = re.search(r'CTA\s+"([^"]+)"', ev0)
         if m:
             texts.append(m.group(1))
 
     dup = [t for t, c in Counter(texts).items() if c > 1]
     print("Duplicate CTA texts:", dup)
+
+    if out_path:
+        payload = {
+            "url": url,
+            "gtm_cta_scenarios": ctas,
+            "scenario_results_total": len(res.get("scenario_results") or []),
+        }
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        print("Wrote", out_path)
 
 
 if __name__ == "__main__":

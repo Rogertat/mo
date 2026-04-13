@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import logging
 import re
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
@@ -25,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 
 from playwright.async_api import async_playwright, Page, Request
 
+logger = logging.getLogger(__name__)
 
 GA4_HOSTS_EXACT = {"www.google-analytics.com", "analytics.google.com"}
 GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net")
@@ -37,6 +39,23 @@ BASELINE_GA4_EVENTS = {
     # Cookie/consent banners often fire this; not a CTA.
     "button click",
 }
+
+# Normalized names so "button click" and "button_click" both match baseline noise.
+_BASELINE_GA4_NORM = {re.sub(r"[\s\-_]+", "_", (x or "").strip().lower()) for x in BASELINE_GA4_EVENTS}
+
+
+def _norm_ga4_event_name(s: str) -> str:
+    return re.sub(r"[\s\-_]+", "_", (s or "").strip().lower())
+
+
+def _ga4_ev_name_norm(ev: Dict[str, Any]) -> str:
+    raw = (ev.get("eventName") or ev.get("event_name") or ev.get("en") or "").strip()
+    return _norm_ga4_event_name(raw)
+
+
+def _is_baseline_ga4_noise(ev: Dict[str, Any]) -> bool:
+    # Ambient GA4 events must not pass CTA validation from ep.* text alone (scroll often mis-tagged).
+    return _ga4_ev_name_norm(ev) in _BASELINE_GA4_NORM
 
 
 def _iso_utc() -> str:
@@ -858,6 +877,23 @@ async def run(
                         return True
                 return False
 
+            def _detail_ok_for_cta_pass(ev: Dict[str, Any]) -> bool:
+                if _is_baseline_ga4_noise(ev):
+                    return False
+                return _event_matches_detail(ev)
+
+            scroll_with_cta_like_params = bool(
+                [
+                    ev
+                    for ev in new_event_objects
+                    if _ga4_ev_name_norm(ev) == "scroll" and _event_matches_detail(ev)
+                ]
+            )
+            if scroll_with_cta_like_params:
+                logger.warning(
+                    "GA4 event name is scroll but ep.* matches CTA detail; use a dedicated click event name for CTA tags."
+                )
+
             matched_expected_events: List[str] = []
             matched_expected_events_with_detail: List[Dict[str, Any]] = []
             if expected_norm:
@@ -885,7 +921,7 @@ async def run(
                 status = "PASS" if (clicked and len(matched_expected_events) > 0) else "FAIL"
             else:
                 # Without explicit expectations, still require an event that matches CTA text in ep.* to avoid page_view/user_engagement noise.
-                any_detail_matched = any(_event_matches_detail(ev) for ev in new_event_objects) if new_event_objects else False
+                any_detail_matched = any(_detail_ok_for_cta_pass(ev) for ev in new_event_objects) if new_event_objects else False
                 status = "PASS" if (clicked and any_detail_matched) else "FAIL"
 
             cta_results.append(
@@ -899,6 +935,7 @@ async def run(
                     "matched_expected_ga4_events": matched_expected_events_with_detail,
                     "new_ga4_event_names": new_event_names,
                     "new_ga4_event_names_cta_relevant": new_event_names_cta_relevant,
+                    "ga4_scroll_with_cta_like_parameters": scroll_with_cta_like_params,
                     "new_ga4_hits": [asdict(h) for h in new_hits],
                     "new_ga4_events": new_events,
                     "new_dataLayer_pushes": [asdict(x) for x in new_dl],
@@ -954,6 +991,7 @@ async def run(
             "notes": {
                 "batched_en_supported": True,
                 "event_name_key": "en (GA4 collect), normalized to eventName",
+                "cta_pass_excludes_baseline_event_names": True,
             },
         }
 
