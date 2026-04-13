@@ -11,6 +11,7 @@ import logging
 import os
 
 logger = logging.getLogger(__name__)
+CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn, a[href]"
 
 # ============================================================================
 # CONFIGURATION
@@ -280,6 +281,36 @@ async def filter_menu_elements(buttons, page):
             non_menu_elements.append(button)
     
     return non_menu_elements
+
+async def filter_hashtag_style_links(buttons):
+    filtered = []
+    for button in buttons:
+        try:
+            drop = await button.evaluate(
+                """
+                (el) => {
+                  const tag = (el.tagName || '').toLowerCase();
+                  if (tag !== 'a') return false;
+                  const text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+                  if (text.startsWith('#')) return true;
+                  const href = String(el.href || el.getAttribute('href') || '');
+                  try {
+                    const u = new URL(href, window.location.href);
+                    const p = (u.pathname || '').toLowerCase();
+                    return p.includes('/explore/tags/') || p.includes('/hashtag/');
+                  } catch (e) {
+                    return false;
+                  }
+                }
+                """
+            )
+            if drop:
+                continue
+            filtered.append(button)
+        except Exception as e:
+            logger.warning("CTA hashtag filter failed: %s", e)
+            filtered.append(button)
+    return filtered
 
 async def check_popup_exists(page):
     """Check if a popup/modal is currently visible"""
@@ -582,9 +613,10 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
             initial_load_complete = True
             
             # Get worker's copy of buttons
-            buttons = await page.locator('button, a, [role="button"], input[type="button"], input[type="submit"]').all()
+            buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
             buttons = await filter_clickable_elements(buttons)
             buttons = await filter_menu_elements(buttons, page)
+            buttons = await filter_hashtag_style_links(buttons)
             
             print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
             
@@ -1080,20 +1112,47 @@ def _extract_event_type_from_payload(post_data: str) -> Optional[str]:
     return None
 
 
-def _detect_duplicates_within_window(hits: List[Dict], window_secs: float = 1.0) -> Tuple[bool, int]:
-    """Same event_type within window_secs = duplicate. Returns (is_duplicate, duplicate_count)."""
+def _detect_duplicates_within_window(
+    hits: List[Dict],
+    window_secs: float = 1.0,
+    expected_event_type: str = "web.webinteraction.linkClicks",
+) -> Tuple[bool, int]:
+    """
+    Detect true CTA duplicates conservatively.
+    Same CTA identity (event_type + link_name/link_url + linkClicks.value=1) must appear
+    at least 3 times within window_secs; pairs of rapid calls are often normal (batching).
+    """
     if len(hits) <= 1:
         return False, 0
-    by_event_type: Dict[str, List[float]] = {}
+
+    expected_low = (expected_event_type or "").strip().lower()
+    grouped: Dict[Tuple[str, str, str], List[float]] = {}
+
     for h in hits:
-        et = (h.get("event_type") or "unknown").strip().lower()
-        by_event_type.setdefault(et, []).append(h["ts"])
+        et = str(h.get("event_type") or "").strip().lower()
+        if not et or et != expected_low:
+            continue
+        if h.get("link_clicks_value") != 1:
+            continue
+
+        name = str(h.get("link_name") or "").strip().lower()
+        link_url = str(h.get("link_url") or "").strip().lower()
+
+        # Without CTA identity, treat it as inconclusive instead of duplicate.
+        if not name and not link_url:
+            continue
+
+        key = (et, name, link_url)
+        grouped.setdefault(key, []).append(h["ts"])
+
     dup_count = 0
-    for et, timestamps in by_event_type.items():
-        if len(timestamps) >= 2:
-            timestamps.sort()
-            if timestamps[-1] - timestamps[0] <= window_secs:
-                dup_count += len(timestamps)
+    for _, timestamps in grouped.items():
+        if len(timestamps) < 3:
+            continue
+        timestamps.sort()
+        if timestamps[-1] - timestamps[0] <= window_secs:
+            dup_count += len(timestamps)
+
     return dup_count > 0, dup_count
 
 
@@ -1102,13 +1161,113 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
     AEP_PATHS = ("/interact", "/ee")
     EXPECTED_EVENT_TYPE = "web.webinteraction.linkClicks"
     captured = []
-    MAX_BUTTONS = 5
+    MAX_BUTTONS = 10
+    SAME_PAGE_MODE = True
     PAGE_LOAD_WAIT_SECS = 5.0
     BUTTON_CLICK_WINDOW_SECS = 3.0
     DUPLICATE_WINDOW_SECS = 1.0
 
     def _is_aep_url(u: str) -> bool:
         return any(p in u for p in AEP_PATHS)
+
+    def _normalize_origin_path(raw_url: str) -> str:
+        try:
+            parsed = urlparse(raw_url or "")
+            host = (parsed.hostname or "").lower()
+            if host.startswith("www."):
+                host = host[4:]
+            path = parsed.path or "/"
+            if path != "/" and path.endswith("/"):
+                path = path[:-1]
+            return f"{host}{path}"
+        except Exception:
+            return str(raw_url or "").strip().lower()
+
+    def _anchor_navigates_document(href: str) -> bool:
+        if not (href or "").strip():
+            return False
+        low = href.strip().lower()
+        if low.startswith("#"):
+            return False
+        if low.startswith("javascript:") or low.startswith("mailto:") or low.startswith("tel:"):
+            return False
+        return True
+
+    def _resolve_context_from_page():
+        ctx = getattr(page, "context", None)
+        if callable(ctx):
+            try:
+                return ctx()
+            except Exception:
+                return None
+        return ctx
+
+    async def _click_cta_same_page(btn, context_obj):
+        errors: List[str] = []
+        popup_page = None
+        try:
+            meta = await btn.evaluate(
+                """
+                (el) => {
+                  const tag = (el.tagName || '').toLowerCase();
+                  const href = String(el.getAttribute('href') || el.href || '').trim();
+                  const target = String(el.getAttribute('target') || '').trim().toLowerCase();
+                  return { tag, href, target };
+                }
+                """
+            )
+        except Exception:
+            meta = {"tag": "", "href": "", "target": ""}
+
+        tag = str(meta.get("tag") or "")
+        href = str(meta.get("href") or "")
+        target = str(meta.get("target") or "")
+
+        if SAME_PAGE_MODE and tag == "a" and _anchor_navigates_document(href) and context_obj is not None:
+            try:
+                if target == "_blank":
+                    async with context_obj.expect_page(timeout=10000) as new_page_event:
+                        await btn.click(timeout=3000)
+                else:
+                    async with context_obj.expect_page(timeout=10000) as new_page_event:
+                        await btn.click(timeout=3000, modifiers=["Control"])
+                popup_page = await new_page_event.value
+                return True, errors, popup_page
+            except Exception as e:
+                errors.append(f"same_page_new_tab_failed: {e}")
+                return False, errors, None
+
+        try:
+            await btn.click(timeout=3000)
+            return True, errors, None
+        except Exception as e:
+            errors.append(f"click_failed: {e}")
+            return False, errors, None
+
+    async def _is_main_content_cta(el) -> bool:
+        try:
+            return bool(
+                await el.evaluate(
+                    """
+                    (node) => {
+                      let cur = node;
+                      let depth = 0;
+                      while (cur && depth < 8) {
+                        const tag = (cur.tagName || '').toLowerCase();
+                        if (tag === 'header' || tag === 'nav' || tag === 'footer') return false;
+                        if (tag === 'main' || tag === 'article') return true;
+                        const role = String(cur.getAttribute && cur.getAttribute('role') || '').toLowerCase();
+                        if (role === 'main') return true;
+                        cur = cur.parentElement;
+                        depth += 1;
+                      }
+                      return false;
+                    }
+                    """
+                )
+            )
+        except Exception:
+            return False
 
     async def on_request(req):
         if req.method != "POST" or not _is_aep_url(req.url):
@@ -1131,16 +1290,59 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
     try:
         if audit_logger:
             audit_logger.info(f"Starting AEP CTA tracking for {url}")
-        page.on("request", on_request)
+        page_context = _resolve_context_from_page()
+        request_target = page_context or page
+        request_target.on("request", on_request)
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
+        requested_url = url
+        requested_key = _normalize_origin_path(requested_url)
+
+        current_url = ""
+        try:
+            current_url = page.url or ""
+        except Exception:
+            current_url = ""
+
+        # Force the page to the requested URL when this shared page is on another route.
+        if _normalize_origin_path(current_url) != requested_key:
+            if audit_logger:
+                audit_logger.info(f"AEP CTA: navigating to requested URL before CTA checks: {requested_url}")
+            await page.goto(requested_url, wait_until="domcontentloaded", timeout=60000)
+            try:
+                await page.wait_for_load_state("networkidle", timeout=10000)
+            except Exception:
+                pass
+
         await handle_cookie_consent(page)
         await asyncio.sleep(PAGE_LOAD_WAIT_SECS)
+
+        landed_url = ""
+        try:
+            landed_url = page.url or ""
+        except Exception:
+            landed_url = ""
+        requested_url_matched_landed_url = _normalize_origin_path(landed_url) == requested_key
+        if audit_logger:
+            audit_logger.info(
+                f"AEP CTA URL verification: requested={requested_url} landed={landed_url or 'unknown'} matched={requested_url_matched_landed_url}"
+            )
+
         if audit_logger:
             audit_logger.info(f"Page load wait: {PAGE_LOAD_WAIT_SECS}s, button window: {BUTTON_CLICK_WINDOW_SECS}s")
-        buttons = await page.locator("button, a[href], [role='button'], input[type='button'], input[type='submit']").all()
+        buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
         buttons = await filter_clickable_elements(buttons)
         buttons = await filter_menu_elements(buttons, page)
+        buttons = await filter_hashtag_style_links(buttons)
+        if len(buttons) > MAX_BUTTONS:
+            primary_buttons = []
+            secondary_buttons = []
+            for candidate in buttons:
+                if await _is_main_content_cta(candidate):
+                    primary_buttons.append(candidate)
+                else:
+                    secondary_buttons.append(candidate)
+            buttons = primary_buttons + secondary_buttons
         buttons = buttons[:MAX_BUTTONS]
         successful = 0
         with_payload = 0
@@ -1197,8 +1399,19 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
                 captured.clear()
                 await btn.scroll_into_view_if_needed()
                 await asyncio.sleep(0.3)
-                await btn.click(timeout=3000)
+                clicked, click_errors, popup_page = await _click_cta_same_page(btn, page_context)
+                if audit_logger:
+                    for err in click_errors:
+                        audit_logger.info(f"AEP CTA button {i+1} click warning: {err}")
+                if not clicked:
+                    raise RuntimeError("; ".join(click_errors) or "click_failed")
                 await asyncio.sleep(BUTTON_CLICK_WINDOW_SECS)
+                if popup_page:
+                    try:
+                        await popup_page.close()
+                    except Exception as e:
+                        if audit_logger:
+                            audit_logger.info(f"AEP CTA button {i+1} popup close warning: {e}")
                 t1 = time.time()
                 hits = [c for c in captured if t0 <= c["ts"] <= t1]
                 has_call = len(hits) > 0
@@ -1209,7 +1422,11 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
                     for h in hits
                 )
                 matched_link_clicks_value_1 = any(h.get("link_clicks_value") == 1 for h in hits)
-                is_duplicate, dup_count = _detect_duplicates_within_window(hits, DUPLICATE_WINDOW_SECS)
+                is_duplicate, dup_count = _detect_duplicates_within_window(
+                    hits,
+                    DUPLICATE_WINDOW_SECS,
+                    EXPECTED_EVENT_TYPE,
+                )
                 if has_call:
                     successful += 1
                 if has_wi:
@@ -1226,16 +1443,27 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
                 evidence = []
                 if ev:
                     evidence = [
+                        f"requested_url={requested_url}",
+                        f"landed_url={landed_url or 'N/A'}",
                         f"expected_event_type={EXPECTED_EVENT_TYPE}",
                         f"eventType={ev.get('event_type') or 'N/A'}",
                         f"linkClicks.value={ev.get('link_clicks_value') if ev.get('link_clicks_value') is not None else 'N/A'}",
                         f"linkName={ev.get('link_name') or 'N/A'}",
                         f"linkUrl={ev.get('link_url') or 'N/A'}",
                     ]
+                else:
+                    evidence = [
+                        f"requested_url={requested_url}",
+                        f"landed_url={landed_url or 'N/A'}",
+                    ]
                 if is_duplicate:
-                    evidence.append(f"DUPLICATE: {dup_count} calls same event_type within 1 sec")
+                    evidence.append(
+                        f"DUPLICATE: {dup_count} calls same event_type/identity within {DUPLICATE_WINDOW_SECS}s (3+ required)"
+                    )
                     if audit_logger:
-                        audit_logger.info(f"AEP CTA button {i+1}: duplicate detected, {dup_count} calls same event_type within 1s")
+                        audit_logger.info(
+                            f"AEP CTA button {i+1}: duplicate detected, {dup_count} calls same identity within {DUPLICATE_WINDOW_SECS}s"
+                        )
                 # Status aligned to aepaudit.py signals:
                 # - Must have /interact|/ee call in click window
                 # - eventType must match web.webinteraction.linkClicks
@@ -1265,6 +1493,14 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
                     status = "WARN"
                     details = "AEP call captured but missing expected CTA click fields (eventType/webInteraction/linkClicks.value)"
                     recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE} with web.webInteraction name/URL and linkClicks.value=1."
+                if not requested_url_matched_landed_url and status == "PASS":
+                    status = "WARN"
+                    details = (
+                        f"{details}. URL mismatch detected: requested '{requested_url}', landed '{landed_url or 'N/A'}'."
+                    )
+                    recommendation = (
+                        "Confirm this page resolves to the intended route before validating CTA tracking."
+                    )
                 scenarios.append({
                     "scenario_id": f"aep_cta_{i+1}",
                     "scenario_title": f"AEP Button Click - {btn_label}",
@@ -1284,7 +1520,7 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
                 if audit_logger:
                     audit_logger.info(f"AEP CTA click {i+1} error: {e}")
         try:
-            page.off("request", on_request)
+            request_target.off("request", on_request)
         except Exception:
             pass
         failed = len(buttons) - successful
@@ -1296,6 +1532,9 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
             "successful_interactions": successful,
             "failed_interactions": failed,
             "tracking_calls_with_link_params": with_payload,
+            "requested_url": requested_url,
+            "landed_url": landed_url,
+            "requested_url_matched_landed_url": requested_url_matched_landed_url,
         }
     except Exception as e:
         if audit_logger:

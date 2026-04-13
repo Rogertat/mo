@@ -215,7 +215,6 @@ class AnalyticsPresenceService:
                 # Scroll needs to appear in Excel even when PASS.
                 "scroll_depth_tracking",
                 "aep_scroll_depth",
-                "aep_scroll_tracking_classified",
             }
             scenario_count = 0
             for scenario_id, scenario_data in scenarios.items():
