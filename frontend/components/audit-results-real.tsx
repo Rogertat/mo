@@ -21,6 +21,9 @@ import {
   Settings,
   AlertTriangle,
   Search,
+  ThumbsUp,
+  LayoutGrid,
+  EyeOff,
 } from "lucide-react"
 import {
   DropdownMenu,
@@ -54,6 +57,7 @@ import {
 import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
+import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -173,7 +177,6 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   hierarchy_language_props: 'Content hierarchy missing; limited segmentation and path analysis.',
   multiple_report_suites: 'Data split across suites; harder to get single view of performance.',
   performance_metrics: 'Cannot measure analytics performance; page speed and reliability unclear.',
-  aep_websdk_loaded: 'AEP Web SDK not loaded; experience events and personalization not available.',
   aep_alloy_launch: 'AEP and Launch integration missing; unified data collection incomplete.',
   aep_interact_ee: 'AEP interact/ee requests missing; behavioral data not sent to AEP.',
   aep_config_id: 'AEP config ID missing; datastream routing incorrect.',
@@ -182,7 +185,6 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   aep_duplicate_events: 'Duplicate events inflate metrics; reporting accuracy compromised.',
   aep_multiple_datastreams: 'Multiple datastreams may cause data duplication and inconsistency.',
   aep_excessive_firing: 'Excessive events increase cost and noise; data quality degraded.',
-  aep_tracking_stability: 'Unstable tracking; data gaps and unreliable personalization.',
   aep_button_click_tracking: 'AEP button clicks not tracked; CTA performance invisible in AEP.',
   aep_form_interaction_tracking: 'Form interactions not in AEP; lead and conversion data incomplete.',
   button_tracking_summary: 'Button tracking summary missing; CTA effectiveness not measurable.',
@@ -202,6 +204,9 @@ const CATEGORY_IMPACT: Record<string, string> = {
 
 const DEFAULT_IMPACT = 'Incomplete analytics leads to unreliable reporting and weaker business decisions.';
 const PASS_IMPACT = 'No business impact; tracking is in place.';
+/** WARN: duplicate AEP CTA beacons — tracking exists but counts may inflate */
+const INTERACTION_AEP_CTA_DUPLICATE_IMPACT =
+  'Multiple AEP link-click events fired for one interaction; click counts may inflate. Review Launch/rules so only one sendEvent fires per click.';
 
 // Helper function to get impact for a category based on its scenarios
 const getCategoryImpact = (
@@ -227,12 +232,12 @@ const getCategoryImpact = (
   return CATEGORY_IMPACT[category] || DEFAULT_IMPACT;
 };
 
+type JohariFilter = "all" | "open" | "blind" | "hiddenUnknown"
+
 export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
-  const [johariFilter, setJohariFilter] = useState<
-    "all" | "open" | "blind" | "hiddenUnknown"
-  >("all")
+  const [johariFilter, setJohariFilter] = useState<JohariFilter>("all")
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     expectedContexts: Set<string>
@@ -376,10 +381,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return null;
   };
 
-  const getScenarioImpact = (category: string, scenarioId: string | undefined, status: string): string => {
+  const getScenarioImpact = (
+    category: string,
+    scenarioId: string | undefined,
+    status: string,
+    recommendation?: string,
+    details?: string,
+  ): string => {
     const id = String(scenarioId || '').trim()
     const s = String(status || '').toUpperCase()
     if (s === 'PASS') return PASS_IMPACT
+    const sidLower = id.toLowerCase()
+    const recLower = String(recommendation || '').toLowerCase()
+    const detLower = String(details || '').toLowerCase()
+    const dupHint =
+      recLower.includes('duplicate') ||
+      detLower.includes('duplicate') ||
+      recLower.includes('duplicates') ||
+      detLower.includes('duplicates')
+    if (
+      s === 'WARN' &&
+      dupHint &&
+      category === 'Interaction Tracking Audit' &&
+      sidLower.startsWith('aep_cta')
+    ) {
+      return INTERACTION_AEP_CTA_DUPLICATE_IMPACT
+    }
     if (id && SCENARIO_BUSINESS_IMPACT[id]) return SCENARIO_BUSINESS_IMPACT[id]
     const fallback = CATEGORY_IMPACT[category]
     return fallback || DEFAULT_IMPACT
@@ -403,14 +430,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return rec;
     }
     
-    // Transform for AEP Web SDK audits
+    // Transform for AEP audits
     let transformed = rec;
     
-    // Replace "Adobe Analytics" with "AEP Web SDK"
-    transformed = transformed.replace(/Adobe Analytics/gi, "AEP Web SDK");
-    transformed = transformed.replace(/adobe analytics/gi, "AEP Web SDK");
+    // Replace "Adobe Analytics" with "AEP"
+    transformed = transformed.replace(/Adobe Analytics/gi, "AEP");
+    transformed = transformed.replace(/adobe analytics/gi, "AEP");
     
-    // Replace pageType='errorPage' instructions with AEP Web SDK instructions
+    // Replace pageType='errorPage' instructions with AEP instructions
     if (transformed.includes("pageType='errorPage'") || transformed.includes('pageType="errorPage"')) {
       transformed = transformed.replace(
         /pageType=['"]errorPage['"]/g,
@@ -426,21 +453,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       );
       transformed = transformed.replace(
         /Add pageType=['"]errorPage['"] to Adobe Analytics tracking/g,
-        "Add error page context to XDM data in AEP Web SDK sendEvent"
+        "Add error page context to XDM data in AEP sendEvent"
       );
       transformed = transformed.replace(
         /implement proper Adobe Analytics tracking with pageType=['"]errorPage['"]/g,
-        "implement AEP Web SDK tracking with error page context in XDM data"
+        "implement AEP tracking with error page context in XDM data"
       );
       transformed = transformed.replace(
         /implement Adobe Analytics tracking with pageType=['"]errorPage['"]/g,
-        "implement AEP Web SDK tracking with error page context in XDM data"
+        "implement AEP tracking with error page context in XDM data"
       );
     }
     
     // Replace other Adobe Analytics specific terms
-    transformed = transformed.replace(/Adobe Analytics tracking/gi, "AEP Web SDK tracking");
-    transformed = transformed.replace(/Adobe Analytics beacons/gi, "AEP Web SDK events");
+    transformed = transformed.replace(/Adobe Analytics tracking/gi, "AEP tracking");
+    transformed = transformed.replace(/Adobe Analytics beacons/gi, "AEP events");
     
     return transformed;
   };
@@ -875,7 +902,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       // Transform audit data to unified format
       const exportData = transformAuditData(
         auditData,
-        scenarios,
+        scenariosForDisplay,
         categoryIssues,
         getSourceUrlForScenario,
         auditMetrics.totalPagesScanned,
@@ -1114,6 +1141,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return 'Tag Presence Audit';
   };
 
+  const AEP_UI_EXCLUDED_SCENARIO_IDS = new Set([
+    'aep_websdk_ee_detected',
+    'aep_websdk_loaded',
+    'aep_tracking_stability',
+    'aep_ee_event_fields_valid',
+    'aep_scroll_tracking_classified',
+  ]);
+  const scenariosForDisplay = React.useMemo(() => {
+    const t = String(
+      (auditData?.technical_details as { audit_type?: string } | undefined)?.audit_type || ''
+    ).toLowerCase();
+    if (t !== 'aep_websdk') return scenarios;
+    return scenarios.filter(
+      (s) => !AEP_UI_EXCLUDED_SCENARIO_IDS.has(String(s.scenario_id || '').toLowerCase())
+    );
+  }, [scenarios, auditData?.technical_details]);
+
   // NEW: Build category groups with iterations and groupStatus
   const categoryGroups = React.useMemo(() => {
     const byCategory: Record<string, { iterations: Array<{
@@ -1127,7 +1171,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       recommendation?: string;
     }> }> = {};
 
-    (scenarios || []).forEach((s) => {
+    (scenariosForDisplay || []).forEach((s) => {
       const cat = mapScenarioToCategory(s.scenario_title || '', s.scenario_id || '');
       if (!byCategory[cat]) byCategory[cat] = { iterations: [] };
       byCategory[cat].iterations.push({
@@ -1178,7 +1222,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     });
 
     return groups;
-  }, [scenarios, mapScenarioToCategory]);
+  }, [scenariosForDisplay, mapScenarioToCategory]);
 
   // NEW: Category-level issues for UI, include only categories that are not fully PASS
   const categoryIssues = React.useMemo(() => {
@@ -1218,7 +1262,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       }
     });
     
-    (scenarios || []).forEach((s, index) => {
+    (scenariosForDisplay || []).forEach((s, index) => {
       const url = normalizeUrl(getSourceUrlForScenario(s, index));
       if (!byUrl[url]) byUrl[url] = [];
       byUrl[url].push(s);
@@ -1402,7 +1446,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
 
     return groups;
-  }, [scenarios, auditData, mapScenarioToCategory]);
+  }, [scenariosForDisplay, auditData, mapScenarioToCategory]);
 
   // Expand URL boxes
   const [expandedUrls, setExpandedUrls] = useState<Set<string>>(new Set());
@@ -1683,7 +1727,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <h1 className="text-3xl font-bold text-gray-900 flex items-center gap-2">
                 Audit Results
                 {auditData?.technical_details?.audit_type === "aep_websdk" && (
-                  <Badge variant="secondary" className="text-xs">AEP Web SDK</Badge>
+                  <Badge variant="secondary" className="text-xs">AEP</Badge>
                 )}
               </h1>
               {hasMultipleAudits && projectId ? (
@@ -1963,12 +2007,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <CardContent className="space-y-4">
           <div className="rounded-lg border border-gray-200 bg-white p-3">
             <div className="grid gap-3 md:grid-cols-4">
-              {[
-                { key: "all", title: "Overview", desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
-                { key: "open", title: "Well Done 👍", desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
-                { key: "blind", title: "Inconsistent", desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-                { key: "hiddenUnknown", title: "Blind Spot", desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
-              ].map((q: any) => (
+              {([
+                { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
+                { key: "open", title: "Well Done", icon: ThumbsUp, desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
+                { key: "blind", title: "Confusion", icon: AlertTriangle, desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+                { key: "hiddenUnknown", title: "DARK", icon: EyeOff, desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+              ] as const satisfies ReadonlyArray<{
+                key: JohariFilter
+                title: string
+                icon: any
+                desc: string
+                color: string
+                count: number
+              }>).map((q) => {
+                const Icon = q.icon
+                return (
                 <button
                   key={q.key}
                   type="button"
@@ -1977,13 +2030,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     johariFilter === q.key ? "ring-2 ring-indigo-500/40" : ""
                   }`}
                 >
-                  <div className="flex items-center justify-between">
-                    <div className="text-sm font-semibold text-gray-900">{q.title}</div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold leading-tight text-gray-900">
+                      <span>{q.title}</span>
+                      <Icon className="h-[1.15em] w-[1.15em] shrink-0 text-gray-700" aria-hidden />
+                    </div>
                     <div className="text-lg font-bold text-gray-900">{q.count}</div>
                   </div>
                   <div className="mt-1 text-xs text-gray-600">{q.desc}</div>
                 </button>
-              ))}
+                )
+              })}
             </div>
           </div>
 
@@ -2036,10 +2093,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <div className="text-sm text-gray-500">
                 {(() => {
                   const allCats = ug.allCategories || []
-                  const totalScenarios = allCats.reduce(
-                    (acc: number, c: any) => acc + ((c?.iterations?.length as number) || 0),
-                    0
+                  // Match table row count: omit INFO iterations; apply same Johari filter as the scenario list.
+                  const allRowsUnfiltered = allCats.flatMap((c: any) =>
+                    (c.iterations || []).map((it: any) => ({ status: it.status }))
                   )
+                  const allRowsNoInfo = allRowsUnfiltered.filter(
+                    (r: any) => String(r?.status || "").toUpperCase() !== "INFO"
+                  )
+                  const allRows =
+                    johariFilter === "all"
+                      ? allRowsNoInfo
+                      : allRowsNoInfo.filter((r: any) => {
+                          const status = String(r.status || "").toUpperCase()
+                          if (johariFilter === "open") return status === "PASS"
+                          if (johariFilter === "blind") return status === "WARN"
+                          if (johariFilter === "hiddenUnknown") return status === "FAIL"
+                          return true
+                        })
+                  const totalScenarios = allRows.length
                   const failCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'FAIL').length
                   const warnCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'WARN').length
                   const suffix = warnCats > 0 ? ` · ${warnCats} warn` : ''
@@ -2084,11 +2155,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 recommendation: (it.recommendation || '').toString(),
                               }))
                             )
+                            const allRowsNoInfo = allRowsUnfiltered.filter(
+                              (r: any) => String(r?.status || "").toUpperCase() !== "INFO"
+                            )
 
                             const allRows =
                               johariFilter === "all"
-                                ? allRowsUnfiltered
-                                : allRowsUnfiltered.filter((r: any) => {
+                                ? allRowsNoInfo
+                                : allRowsNoInfo.filter((r: any) => {
                                     const status = String(r.status || "").toUpperCase()
                                     if (johariFilter === "open") return status === "PASS"
                                     if (johariFilter === "blind") return status === "WARN"
@@ -2106,7 +2180,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             return (
                               <>
                                 {pageRows.map((row: any, rIdx: number) => {
-                              const impact = getScenarioImpact(row.category, row.scenario_id, row.status)
+                              const impact = getScenarioImpact(
+                                row.category,
+                                row.scenario_id,
+                                row.status,
+                                row.recommendation,
+                                row.details,
+                              )
                               const status = String(row.status || '').toUpperCase()
                               const statusClass =
                                 status === 'FAIL'
@@ -2136,7 +2216,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                   </td>
                                   <td className="px-4 py-3 align-top">
                                     <span className={`${statusClass} text-sm font-semibold whitespace-nowrap`}>
-                                      {status || '—'}
+                                      {scenarioStatusDisplayLabel(row.status)}
                                     </span>
                                   </td>
                                   <td className="px-4 py-3 align-top">

@@ -37,6 +37,21 @@ SCENARIO_BUSINESS_IMPACT: Dict[str, str] = {
 }
 DEFAULT_IMPACT = "Incomplete analytics leads to unreliable reporting and weaker business decisions."
 PASS_IMPACT = "No business impact; tracking is in place."
+AEP_CTA_DUPLICATE_WARN_IMPACT = (
+    "Multiple AEP link-click events fired for one interaction; click counts may inflate. "
+    "Review Launch/rules so only one sendEvent fires per click."
+)
+
+# Legacy audits may still have these rows; exclude from Excel Page Results and Issue List.
+EXCEL_EXCLUDED_AEP_SCENARIO_IDS = frozenset(
+    {
+        "aep_websdk_ee_detected",
+        "aep_websdk_loaded",
+        "aep_tracking_stability",
+        "aep_ee_event_fields_valid",
+        "aep_scroll_tracking_classified",
+    }
+)
 
 
 class _FailedUrlPlaceholder:
@@ -50,12 +65,27 @@ class _FailedUrlPlaceholder:
         self.details = details or "Page could not be analyzed"
 
 
-def _get_impact(scenario_id: str, status: str) -> str:
+def _get_impact(
+    scenario_id: str,
+    status: str,
+    recommendation: str = "",
+    details: str = "",
+) -> str:
     """Return business impact for a scenario (PASS = no impact, else mapped or default)."""
-    if status == "PASS":
+    st = (status or "").strip().upper()
+    if st == "PASS":
         return PASS_IMPACT
     sid = (scenario_id or "").strip()
-    if status == "INFO" and (sid == "gtm_cta_tracking" or sid.startswith("gtm_cta_")):
+    sid_lower = sid.lower()
+    rec = (recommendation or "").lower()
+    det = (details or "").lower()
+    if (
+        st == "WARN"
+        and sid_lower.startswith("aep_cta_")
+        and ("duplicate" in rec or "duplicate" in det)
+    ):
+        return AEP_CTA_DUPLICATE_WARN_IMPACT
+    if st == "INFO" and (sid == "gtm_cta_tracking" or sid.startswith("gtm_cta_")):
         return (
             "Informational: submit-style CTA was tested without full form submission; "
             "GA4 activity was observed — confirm production form-submit tracking separately."
@@ -111,6 +141,11 @@ def build_export_data(
     """
     Build export structure compatible with frontend (Summary + Page Results).
     """
+    scenarios = [
+        s
+        for s in scenarios
+        if (getattr(s, "scenario_id", None) or "") not in EXCEL_EXCLUDED_AEP_SCENARIO_IDS
+    ]
     evidence_summary = audit.evidence_summary or {}
     total_pages_scanned = evidence_summary.get("total_pages_scanned") or 0
     total_issues_found = evidence_summary.get("total_issues_found") or 0
@@ -286,7 +321,12 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
         ws_pages.cell(row=row_num, column=1, value=f"URL {url_index + 1}: {url}")
         row_num += 1
         for scenario, _ in scenarios_list:
-            impact = _get_impact(scenario.scenario_id or "", scenario.status or "UNKNOWN")
+            impact = _get_impact(
+                scenario.scenario_id or "",
+                scenario.status or "UNKNOWN",
+                scenario.recommendation or "",
+                scenario.details or "",
+            )
             ws_pages.cell(row=row_num, column=1, value=url)
             ws_pages.cell(row=row_num, column=2, value=scenario.scenario_id or "N/A")
             ws_pages.cell(row=row_num, column=3, value=(scenario.scenario_title or "")[:255])
@@ -298,7 +338,7 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             # Note: some audits classify scroll tracking from /ee payloads without producing a full scroll-depth run,
             # so include the classified scenario id as well for Excel visibility.
             scenario_id = (scenario.scenario_id or "")
-            if scenario_id in ("scroll_depth_tracking", "aep_scroll_depth", "aep_scroll_tracking_classified"):
+            if scenario_id in ("scroll_depth_tracking", "aep_scroll_depth"):
                 ga4_percents = url_scroll_depth.get("ga4_scroll_percents") or []
                 ga4_percents_text = ", ".join([str(p) for p in ga4_percents]) if ga4_percents else "N/A"
                 websdk_percents = url_scroll_depth.get("websdk_scroll_percents") or []
@@ -363,13 +403,20 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             if not isinstance(it, dict):
                 continue
             scenario_id = (it.get("scenarioId") or it.get("scenario_id") or "").strip()
+            if scenario_id in EXCEL_EXCLUDED_AEP_SCENARIO_IDS:
+                continue
             status = (it.get("status") or "").strip() or "Issue"
             category = (it.get("tag") or it.get("category") or "Other").strip()
             title = (it.get("issue") or it.get("title") or it.get("description") or "").strip()
             page = (it.get("page") or it.get("url") or "/").strip()
             recommendation = (it.get("recommendation") or "").strip()
             evidence_text = _join_evidence(it.get("evidence"))
-            impact = _get_impact(scenario_id, "FAIL" if status.upper() != "PASS" else "PASS")
+            impact = _get_impact(
+                scenario_id,
+                status,
+                recommendation,
+                evidence_text,
+            )
 
             ws_issues.cell(row=issue_row, column=1, value=category[:255])
             ws_issues.cell(row=issue_row, column=2, value=title[:255])

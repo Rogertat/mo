@@ -103,6 +103,20 @@ interface Project {
   };
 }
 
+const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
+  const tool = String(toolRaw ?? "").trim();
+  const lower = tool.toLowerCase();
+  if (
+    lower === "adobe experience platform web sdk" ||
+    lower.includes("experience platform web sdk") ||
+    lower.includes("aep web sdk") ||
+    lower === "adobe web sdk"
+  ) {
+    return "AEP";
+  }
+  return tool;
+};
+
 const getStatusColor = (status: ProjectStatus) => {
   switch (status) {
     case "Validated":
@@ -1016,7 +1030,7 @@ export default function Dashboard() {
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Analytics Tool</p>
-              <p className="font-medium">{selectedProject.analyticsTool}</p>
+              <p className="font-medium">{displayAnalyticsToolLabel(selectedProject.analyticsTool)}</p>
             </div>
             <div>
               <p className="text-sm text-muted-foreground">Platform</p>
@@ -1151,7 +1165,7 @@ export default function Dashboard() {
                 <div className="mb-4">
                   <Label className="text-sm font-medium mb-2 block">Analytics Implementation</Label>
                   <p className="text-sm text-muted-foreground">
-                    We’ll auto-detect Launch / Tealium / Web SDK after you enter a URL and start the scan.
+                    We’ll auto-detect Launch / Tealium / AEP / GTM after you enter a URL and start the scan.
                   </p>
                 </div>
                 <div className="flex items-end gap-4">

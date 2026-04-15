@@ -33,7 +33,6 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   hierarchy_language_props: 'Content hierarchy missing; limited segmentation and path analysis.',
   multiple_report_suites: 'Data split across suites; harder to get single view of performance.',
   performance_metrics: 'Cannot measure analytics performance; page speed and reliability unclear.',
-  aep_websdk_loaded: 'AEP Web SDK not loaded; experience events and personalization not available.',
   aep_alloy_launch: 'AEP and Launch integration missing; unified data collection incomplete.',
   aep_interact_ee: 'AEP interact/ee requests missing; behavioral data not sent to AEP.',
   aep_config_id: 'AEP config ID missing; datastream routing incorrect.',
@@ -42,7 +41,6 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   aep_duplicate_events: 'Duplicate events inflate metrics; reporting accuracy compromised.',
   aep_multiple_datastreams: 'Multiple datastreams may cause data duplication and inconsistency.',
   aep_excessive_firing: 'Excessive events increase cost and noise; data quality degraded.',
-  aep_tracking_stability: 'Unstable tracking; data gaps and unreliable personalization.',
   aep_button_click_tracking: 'AEP button clicks not tracked; CTA performance invisible in AEP.',
   aep_form_interaction_tracking: 'Form interactions not in AEP; lead and conversion data incomplete.',
   button_tracking_summary: 'Button tracking summary missing; CTA effectiveness not measurable.',
@@ -50,6 +48,8 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
 
 const DEFAULT_IMPACT = 'Incomplete analytics leads to unreliable reporting and weaker business decisions.';
 const PASS_IMPACT = 'No business impact; tracking is in place.';
+const AEP_CTA_DUPLICATE_WARN_IMPACT =
+  'Multiple AEP link-click events fired for one interaction; click counts may inflate. Review Launch/rules so only one sendEvent fires per click.';
 
 // Extend jsPDF type to include autoTable
 // NOSONAR: Interface name must match the external library's class name (jsPDF)
@@ -143,6 +143,14 @@ export function transformAuditData(
   const rawAuditType = technicalDetails?.audit_type as string | undefined;
   const auditType = (rawAuditType || 'launch').toLowerCase();
 
+  const AEP_EXPORT_EXCLUDED_SCENARIO_IDS = new Set([
+    'aep_websdk_ee_detected',
+    'aep_websdk_loaded',
+    'aep_tracking_stability',
+    'aep_ee_event_fields_valid',
+    'aep_scroll_tracking_classified',
+  ]);
+
   const isScenarioForAuditType = (scenarioId: string | undefined, type: string): boolean => {
     const id = (scenarioId || '').toLowerCase();
 
@@ -159,7 +167,7 @@ export function transformAuditData(
     }
 
     if (type === 'aep_websdk') {
-      // AEP Web SDK: aep_* scenarios plus 404/error-page tagging from page404_tracking_engine
+      // AEP: aep_* scenarios plus 404/error-page tagging from page404_tracking_engine
       // (scenario_id page404_error_tagging — not aep_-prefixed but part of AEP audit runs)
       return id.startsWith('aep_') || id === 'page404_error_tagging';
     }
@@ -171,12 +179,16 @@ export function transformAuditData(
     return true;
   };
 
-  const filteredScenarios = scenarios.filter((s) =>
-    isScenarioForAuditType(s.scenario_id, auditType)
-  );
-  const filteredCategoryIssues = categoryIssues.filter((issue: any) =>
-    isScenarioForAuditType(issue.scenarioId, auditType)
-  );
+  const filteredScenarios = scenarios.filter((s) => {
+    const sid = (s.scenario_id || '').toLowerCase();
+    if (AEP_EXPORT_EXCLUDED_SCENARIO_IDS.has(sid)) return false;
+    return isScenarioForAuditType(s.scenario_id, auditType);
+  });
+  const filteredCategoryIssues = categoryIssues.filter((issue: any) => {
+    const sid = (issue.scenarioId || '').toLowerCase();
+    if (AEP_EXPORT_EXCLUDED_SCENARIO_IDS.has(sid)) return false;
+    return isScenarioForAuditType(issue.scenarioId, auditType);
+  });
 
   // Get URL from audit data
   const getUrl = (scenario: AnalyticsPresenceScenario, index: number): string => {
@@ -187,9 +199,29 @@ export function transformAuditData(
   };
 
   // Helper: get business impact from scenario_id and status (non-technical)
-  const getImpact = (scenarioId: string, status: string): string => {
+  const getImpact = (
+    scenarioId: string,
+    status: string,
+    recommendation?: string,
+    details?: string,
+  ): string => {
     if (status === 'PASS') return PASS_IMPACT;
-    const sid = scenarioId || '';
+    const sid = (scenarioId || '').trim();
+    const sidLower = sid.toLowerCase();
+    const rec = (recommendation || '').toLowerCase();
+    const det = (details || '').toLowerCase();
+    const dupHint =
+      rec.includes('duplicate') ||
+      det.includes('duplicate') ||
+      rec.includes('duplicates') ||
+      det.includes('duplicates');
+    if (
+      String(status || '').toUpperCase() === 'WARN' &&
+      dupHint &&
+      sidLower.startsWith('aep_cta')
+    ) {
+      return AEP_CTA_DUPLICATE_WARN_IMPACT;
+    }
     return SCENARIO_BUSINESS_IMPACT[sid] ?? DEFAULT_IMPACT;
   };
 
@@ -201,7 +233,12 @@ export function transformAuditData(
     status: scenario.status || 'UNKNOWN',
     details: scenario.details || '',
     recommendation: scenario.recommendation || '',
-    impact: getImpact(scenario.scenario_id || '', scenario.status || 'UNKNOWN'),
+    impact: getImpact(
+      scenario.scenario_id || '',
+      scenario.status || 'UNKNOWN',
+      scenario.recommendation || '',
+      scenario.details || '',
+    ),
     evidenceCount: Array.isArray(scenario.evidence) ? scenario.evidence.length : 0,
   }));
 

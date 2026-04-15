@@ -14,7 +14,7 @@ import {
   CartesianGrid,
   Legend,
 } from "recharts"
-import { ArrowLeft, FileBarChart } from "lucide-react"
+import { ArrowLeft, FileBarChart, ThumbsUp, AlertTriangle, EyeOff, Activity } from "lucide-react"
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -380,10 +380,9 @@ export default function AuditTrendsPage() {
   }, [johariTrendRows])
 
   const hasProject = selectedProjectId != null
-  const rangeLabel = React.useMemo(
-    () => `${format(start, "dd MMM yyyy")} – ${format(end, "dd MMM yyyy")}`,
-    [start, end]
-  )
+
+  const metricCardClass =
+    "h-[106px] w-[213px] shrink-0 overflow-hidden rounded-lg border border-gray-200 bg-white p-0 shadow-md hover:translate-y-0 hover:border-gray-200 hover:shadow-md"
 
   return (
     <div className="flex min-h-0 flex-col p-4 md:p-8">
@@ -490,146 +489,183 @@ export default function AuditTrendsPage() {
 
         {hasProject && !loading && !error ? (
           <>
-      <div className="grid gap-3 md:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Latest health score</CardTitle>
-          </CardHeader>
-          <CardContent className="flex items-end justify-between gap-4">
-            <div>
-              <div className="text-3xl font-bold tabular-nums">{currentSummary.latestHealth}%</div>
-              <div className="text-xs text-gray-500">
+      <div className="flex flex-wrap gap-3">
+        <Card className={metricCardClass}>
+          <CardContent className="flex h-full flex-col justify-between p-2.5 pt-2">
+            <div className="flex items-start justify-between gap-2">
+              <CardTitle className="text-[13px] font-bold leading-tight text-black">Latest health score</CardTitle>
+              <div
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 border-purple-500 bg-white"
+                aria-hidden
+              >
+                <Activity className="h-3.5 w-3.5 text-purple-600" strokeWidth={2.25} />
+              </div>
+            </div>
+            <div className="text-[22px] font-bold leading-none tabular-nums text-black">{currentSummary.latestHealth}%</div>
+            <div className="min-h-0 space-y-0.5 text-[10px] leading-tight text-gray-500">
+              <div>
                 Range: {format(start, "dd MMM yyyy")} – {format(end, "dd MMM yyyy")}
               </div>
-              <div className="mt-1 text-xs text-gray-500">
-                Audits in range: {currentAudits.length}
+              <div>Audits in range: {currentAudits.length}</div>
+              {currentAudits.length === 0 ? <div className="text-amber-700">No audits in this range.</div> : null}
+            </div>
+          </CardContent>
+        </Card>
+
+        <Card className={metricCardClass}>
+          <CardContent className="flex h-full flex-col justify-between p-2.5 pt-2">
+            <div className="flex items-start justify-between gap-2">
+              <CardTitle className="text-[13px] font-bold leading-tight text-black">Well Done</CardTitle>
+              <div
+                className={cn(
+                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 bg-white",
+                  !johariVariance.hasEnoughInRange ? "border-gray-300" : "border-[#1a9b4b]"
+                )}
+                aria-hidden
+              >
+                <ThumbsUp
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    !johariVariance.hasEnoughInRange ? "text-gray-400" : "text-[#1a9b4b]"
+                  )}
+                  strokeWidth={2.25}
+                />
               </div>
-              {currentAudits.length === 0 && (
-                <div className="mt-1 text-xs text-amber-700">
-                  No audits found in this range.
-                </div>
+            </div>
+            <div
+              className={cn(
+                "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
+                !johariVariance.hasEnoughInRange
+                  ? "text-gray-500"
+                  : (johariVariance.healthyPct ?? 0) >= 0 ||
+                      (johariVariance.first.healthy === 0 && (johariVariance.last.healthy ?? 0) > 0)
+                    ? "text-[#16a34a]"
+                    : "text-[#dc2626]"
               )}
+              title={
+                johariVariance.hasEnoughInRange
+                  ? "Change from first audit in range to last audit in range"
+                  : "Need 2+ audits inside the selected range"
+              }
+            >
+              {johariVariance.hasEnoughInRange
+                ? formatVariance({
+                    pct: johariVariance.healthyPct,
+                    first: johariVariance.first.healthy,
+                    last: johariVariance.last.healthy,
+                  })
+                : "Need 2+ audits"}
+            </div>
+            <div className="text-[10px] leading-tight text-gray-500">
+              {johariVariance.hasEnoughInRange && johariVariance.first.healthy != null && johariVariance.last.healthy != null
+                ? `PASS ${johariVariance.first.healthy} → ${johariVariance.last.healthy} (first → last)`
+                : "Based on the selected date range"}
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Well Done 👍</CardTitle>
-          </CardHeader>
-          <CardContent className="flex items-end justify-between gap-4">
-            <div className="space-y-1">
+        <Card className={metricCardClass}>
+          <CardContent className="flex h-full flex-col justify-between p-2.5 pt-2">
+            <div className="flex items-start justify-between gap-2">
+              <CardTitle className="text-[13px] font-bold leading-tight text-black">Confusion</CardTitle>
               <div
                 className={cn(
-                  "text-2xl font-bold tabular-nums",
-                  !johariVariance.hasEnoughInRange
-                    ? "text-gray-500"
-                    : (johariVariance.healthyPct ?? 0) >= 0 ||
-                        (johariVariance.first.healthy === 0 && (johariVariance.last.healthy ?? 0) > 0)
-                      ? "text-[#16a34a]"
-                      : "text-[#dc2626]"
+                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 bg-white",
+                  !johariVariance.hasEnoughInRange ? "border-gray-300" : "border-[#f39c12]"
                 )}
-                title={
-                  johariVariance.hasEnoughInRange
-                    ? "Change from first audit in range to last audit in range"
-                    : "Need 2+ audits inside the selected range"
-                }
+                aria-hidden
               >
-                {johariVariance.hasEnoughInRange
-                  ? formatVariance({
-                      pct: johariVariance.healthyPct,
-                      first: johariVariance.first.healthy,
-                      last: johariVariance.last.healthy,
-                    })
-                  : "Need 2+ audits"}
+                <AlertTriangle
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    !johariVariance.hasEnoughInRange ? "text-gray-400" : "text-[#f39c12]"
+                  )}
+                  strokeWidth={2.25}
+                />
               </div>
-              <div className="text-xs text-gray-500">
-                {johariVariance.hasEnoughInRange && johariVariance.first.healthy != null && johariVariance.last.healthy != null
-                  ? `PASS ${johariVariance.first.healthy} → ${johariVariance.last.healthy} (first → last)`
-                  : "Based on the selected date range"}
-              </div>
+            </div>
+            <div
+              className={cn(
+                "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
+                !johariVariance.hasEnoughInRange
+                  ? "text-gray-500"
+                  : (johariVariance.inconsistentPct ?? 0) <= 0
+                    ? "text-[#16a34a]"
+                    : "text-[#dc2626]"
+              )}
+              title={
+                johariVariance.hasEnoughInRange
+                  ? "Change from first audit in range to last audit in range (lower is better)"
+                  : "Need 2+ audits inside the selected range"
+              }
+            >
+              {johariVariance.hasEnoughInRange
+                ? formatVariance({
+                    pct: johariVariance.inconsistentPct,
+                    first: johariVariance.first.inconsistent,
+                    last: johariVariance.last.inconsistent,
+                    lowerIsBetter: true,
+                  })
+                : "Need 2+ audits"}
+            </div>
+            <div className="text-[10px] leading-tight text-gray-500">
+              {johariVariance.hasEnoughInRange &&
+              johariVariance.first.inconsistent != null &&
+              johariVariance.last.inconsistent != null
+                ? `WARN ${johariVariance.first.inconsistent} → ${johariVariance.last.inconsistent} (lower is better)`
+                : "Based on the selected date range"}
             </div>
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Inconsistent</CardTitle>
-          </CardHeader>
-          <CardContent className="flex items-end justify-between gap-4">
-            <div className="space-y-1">
+        <Card className={metricCardClass}>
+          <CardContent className="flex h-full flex-col justify-between p-2.5 pt-2">
+            <div className="flex items-start justify-between gap-2">
+              <CardTitle className="text-[13px] font-bold leading-tight text-black">DARK</CardTitle>
               <div
                 className={cn(
-                  "text-2xl font-bold tabular-nums",
-                  !johariVariance.hasEnoughInRange
-                    ? "text-gray-500"
-                    : // lower is better for inconsistent
-                      (johariVariance.inconsistentPct ?? 0) <= 0
-                      ? "text-[#16a34a]"
-                      : "text-[#dc2626]"
+                  "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 bg-white",
+                  !johariVariance.hasEnoughInRange ? "border-gray-300" : "border-[#d93025]"
                 )}
-                title={
-                  johariVariance.hasEnoughInRange
-                    ? "Change from first audit in range to last audit in range (lower is better)"
-                    : "Need 2+ audits inside the selected range"
-                }
+                aria-hidden
               >
-                {johariVariance.hasEnoughInRange
-                  ? formatVariance({
-                      pct: johariVariance.inconsistentPct,
-                      first: johariVariance.first.inconsistent,
-                      last: johariVariance.last.inconsistent,
-                      lowerIsBetter: true,
-                    })
-                  : "Need 2+ audits"}
-              </div>
-              <div className="text-xs text-gray-500">
-                {johariVariance.hasEnoughInRange &&
-                johariVariance.first.inconsistent != null &&
-                johariVariance.last.inconsistent != null
-                  ? `WARN ${johariVariance.first.inconsistent} → ${johariVariance.last.inconsistent} (lower is better)`
-                  : "Based on the selected date range"}
+                <EyeOff
+                  className={cn(
+                    "h-3.5 w-3.5",
+                    !johariVariance.hasEnoughInRange ? "text-gray-400" : "text-[#d93025]"
+                  )}
+                  strokeWidth={2.25}
+                />
               </div>
             </div>
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm">Blind Spot</CardTitle>
-          </CardHeader>
-          <CardContent className="flex items-end justify-between gap-4">
-            <div className="space-y-1">
-              <div
-                className={cn(
-                  "text-2xl font-bold tabular-nums",
-                  !johariVariance.hasEnoughInRange
-                    ? "text-gray-500"
-                    : // lower is better for blind spot
-                      (johariVariance.blindSpotPct ?? 0) <= 0
-                      ? "text-[#16a34a]"
-                      : "text-[#dc2626]"
-                )}
-                title={
-                  johariVariance.hasEnoughInRange
-                    ? "Change from first audit in range to last audit in range (lower is better)"
-                    : "Need 2+ audits inside the selected range"
-                }
-              >
-                {johariVariance.hasEnoughInRange
-                  ? formatVariance({
-                      pct: johariVariance.blindSpotPct,
-                      first: johariVariance.first.blindSpot,
-                      last: johariVariance.last.blindSpot,
-                      lowerIsBetter: true,
-                    })
-                  : "Need 2+ audits"}
-              </div>
-              <div className="text-xs text-gray-500">
-                {johariVariance.hasEnoughInRange && johariVariance.first.blindSpot != null && johariVariance.last.blindSpot != null
-                  ? `FAIL ${johariVariance.first.blindSpot} → ${johariVariance.last.blindSpot} (lower is better)`
-                  : "Based on the selected date range"}
-              </div>
+            <div
+              className={cn(
+                "line-clamp-2 min-h-[2.25rem] text-[15px] font-bold leading-tight tabular-nums",
+                !johariVariance.hasEnoughInRange
+                  ? "text-gray-500"
+                  : (johariVariance.blindSpotPct ?? 0) <= 0
+                    ? "text-[#16a34a]"
+                    : "text-amber-600"
+              )}
+              title={
+                johariVariance.hasEnoughInRange
+                  ? "Change from first audit in range to last audit in range (lower is better)"
+                  : "Need 2+ audits inside the selected range"
+              }
+            >
+              {johariVariance.hasEnoughInRange
+                ? formatVariance({
+                    pct: johariVariance.blindSpotPct,
+                    first: johariVariance.first.blindSpot,
+                    last: johariVariance.last.blindSpot,
+                    lowerIsBetter: true,
+                  })
+                : "Need 2+ audits"}
+            </div>
+            <div className="text-[10px] leading-tight text-gray-500">
+              {johariVariance.hasEnoughInRange && johariVariance.first.blindSpot != null && johariVariance.last.blindSpot != null
+                ? `FAIL ${johariVariance.first.blindSpot} → ${johariVariance.last.blindSpot} (lower is better)`
+                : "Based on the selected date range"}
             </div>
           </CardContent>
         </Card>
@@ -724,7 +760,7 @@ export default function AuditTrendsPage() {
                     stroke="#16a34a"
                     strokeWidth={2}
                     dot
-                    name="Well Done 👍"
+                    name="Well Done"
                   />
                   <Line
                     type="monotone"
@@ -732,7 +768,7 @@ export default function AuditTrendsPage() {
                     stroke="#f59e0b"
                     strokeWidth={2}
                     dot
-                    name="Inconsistent"
+                    name="Confusion"
                   />
                   <Line
                     type="monotone"
@@ -740,7 +776,7 @@ export default function AuditTrendsPage() {
                     stroke="#dc2626"
                     strokeWidth={2}
                     dot
-                    name="Blind Spot"
+                    name="DARK"
                   />
                 </LineChart>
               </ResponsiveContainer>

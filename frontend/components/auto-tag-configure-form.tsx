@@ -179,18 +179,20 @@ export function AutoTagConfigureForm({
     return sessionStorage.getItem("autotag_aep_sandbox_name") || "";
   });
 
-  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">(
+  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm_client" | "gtm_server">(
     "adobe"
   );
   const [deployOptionTouched, setDeployOptionTouched] = useState(false);
+  const isGtmDeployOption = deployOption === "gtm_client" || deployOption === "gtm_server";
+  const gtmDeployType: "client" | "server" = deployOption === "gtm_server" ? "server" : "client";
 
   const selectedAnalyticsTool =
     deployOption === "tealium"
       ? "Tealium iQ"
-      : deployOption === "gtm"
+      : isGtmDeployOption
       ? "Google Tag Manager"
       : deployOption === "websdk"
-      ? "Adobe Web SDK"
+      ? "AEP"
       : "Adobe Analytics";
 
   // Form states for credentials (Step 1)
@@ -205,18 +207,23 @@ export function AutoTagConfigureForm({
   // Form states for GTM credentials
   const [gtmAccountId, setGtmAccountId] = useState("");
   const [gtmContainerId, setGtmContainerId] = useState("");
+  const [gtmContainerName, setGtmContainerName] = useState("");
   const [gtmWorkspaceId, setGtmWorkspaceId] = useState("");
   const [gtmWorkspaceName, setGtmWorkspaceName] = useState("");
   const [gtmClientId, setGtmClientId] = useState("");
   const [gtmClientSecret, setGtmClientSecret] = useState("");
   const [gtmRefreshToken, setGtmRefreshToken] = useState("");
   const [gtmMeasurementId, setGtmMeasurementId] = useState("");
+  const [gtmWebContainerPublicId, setGtmWebContainerPublicId] = useState("");
+  const [gtmServerTaggingUrl, setGtmServerTaggingUrl] = useState("");
   const [isGtmOAuthLoading, setIsGtmOAuthLoading] = useState(false);
   const [isGtmOAuthComplete, setIsGtmOAuthComplete] = useState(false);
   const [gtmAccountOptions, setGtmAccountOptions] = useState<GtmAccountOption[]>([]);
   const [gtmContainerOptions, setGtmContainerOptions] = useState<GtmContainerOption[]>([]);
+  const [gtmWebContainerOptions, setGtmWebContainerOptions] = useState<GtmContainerOption[]>([]);
   const [gtmAccountsLoading, setGtmAccountsLoading] = useState(false);
   const [gtmContainersLoading, setGtmContainersLoading] = useState(false);
+  const [gtmWebContainersLoading, setGtmWebContainersLoading] = useState(false);
   const [gtmListError, setGtmListError] = useState<string | null>(null);
 
   // Form states for tag configuration (Step 2)
@@ -268,13 +275,24 @@ export function AutoTagConfigureForm({
     if (schemaDetails.gtm_client_id) {
       setGtmAccountId(schemaDetails.gtm_account_id || '');
       setGtmContainerId(schemaDetails.gtm_container_id || '');
+      setGtmContainerName(schemaDetails.gtm_container_name || '');
       setGtmWorkspaceId(schemaDetails.gtm_workspace_id || '');
       setGtmWorkspaceName(schemaDetails.gtm_workspace_name || '');
       setGtmClientId(schemaDetails.gtm_client_id || '');
       setGtmClientSecret(schemaDetails.gtm_client_secret || '');
       setGtmRefreshToken(schemaDetails.gtm_refresh_token || '');
       setGtmMeasurementId(schemaDetails.gtm_measurement_id || '');
+      setGtmWebContainerPublicId(schemaDetails.gtm_web_container_public_id || '');
+      setGtmServerTaggingUrl(schemaDetails.gtm_server_tagging_url || '');
       setIsGtmOAuthComplete(Boolean(schemaDetails.gtm_refresh_token));
+      const storedDeployType = String(schemaDetails.gtm_deploy_type || "").trim().toLowerCase();
+      if (storedDeployType === "server") {
+        setDeployOption("gtm_server");
+        setDeployOptionTouched(true);
+      } else if (storedDeployType === "client") {
+        setDeployOption("gtm_client");
+        setDeployOptionTouched(true);
+      }
     }
     
     // Load Adobe credentials if present
@@ -328,12 +346,15 @@ export function AutoTagConfigureForm({
     if (schemaDetails.gtm_client_id) {
       sessionStorage.setItem('autotag_gtm_account_id', schemaDetails.gtm_account_id || '');
       sessionStorage.setItem('autotag_gtm_container_id', schemaDetails.gtm_container_id || '');
+      sessionStorage.setItem('autotag_gtm_container_name', schemaDetails.gtm_container_name || '');
       sessionStorage.setItem('autotag_gtm_workspace_id', schemaDetails.gtm_workspace_id || '');
       sessionStorage.setItem('autotag_gtm_workspace_name', schemaDetails.gtm_workspace_name || '');
       sessionStorage.setItem('autotag_gtm_client_id', schemaDetails.gtm_client_id || '');
       sessionStorage.setItem('autotag_gtm_client_secret', schemaDetails.gtm_client_secret || '');
       sessionStorage.setItem('autotag_gtm_refresh_token', schemaDetails.gtm_refresh_token || '');
       sessionStorage.setItem('autotag_gtm_measurement_id', schemaDetails.gtm_measurement_id || '');
+      sessionStorage.setItem('autotag_gtm_web_container_public_id', schemaDetails.gtm_web_container_public_id || '');
+      sessionStorage.setItem('autotag_gtm_server_tagging_url', schemaDetails.gtm_server_tagging_url || '');
     }
     
     // Store Adobe credentials if present
@@ -394,6 +415,7 @@ export function AutoTagConfigureForm({
       return;
     }
 
+    let oauthReturnDeployOption: "gtm_client" | "gtm_server" = "gtm_client";
     const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
     if (draftRaw) {
       try {
@@ -401,6 +423,7 @@ export function AutoTagConfigureForm({
           project_id?: number;
           client_id?: string;
           client_secret?: string;
+          deploy_option?: "gtm_client" | "gtm_server";
         };
         if (
           draft.project_id === projectId &&
@@ -409,6 +432,9 @@ export function AutoTagConfigureForm({
         ) {
           setGtmClientId(draft.client_id);
           setGtmClientSecret(draft.client_secret);
+          if (draft.deploy_option === "gtm_server") {
+            oauthReturnDeployOption = "gtm_server";
+          }
         }
       } catch {
         /* ignore */
@@ -417,7 +443,8 @@ export function AutoTagConfigureForm({
     }
 
     sessionStorage.removeItem("gtm_oauth_pending_result");
-    setDeployOption("gtm");
+    setDeployOption(oauthReturnDeployOption);
+    setDeployOptionTouched(true);
     setGtmRefreshToken(parsed.refresh_token);
     setIsGtmOAuthComplete(true);
     setToken(`mock_access_token_${Date.now()}`);
@@ -485,8 +512,12 @@ export function AutoTagConfigureForm({
   useEffect(() => {
     if (!project || deployOptionTouched) return;
     const tool = project.analyticsTool;
+    // Keep restored GTM deploy type (client/server) instead of re-forcing client.
+    if (isGtm(tool) && (deployOption === "gtm_client" || deployOption === "gtm_server")) {
+      return;
+    }
     const next: typeof deployOption =
-      isGtm(tool) ? "gtm" : isTealium(tool) ? "tealium" : isWebSdk(tool) ? "websdk" : "adobe";
+      isGtm(tool) ? "gtm_client" : isTealium(tool) ? "tealium" : isWebSdk(tool) ? "websdk" : "adobe";
     if (next !== deployOption) {
       setDeployOption(next);
     }
@@ -630,7 +661,7 @@ export function AutoTagConfigureForm({
   ]);
 
   useEffect(() => {
-    if (step !== 2 || deployOption !== "gtm") {
+    if (step !== 2 || !isGtmDeployOption) {
       return;
     }
     const cid = gtmClientId.trim();
@@ -685,10 +716,10 @@ export function AutoTagConfigureForm({
     return () => {
       cancelled = true;
     };
-  }, [step, deployOption, gtmClientId, gtmClientSecret, gtmRefreshToken]);
+  }, [step, isGtmDeployOption, gtmClientId, gtmClientSecret, gtmRefreshToken]);
 
   useEffect(() => {
-    if (step !== 2 || deployOption !== "gtm") {
+    if (step !== 2 || !isGtmDeployOption) {
       return;
     }
     const accountId = gtmAccountId.trim();
@@ -750,7 +781,67 @@ export function AutoTagConfigureForm({
     return () => {
       cancelled = true;
     };
-  }, [step, deployOption, gtmAccountId, gtmClientId, gtmClientSecret, gtmRefreshToken]);
+  }, [step, isGtmDeployOption, gtmAccountId, gtmClientId, gtmClientSecret, gtmRefreshToken, gtmContainerId]);
+
+  useEffect(() => {
+    if (step !== 2 || !isGtmDeployOption || gtmDeployType !== "server") {
+      return;
+    }
+    const accountId = gtmAccountId.trim();
+    if (!accountId) {
+      setGtmWebContainerOptions([]);
+      return;
+    }
+    const cid = gtmClientId.trim();
+    const secret = gtmClientSecret.trim();
+    const rt = gtmRefreshToken.trim();
+    if (!cid || !secret || !rt) {
+      return;
+    }
+
+    let cancelled = false;
+    setGtmWebContainersLoading(true);
+    (async () => {
+      try {
+        const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/list-containers`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            client_id: cid,
+            client_secret: secret,
+            refresh_token: rt,
+            account_id: accountId,
+            usage_context: "web",
+          }),
+        });
+        const data = await response.json().catch(() => ({}));
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string" ? data.detail : "Failed to load web GTM containers."
+          );
+        }
+        const list = (data.containers || []) as GtmContainerOption[];
+        if (!cancelled) {
+          setGtmWebContainerOptions(list);
+          setGtmWebContainerPublicId((prev) =>
+            prev && !list.some((c) => c.public_id && c.public_id === prev) ? "" : prev
+          );
+        }
+      } catch (e) {
+        if (!cancelled) {
+          setGtmWebContainerOptions([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setGtmWebContainersLoading(false);
+        }
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [step, isGtmDeployOption, gtmDeployType, gtmAccountId, gtmClientId, gtmClientSecret, gtmRefreshToken]);
 
   /** Single fixed path so Google Cloud Console needs one redirect URI per environment, not per project. */
   const getGtmOAuthRedirectUri = () =>
@@ -776,6 +867,7 @@ export function AutoTagConfigureForm({
           project_id: projectId,
           client_id: gtmClientId.trim(),
           client_secret: gtmClientSecret.trim(),
+          deploy_option: deployOption === "gtm_server" ? "gtm_server" : "gtm_client",
         })
       );
 
@@ -1066,14 +1158,20 @@ export function AutoTagConfigureForm({
       return {
         ...projectMetadata,
         // GTM credentials and configuration
+        gtm_deploy_type: gtmDeployType,
         gtm_account_id: gtmAccountId,
         gtm_container_id: gtmContainerId,
+        gtm_container_name: gtmContainerName,
         gtm_workspace_id: gtmWorkspaceId,
         gtm_workspace_name: gtmWorkspaceName,
         gtm_client_id: gtmClientId,
         gtm_client_secret: gtmClientSecret,
         gtm_refresh_token: gtmRefreshToken,
         gtm_measurement_id: gtmMeasurementId,
+        gtm_web_container_public_id:
+          gtmDeployType === "server" ? gtmWebContainerPublicId.trim() : "",
+        gtm_server_tagging_url:
+          gtmDeployType === "server" ? gtmServerTaggingUrl.trim() : "",
       };
     } else {
       // Adobe: Include Step 2 data
@@ -1274,8 +1372,8 @@ export function AutoTagConfigureForm({
         const triggerData = await triggerResp.json();
         console.log('🚀 GTM implementation triggered:', triggerData);
         toast({
-          title: "GTM Implementation Started",
-          description: "GTM deploy has started. You can monitor logs in the process page.",
+          title: `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM Implementation Started`,
+          description: `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM deploy has started. You can monitor logs in the process page.`,
           variant: "default",
         });
         navigate(`/deploy/process/${projectId}?implementationId=${triggerData.implementation_id}`);
@@ -1415,7 +1513,12 @@ export function AutoTagConfigureForm({
                           value={deployOption}
                           onValueChange={(value) => {
                             setDeployOptionTouched(true);
-                            setDeployOption(value as "adobe" | "websdk" | "tealium" | "gtm");
+                            const v = value as "adobe" | "websdk" | "tealium" | "gtm_client" | "gtm_server";
+                            setDeployOption(v);
+                            if (v !== "gtm_server") {
+                              setGtmWebContainerPublicId("");
+                              setGtmServerTaggingUrl("");
+                            }
                           }}
                           disabled={step !== 1}
                         >
@@ -1424,9 +1527,10 @@ export function AutoTagConfigureForm({
                           </SelectTrigger>
                           <SelectContent>
                             <SelectItem value="adobe">Adobe Analytics</SelectItem>
-                            <SelectItem value="websdk">Web SDK</SelectItem>
+                            <SelectItem value="websdk">AEP</SelectItem>
                             <SelectItem value="tealium">Tealium</SelectItem>
-                            <SelectItem value="gtm">GTM</SelectItem>
+                            <SelectItem value="gtm_client">Client Side GTM Deploy</SelectItem>
+                            <SelectItem value="gtm_server">Server Side GTM Deploy</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -1445,18 +1549,18 @@ export function AutoTagConfigureForm({
                   {isTealium(selectedAnalyticsTool)
                     ? "Tealium iQ Credentials"
                     : isGtm(selectedAnalyticsTool)
-                    ? "Google Tag Manager Credentials"
+                    ? `${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM Credentials`
                     : isWebSdk(selectedAnalyticsTool)
-                    ? "Adobe Web SDK Credentials"
+                    ? "AEP Credentials"
                     : "Adobe Analytics Credentials"}
                 </CardTitle>
                 <CardDescription>
                   {isTealium(selectedAnalyticsTool)
                     ? "Enter your Tealium iQ API credentials."
                     : isGtm(selectedAnalyticsTool)
-                    ? "Enter your Google Tag Manager credentials and configuration details."
+                    ? `Enter your Google Tag Manager credentials and configuration details. These are shared for both ${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM deploy flows.`
                     : isWebSdk(selectedAnalyticsTool)
-                    ? "Enter your Adobe Web SDK API credentials to authenticate with Adobe IMS."
+                    ? "Enter your AEP API credentials to authenticate with Adobe IMS."
                     : "Enter your Adobe Analytics API credentials to authenticate with Adobe IMS."}
                 </CardDescription>
               </CardHeader>
@@ -1595,7 +1699,7 @@ export function AutoTagConfigureForm({
                 <CardTitle>Tag Configuration</CardTitle>
                 <CardDescription>
                   {isGtm(selectedAnalyticsTool)
-                    ? "Together with OAuth from the previous step (client ID, secret, refresh token), these fields are everything the deploy needs: GTM account and container IDs, a workspace (existing ID or name to create/reuse), and your GA4 measurement ID."
+                    ? `Together with OAuth from the previous step (client ID, secret, refresh token), these common fields are everything the ${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM deploy needs: GTM account and container IDs, a workspace (existing ID or name to create/reuse), and your GA4 measurement ID.`
                     : isTealium(selectedAnalyticsTool)
                     ? "Configure the Tealium iQ tag properties."
                     : isWebSdk(selectedAnalyticsTool)
@@ -1619,8 +1723,11 @@ export function AutoTagConfigureForm({
                           onValueChange={(v) => {
                             setGtmAccountId(v);
                             setGtmContainerId("");
+                            setGtmContainerName("");
                             setGtmWorkspaceId("");
                             setGtmWorkspaceName("");
+                            setGtmWebContainerPublicId("");
+                            setGtmServerTaggingUrl("");
                           }}
                           disabled={
                             gtmAccountsLoading ||
@@ -1640,7 +1747,7 @@ export function AutoTagConfigureForm({
                               }
                             />
                           </SelectTrigger>
-                          <SelectContent>
+                          <SelectContent className="max-h-[min(400px,70vh)]">
                             {gtmAccountOptions.map((a) => (
                               <SelectItem key={a.account_id} value={a.account_id}>
                                 {a.name} ({a.account_id})
@@ -1678,7 +1785,7 @@ export function AutoTagConfigureForm({
                               }
                             />
                           </SelectTrigger>
-                          <SelectContent>
+                          <SelectContent className="max-h-[min(400px,70vh)]">
                             {gtmContainerOptions.map((c) => (
                               <SelectItem key={c.container_id} value={c.container_id}>
                                 {c.label}
@@ -1688,6 +1795,28 @@ export function AutoTagConfigureForm({
                         </Select>
                         <p className="text-xs text-muted-foreground">
                           Container numeric ID is set when you choose a row (name and public ID shown).
+                        </p>
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="gtmContainerName">
+                          {gtmDeployType === "server"
+                            ? "Create server GTM container (by name)"
+                            : "Or create web container by name"}
+                        </Label>
+                        <Input
+                          id="gtmContainerName"
+                          placeholder={
+                            gtmDeployType === "server"
+                              ? "Server container name (create or reuse)"
+                              : "Enter web container name"
+                          }
+                          value={gtmContainerName}
+                          onChange={(e) => setGtmContainerName(e.target.value)}
+                        />
+                        <p className="text-xs text-muted-foreground">
+                          {gtmDeployType === "server"
+                            ? "Optional. If you do not pick a server container above, this name is used to find or create the server-side GTM container."
+                            : "Optional. If container is not selected, this name will be used to reuse or create a web GTM container."}
                         </p>
                       </div>
                       <div className="space-y-2">
@@ -1701,6 +1830,66 @@ export function AutoTagConfigureForm({
                         <p className="text-xs text-muted-foreground">Used only when workspace ID is not provided.</p>
                       </div>
                     </div>
+                    {gtmDeployType === "server" && (
+                      <div className="space-y-4">
+                        <div className="space-y-2">
+                          <Label htmlFor="gtmWebContainerSelect">Client-side (web) container for server client</Label>
+                          <Select
+                            value={gtmWebContainerPublicId || undefined}
+                            onValueChange={(v) => setGtmWebContainerPublicId(v)}
+                            disabled={
+                              !gtmAccountId.trim() ||
+                              gtmWebContainersLoading ||
+                              gtmWebContainerOptions.filter((c) => c.public_id).length === 0 ||
+                              !gtmRefreshToken.trim()
+                            }
+                            required
+                          >
+                            <SelectTrigger id="gtmWebContainerSelect" className="w-full">
+                              <SelectValue
+                                placeholder={
+                                  !gtmAccountId.trim()
+                                    ? "Select a GTM account first"
+                                    : gtmWebContainersLoading
+                                      ? "Loading web containers…"
+                                      : gtmWebContainerOptions.filter((c) => c.public_id).length === 0
+                                        ? "No web containers with a public ID in this account"
+                                        : "Select web container (GTM-XXXXX)"
+                                }
+                              />
+                            </SelectTrigger>
+                            <SelectContent className="max-h-[min(400px,70vh)]">
+                              {gtmWebContainerOptions
+                                .filter((c) => c.public_id)
+                                .map((c) => (
+                                  <SelectItem key={c.container_id} value={c.public_id as string}>
+                                    {c.label}
+                                  </SelectItem>
+                                ))}
+                            </SelectContent>
+                          </Select>
+                          <p className="text-xs text-muted-foreground">
+                            Public ID is sent as allowedContainerIds on the server &quot;Google Tag Manager: Web Container&quot; client (gtm_client) created at deploy.
+                          </p>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          Server GTM client is created or updated at save/deploy using the Tag Manager clients API with your selected web container allowed to load scripts from the tagging server.
+                        </p>
+                        <div className="space-y-2">
+                          <Label htmlFor="gtmServerTaggingUrl">Server container URL (tagging server)</Label>
+                          <Input
+                            id="gtmServerTaggingUrl"
+                            type="url"
+                            placeholder="https://your-tagging-server.example.com"
+                            value={gtmServerTaggingUrl}
+                            onChange={(e) => setGtmServerTaggingUrl(e.target.value)}
+                          />
+                          <p className="text-xs text-muted-foreground">
+                            Optional. Sent to GTM as taggingServerUrls on this server container (same as Container settings in the GTM UI). Use your sGTM endpoint; must include https:// or http:// and a host.
+                          </p>
+                        </div>
+                      </div>
+                    )}
                     <div className="space-y-2">
                       <Label htmlFor="gtmMeasurementId">Measurement ID</Label>
                       <Input id="gtmMeasurementId" placeholder="G-XXXXXXXXXX" value={gtmMeasurementId} onChange={(e) => setGtmMeasurementId(e.target.value)} required />
@@ -2055,8 +2244,9 @@ export function AutoTagConfigureForm({
                         isSavingConfig ||
                         (isGtm(selectedAnalyticsTool)
                           ? (!gtmAccountId.trim() ||
-                             !gtmContainerId.trim() ||
+                             (!gtmContainerId.trim() && !gtmContainerName.trim()) ||
                              (!gtmWorkspaceId.trim() && !gtmWorkspaceName.trim()) ||
+                             (gtmDeployType === "server" && !gtmWebContainerPublicId.trim()) ||
                              !gtmMeasurementId.trim())
                           : ((propertyMode === "existing" && !selectedProperty.trim()) ||
                              (propertyMode === "new" &&

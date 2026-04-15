@@ -415,6 +415,10 @@ export default function AutoTagProcessPage() {
 
     if (isGtmImplementation) {
       const gtmResults = (implementationStatus as any)?.results || {};
+      const gtmDeployTypeLabel =
+        String(gtmResults?.deploy_type || "").toLowerCase() === "server"
+          ? "Server Side GTM Deploy"
+          : "Client Side GTM Deploy";
       const tagsCreated = Number(gtmResults?.tags_count ?? 0);
       const tagsUpdated = Number(gtmResults?.tags_updated ?? 0);
       const triggersCreated = Number(gtmResults?.rules_count ?? 0);
@@ -422,19 +426,36 @@ export default function AutoTagProcessPage() {
       const variablesCreated = Number(gtmResults?.data_elements_count ?? 0);
       const variablesUpdated = Number(gtmResults?.variables_updated ?? 0);
       const eventsCovered = Number(gtmResults?.events_covered ?? 0);
+      const isServerGtmSuccess =
+        String(gtmResults?.deploy_type || "").toLowerCase() === "server";
 
       return (
         <div className="flex flex-col items-center justify-center space-y-8 py-12">
           <div className="flex flex-col items-center text-center space-y-4">
             <CheckCircle className="h-16 w-16 text-green-500" />
             <h2 className="text-2xl font-semibold text-green-500">
-              GTM Deploy Completed Successfully
+              {gtmDeployTypeLabel} Completed Successfully
             </h2>
             <div className="text-gray-600 space-y-1">
-              <p className="text-lg">Events Covered: {eventsCovered}</p>
+              {!isServerGtmSuccess ? (
+                <p className="text-lg">Events Covered: {eventsCovered}</p>
+              ) : (
+                <p className="text-lg">Server deploy: one custom trigger and one GA4 tag (sgtmgaaw).</p>
+              )}
               <p className="text-lg">GA4 Tags - Created: {tagsCreated}, Updated: {tagsUpdated}</p>
               <p className="text-lg">Triggers - Created: {triggersCreated}, Updated: {triggersUpdated}</p>
-              <p className="text-lg">Variables - Created: {variablesCreated}, Updated: {variablesUpdated}</p>
+              {isServerGtmSuccess ? (
+                <>
+                  <p className="text-lg">
+                    Custom variables - Created: {variablesCreated}, Updated: {variablesUpdated}
+                  </p>
+                  <p className="text-lg">
+                    Built-in variables enabled: Client Name, Visitor Region
+                  </p>
+                </>
+              ) : (
+                <p className="text-lg">Variables - Created: {variablesCreated}, Updated: {variablesUpdated}</p>
+              )}
             </div>
           </div>
 
@@ -443,10 +464,11 @@ export default function AutoTagProcessPage() {
               <CardTitle className="text-xl">Deployment Summary</CardTitle>
             </CardHeader>
             <CardContent className="space-y-3 text-gray-700">
-              <p>Your Google Tag Manager deployment flow has completed.</p>
+              <p>Your {gtmDeployTypeLabel.toLowerCase()} flow has completed.</p>
               <p>
-                Variables, triggers, and GA4 tags were processed based on the
-                configured GTM event contract.
+                {isServerGtmSuccess
+                  ? "Server container was verified (and tagging server URL applied when configured), then the server client, built-in variables (Client Name for the trigger filter, Visitor Region for the client region field), custom trigger, and a single Google Analytics: GA4 server tag; container version was created and published."
+                  : "Data layer variables, custom event triggers, an All Pages trigger, a Google Tag (googtag) base for your GA4 measurement ID, GA4 event tags (gaawe), and container version publish were applied per the configured GTM event contract."}
               </p>
             </CardContent>
           </Card>
@@ -564,7 +586,7 @@ export default function AutoTagProcessPage() {
               <CardHeader>
                 <CardTitle className="text-xl">Datastream Configuration</CardTitle>
                 <CardDescription>
-                  Required for the next steps of AEP Web SDK implementation.
+                  Required for the next steps of AEP implementation.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
@@ -762,6 +784,21 @@ export default function AutoTagProcessPage() {
     const isGtmImplementation =
       typeof implementationId === "string" &&
       implementationId.toLowerCase().startsWith("gtm_impl_");
+    const hasServerStepIds = !!implementationStatus?.steps?.some((s) =>
+      [
+        "configure_server_container",
+        "ensure_server_client",
+        "create_builtin_variable",
+        "create_custom_trigger",
+        "create_server_ga4_tag",
+      ].includes(String(s?.id || ""))
+    );
+    const isServerGtmImplementation =
+      isGtmImplementation &&
+      (
+        String((implementationStatus as any)?.results?.deploy_type || "").toLowerCase() === "server" ||
+        hasServerStepIds
+      );
 
     const currentStep = status.currentStep ?? 0;
     const totalSteps = status.totalSteps ?? 0;
@@ -775,15 +812,20 @@ export default function AutoTagProcessPage() {
         : 0;
     const completedSteps = Math.max(currentStep, completedFromProgress);
 
-    const gtmStages = [
+    const gtmStagesFallback = [
       "Authentication Validated",
       "Workspace Verified",
       "Data Layer Variables Created",
       "Triggers Created",
-      "GA4 Tags Created",
+      "Base Google Tag Created",
+      "GA4 Event Tags Created",
       "Version Created",
       "Version Published",
     ];
+    const gtmStepsFromApi =
+      isGtmImplementation &&
+      Array.isArray(implementationStatus?.steps) &&
+      implementationStatus.steps.length > 0;
 
     return (
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
@@ -857,19 +899,27 @@ export default function AutoTagProcessPage() {
 
             <div className="space-y-4">
               {isGtmImplementation ? (
-                gtmStages.map((label, idx) => {
-                  const done = completedSteps >= idx + 1;
-                  return (
-                    <div key={label} className="flex items-center gap-2">
-                      {done ? (
-                        <CheckCircle className="h-5 w-5 text-green-500" />
-                      ) : (
-                        <Clock className="h-5 w-5 text-gray-400" />
-                      )}
-                      <span>{label}</span>
-                    </div>
-                  );
-                })
+                gtmStepsFromApi ? (
+                  renderBackendSteps()
+                ) : isServerGtmImplementation ? (
+                  renderBackendSteps() ?? (
+                    <p className="text-sm text-gray-500">Waiting for deployment steps...</p>
+                  )
+                ) : (
+                  gtmStagesFallback.map((label, idx) => {
+                    const done = completedSteps >= idx + 1;
+                    return (
+                      <div key={label} className="flex items-center gap-2">
+                        {done ? (
+                          <CheckCircle className="h-5 w-5 text-green-500" />
+                        ) : (
+                          <Clock className="h-5 w-5 text-gray-400" />
+                        )}
+                        <span>{label}</span>
+                      </div>
+                    );
+                  })
+                )
               ) : (
                 renderBackendSteps() || (
                   <>

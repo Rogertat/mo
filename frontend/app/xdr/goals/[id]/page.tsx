@@ -2749,7 +2749,7 @@ export default function GoalDefinition() {
                     <SelectItem value="No analytics">No analytics</SelectItem>
                     <SelectItem value="Google Tag Manager">Google Tag Manager (GTM)</SelectItem>
                     <SelectItem value="Adobe Launch">Adobe Launch</SelectItem>
-                    <SelectItem value="Adobe Experience Platform Web SDK">AEP Web SDK</SelectItem>
+                    <SelectItem value="Adobe Experience Platform Web SDK">AEP</SelectItem>
                   </SelectContent>
                 </Select>
                 {isUpdatingAnalyticsTool && (

@@ -73,6 +73,35 @@ const getStageColor = (stage: ProjectStage) => {
   }
 }
 
+const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
+  const tool = String(toolRaw ?? "").trim()
+  const lower = tool.toLowerCase()
+  if (
+    lower === "adobe experience platform web sdk" ||
+    lower.includes("experience platform web sdk") ||
+    lower.includes("aep web sdk") ||
+    lower === "adobe web sdk"
+  ) {
+    return "AEP"
+  }
+  return tool
+}
+
+const analyticsToolSearchText = (toolRaw: unknown): string => {
+  const tool = String(toolRaw ?? "").trim()
+  const lower = tool.toLowerCase()
+  // Allow searching for "aep" even if stored value is "Adobe Experience Platform Web SDK".
+  if (
+    lower === "adobe experience platform web sdk" ||
+    lower.includes("experience platform web sdk") ||
+    lower.includes("aep web sdk") ||
+    lower === "adobe web sdk"
+  ) {
+    return `${lower} aep`
+  }
+  return lower
+}
+
 export default function DesignPage() {
   const [projects, setProjects] = useState<Project[]>([]) // State for projects
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false) // State for modal visibility
@@ -171,7 +200,7 @@ const fetchDashboardData = async () => {
         (project) =>
           project.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
           project.domain.toLowerCase().includes(searchTerm.toLowerCase()) ||
-          project.analyticsTool.toLowerCase().includes(searchTerm.toLowerCase()),
+          analyticsToolSearchText(project.analyticsTool).includes(searchTerm.toLowerCase()),
       )
     }
 
@@ -390,7 +419,7 @@ const fetchDashboardData = async () => {
                       <DropdownMenuRadioItem value="">All</DropdownMenuRadioItem>
                       {uniqueTools.map((tool) => (
                         <DropdownMenuRadioItem key={tool} value={tool}>
-                          {tool}
+                          {displayAnalyticsToolLabel(tool)}
                         </DropdownMenuRadioItem>
                       ))}
                     </DropdownMenuRadioGroup>
@@ -464,7 +493,7 @@ const fetchDashboardData = async () => {
               {paginatedProjects.map((project) => (
                 <TableRow key={project.id}>
                   <TableCell className="font-medium pl-7">{project.name}</TableCell>
-                  <TableCell className="text-center">{project.analyticsTool}</TableCell>
+                  <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
                   <TableCell className="text-center">{project.platform}</TableCell>
                   <TableCell className="text-center">{project.industry}</TableCell>
                   <TableCell className="text-center">

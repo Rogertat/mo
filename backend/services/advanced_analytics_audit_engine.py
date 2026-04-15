@@ -1016,11 +1016,9 @@ class AdvancedAnalyticsAuditEngine:
 
     async def _run_gtm_tag_presence_audit(self, url: str) -> List[Dict[str, Any]]:
         """
-        Inspect the DOM for GTM script/noscript snippet presence.
-        This is intentionally tolerant of modern CMP / lazy-load setups:
-          - PASS: script + noscript iframe present
-          - WARN: script present, noscript missing
-          - FAIL: no GTM snippet found
+        Inspect the DOM for GTM gtm.js script presence only (no noscript requirement).
+          - PASS: script[src*="googletagmanager.com/gtm.js"] in head or body
+          - FAIL: no matching GTM script in the DOM
         """
         scenarios: List[Dict[str, Any]] = []
         page = self.page
@@ -1034,18 +1032,15 @@ class AdvancedAnalyticsAuditEngine:
                     const head = document.head || document.querySelector('head');
                     const body = document.body || document.querySelector('body');
                     const scriptSelector = 'script[src*="googletagmanager.com/gtm.js"]';
-                    const nsSelector = 'noscript iframe[src*="googletagmanager.com/ns.html"]';
 
                     const scriptInHead = !!(head && head.querySelector(scriptSelector));
                     const scriptInBody = !!(body && body.querySelector(scriptSelector));
                     const anyScript = scriptInHead || scriptInBody;
-                    const noscriptIframe = !!document.querySelector(nsSelector);
 
                     return {
                         scriptInHead,
                         scriptInBody,
                         anyScript,
-                        noscriptIframe,
                     };
                 }
                 """
@@ -1056,21 +1051,13 @@ class AdvancedAnalyticsAuditEngine:
 
         script_in_head = bool(result.get("scriptInHead"))
         any_script = bool(result.get("anyScript"))
-        noscript_iframe = bool(result.get("noscriptIframe"))
 
-        if any_script and noscript_iframe:
+        if any_script:
             status = "PASS"
-            details = "GTM script and noscript iframe snippet are both present."
-        elif any_script and not noscript_iframe:
-            status = "WARN"
-            details = (
-                "GTM script is present but noscript iframe is missing. "
-                "This is often acceptable for modern CMP / lazy-load setups, "
-                "but may reduce coverage for users without JavaScript."
-            )
+            details = "GTM gtm.js script tag detected in the DOM."
         else:
             status = "FAIL"
-            details = "No GTM script or noscript snippet was detected in the DOM."
+            details = "No GTM gtm.js script was detected in the DOM."
 
         evidence: List[str] = []
         if script_in_head:
@@ -1080,10 +1067,7 @@ class AdvancedAnalyticsAuditEngine:
         else:
             evidence.append("No <script src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXX\"> found.")
 
-        if noscript_iframe:
-            evidence.append("GTM <noscript><iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-XXXX\"></iframe></noscript> found.")
-        else:
-            evidence.append("No GTM noscript iframe found.")
+        logger.info("GTM tag presence audit url=%s status=%s", url, status)
 
         scenarios.append(
             {
@@ -1093,11 +1077,9 @@ class AdvancedAnalyticsAuditEngine:
                 "evidence": evidence,
                 "details": details,
                 "recommendation": (
-                    "Keep GTM script in <head> with a matching noscript iframe for optimal coverage."
+                    "Keep the GTM container script loading reliably (prefer <head> for early initialization)."
                     if status == "PASS"
-                    else "Ensure the GTM script is present in <head> and consider adding the noscript iframe for non‑JS users."
-                    if status == "WARN"
-                    else "Implement the standard GTM container snippet (script + noscript) on this page."
+                    else "Add the GTM container script so gtm.js loads from googletagmanager.com on this page."
                 ),
             }
         )
@@ -1700,56 +1682,67 @@ class AdvancedAnalyticsAuditEngine:
                 lines.append(f"Carousel/container class: {car_cls}")
             return lines[:6]
 
-        # Helper function to filter out false positive GA4 events
-        def filter_false_positive_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-            """Filter out scroll, page_view, page_scroll events as false positives."""
-            # Treat engagement pings as non-CTA evidence. Many sites emit user_engagement
-            # on interaction/visibility changes, which should not count as CTA click tracking.
-            # NOTE: Some implementations decorate event names (e.g., "page_view__x00d_enScroll").
-            # We treat these as false positives too (prefix/contains rules below).
-            false_positive_names = {
-                "scroll",
-                "page_view",
-                "page_scroll",
-                "user_engagement",
-                # Common scroll-depth custom event names seen in GTM/GA4 setups
-                "scroll_depth",
-                "scrolldepth",
-                "scroll depth",
-                "percent_scrolled",
-                "percentage_scrolled",
-            }
+        # GA4 hit name: prefer eventName, then en/event_name (align with gtm.py-style strict CTA proof).
+        def _ga4_hit_event_norm(ev: Dict[str, Any]) -> str:
+            raw = (
+                (ev.get("eventName") or ev.get("en") or ev.get("event_name") or "")
+                .strip()
+            )
+            try:
+                return re.sub(r"[\s\-_]+", "_", (raw or "").lower())
+            except Exception:
+                return (raw or "").lower()
 
-            def _norm(n: str) -> str:
-                try:
-                    # normalize spaces/underscores/hyphens so "Scroll Depth" == "scroll_depth"
-                    return re.sub(r"[\\s\\-_]+", "_", (n or "").strip().lower())
-                except Exception:
-                    return (n or "").strip().lower()
+        false_positive_names = {
+            "scroll",
+            "page_view",
+            "page_scroll",
+            "user_engagement",
+            "scroll_depth",
+            "scrolldepth",
+            "scroll depth",
+            "percent_scrolled",
+            "percentage_scrolled",
+        }
 
-            false_positive_norm = {_norm(n) for n in false_positive_names}
+        def _baseline_norm_token(n: str) -> str:
+            try:
+                return re.sub(r"[\s\-_]+", "_", (n or "").strip().lower())
+            except Exception:
+                return (n or "").strip().lower()
 
-            def _is_false_positive_event_name(norm_name: str) -> bool:
-                if not norm_name:
-                    return False
-                # Exact matches
-                if norm_name in false_positive_norm:
-                    return True
-                # Decorated page_view/page_scroll variants (e.g., "page_view__x00d_enScroll")
-                if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
-                    return True
-                # Any scroll-related event name variants (e.g., "enscroll", "scroll_90", "scrolltracking")
-                if "scroll" in norm_name:
-                    return True
-                # Engagement pings may be decorated/batched
-                if norm_name.startswith("user_engagement"):
-                    return True
+        false_positive_norm = {_baseline_norm_token(n) for n in false_positive_names}
+
+        def _is_non_cta_baseline_ga4_norm(norm_name: str) -> bool:
+            """True if this event name is ambient / non-CTA (scroll, page_view, engagement, etc.)."""
+            if not norm_name:
                 return False
+            if norm_name in false_positive_norm:
+                return True
+            if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
+                return True
+            if "scroll" in norm_name:
+                return True
+            if norm_name.startswith("user_engagement"):
+                return True
+            return False
 
+        def _is_valid_cta_click_proof_norm(norm_name: str) -> bool:
+            """Strict CTA success: click-like or a small set of conversion/download events (not baseline noise)."""
+            if not norm_name or _is_non_cta_baseline_ga4_norm(norm_name):
+                return False
+            if norm_name in ("file_download", "form_submit", "generate_lead"):
+                return True
+            if "click" in norm_name or norm_name.endswith("_click"):
+                return True
+            return False
+
+        def filter_false_positive_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+            """Drop scroll/page_view/engagement-style hits so they cannot count as CTA proof."""
             filtered: List[Dict[str, Any]] = []
             for event in events:
-                n = _norm(event.get("eventName", ""))
-                if not _is_false_positive_event_name(n):
+                n = _ga4_hit_event_norm(event)
+                if not _is_non_cta_baseline_ga4_norm(n):
                     filtered.append(event)
             return filtered
 
@@ -1981,31 +1974,31 @@ class AdvancedAnalyticsAuditEngine:
             # If we received GA4 hits but none are linked to this CTA text, try to match via params.
             # This reduces flip-flop when a request is batched and the "first" event is not the CTA click.
             matched = [e for e in new_events if _event_matches_cta_text(e, text)]
+            matched_proof = [
+                e for e in matched if _is_valid_cta_click_proof_norm(_ga4_hit_event_norm(e))
+            ]
 
             def _event_quality_score(ev: Dict[str, Any]) -> Tuple[int, int, int]:
                 """
                 Prefer click-like events over incidental ones when multiple events match CTA text.
                 Returns (is_click, has_cta_details_param, has_any_params).
                 """
-                try:
-                    name = (ev.get("eventName") or "").strip().lower()
-                except Exception:
-                    name = ""
+                nn = _ga4_hit_event_norm(ev)
                 try:
                     params = ev.get("parameters", {}) or {}
                 except Exception:
                     params = {}
-                is_click = 1 if ("click" in name or name.endswith("_click")) else 0
+                is_click = 1 if ("click" in nn or nn.endswith("_click")) else 0
                 # Many sites store CTA text in custom params like ep.event_details / ep.link_text / ep.event_label
                 has_cta_details = 1 if any(k in params for k in ("ep.event_details", "ep.link_text", "ep.event_label", "ep.label")) else 0
                 has_any_params = 1 if bool(params) else 0
                 return (is_click, has_cta_details, has_any_params)
 
-            if matched:
+            if matched_proof:
                 # Choose the best match (e.g., Banner_Click) instead of the first batched event.
-                matched.sort(key=_event_quality_score, reverse=True)
-                first = matched[0]
-                event_name = first.get("eventName") or "unknown_event"
+                matched_proof.sort(key=_event_quality_score, reverse=True)
+                first = matched_proof[0]
+                event_name = first.get("eventName") or first.get("en") or "unknown_event"
                 scenarios.append({
                     "scenario_id": "gtm_cta_tracking",
                     "scenario_title": "GTM CTA tracking via GA4",
@@ -2021,6 +2014,39 @@ class AdvancedAnalyticsAuditEngine:
             # to WARN/FAIL logic below.
 
             if not new_events:
+                # Raw scroll-family hits with CTA text in ep.* are misleading; flag like gtm.py (not PASS).
+                try:
+                    scroll_cta_mis = [
+                        e
+                        for e in new_events_raw
+                        if _event_matches_cta_text(e, text)
+                        and "scroll" in _ga4_hit_event_norm(e)
+                    ]
+                except Exception:
+                    scroll_cta_mis = []
+                if scroll_cta_mis:
+                    audit_log.warning(
+                        'GA4 "scroll" event includes CTA parameters for "%s"; use a click event name for the CTA tag.',
+                        text,
+                    )
+                    scenarios.append({
+                        "scenario_id": "gtm_cta_scroll_event_name_mismatch",
+                        "scenario_title": "GTM CTA tracking — scroll event name with click parameters",
+                        "status": "WARN",
+                        "evidence": [
+                            f'CTA "{text}" click produced a scroll-style GA4 event (e.g. scroll, scroll_25) with CTA context in ep.*.',
+                        ] + (sig_lines or []),
+                        "details": (
+                            f'CTA "{text}" did not produce a non-scroll GA4 event; the scroll hit includes CTA-related parameters, '
+                            "which usually means the GA4 Event Name field is mapped to scroll or a scroll trigger is firing on click."
+                        ),
+                        "recommendation": (
+                            "In GTM, set the GA4 Event tag Event Name to a dedicated click event (e.g. cta_click). "
+                            "Ensure the trigger is Click, not Scroll Depth; disable scroll in GA4 Enhanced Measurement if it masks CTA clicks."
+                        ),
+                    })
+                    continue
+
                 # If GA4 network collection is blocked/delayed (CMP/adblock/new tab),
                 # fall back to queued gtag/dataLayer evidence captured in-page.
                 try:
@@ -2149,12 +2175,38 @@ class AdvancedAnalyticsAuditEngine:
                     })
                 continue
 
-            first = new_events[0]
-            event_name = first.get("eventName") or "unknown_event"
+            proof_hits = [
+                e for e in new_events if _is_valid_cta_click_proof_norm(_ga4_hit_event_norm(e))
+            ]
+            if not proof_hits:
+                audit_log.info(
+                    "GTM CTA strict proof: no click/download/submit GA4 event after click for CTA=%r; "
+                    "observed_non_baseline=%s",
+                    text,
+                    [_ga4_hit_event_norm(e) for e in new_events[:5]],
+                )
+                scenarios.append({
+                    "scenario_id": "gtm_cta_tracking_missing",
+                    "scenario_title": "GTM CTA tracking not configured",
+                    "status": "FAIL",
+                    "evidence": [
+                        f'CTA "{text}" click produced no click-style GA4 event (scroll/page_view-only or non-click names do not count).',
+                    ] + (sig_lines or []),
+                    "details": f'CTA "{text}" was clicked but no qualifying GA4 collect hit for CTA tracking was detected',
+                    "recommendation": (
+                        "Configure a GTM GA4 Event tag with a click-style event name (e.g. cta_click, link_click) on CTA trigger; "
+                        "do not rely on scroll or page_view as the primary CTA signal."
+                    ),
+                })
+                continue
+
+            proof_hits.sort(key=_event_quality_score, reverse=True)
+            first = proof_hits[0]
+            event_name = first.get("eventName") or first.get("en") or "unknown_event"
             params = first.get("parameters", {})
 
             # Issue 3: Flag unknown_event as WARN
-            if event_name == "unknown_event" or not event_name or event_name.strip() == "":
+            if event_name == "unknown_event" or not str(event_name).strip():
                 scenarios.append({
                     "scenario_id": "gtm_cta_tracking_unknown_event",
                     "scenario_title": "GTM CTA tracking - unknown event name",
@@ -2167,9 +2219,9 @@ class AdvancedAnalyticsAuditEngine:
 
             has_label = any(k in params for k in ("ep.link_text", "ep.section", "ep.position"))
 
-            # PASS criteria: any non-false-positive GA4 event counts as PASS.
+            # PASS only when proof_hits has click-style (or file_download / form_submit) GA4 events.
             # Submit controls: INFO (Excel/report) — tracking verified without a real form submission.
-            status = "PASS" if new_events else "FAIL"
+            status = "PASS" if proof_hits else "FAIL"
             if status == "PASS" and was_submit_cta:
                 status = "INFO"
             if status == "INFO":
@@ -2221,7 +2273,7 @@ class AdvancedAnalyticsAuditEngine:
         def _extract_cta_text_from_scenario(s: Dict[str, Any]) -> str:
             try:
                 ev0 = (s.get("evidence") or [""])[0]
-                m = re.search(r'CTA\\s+\\"([^\\"]+)\\"', ev0)
+                m = re.search(r'CTA\s+"([^"]+)"', ev0)
                 return (m.group(1) if m else "").strip()
             except Exception:
                 return ""
@@ -3592,7 +3644,12 @@ class AdvancedAnalyticsAuditEngine:
         ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
         ws_ms_summary = (scroll_results.get("websdk_scroll_milestones_summary") or "").strip()
         ga4_ms_summary = (scroll_results.get("ga4_scroll_milestones_summary") or "").strip()
-        status = "PASS" if scroll_result == 'PASS' else "FAIL"
+        if scroll_result == "PASS":
+            status = "PASS"
+        elif scroll_result == "WARN":
+            status = "WARN"
+        else:
+            status = "FAIL"
 
         if status == "PASS":
             details = "Scroll depth analysis completed"
@@ -3600,15 +3657,27 @@ class AdvancedAnalyticsAuditEngine:
                 details = f"{details}. {ga4_ms_summary}"
             elif audit_mode != "gtm" and ws_ms_summary:
                 details = f"{details}. {ws_ms_summary}"
+        elif status == "WARN":
+            details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
+            if audit_mode == "gtm" and ga4_ms_summary:
+                details = f"{details} {ga4_ms_summary}"
+            elif audit_mode != "gtm" and ws_ms_summary:
+                details = f"{details} {ws_ms_summary}"
         else:
-            details = (
-                "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
-                "after automated scrolling. "
-                f"Scroll events captured={scroll_events}, "
-                f"Adobe Analytics scroll calls={aa_scroll}, "
-                f"Web SDK scroll calls={websdk_scroll}."
-                f" GA4 scroll calls={ga4_scroll}."
-            )
+            if audit_mode == "gtm" and ga4_scroll > 0:
+                details = (
+                    "Scroll-classified GA4 hits were seen but no 25/50/75/100% depth milestones were confirmed. "
+                    + (ga4_ms_summary or "Milestone summary unavailable.")
+                )
+            else:
+                details = (
+                    "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
+                    "after automated scrolling. "
+                    f"Scroll events captured={scroll_events}, "
+                    f"Adobe Analytics scroll calls={aa_scroll}, "
+                    f"Web SDK scroll calls={websdk_scroll}."
+                    f" GA4 scroll calls={ga4_scroll}."
+                )
 
         evidence = [
             f"Scroll events: {scroll_events}",
@@ -3624,13 +3693,21 @@ class AdvancedAnalyticsAuditEngine:
             if ws_ms_summary:
                 evidence.append(f"WebSDK depth milestones: {ws_ms_summary}")
 
+        rec_pass = "Scroll tracking is working properly"
+        rec_warn = (
+            "GA4 scroll events did not cover all depth milestones; ensure percent_scrolled (or equivalent) "
+            "is sent for 25%, 50%, 75%, and 100% as users scroll."
+        )
+        rec_fail = "Implement or fix scroll depth tracking"
+        recommendation = rec_pass if status == "PASS" else rec_warn if status == "WARN" else rec_fail
+
         return {
             "scenario_id": "scroll_depth_tracking",
             "scenario_title": "Scroll Depth Tracking",
             "status": status,
             "evidence": evidence,
             "details": details,
-            "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
+            "recommendation": recommendation,
         }
     
     def _generate_evidence_summary(self, detection_results: Dict[str, Any], url: str) -> Dict[str, Any]:
@@ -3817,7 +3894,13 @@ class AdvancedAnalyticsAuditEngine:
 
             # Scroll depth analyzer is shared between Adobe and GTM audits; pass mode so
             # GTM audits validate GA4 milestones instead of requiring Adobe beacons.
-            mode = "gtm" if self.audit_type == "gtm" else "adobe"
+            mode = (
+                "gtm"
+                if self.audit_type == "gtm"
+                else "aep_websdk"
+                if self.audit_type == "aep_websdk"
+                else "adobe"
+            )
             results = await run_scroll_depth_analysis(self.page, url, self.audit_logger, audit_mode=mode)
             self.audit_logger.info(
                 f"Scroll depth analysis completed: result={results.get('result')} events={results.get('scroll_events_count', 0)}"

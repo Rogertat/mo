@@ -76,7 +76,7 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
                 <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
                   <RadioGroupItem value="aep_websdk" id="audit-aep" className="mt-0.5" />
                   <Label htmlFor="audit-aep" className="flex-1 cursor-pointer">
-                    <div className="font-medium">AEP Web SDK</div>
+                    <div className="font-medium">AEP</div>
                     <div className="text-sm text-gray-500">Validate Alloy SDK, window.alloy, config ID, XDM</div>
                   </Label>
                 </div>
