@@ -739,7 +739,11 @@ function transformApiProject(apiProject: any): Project {
       : Number(apiProject.validate_status ?? 0);
   
   const mappedStage = mapStatusToStage(normalizedXdrStatus, normalizedTagxpertStatus, normalizedValidateStatus);
-  const mappedStatus = mapStatusToProjectStatus(normalizedXdrStatus, normalizedTagxpertStatus);
+  const mappedStatus = mapStatusToProjectStatus(
+    normalizedXdrStatus,
+    normalizedTagxpertStatus,
+    normalizedValidateStatus
+  );
 
   const transformedProject: Project = {
     id: apiProject.id,
@@ -796,11 +800,17 @@ function mapStatusToStage(xdrStatus: number, tagxpertStatus: number, validateSta
   return "Design"
 }
 
-function mapStatusToProjectStatus(xdrStatus: number, tagxpertStatus: number): ProjectStatus {
+function mapStatusToProjectStatus(
+  xdrStatus: number,
+  tagxpertStatus: number,
+  validateStatus: number
+): ProjectStatus {
   const normalizedXdr = Number.isFinite(xdrStatus) ? xdrStatus : 0;
   const normalizedTagxpert = Number.isFinite(tagxpertStatus) ? tagxpertStatus : 0;
+  const normalizedValidate = Number.isFinite(validateStatus) ? validateStatus : 0;
 
-  if (normalizedXdr === 100 && normalizedTagxpert === 100) return "Validated";
+  if (normalizedValidate === 100) return "Validated";
+  if (normalizedXdr === 100 && normalizedTagxpert === 100) return "Completed";
   if (normalizedXdr === 100) return "Completed";
   if (normalizedXdr >= 25 || normalizedTagxpert >= 25) return "In Progress";
   return "Issue";

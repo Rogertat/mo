@@ -480,7 +480,7 @@ export default function AutoTagProcessPage() {
                 Back to Deploy
               </Link>
             </Button>
-            <Button onClick={() => window.location.reload()}>
+            <Button onClick={() => navigate("/deploy")}>
               <RefreshCw className="mr-2 h-4 w-4" />
               Create New Deploy
             </Button>
@@ -770,7 +770,7 @@ export default function AutoTagProcessPage() {
               Back to Deploy
             </Link>
           </Button>
-          <Button onClick={() => window.location.reload()}>
+          <Button onClick={() => navigate("/deploy")}>
             <RefreshCw className="mr-2 h-4 w-4" />
             Create New Deploy
           </Button>
