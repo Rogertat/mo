@@ -492,6 +492,75 @@ function getStoredAuthToken(): string | null {
   return window.sessionStorage.getItem("authToken") || window.localStorage.getItem("authToken");
 }
 
+export type WebProxyIntegrationSettings = {
+  integration: "web_proxy";
+  enabled: boolean;
+  proxy_entries?: string;
+  source?: "database";
+  updated_at?: string | null;
+  updated_by_email?: string | null;
+};
+
+export async function getWebProxyIntegrationSettings(): Promise<{
+  success: boolean;
+  data?: WebProxyIntegrationSettings;
+  message?: string;
+}> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/web-proxy`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail || err?.message || `Failed to fetch web proxy settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as WebProxyIntegrationSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error fetching web proxy settings:", error);
+    return { success: false, message: "Failed to fetch web proxy settings due to server error" };
+  }
+}
+
+export async function updateWebProxyIntegrationSettings(
+  enabled: boolean,
+  proxyEntries: string
+): Promise<{ success: boolean; data?: WebProxyIntegrationSettings; message?: string }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/web-proxy`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ enabled, proxy_entries: proxyEntries }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail || err?.message || `Failed to update web proxy settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as WebProxyIntegrationSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error updating web proxy settings:", error);
+    return { success: false, message: "Failed to update web proxy settings due to server error" };
+  }
+}
+
 function mapBackendUserToFrontend(u: any): User {
   const id = u?.id ?? u?.user?.id;
   const name = String(u?.name ?? u?.user?.name ?? "").trim();
