@@ -26,6 +26,8 @@ import {
 } from "@/lib/api/autotag-api";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
+import { cn } from "@/lib/utils";
 
 // Interface for Adobe IMS OAuth response
 interface AdobeOAuthResponse {
@@ -179,12 +181,11 @@ export function AutoTagConfigureForm({
     return sessionStorage.getItem("autotag_aep_sandbox_name") || "";
   });
 
-  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm_client" | "gtm_server">(
-    "adobe"
-  );
+  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">("adobe");
+  const [gtmDeploySide, setGtmDeploySide] = useState<"client" | "server">("client");
   const [deployOptionTouched, setDeployOptionTouched] = useState(false);
-  const isGtmDeployOption = deployOption === "gtm_client" || deployOption === "gtm_server";
-  const gtmDeployType: "client" | "server" = deployOption === "gtm_server" ? "server" : "client";
+  const isGtmDeployOption = deployOption === "gtm";
+  const gtmDeployType: "client" | "server" = deployOption === "gtm" ? gtmDeploySide : "client";
 
   const selectedAnalyticsTool =
     deployOption === "tealium"
@@ -287,10 +288,12 @@ export function AutoTagConfigureForm({
       setIsGtmOAuthComplete(Boolean(schemaDetails.gtm_refresh_token));
       const storedDeployType = String(schemaDetails.gtm_deploy_type || "").trim().toLowerCase();
       if (storedDeployType === "server") {
-        setDeployOption("gtm_server");
+        setDeployOption("gtm");
+        setGtmDeploySide("server");
         setDeployOptionTouched(true);
       } else if (storedDeployType === "client") {
-        setDeployOption("gtm_client");
+        setDeployOption("gtm");
+        setGtmDeploySide("client");
         setDeployOptionTouched(true);
       }
     }
@@ -415,7 +418,7 @@ export function AutoTagConfigureForm({
       return;
     }
 
-    let oauthReturnDeployOption: "gtm_client" | "gtm_server" = "gtm_client";
+    let oauthReturnSide: "client" | "server" = "client";
     const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
     if (draftRaw) {
       try {
@@ -423,7 +426,8 @@ export function AutoTagConfigureForm({
           project_id?: number;
           client_id?: string;
           client_secret?: string;
-          deploy_option?: "gtm_client" | "gtm_server";
+          deploy_option?: string;
+          gtm_deploy_side?: "client" | "server";
         };
         if (
           draft.project_id === projectId &&
@@ -432,8 +436,8 @@ export function AutoTagConfigureForm({
         ) {
           setGtmClientId(draft.client_id);
           setGtmClientSecret(draft.client_secret);
-          if (draft.deploy_option === "gtm_server") {
-            oauthReturnDeployOption = "gtm_server";
+          if (draft.gtm_deploy_side === "server" || draft.deploy_option === "gtm_server") {
+            oauthReturnSide = "server";
           }
         }
       } catch {
@@ -443,7 +447,8 @@ export function AutoTagConfigureForm({
     }
 
     sessionStorage.removeItem("gtm_oauth_pending_result");
-    setDeployOption(oauthReturnDeployOption);
+    setDeployOption("gtm");
+    setGtmDeploySide(oauthReturnSide);
     setDeployOptionTouched(true);
     setGtmRefreshToken(parsed.refresh_token);
     setIsGtmOAuthComplete(true);
@@ -513,13 +518,16 @@ export function AutoTagConfigureForm({
     if (!project || deployOptionTouched) return;
     const tool = project.analyticsTool;
     // Keep restored GTM deploy type (client/server) instead of re-forcing client.
-    if (isGtm(tool) && (deployOption === "gtm_client" || deployOption === "gtm_server")) {
+    if (isGtm(tool) && deployOption === "gtm") {
       return;
     }
     const next: typeof deployOption =
-      isGtm(tool) ? "gtm_client" : isTealium(tool) ? "tealium" : isWebSdk(tool) ? "websdk" : "adobe";
+      isGtm(tool) ? "gtm" : isTealium(tool) ? "tealium" : isWebSdk(tool) ? "websdk" : "adobe";
     if (next !== deployOption) {
       setDeployOption(next);
+      if (next === "gtm") {
+        setGtmDeploySide("client");
+      }
     }
   }, [project, deployOptionTouched, deployOption]);
 
@@ -867,7 +875,8 @@ export function AutoTagConfigureForm({
           project_id: projectId,
           client_id: gtmClientId.trim(),
           client_secret: gtmClientSecret.trim(),
-          deploy_option: deployOption === "gtm_server" ? "gtm_server" : "gtm_client",
+          deploy_option: "gtm",
+          gtm_deploy_side: gtmDeploySide,
         })
       );
 
@@ -1513,12 +1522,16 @@ export function AutoTagConfigureForm({
                           value={deployOption}
                           onValueChange={(value) => {
                             setDeployOptionTouched(true);
-                            const v = value as "adobe" | "websdk" | "tealium" | "gtm_client" | "gtm_server";
-                            setDeployOption(v);
-                            if (v !== "gtm_server") {
+                            const v = value as "adobe" | "websdk" | "tealium" | "gtm";
+                            const prev = deployOption;
+                            if (prev === "gtm" && v !== "gtm") {
                               setGtmWebContainerPublicId("");
                               setGtmServerTaggingUrl("");
                             }
+                            if (v === "gtm" && prev !== "gtm") {
+                              setGtmDeploySide("client");
+                            }
+                            setDeployOption(v);
                           }}
                           disabled={step !== 1}
                         >
@@ -1529,8 +1542,7 @@ export function AutoTagConfigureForm({
                             <SelectItem value="adobe">Adobe Analytics</SelectItem>
                             <SelectItem value="websdk">AEP</SelectItem>
                             <SelectItem value="tealium">Tealium</SelectItem>
-                            <SelectItem value="gtm_client">Client Side GTM Deploy</SelectItem>
-                            <SelectItem value="gtm_server">Server Side GTM Deploy</SelectItem>
+                            <SelectItem value="gtm">Google Tag Manager (GTM)</SelectItem>
                           </SelectContent>
                         </Select>
                       </div>
@@ -1558,7 +1570,7 @@ export function AutoTagConfigureForm({
                   {isTealium(selectedAnalyticsTool)
                     ? "Enter your Tealium iQ API credentials."
                     : isGtm(selectedAnalyticsTool)
-                    ? `Enter your Google Tag Manager credentials and configuration details. These are shared for both ${gtmDeployType === "server" ? "Server Side" : "Client Side"} GTM deploy flows.`
+                    ? `Enter your Google Tag Manager credentials and configuration details for ${gtmDeployType === "server" ? "server-side" : "client-side"} GTM.`
                     : isWebSdk(selectedAnalyticsTool)
                     ? "Enter your AEP API credentials to authenticate with Adobe IMS."
                     : "Enter your Adobe Analytics API credentials to authenticate with Adobe IMS."}
@@ -1596,6 +1608,40 @@ export function AutoTagConfigureForm({
                 ) : isGtm(selectedAnalyticsTool) ? (
                   // GTM fields
                   <>
+                    <div className="flex justify-end">
+                      <div className="rounded-lg border bg-muted/30 px-3 py-2">
+                        <div className="flex items-center gap-3">
+                          <span
+                            className={cn(
+                              "text-sm",
+                              gtmDeploySide === "client" ? "font-semibold text-foreground" : "text-muted-foreground"
+                            )}
+                          >
+                            Client-side
+                          </span>
+                          <Switch
+                            id="gtm-deploy-side"
+                            checked={gtmDeploySide === "server"}
+                            onCheckedChange={(checked) => {
+                              setGtmDeploySide(checked ? "server" : "client");
+                              if (!checked) {
+                                setGtmWebContainerPublicId("");
+                                setGtmServerTaggingUrl("");
+                              }
+                            }}
+                            disabled={step !== 1}
+                          />
+                          <span
+                            className={cn(
+                              "text-sm",
+                              gtmDeploySide === "server" ? "font-semibold text-foreground" : "text-muted-foreground"
+                            )}
+                          >
+                            Server-side
+                          </span>
+                        </div>
+                      </div>
+                    </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2">
                         <Label htmlFor="gtmClientId">Client ID</Label>

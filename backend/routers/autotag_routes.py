@@ -3431,8 +3431,8 @@ def _build_project_key(schema: Dict[str, Any], config_id: int, project: Optional
 
 
 def _auto_server_gtm_client_name(project_key: str) -> str:
-    # Suffix GA4 so {{Client Name}} matches the server custom trigger (contains GA4).
-    return f"AA|CLI|{project_key}|GA4"
+    # Suffix gtm so {{Client Name}} matches the server custom trigger (contains gtm).
+    return f"AA|CLI|{project_key}|gtm"
 
 
 def _require_gtm_web_public_id(raw: str) -> str:
@@ -3907,7 +3907,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                             "type": "contains",
                             "parameter": [
                                 {"type": "template", "key": "arg0", "value": "{{Client Name}}"},
-                                {"type": "template", "key": "arg1", "value": "GA4"},
+                                {"type": "template", "key": "arg1", "value": "gtm"},
                             ],
                         }
                     ],
@@ -3954,7 +3954,7 @@ def _execute_gtm_implementation_with_db_update(implementation_id: str, config_id
                 _save_gtm_progress(db, config, status="running", current_step=7, total_steps=total_steps, steps=steps, logs=logs)
                 created_tags = 0
                 updated_tags = 0
-                single_ga4_tag_name = f"AA|TAG|{project_key}|server_gtm"
+                single_ga4_tag_name = f"AA|TAG|{project_key}|server_GA4"
                 tag_payload = {
                     "name": single_ga4_tag_name,
                     "type": "sgtmgaaw",
