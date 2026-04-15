@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from typing import Optional, List, Dict, Any, Tuple
 import time
 import logging
-import os
+from services.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn, a[href]"
@@ -88,17 +88,16 @@ def load_proxies(file_path: str) -> List[Dict[str, str]]:
 
 def load_proxies_from_env() -> List[Dict[str, str]]:
     """
-    Load Webshare proxies from the WEBSHARE_PROXIES environment variable.
-
-    Expected format in .env:
-      WEBSHARE_PROXIES=host:port:user:pass,host2:port2:user2:pass2,...
+    Load proxies from saved Web Proxy integration settings.
+    Expected format:
+      host:port:user:pass,host2:port2:user2:pass2,...
     """
     proxies: List[Dict[str, str]] = []
-    raw = os.getenv("WEBSHARE_PROXIES", "")
+    raw = get_web_proxy_entries_raw()
 
     if not raw.strip():
         logger.info(
-            "No WEBSHARE_PROXIES configured in environment; running without proxy."
+            "No proxy entries configured in Web Proxy settings; running without proxy."
         )
         return proxies
 
@@ -109,7 +108,7 @@ def load_proxies_from_env() -> List[Dict[str, str]]:
         parts = entry.split(":")
         if len(parts) != 4:
             logger.warning(
-                "Invalid proxy entry in WEBSHARE_PROXIES "
+                "Invalid proxy entry in saved Web Proxy settings "
                 "(expected host:port:user:pass): %s",
                 entry,
             )
@@ -123,7 +122,7 @@ def load_proxies_from_env() -> List[Dict[str, str]]:
         }
         proxies.append(proxy)
 
-    logger.info("Loaded %d proxies from WEBSHARE_PROXIES", len(proxies))
+    logger.info("Loaded %d proxies from Web Proxy settings", len(proxies))
     return proxies
 
 def check_link_tracking_in_payload(url):
@@ -875,10 +874,8 @@ async def run_cta_tracking_analysis(
         if audit_logger:
             audit_logger.info(f"Starting CTA tracking analysis for {url}")
 
-        # Decide whether to enable proxy rotation from environment
-        enable_proxy_rotation_env = (
-            os.getenv("ENABLE_PROXY_ROTATION", "false").lower() == "true"
-        )
+        # Decide whether to enable web proxy from Settings (fallback: env).
+        enable_proxy_rotation_env = get_web_proxy_enabled()
 
         # Load proxies from environment if enabled
         proxies: List[Dict[str, Any]] = []
@@ -886,12 +883,12 @@ async def run_cta_tracking_analysis(
             proxies = load_proxies_from_env()
             if audit_logger:
                 audit_logger.info(
-                    "Proxy rotation enabled via env; loaded %d proxies", len(proxies)
+                    "Web proxy enabled; loaded %d proxies", len(proxies)
                 )
         else:
             if audit_logger:
                 audit_logger.info(
-                    "Proxy rotation disabled via env; running CTA analysis without proxies"
+                    "Web proxy disabled; running CTA analysis without proxies"
                 )
 
         # Ensure URL has protocol
