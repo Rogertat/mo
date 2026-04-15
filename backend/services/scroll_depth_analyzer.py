@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import re
+import time
 from urllib.parse import urlparse, parse_qs
 
 logger = logging.getLogger(__name__)
@@ -14,6 +15,10 @@ WEBSDK_TYPE = "WebSDK"
 GA4_TYPE = "GA4"
 HTTPS_PROTOCOL = "https://"
 HTTP_PROTOCOL = "http://"
+
+# GTM audits: extra time after scripted scroll for delayed GA4 hits (e.g. en=scroll_100 batched late).
+DEFAULT_GTM_POST_SCROLL_OBSERVE_S = 90.0
+_POST_SCROLL_POLL_S = 2.5
 
 # --- GA4 helpers ---
 def _is_ga4_collect_url(u: str) -> bool:
@@ -58,6 +63,32 @@ GA4_SCROLL_EVENT_NAMES = frozenset(
         "scrolldepth",
     }
 )
+
+# GTM custom events that encode depth in the event name, e.g. en=scroll_25&en=scroll_50 in one collect.
+_GA4_EN_SCROLL_MILESTONE_RE = re.compile(r"^scroll_(\d{1,3})$", re.IGNORECASE)
+
+
+def _percent_int_from_ga4_en_event_name(en: str):
+    """Return 0-100 when en is like scroll_25 / scroll_50; else None."""
+    if en is None:
+        return None
+    m = _GA4_EN_SCROLL_MILESTONE_RE.match(str(en).strip())
+    if not m:
+        return None
+    try:
+        v = int(m.group(1))
+    except ValueError:
+        return None
+    return v if 0 <= v <= 100 else None
+
+
+def _ga4_en_name_implies_scroll_depth(en: str) -> bool:
+    """True if this GA4 event name is a known scroll-depth variant (allowlist or scroll_<pct>)."""
+    n = str(en or "").strip().lower()
+    if n in GA4_SCROLL_EVENT_NAMES:
+        return True
+    return _percent_int_from_ga4_en_event_name(n) is not None
+
 
 def _extract_percent(value: str):
     """Extract numeric scroll percent from a free-form label/value."""
@@ -290,6 +321,86 @@ def _merge_qs_from_url_and_post_data(u: str, post_data: str = None) -> dict:
             merged.setdefault(k, []).extend(vals if isinstance(vals, list) else [vals])
     return merged
 
+
+# Ordered keys for batched GTM/GA4 scroll depth (repeat params share one POST body).
+_GA4_SCROLL_DEPTH_PERCENT_KEYS = (
+    "ep.event_label",
+    "ep.label",
+    "epn.percent_scrolled",
+    "ep.percent_scrolled",
+    "epn.scroll_percent",
+    "ep.scroll_percent",
+    "ep.scroll_depth",
+    "ep.scrollDepth",
+    "ep.percent",
+    "ep.scroll_percentage",
+    "ep.scrollPercentage",
+)
+_GA4_SCROLL_DEPTH_PERCENT_KEY_SET = frozenset(_GA4_SCROLL_DEPTH_PERCENT_KEYS)
+
+
+def _append_unique_percent(ordered: list, seen: set, cand) -> None:
+    """Append parsed 0-100 percent if new; cand is string digits from _extract_percent."""
+    if cand is None:
+        return
+    try:
+        n = int(str(cand).strip())
+    except (TypeError, ValueError):
+        return
+    if n < 0 or n > 100:
+        return
+    if n in seen:
+        return
+    seen.add(n)
+    ordered.append(n)
+
+
+def _collect_ga4_scroll_depth_percents_from_qs(qs: dict) -> list:
+    """Distinct scroll-depth percents from one collect URL/body (batched events may repeat ep.*)."""
+    ordered = []
+    seen = set()
+    try:
+        for en in _all_qs_values(qs, "en"):
+            p = _percent_int_from_ga4_en_event_name(en)
+            if p is not None:
+                _append_unique_percent(ordered, seen, str(p))
+        for key in _GA4_SCROLL_DEPTH_PERCENT_KEYS:
+            for v in _all_qs_values(qs, key):
+                _append_unique_percent(ordered, seen, _extract_percent(v))
+        for k, vals in (qs or {}).items():
+            sk = str(k)
+            if sk in _GA4_SCROLL_DEPTH_PERCENT_KEY_SET:
+                continue
+            if not (sk.startswith("ep.") or sk.startswith("epn.")):
+                continue
+            for v in vals if isinstance(vals, list) else [vals]:
+                _append_unique_percent(ordered, seen, _extract_percent(v))
+    except Exception as ex:
+        logger.info("collect_ga4_scroll_depth_percents_from_qs failed: %s", ex)
+    return ordered
+
+
+def _ga4_qs_contains_scroll_event(qs: dict) -> bool:
+    """True when merged query dict includes at least one GA4 scroll-depth style event."""
+    try:
+        for en in _all_qs_values(qs, "en"):
+            if _ga4_en_name_implies_scroll_depth(en):
+                return True
+        for epn in _all_qs_values(qs, "ep.event_name"):
+            if _ga4_en_name_implies_scroll_depth(epn):
+                return True
+        for cat in _all_qs_values(qs, "ep.event_category"):
+            cl = str(cat or "").lower()
+            if "scroll" not in cl:
+                continue
+            for act in _all_qs_values(qs, "ep.event_action"):
+                if "scroll" in str(act or "").lower():
+                    return True
+    except Exception as ex:
+        logger.info("ga4_qs_contains_scroll_event failed: %s", ex)
+    return False
+
+
 def _parse_ga4_event_from_request(u: str, post_data: str = None) -> dict:
     """Best-effort parse of GA4 event details from URL query and POST data."""
     try:
@@ -345,6 +456,20 @@ def _parse_ga4_event_from_request(u: str, post_data: str = None) -> dict:
                     if percent is not None:
                         break
 
+        percents = []
+        if _ga4_qs_contains_scroll_event(qs):
+            percents = _collect_ga4_scroll_depth_percents_from_qs(qs)
+            if percent is not None:
+                try:
+                    p_int = int(str(percent).strip())
+                    if p_int not in percents:
+                        percents.append(p_int)
+                except (TypeError, ValueError):
+                    pass
+            elif percents:
+                percent = str(percents[0])
+            percents = sorted(percents)
+
         return {
             "event_name": event_name,
             "tracking_id": tracking_id,
@@ -352,8 +477,10 @@ def _parse_ga4_event_from_request(u: str, post_data: str = None) -> dict:
             "action": action,
             "label": label,
             "percent": percent,
+            "percents": percents,
         }
-    except Exception:
+    except Exception as ex:
+        logger.info("parse_ga4_event_from_request failed: %s", ex)
         return {
             "event_name": None,
             "tracking_id": None,
@@ -361,6 +488,7 @@ def _parse_ga4_event_from_request(u: str, post_data: str = None) -> dict:
             "action": None,
             "label": None,
             "percent": None,
+            "percents": [],
         }
 
 
@@ -373,35 +501,22 @@ def _ga4_request_contains_scroll_event(u: str, post_data: str = None) -> bool:
     """
     try:
         qs = _merge_qs_from_url_and_post_data(u, post_data)
-        for en in _all_qs_values(qs, "en"):
-            n = str(en or "").strip().lower()
-            if n in GA4_SCROLL_EVENT_NAMES:
-                return True
-        # GTM custom templates may mirror name in ep.event_name
-        for epn in _all_qs_values(qs, "ep.event_name"):
-            n = str(epn or "").strip().lower()
-            if n in GA4_SCROLL_EVENT_NAMES:
-                return True
-        # Match embedur-style payloads: ep.event_category=Page Scroll, ep.event_action=Scroll
-        for cat in _all_qs_values(qs, "ep.event_category"):
-            cl = str(cat or "").lower()
-            if "scroll" not in cl:
-                continue
-            for act in _all_qs_values(qs, "ep.event_action"):
-                if "scroll" in str(act or "").lower():
-                    return True
-    except Exception:
-        pass
+        if _ga4_qs_contains_scroll_event(qs):
+            return True
+    except Exception as ex:
+        logger.info("ga4_request_contains_scroll_event merge failed: %s", ex)
     try:
         raw = f"{u or ''}&{post_data or ''}".lower()
         if re.search(r"(?:^|[&?])en=scroll(?:%20|\\+| )depth(?:&|$)", raw):
             return True
         if re.search(r"(?:^|[&?])en=page_scroll(?:&|$)", raw):
             return True
+        if re.search(r"(?:^|[&?])en=scroll_\d{1,3}(?:&|$)", raw):
+            return True
         if re.search(r"(?:^|[&?])en=scroll(?:&|$)", raw):
             return True
-    except Exception:
-        pass
+    except Exception as ex:
+        logger.info("ga4_request_contains_scroll_event raw fallback failed: %s", ex)
     return False
 
 
@@ -410,7 +525,7 @@ def _is_ga4_scroll_event(event: dict) -> bool:
     name = str(event.get("event_name") or "").strip().lower()
     category = str(event.get("category") or "").strip().lower()
     action = str(event.get("action") or "").strip().lower()
-    if name in GA4_SCROLL_EVENT_NAMES:
+    if _ga4_en_name_implies_scroll_depth(name):
         return True
     return "scroll" in category and "scroll" in action
 
@@ -474,6 +589,7 @@ class ScrollDepthAnalyzer:
                 'action': ga4.get('action'),
                 'label': ga4.get('label'),
                 'percent': ga4.get('percent'),
+                'percents': ga4.get('percents') or [],
                 'is_scroll_event': _is_ga4_scroll_hit(url, pd, ga4),
                 'during_scroll': not self.page_loaded
             }
@@ -620,6 +736,88 @@ async def _perform_scroll_sequence(page) -> None:
         )
         await asyncio.sleep(2)
 
+
+def _ga4_scroll_events_include_depth_at_least(scroll_events: list, minimum: int) -> bool:
+    """True if any GA4 scroll hit reports depth >= minimum (used to spot 100% milestones)."""
+    for e in scroll_events or []:
+        if e.get("type") != GA4_TYPE or not e.get("is_scroll_event"):
+            continue
+        plist = e.get("percents")
+        if isinstance(plist, list):
+            for p in plist:
+                try:
+                    if int(p) >= minimum:
+                        return True
+                except (TypeError, ValueError):
+                    continue
+        p1 = e.get("percent")
+        if p1 is not None:
+            try:
+                if int(str(p1).strip()) >= minimum:
+                    return True
+            except (TypeError, ValueError):
+                continue
+    return False
+
+
+async def _scroll_page_to_bottom_instant(page) -> None:
+    """Scroll to max height (auto) so late scroll listeners can fire."""
+    await page.evaluate(
+        """() => {
+        const h = Math.max(
+            document.body ? document.body.scrollHeight : 0,
+            document.documentElement ? document.documentElement.scrollHeight : 0
+        );
+        window.scrollTo({ top: h, left: 0, behavior: 'auto' });
+    }"""
+    )
+
+
+async def _post_scroll_observe_late_ga4_collects(
+    page,
+    scroll_events: list,
+    *,
+    max_wait_s: float,
+    log=None,
+) -> None:
+    """Poll after scripted scroll so delayed /g/collect scroll beacons (e.g. scroll_100) can be seen."""
+    if max_wait_s <= 0:
+        return
+    deadline = time.monotonic() + max_wait_s
+    poll = min(_POST_SCROLL_POLL_S, max_wait_s)
+    if log:
+        log.info(
+            f"[ScrollDepth] post_scroll_observe max_wait_s={max_wait_s} poll_s={poll}"
+        )
+    try:
+        if _ga4_scroll_events_include_depth_at_least(scroll_events, 100):
+            if log:
+                log.info("[ScrollDepth] GA4 depth >=100 already present; skipping observe window")
+            return
+        try:
+            await _scroll_page_to_bottom_instant(page)
+        except Exception as ex:
+            if log:
+                log.info(f"[ScrollDepth] initial post_scroll bottom nudge failed: {ex}")
+        while time.monotonic() < deadline:
+            if _ga4_scroll_events_include_depth_at_least(scroll_events, 100):
+                if log:
+                    log.info("[ScrollDepth] GA4 depth >=100 captured during post_scroll_observe")
+                return
+            await asyncio.sleep(poll)
+            try:
+                await _scroll_page_to_bottom_instant(page)
+            except Exception as ex:
+                if log:
+                    log.info(f"[ScrollDepth] post_scroll bottom nudge failed: {ex}")
+        if log:
+            log.info(
+                f"[ScrollDepth] post_scroll_observe finished without GA4 depth 100 (max_wait_s={max_wait_s})"
+            )
+    except Exception as ex:
+        logger.info("post_scroll_observe_late_ga4_collects failed: %s", ex)
+
+
 def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mode: str = "adobe") -> dict:
     """Build analysis result dictionary.
 
@@ -641,8 +839,14 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
 
     ga4_percents = []
     for e in scroll_events:
-        if e.get('type') == GA4_TYPE and e.get('is_scroll_event') and e.get('percent'):
-            ga4_percents.append(str(e.get('percent')))
+        if e.get('type') != GA4_TYPE or not e.get('is_scroll_event'):
+            continue
+        plist = e.get("percents")
+        if isinstance(plist, list) and plist:
+            for p in plist:
+                ga4_percents.append(str(p))
+        elif e.get("percent"):
+            ga4_percents.append(str(e.get("percent")))
 
     websdk_percents = []
     websdk_buckets = []
@@ -690,12 +894,14 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     ga4_milestone_meta = _compute_ga4_scroll_milestones(sorted(set(ga4_pct_ints)))
 
     if audit_mode == "gtm":
-        # GTM: PASS=all four milestones; WARN=some; FAIL=none (maps to Well Done / Confusion / DARK)
+        # GTM: PASS=all four milestones; WARN=some or scroll seen without usable depth; FAIL=no scroll signals.
         ga4_met = int(ga4_milestone_meta.get("ga4_scroll_milestones_met_count") or 0)
         all_ga4_ms = bool(ga4_milestone_meta.get("ga4_scroll_milestones_all_met"))
         if all_ga4_ms:
             result = "PASS"
         elif ga4_met > 0:
+            result = "WARN"
+        elif ga4_scroll > 0:
             result = "WARN"
         else:
             result = "FAIL"
@@ -731,12 +937,21 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     }
 
 # New reusable function for integration with existing Playwright Page
-async def run_scroll_depth_analysis(page, url, logger=None, audit_mode: str = "adobe"):
+async def run_scroll_depth_analysis(
+    page,
+    url,
+    logger=None,
+    audit_mode: str = "adobe",
+    post_scroll_observe_max_seconds: float | None = None,
+):
     """Run scroll depth analysis on an existing Playwright Page.
 
     Returns a dict shaped similarly to the standalone output logic so it can
     be evaluated as PASS when scroll events are captured after initial load.
     Use audit_mode="aep_websdk" for AEP Edge-only sites (no /b/ss/ during scroll).
+
+    post_scroll_observe_max_seconds: after the scripted scroll, keep listening this many
+    seconds for delayed GA4 collect scroll hits (e.g. en=scroll_100). Default: 90 for gtm, 0 otherwise.
     """
     page_load_events = []
     scroll_events = []
@@ -790,6 +1005,7 @@ async def run_scroll_depth_analysis(page, url, logger=None, audit_mode: str = "a
                 'action': ga4.get('action'),
                 'label': ga4.get('label'),
                 'percent': ga4.get('percent'),
+                'percents': ga4.get('percents') or [],
                 'is_scroll_event': _is_ga4_scroll_hit(req_url, pd, ga4),
             }
             if page_loaded:
@@ -823,6 +1039,17 @@ async def run_scroll_depth_analysis(page, url, logger=None, audit_mode: str = "a
 
         # Perform scroll sequence
         await _perform_scroll_sequence(page)
+
+        observe_s = post_scroll_observe_max_seconds
+        if observe_s is None:
+            observe_s = (
+                DEFAULT_GTM_POST_SCROLL_OBSERVE_S
+                if (audit_mode or "").strip().lower() == "gtm"
+                else 0.0
+            )
+        await _post_scroll_observe_late_ga4_collects(
+            page, scroll_events, max_wait_s=float(observe_s), log=logger
+        )
 
         # Build and return result
         result_dict = _build_analysis_result(page_load_events, scroll_events, audit_mode=audit_mode)
