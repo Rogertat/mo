@@ -10,11 +10,10 @@ import sys
 import time
 import platform
 import logging
-import os
-import random
 from datetime import datetime
 from typing import Dict, Any, Optional
 from playwright.async_api import async_playwright
+from services.web_proxy_settings import choose_random_proxy_from_settings
 
 logger = logging.getLogger(__name__)
 
@@ -24,55 +23,14 @@ AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]
 
 def _load_proxy_from_env() -> Optional[Dict[str, str]]:
     """
-    Load a single proxy configuration for Playwright from WEBSHARE_PROXIES.
-
-    WEBSHARE_PROXIES format (in .env):
-      WEBSHARE_PROXIES=host:port:user:pass,host2:port2:user2:pass2,...
-
+    Load a single proxy configuration for Playwright from saved Web Proxy settings.
     Returns a dict suitable for Playwright's 'proxy' option or None if disabled/unavailable.
     """
-    enable_proxy_rotation = (
-        os.getenv("ENABLE_PROXY_ROTATION", "false").lower() == "true"
-    )
-    if not enable_proxy_rotation:
+    chosen = choose_random_proxy_from_settings()
+    if not chosen:
         return None
-
-    raw = os.getenv("WEBSHARE_PROXIES", "")
-    entries = [e.strip() for e in raw.split(",") if e.strip()]
-    if not entries:
-        logger.info(
-            "ENABLE_PROXY_ROTATION=true but WEBSHARE_PROXIES is empty; running quick scan without proxy."
-        )
-        return None
-
-    valid_proxies: list[Dict[str, str]] = []
-    for entry in entries:
-        parts = entry.split(":")
-        if len(parts) != 4:
-            logger.warning(
-                "Invalid proxy entry in WEBSHARE_PROXIES "
-                "(expected host:port:user:pass): %s",
-                entry,
-            )
-            continue
-        host, port, user, pwd = parts
-        valid_proxies.append(
-            {
-                "server": f"http://{host}:{port}",
-                "username": user,
-                "password": pwd,
-            }
-        )
-
-    if not valid_proxies:
-        logger.info(
-            "No valid proxies parsed from WEBSHARE_PROXIES; running quick scan without proxy."
-        )
-        return None
-
-    chosen = random.choice(valid_proxies)
     logger.info(
-        "Quick analytics scan using Webshare proxy with host %s (rotation enabled).",
+        "Quick analytics scan using saved Web Proxy with host %s.",
         chosen.get("server", ""),
     )
     return chosen

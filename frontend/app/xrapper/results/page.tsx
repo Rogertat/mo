@@ -221,6 +221,21 @@ export default function XrapperResultsPage() {
       setResults(resultsData)
       setShowCTAs(true)
       setIsProcessRunning(false)
+
+      // Keep project validate status in sync once results are available.
+      // This makes status resilient even when log-based completion heuristics vary.
+      const resolvedProjectId =
+        typeof projId === "number" && Number.isFinite(projId)
+          ? projId
+          : storedProjectId
+      if (resolvedProjectId !== null && resolvedProjectId !== undefined) {
+        try {
+          await updateProjectStatus(resolvedProjectId, { validate_status: 100 })
+          console.log("✅ Synced validate_status=100 after fetching validation results", resolvedProjectId)
+        } catch (statusError) {
+          console.error("Failed to sync Validate status after results fetch:", statusError)
+        }
+      }
     } catch (error) {
       setShowCTAs(false)
       setResults(null)
