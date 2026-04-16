@@ -838,10 +838,15 @@ export default function SettingsPage() {
                     <ChevronLeft className="h-4 w-4 mr-1" />
                     Back
                   </Button>
-                  <div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-2xl font-semibold tracking-tight">
                       {activeIntegration === "sso" ? "SSO Details" : "Web Proxy Details"}
                     </h3>
+                    {activeIntegration === "web_proxy" && !isWebProxyLoading ? (
+                      <Badge variant={webProxyEnabled ? "active" : "inactive"} size="sm">
+                        {webProxyEnabled ? "Connected" : "Disconnected"}
+                      </Badge>
+                    ) : null}
                   </div>
                 </div>
 
@@ -912,19 +917,42 @@ export default function SettingsPage() {
                     </>
                   ) : (
                     <>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        className="h-10"
-                        disabled={isWebProxySaving}
-                        onClick={async () => {
-                          const ok = await saveWebProxySettings(false)
-                          if (!ok) return
-                        }}
-                      >
-                        <Trash2 className="h-4 w-4 mr-2" />
-                        Disable Web Proxy
-                      </Button>
+                      {webProxyEnabled ? (
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          className="h-10 min-w-[11rem]"
+                          disabled={isWebProxySaving}
+                          onClick={async () => {
+                            const ok = await saveWebProxySettings(false)
+                            if (!ok) return
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4 mr-2" />
+                          {isWebProxySaving ? "Disabling..." : "Disable Web Proxy"}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          className="h-10 min-w-[11rem] bg-green-600 hover:bg-green-700"
+                          disabled={isWebProxySaving}
+                          onClick={async () => {
+                            if (!webProxyEntries.trim()) {
+                              toast({
+                                title: "Missing proxy details",
+                                description: "Enter proxy entries before enabling Web Proxy.",
+                                variant: "destructive",
+                              })
+                              return
+                            }
+                            const ok = await saveWebProxySettings(true)
+                            if (!ok) return
+                          }}
+                        >
+                          <Check className="h-4 w-4 mr-2" />
+                          {isWebProxySaving ? "Enabling..." : "Enable Web Proxy"}
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         className="h-10 bg-green-600 hover:bg-green-700"
@@ -1040,16 +1068,6 @@ export default function SettingsPage() {
                     <p className="text-sm text-muted-foreground">Loading Web Proxy settings...</p>
                   ) : (
                     <>
-                      <div className="flex items-center gap-3 pt-1">
-                        <Checkbox
-                          id="webProxyEnabled"
-                          checked={webProxyEnabled}
-                          onCheckedChange={(v) => setWebProxyEnabled(Boolean(v))}
-                        />
-                        <Label htmlFor="webProxyEnabled" className="cursor-pointer">
-                          Enable Web Proxy
-                        </Label>
-                      </div>
                       <p className="text-sm text-muted-foreground">
                         Configure proxy entries in format:
                         {" "}

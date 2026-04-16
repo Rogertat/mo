@@ -7,16 +7,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { CheckCircle, XCircle, Clock, Play, AlertTriangle, Search, Filter, ArrowDownWideNarrow, RotateCcw, Download, Eye } from "lucide-react"
 import { useEffect, useState, useMemo, useCallback } from "react"
 import { getProjects, type Project, type ProjectStage, type ProjectStatus, getXrapperValidatedProjectsCount } from "@/app/actions"
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog" // Added imports for Dialog
 import { Input } from "@/components/ui/input" // Added Input import
-import { Label } from "@/components/ui/label" // Added Label import
 import { useNavigate } from "react-router-dom"
 import {
   DropdownMenu,
@@ -132,10 +123,6 @@ const analyticsToolSearchText = (toolRaw: unknown): string => {
 
 export default function XrapperPage() {
   const [projects, setProjects] = useState<Project[]>([])
-  const [isRunXrapperModalOpen, setIsRunXrapperModalOpen] = useState(false) // State for the new dialog
-  const [dataLayerFile, setDataLayerFile] = useState<File | null>(null)
-  const [domainInput, setDomainInput] = useState("")
-  const [validationType, setValidationType] = useState<"adobe" | "gtm">("adobe")
   const navigate = useNavigate()
 
   const [searchTerm, setSearchTerm] = useState("")
@@ -223,12 +210,6 @@ export default function XrapperPage() {
     } catch {
       return trimmed;
     }
-  };
-
-  // Helper function to display normalized URL preview
-  const getUrlPreview = (input: string): string => {
-    if (!input) return '';
-    return normalizeUrl(input);
   };
 
   const refreshValidationData = async () => {
@@ -402,40 +383,6 @@ export default function XrapperPage() {
     [projects]
   )
 
-  // Find a project to use for the "Run Xrapper" button, e.g., the first one
-  const defaultProjectId = projects.length > 0 ? projects[0].id : null
-
-  const handleProceedXrapper = async () => {
-    if (defaultProjectId) {
-      try {
-        setValidationError(null)
-        setShowValidationResults(false)
-        setValidationResponse(null)
-        setValidationResults(null)
-        setValidationLogs(null)
-        // Store project info for results page
-        sessionStorage.setItem("xrapper_project_id", String(defaultProjectId));
-        sessionStorage.setItem("xrapper_project_name", domainInput || `Project ${defaultProjectId}`);
-        if (domainInput) {
-          sessionStorage.setItem("xrapper_project_domain", domainInput);
-        }
-        // Call the validation API (fire and forget)
-        const normalizedUrl = normalizeUrl(domainInput);
-        const validationPayload = {
-          project_id: defaultProjectId,
-          website_url: normalizedUrl || undefined,
-          headless: false,
-          validation_type: validationType,
-        }
-        if (!startValidationRequest(validationPayload)) return
-        navigate('/validate/results')
-        setIsRunXrapperModalOpen(false)
-      } catch (error) {
-        setValidationError(error instanceof Error ? error.message : 'Validation failed')
-      }
-    }
-  }
-
   // Calculate paginated projects
   const paginatedProjects = useMemo(() => {
     const startIdx = (currentPage - 1) * pageSize;
@@ -470,97 +417,6 @@ export default function XrapperPage() {
           )}
         </div>
         <p className="text-sm text-muted-foreground">Ensure all tags fire correctly for clean, reliable data</p>
-        </div>
-        <div className="flex items-center space-x-2">
-          {defaultProjectId && (
-            <Dialog
-              open={isRunXrapperModalOpen}
-              onOpenChange={(open) => {
-                setIsRunXrapperModalOpen(open)
-                if (open && defaultProjectId != null) {
-                  const p = projects.find((pr) => pr.id === defaultProjectId)
-                  if (p) {
-                    setValidationType(analyticsToolToValidationType(p.analyticsTool))
-                  }
-                }
-              }}
-            >
-              <DialogTrigger asChild>
-                <Button>
-                  <Play className="mr-2 h-4 w-4" />
-                  Run Validation
-                </Button>
-              </DialogTrigger>
-              <DialogContent className="sm:max-w-[425px]">
-                <DialogHeader>
-                  <DialogTitle>Run Validate Process</DialogTitle>
-                  <DialogDescription>
-                    Upload your data layer and provide the domain to start the validation.
-                  </DialogDescription>
-                </DialogHeader>
-                <div className="grid gap-4 py-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="dataLayerUpload">Upload Data Layer</Label>
-                    <Input
-                      id="dataLayerUpload"
-                      type="file"
-                      onChange={(e) => setDataLayerFile(e.target.files ? e.target.files[0] : null)}
-                    />
-                    {dataLayerFile && <p className="text-sm text-muted-foreground">Selected: {dataLayerFile.name}</p>}
-                  </div>
-                  <div className="space-y-2">
-                    <Label htmlFor="domainInput">Give Domain</Label>
-                    <Input
-                      id="domainInput"
-                      placeholder="xerabank.xerago.com or https://your-website.com"
-                      value={domainInput}
-                      onChange={(e) => setDomainInput(e.target.value)}
-                    />
-                    {domainInput && (
-                      <p className="text-sm text-muted-foreground">
-                        Will validate: <span className="font-mono text-blue-600">{getUrlPreview(domainInput)}</span>
-                      </p>
-                    )}
-                  </div>
-                  <div className="space-y-2">
-                    <Label>Validation Type</Label>
-                    <div className="flex gap-4">
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="validationType"
-                          value="adobe"
-                          checked={validationType === "adobe"}
-                          onChange={() => setValidationType("adobe")}
-                          className="rounded"
-                        />
-                        <span className="text-sm">Adobe Analytics</span>
-                      </label>
-                      <label className="flex items-center gap-2 cursor-pointer">
-                        <input
-                          type="radio"
-                          name="validationType"
-                          value="gtm"
-                          checked={validationType === "gtm"}
-                          onChange={() => setValidationType("gtm")}
-                          className="rounded"
-                        />
-                        <span className="text-sm">GTM / GA4</span>
-                      </label>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex justify-end">
-                  <Button 
-                    onClick={handleProceedXrapper} 
-                    disabled={pythonServiceConnected === false}
-                  >
-                    Validate
-                  </Button>
-                </div>
-              </DialogContent>
-            </Dialog>
-          )}
         </div>
       </div>
 
