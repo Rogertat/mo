@@ -54,7 +54,7 @@ class ComprehensiveAuditService:
     
     # Configuration for parallel processing
     MAX_CONCURRENT_AUDITS = 4  # Max parallel URL audits
-    MAX_CONCURRENT_PAGES = 2  # Max pages per browser instance (semaphore limit)
+    MAX_CONCURRENT_PAGES = 4  # Max pages per browser instance (semaphore limit)
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
