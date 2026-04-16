@@ -263,8 +263,18 @@ class ComprehensiveAuditService:
                     # Ensure URL has protocol for crawling
                     crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
                     audit_logger.info(f"Crawling {crawl_url} to discover URLs...")
-                    discovered_urls = await crawl_page(crawl_url, audit_logger=audit_logger)
+                    discovered_urls = await crawl_page(
+                        crawl_url,
+                        audit_logger=audit_logger,
+                        max_links=url_limit,
+                    )
                     audit_logger.info(f"Discovered {len(discovered_urls)} URLs")
+                    logger.info(
+                        "Comprehensive audit crawl: discovered_urls_count=%s crawl_url=%s audit_session_id=%s",
+                        len(discovered_urls),
+                        crawl_url,
+                        audit_session_id,
+                    )
                     
                     # Normalize all discovered URLs for deduplication
                     normalized_discovered = [self._normalize_url(u) for u in discovered_urls]
@@ -286,7 +296,13 @@ class ComprehensiveAuditService:
                         audit_logger.info(f"Deduplication: Removed {duplicates_removed} duplicate URL(s)")
                     
                     audit_logger.info(f"Will process {len(urls_to_process)} unique URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
-                    
+                    logger.info(
+                        "Comprehensive audit crawl: urls_to_audit_count=%s url_limit=%s audit_session_id=%s",
+                        len(urls_to_process),
+                        url_limit,
+                        audit_session_id,
+                    )
+
                     # Update progress - still 0% since no URLs completed yet
                     await websocket_manager.send_audit_status_update(audit_session_id, {
                         "status": "RUNNING",
