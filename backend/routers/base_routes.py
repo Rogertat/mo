@@ -12,7 +12,7 @@ import platform
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
-    UserDB, ActivityLogDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
+    UserDB, ActivityLogDB, IntegrationSettingDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
     AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB,
     utc_now
 )
@@ -38,6 +38,8 @@ import logging
 import uuid
 from websocket_manager import websocket_manager
 from websocket_auth import get_websocket_auth_middleware
+from services.web_proxy_settings import WEB_PROXY_SETTING_KEY
+from sqlalchemy import text
 
 logger = logging.getLogger(__name__)
 
@@ -53,6 +55,7 @@ router = APIRouter()
 
 # Best-effort schema check to avoid 500s in local dev when new tables were added.
 _activity_schema_checked = False
+_integration_schema_checked = False
 
 def _ensure_activity_schema(db: Session) -> None:
     global _activity_schema_checked
@@ -74,6 +77,42 @@ def _ensure_activity_schema(db: Session) -> None:
             pass
     finally:
         _activity_schema_checked = True
+
+
+def _ensure_integration_schema(db: Session, *, force: bool = False) -> None:
+    global _integration_schema_checked
+    if _integration_schema_checked and not force:
+        return
+    try:
+        from sqlalchemy import inspect
+        bind = db.get_bind()
+        insp = inspect(bind)
+        tables = set(insp.get_table_names())
+        if "integration_settings" not in tables:
+            import models  # ensure models are loaded
+            SQLModel.metadata.create_all(engine)
+        else:
+            cols_info = insp.get_columns("integration_settings")
+            cols = {c.get("name") for c in cols_info}
+            if "proxy_entries" not in cols:
+                db.exec(text("ALTER TABLE integration_settings ADD COLUMN proxy_entries TEXT NULL"))
+                db.commit()
+            else:
+                # Fix old schema where proxy_entries might be VARCHAR(255), which is too small.
+                proxy_col = next((c for c in cols_info if c.get("name") == "proxy_entries"), None)
+                proxy_type = str(proxy_col.get("type", "")).lower() if proxy_col else ""
+                dialect_name = str(getattr(bind.dialect, "name", "")).lower()
+                if ("char" in proxy_type) and dialect_name.startswith("mysql"):
+                    db.exec(text("ALTER TABLE integration_settings MODIFY COLUMN proxy_entries LONGTEXT NULL"))
+                    db.commit()
+    except Exception as e:
+        logger.warning(f"[integration-settings] schema check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _integration_schema_checked = True
 
 # -----------------------------------------------------------------------------
 # Activity logging (global)
@@ -1146,6 +1185,93 @@ def verify_sso_token(payload: Dict[str, Any] = Body(...)):
     if not token:
         raise HTTPException(status_code=400, detail="Missing token")
     raise HTTPException(status_code=501, detail="SSO is not configured on this backend")
+
+
+@router.get("/api/settings/integrations/web-proxy", tags=["Settings"])
+def get_web_proxy_integration_settings(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
+    _ensure_integration_schema(db)
+    row = db.exec(
+        select(IntegrationSettingDB).where(
+            IntegrationSettingDB.key == WEB_PROXY_SETTING_KEY
+        )
+    ).first()
+    enabled = bool(row.is_enabled) if row else False
+    return {
+        "integration": WEB_PROXY_SETTING_KEY,
+        "enabled": enabled,
+        "proxy_entries": (str(row.proxy_entries).strip() if row and row.proxy_entries else ""),
+        "source": ("database" if row else None),
+        "updated_at": row.updated_at.isoformat() if row and row.updated_at else None,
+        "updated_by_email": row.updated_by_email if row else None,
+    }
+
+
+@router.put("/api/settings/integrations/web-proxy", tags=["Settings"])
+def update_web_proxy_integration_settings(
+    payload: Dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if "enabled" not in (payload or {}):
+        raise HTTPException(status_code=400, detail="Field 'enabled' is required")
+
+    enabled_val = payload.get("enabled")
+    if not isinstance(enabled_val, bool):
+        raise HTTPException(status_code=400, detail="Field 'enabled' must be boolean")
+    proxy_entries_val = str((payload or {}).get("proxy_entries") or "").strip()
+    if enabled_val and not proxy_entries_val:
+        raise HTTPException(
+            status_code=400,
+            detail="Field 'proxy_entries' is required when web proxy is enabled",
+        )
+
+    _ensure_integration_schema(db, force=True)
+    row = db.exec(
+        select(IntegrationSettingDB).where(
+            IntegrationSettingDB.key == WEB_PROXY_SETTING_KEY
+        )
+    ).first()
+    if not row:
+        row = IntegrationSettingDB(
+            key=WEB_PROXY_SETTING_KEY,
+            is_enabled=enabled_val,
+            proxy_entries=proxy_entries_val,
+        )
+    else:
+        row.is_enabled = enabled_val
+        row.proxy_entries = proxy_entries_val
+
+    row.updated_at = utc_now()
+    row.updated_by_user_id = getattr(current_user, "id", None)
+    row.updated_by_email = getattr(current_user, "email", None)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="integration",
+        action="WEB_PROXY_UPDATE",
+        description=f"Web proxy {'enabled' if enabled_val else 'disabled'}",
+        details={
+            "integration": WEB_PROXY_SETTING_KEY,
+            "enabled": enabled_val,
+            "proxy_entries_count": len([e for e in proxy_entries_val.split(",") if e.strip()]),
+        },
+    )
+
+    return {
+        "integration": WEB_PROXY_SETTING_KEY,
+        "enabled": bool(row.is_enabled),
+        "proxy_entries": str(row.proxy_entries or ""),
+        "source": "database",
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "updated_by_email": row.updated_by_email,
+    }
 
 
 @router.get("/api/activity", response_model=Dict, tags=["Activity"])

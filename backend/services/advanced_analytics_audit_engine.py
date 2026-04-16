@@ -2028,8 +2028,7 @@ class AdvancedAnalyticsAuditEngine:
                     scroll_cta_mis = []
                 if scroll_cta_mis:
                     audit_log.warning(
-                        'GA4 "scroll" event includes CTA parameters for "%s"; use a click event name for the CTA tag.',
-                        text,
+                        f'GA4 "scroll" event includes CTA parameters for "{text}"; use a click event name for the CTA tag.'
                     )
                     scenarios.append({
                         "scenario_id": "gtm_cta_scroll_event_name_mismatch",
@@ -2182,10 +2181,8 @@ class AdvancedAnalyticsAuditEngine:
             ]
             if not proof_hits:
                 audit_log.info(
-                    "GTM CTA strict proof: no click/download/submit GA4 event after click for CTA=%r; "
-                    "observed_non_baseline=%s",
-                    text,
-                    [_ga4_hit_event_norm(e) for e in new_events[:5]],
+                    f"GTM CTA strict proof: no click/download/submit GA4 event after click for CTA={text!r}; "
+                    f"observed_non_baseline={[_ga4_hit_event_norm(e) for e in new_events[:5]]}"
                 )
                 scenarios.append({
                     "scenario_id": "gtm_cta_tracking_missing",

@@ -1,10 +1,12 @@
 """Tests for GA4 batched collect scroll detection (scroll_depth_analyzer)."""
 
 from services.scroll_depth_analyzer import (
+    GA4_TYPE,
     _aa_beacon_pev2,
     _build_analysis_result,
     _compute_websdk_scroll_milestones,
     _ga4_request_contains_scroll_event,
+    _ga4_scroll_events_include_depth_at_least,
     _is_ga4_scroll_hit,
     _parse_ga4_event_from_request,
 )
@@ -31,6 +33,64 @@ def test_embedur_style_ep_params_without_en_in_first_position():
         "&ep.event_category=Page%20Scroll&ep.event_action=Scroll&ep.event_label=75%25"
     )
     assert _ga4_request_contains_scroll_event("https://www.google-analytics.com/g/collect?v=2", body)
+
+
+def test_ga4_scroll_events_include_depth_at_least_detects_100():
+    ev = [
+        {"type": GA4_TYPE, "is_scroll_event": True, "percents": [25, 50], "percent": "25"},
+        {"type": GA4_TYPE, "is_scroll_event": True, "percents": [100], "percent": "100"},
+    ]
+    assert _ga4_scroll_events_include_depth_at_least(ev, 100) is True
+    assert _ga4_scroll_events_include_depth_at_least(ev, 101) is False
+
+
+def test_timbertech_style_en_scroll_25_scroll_50_in_one_collect():
+    """Custom GA4 event names scroll_25 + scroll_50 batched in one POST (depth in en, not epn.percent_scrolled)."""
+    body = "tid=G-0XBNC3VWWJ&dl=https%3A%2F%2Fwww.timbertech.com%2F&en=scroll_25&_tu=CA&en=scroll_50"
+    assert _ga4_request_contains_scroll_event("https://www.google-analytics.com/g/collect?v=2", body)
+    parsed = _parse_ga4_event_from_request(
+        "https://www.google-analytics.com/g/collect?v=2", body
+    )
+    assert parsed.get("percents") == [25, 50]
+    assert _is_ga4_scroll_hit("https://www.google-analytics.com/g/collect?v=2", body, parsed)
+    scroll = [
+        {
+            "type": "GA4",
+            "is_scroll_event": True,
+            "percent": parsed.get("percent"),
+            "percents": parsed.get("percents") or [],
+        }
+    ]
+    r = _build_analysis_result([], scroll, audit_mode="gtm")
+    assert r["ga4_scroll_percents"] == ["25", "50"]
+    assert r["ga4_scroll_milestones"]["25"] is True
+    assert r["ga4_scroll_milestones"]["50"] is True
+
+
+def test_batched_scroll_one_post_collects_all_ep_event_label_percents():
+    """GTM may send two scroll events in one collect body; both labels must count for milestones."""
+    body = (
+        "tid=G-DYDLJFFF8E&en=Scroll&ep.event_name=Scroll%20Depth&ep.event_category=Page%20Scroll"
+        "&ep.event_action=Scroll&ep.event_label=50%25&ep.pageURL=https%3A%2F%2Fexample.com%2F"
+        "&en=Scroll&ep.event_name=Scroll%20Depth&ep.event_category=Page%20Scroll"
+        "&ep.event_action=Scroll&ep.event_label=75%25&ep.pageURL=https%3A%2F%2Fexample.com%2F"
+    )
+    parsed = _parse_ga4_event_from_request(
+        "https://www.google-analytics.com/g/collect?v=2", body
+    )
+    assert parsed.get("percents") == [50, 75]
+    scroll = [
+        {
+            "type": "GA4",
+            "is_scroll_event": True,
+            "percent": parsed.get("percent"),
+            "percents": parsed.get("percents") or [],
+        }
+    ]
+    r = _build_analysis_result([], scroll, audit_mode="gtm")
+    assert r["ga4_scroll_percents"] == ["50", "75"]
+    assert r["ga4_scroll_milestones"]["50"] is True
+    assert r["ga4_scroll_milestones"]["75"] is True
 
 
 def test_is_ga4_scroll_hit_uses_batch_not_only_first_parsed():
@@ -60,10 +120,19 @@ def test_websdk_milestones_bucket_25_covers_first_threshold_only():
     assert m["websdk_scroll_milestones"] == {"25": True, "75": False, "100": False}
 
 
-def test_gtm_scroll_pass_requires_depth_milestone():
-    scroll = [{"type": "GA4", "is_scroll_event": True, "percent": None}]
+def test_gtm_scroll_tracking_present_without_depth_is_warn():
+    scroll = [{"type": "GA4", "is_scroll_event": True, "percent": None, "percents": []}]
+    r = _build_analysis_result([], scroll, audit_mode="gtm")
+    assert r["result"] == "WARN"
+    assert r["ga4_scroll_count"] == 1
+    assert r["ga4_scroll_milestones_met_count"] == 0
+
+
+def test_gtm_scroll_fail_when_no_scroll_hits():
+    scroll = [{"type": "GA4", "is_scroll_event": False, "percent": None, "percents": []}]
     r = _build_analysis_result([], scroll, audit_mode="gtm")
     assert r["result"] == "FAIL"
+    assert r["ga4_scroll_count"] == 0
     assert r["ga4_scroll_milestones_met_count"] == 0
 
 
