@@ -486,6 +486,7 @@ class AdvancedAnalyticsAuditEngine:
                         "audit_mode": scroll_results.get("audit_mode"),
                         "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                         "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
+                        "adobe_analytics_scroll_pev2_count": scroll_results.get('adobe_analytics_scroll_pev2_count', 0),
                         "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
                         "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
                         "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
@@ -753,6 +754,7 @@ class AdvancedAnalyticsAuditEngine:
                     "audit_mode": scroll_results.get("audit_mode"),
                     "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                     "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
+                    "adobe_analytics_scroll_pev2_count": scroll_results.get('adobe_analytics_scroll_pev2_count', 0),
                     "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
                     "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
                     "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
@@ -3635,10 +3637,14 @@ class AdvancedAnalyticsAuditEngine:
                 "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate scroll tracking manually for this page."
             }
 
-        audit_mode = (scroll_results.get("audit_mode") or ("gtm" if self.audit_type == "gtm" else "adobe")).strip().lower()
+        audit_mode = (
+            scroll_results.get("audit_mode")
+            or ("gtm" if self.audit_type == "gtm" else "adobe_launch")
+        ).strip().lower()
         scroll_result = scroll_results.get('result')
         scroll_events = scroll_results.get('scroll_events_count', 0)
         aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
+        aa_pev2_scroll = scroll_results.get('adobe_analytics_scroll_pev2_count', 0)
         websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
         ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
         ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
@@ -3669,6 +3675,12 @@ class AdvancedAnalyticsAuditEngine:
                     "Scroll-classified GA4 hits were seen but no 25/50/75/100% depth milestones were confirmed. "
                     + (ga4_ms_summary or "Milestone summary unavailable.")
                 )
+            elif audit_mode == "adobe_launch" and aa_scroll > 0 and aa_pev2_scroll == 0:
+                details = (
+                    "Scroll depth analysis: Adobe /b/ss/ calls were seen while scrolling, "
+                    "but no beacon had pev2 indicating a scroll hit (e.g. pev2=scroll 75). "
+                    f"AA /b/ss/ calls={aa_scroll}, pev2 scroll hits={aa_pev2_scroll}."
+                )
             else:
                 details = (
                     "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
@@ -3682,6 +3694,7 @@ class AdvancedAnalyticsAuditEngine:
         evidence = [
             f"Scroll events: {scroll_events}",
             f"Adobe Analytics: {aa_scroll}",
+            f"Adobe Analytics pev2 scroll: {aa_pev2_scroll}",
             f"WebSDK: {websdk_scroll}",
             f"GA4: {ga4_scroll}",
             f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
@@ -3899,7 +3912,7 @@ class AdvancedAnalyticsAuditEngine:
                 if self.audit_type == "gtm"
                 else "aep_websdk"
                 if self.audit_type == "aep_websdk"
-                else "adobe"
+                else "adobe_launch"
             )
             results = await run_scroll_depth_analysis(self.page, url, self.audit_logger, audit_mode=mode)
             self.audit_logger.info(

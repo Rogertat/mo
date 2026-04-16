@@ -1,6 +1,7 @@
 """Tests for GA4 batched collect scroll detection (scroll_depth_analyzer)."""
 
 from services.scroll_depth_analyzer import (
+    _aa_beacon_pev2,
     _build_analysis_result,
     _compute_websdk_scroll_milestones,
     _ga4_request_contains_scroll_event,
@@ -79,3 +80,54 @@ def test_gtm_scroll_pass_when_all_milestones_from_single_percent():
     r = _build_analysis_result([], scroll, audit_mode="gtm")
     assert r["result"] == "PASS"
     assert r["ga4_scroll_milestones_all_met"] is True
+
+
+_AA = "Adobe Analytics"
+
+
+def test_adobe_launch_pass_requires_pev2_scroll_on_b_ss():
+    scroll = [
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 75",
+            "is_aa_scroll_beacon": True,
+        }
+    ]
+    r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
+    assert r["result"] == "PASS"
+    assert r["adobe_analytics_scroll_pev2_count"] == 1
+
+
+def test_adobe_launch_fail_when_b_ss_without_scroll_pev2():
+    scroll = [
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "page view",
+            "is_aa_scroll_beacon": False,
+        }
+    ]
+    r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
+    assert r["result"] == "FAIL"
+    assert r["adobe_analytics_scroll_count"] == 1
+    assert r["adobe_analytics_scroll_pev2_count"] == 0
+
+
+def test_adobe_mode_still_passes_any_b_ss_without_pev2_check():
+    scroll = [
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "page view",
+            "is_aa_scroll_beacon": False,
+        }
+    ]
+    r = _build_analysis_result([], scroll, audit_mode="adobe")
+    assert r["result"] == "PASS"
+    assert r["adobe_analytics_scroll_pev2_count"] == 0
+
+
+def test_aa_beacon_pev2_reads_query_string():
+    u = "https://x.sc.omtrdc.net/b/ss/rsid/1?ns=1&pev2=scroll%2075&pe=lnk_o"
+    assert _aa_beacon_pev2(u, None) == "scroll 75"
