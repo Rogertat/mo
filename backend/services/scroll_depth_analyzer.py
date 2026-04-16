@@ -121,6 +121,72 @@ def _parse_percent_int(value):
     return v if 0 <= v <= 100 else None
 
 
+def _aa_beacon_pev2(req_url: str, post_data: str = None) -> str:
+    """Read pev2 from Adobe Analytics /b/ss/ query string or POST body (urlencoded)."""
+    try:
+        qs = parse_qs(urlparse(req_url or "").query)
+        v = _first(qs, "pev2")
+        if v:
+            return str(v).strip()
+    except Exception:
+        pass
+    if post_data and isinstance(post_data, str) and "pev2" in post_data:
+        try:
+            qs2 = parse_qs(post_data)
+            v = _first(qs2, "pev2")
+            if v:
+                return str(v).strip()
+        except Exception:
+            pass
+    return ""
+
+
+def _aa_pev2_indicates_scroll(pev2: str) -> bool:
+    """True when pev2 matches Launch/AppMeasurement scroll link hits (e.g. scroll 75)."""
+    if not pev2 or not str(pev2).strip():
+        return False
+    s = str(pev2).strip().lower()
+    return bool(re.search(r"\bscroll\b", s))
+
+
+def _parse_aa_pev2_scroll_depth(pev2: str):
+    """Return 0-100 depth from pev2 when it looks like 'scroll 75'; else None."""
+    if not pev2 or not _aa_pev2_indicates_scroll(pev2):
+        return None
+    m = re.search(r"\bscroll\D{0,12}(\d{1,3})\b", str(pev2).strip().lower())
+    if not m:
+        return None
+    try:
+        v = int(m.group(1))
+        return v if 0 <= v <= 100 else None
+    except ValueError:
+        return None
+
+
+def _compute_adobe_aa_pev2_milestones(scroll_events: list):
+    """25/75/100 coverage from classic AA pev2 scroll hits (matches WebSDK summary shape)."""
+    percents = []
+    for e in scroll_events or []:
+        if e.get("type") != ADOBE_ANALYTICS_TYPE or not e.get("is_aa_scroll_beacon"):
+            continue
+        p = _parse_aa_pev2_scroll_depth(e.get("aa_pev2") or "")
+        if p is not None:
+            percents.append(p)
+    m25 = any(p >= 25 for p in percents)
+    m75 = any(p >= 75 for p in percents)
+    m100 = any(p >= 100 for p in percents)
+    milestones = {"25": m25, "75": m75, "100": m100}
+    met_count = sum(1 for v in milestones.values() if v)
+    yn = lambda ok: "yes" if ok else "no"
+    summary = f"25%={yn(m25)}, 75%={yn(m75)}, 100%={yn(m100)}"
+    return {
+        "adobe_aa_scroll_milestones": milestones,
+        "adobe_aa_scroll_milestones_met_count": met_count,
+        "adobe_aa_scroll_milestones_all_met": met_count == 3,
+        "adobe_aa_scroll_milestones_summary": summary,
+    }
+
+
 def _bucket_scroll_percent(pct):
     """Bucket percent into 25/75/100 using thresholds."""
     if pct is None:
@@ -824,6 +890,7 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     audit_mode:
       - "gtm": GA4 milestones 25/50/75/100 -> PASS all met, WARN partial, FAIL none
       - "adobe": evaluate scroll depth using Adobe Analytics (/b/ss/) beacons during scroll
+      - "adobe_launch": /b/ss/ during scroll with pev2 indicating scroll (Launch/AppMeasurement)
       - "aep_websdk" / "aep": PASS when Web SDK Edge (/interact|/ee) or classic AA fires during scroll
     """
     audit_mode = (audit_mode or "adobe").strip().lower()
@@ -833,6 +900,13 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
         1
         for e in scroll_events
         if e.get("type") == ADOBE_ANALYTICS_TYPE and "/b/ss/" in (e.get("url") or "")
+    )
+    adobe_scroll_pev2 = sum(
+        1
+        for e in scroll_events
+        if e.get("type") == ADOBE_ANALYTICS_TYPE
+        and "/b/ss/" in (e.get("url") or "")
+        and e.get("is_aa_scroll_beacon")
     )
     websdk_scroll = sum(1 for e in scroll_events if e['type'] == WEBSDK_TYPE)
     ga4_scroll = sum(1 for e in scroll_events if e.get('type') == GA4_TYPE and e.get('is_scroll_event'))
@@ -883,6 +957,7 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     websdk_pct_sorted = sorted(set(websdk_percents))
     websdk_bkt_sorted = sorted(set(websdk_buckets))
     milestone_meta = _compute_websdk_scroll_milestones(websdk_pct_sorted, websdk_bkt_sorted)
+    adobe_aa_milestone_meta = _compute_adobe_aa_pev2_milestones(scroll_events)
 
     # GA4 milestone computation (GTM audit mode expects 25/50/75/100)
     ga4_pct_ints = []
@@ -915,6 +990,14 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
     elif audit_mode in ("aep_websdk", "aep"):
         # AEP Web SDK: Edge requests during scroll phase count; classic /b/ss/ still counts if present
         result = "PASS" if (websdk_scroll > 0 or adobe_scroll > 0) else "FAIL"
+    elif audit_mode == "adobe_launch":
+        # Adobe Launch audits: require classic /b/ss/ with pev2 scroll (not just any beacon)
+        result = "PASS" if adobe_scroll_pev2 > 0 else "FAIL"
+        if adobe_scroll > 0 and adobe_scroll_pev2 == 0:
+            logger.info(
+                "scroll_depth adobe_launch: %s /b/ss/ during scroll without pev2 scroll",
+                adobe_scroll,
+            )
     else:
         # Adobe mode: PASS only when Adobe Analytics beacon fires during scroll
         result = "PASS" if adobe_scroll > 0 else "FAIL"
@@ -926,11 +1009,13 @@ def _build_analysis_result(page_load_events: list, scroll_events: list, audit_mo
         'scroll_events': scroll_events,
         'scroll_events_count': len(scroll_events),
         'adobe_analytics_scroll_count': adobe_scroll,
+        'adobe_analytics_scroll_pev2_count': adobe_scroll_pev2,
         'websdk_scroll_count': websdk_scroll,
         'websdk_scroll_percents': websdk_pct_sorted,
         'websdk_scroll_buckets': websdk_bkt_sorted,
         'websdk_scroll_event_samples': websdk_scroll_event_samples,
         **milestone_meta,
+        **adobe_aa_milestone_meta,
         'ga4_scroll_count': ga4_scroll,
         'ga4_scroll_percents': sorted(set(ga4_percents)),
         **ga4_milestone_meta,
@@ -949,9 +1034,6 @@ async def run_scroll_depth_analysis(
     Returns a dict shaped similarly to the standalone output logic so it can
     be evaluated as PASS when scroll events are captured after initial load.
     Use audit_mode="aep_websdk" for AEP Edge-only sites (no /b/ss/ during scroll).
-
-    post_scroll_observe_max_seconds: after the scripted scroll, keep listening this many
-    seconds for delayed GA4 collect scroll hits (e.g. en=scroll_100). Default: 90 for gtm, 0 otherwise.
     """
     page_load_events = []
     scroll_events = []
@@ -973,7 +1055,14 @@ async def run_scroll_depth_analysis(
         nonlocal page_loaded
         req_url = request.url
         if _is_adobe_analytics(req_url):
-            event = {'type': ADOBE_ANALYTICS_TYPE, 'url': req_url}
+            pd = getattr(request, "post_data", None)
+            pev2 = _aa_beacon_pev2(req_url, pd)
+            event = {
+                'type': ADOBE_ANALYTICS_TYPE,
+                'url': req_url,
+                'aa_pev2': pev2,
+                'is_aa_scroll_beacon': _aa_pev2_indicates_scroll(pev2),
+            }
             if page_loaded:
                 scroll_events.append(event)
             else:
@@ -1057,7 +1146,9 @@ async def run_scroll_depth_analysis(
         if logger:
             logger.info(
                 f"[ScrollDepth] Result={result_dict['result']}, scroll_events={result_dict['scroll_events_count']}, "
-                f"AA={result_dict['adobe_analytics_scroll_count']}, WebSDK={result_dict['websdk_scroll_count']}"
+                f"AA={result_dict['adobe_analytics_scroll_count']}, "
+                f"AA_pev2_scroll={result_dict.get('adobe_analytics_scroll_pev2_count', 0)}, "
+                f"WebSDK={result_dict['websdk_scroll_count']}"
             )
 
         return result_dict
