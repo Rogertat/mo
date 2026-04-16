@@ -37,6 +37,7 @@ import { analyticsToolToValidationType } from "@/lib/validation-analytics-type"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
+import { StatCardValue } from "@/components/stat-card-value"
 
 
 const getStatusIcon = (status: string) => {
@@ -123,6 +124,7 @@ const analyticsToolSearchText = (toolRaw: unknown): string => {
 
 export default function XrapperPage() {
   const [projects, setProjects] = useState<Project[]>([])
+  const [isProjectsLoading, setIsProjectsLoading] = useState(true)
   const navigate = useNavigate()
 
   const [searchTerm, setSearchTerm] = useState("")
@@ -136,6 +138,7 @@ export default function XrapperPage() {
   // State for validated projects count
   const [validatedProjectsCount, setValidatedProjectsCount] = useState<number>(0)
   const [validationInitiatedCount, setValidationInitiatedCount] = useState<number>(0)
+  const [isCountsLoading, setIsCountsLoading] = useState(true)
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress()
 
@@ -248,12 +251,16 @@ export default function XrapperPage() {
   // Helper function to fetch and process projects
   const fetchAndProcessProjects = async () => {
     console.log('🔄 Fetching projects for Xrapper dashboard...');
-    const fetchedProjects = await getProjects();
-    logProjectsData(fetchedProjects, '📋 All fetched projects:');
-    
-    const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
-    logEligibleProjects(xrapperEligibleProjects);
-    setProjects(xrapperEligibleProjects);
+    try {
+      const fetchedProjects = await getProjects();
+      logProjectsData(fetchedProjects, '📋 All fetched projects:');
+      
+      const xrapperEligibleProjects = filterEligibleProjects(fetchedProjects);
+      logEligibleProjects(xrapperEligibleProjects);
+      setProjects(xrapperEligibleProjects);
+    } finally {
+      setIsProjectsLoading(false)
+    }
   };
 
   // Helper function to refresh projects (used in broadcast listener)
@@ -267,9 +274,13 @@ export default function XrapperPage() {
   };
 
   const fetchValidationCounts = useCallback(async () => {
-    const counts = await getXrapperValidatedProjectsCount();
-    setValidationInitiatedCount(counts.validation_initiated_count ?? 0);
-    setValidatedProjectsCount(counts.validated_projects_count ?? 0);
+    try {
+      const counts = await getXrapperValidatedProjectsCount();
+      setValidationInitiatedCount(counts.validation_initiated_count ?? 0);
+      setValidatedProjectsCount(counts.validated_projects_count ?? 0);
+    } finally {
+      setIsCountsLoading(false)
+    }
   }, []);
 
   // Helper function to handle broadcast messages
@@ -428,9 +439,11 @@ export default function XrapperPage() {
             <Play className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">
-              {validationInitiatedCount}
-            </div>
+            <StatCardValue
+              isLoading={isCountsLoading}
+              value={validationInitiatedCount}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
         <Card>
@@ -439,9 +452,11 @@ export default function XrapperPage() {
             <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">
-              {validatedProjectsCount}
-            </div>
+            <StatCardValue
+              isLoading={isCountsLoading}
+              value={validatedProjectsCount}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
       </div>
@@ -868,96 +883,109 @@ export default function XrapperPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {paginatedProjects.map((project) => (
-                <TableRow key={project.id}>
-                  <TableCell className="font-medium pl-7">{project.name}</TableCell>
-                  <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
-                  <TableCell className="text-center">{project.platform}</TableCell>
-                  <TableCell className="text-center">{project.industry}</TableCell>
-                  <TableCell className="text-center">
-                    <Badge className={getStatusColor(getValidateStatus(project.validateStatus))}>
-                      {getValidateStatus(project.validateStatus)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-center">{project.createdDate}</TableCell>
-                  <TableCell className="text-center">
-                    {project.validateStatus === 100 ? (
-                      <Button
-                        variant="link"
-                        className="p-0 h-auto inline-flex items-center gap-1"
-                        onClick={() => {
-                          setValidationError(null)
-                          // Store project info for results page
-                          sessionStorage.setItem("xrapper_project_id", String(project.id))
-                          sessionStorage.setItem("xrapper_project_name", project.name)
-                          if (project.domain) {
-                            sessionStorage.setItem("xrapper_project_domain", project.domain)
-                          }
-                          sessionStorage.setItem("xrapper_view_only", "1")
-                          navigate("/validate/results")
-                        }}
-                      >
-                        <Eye className="h-4 w-4" />
-                        View
-                      </Button>
-                    ) : (
-                      <span className="text-muted-foreground">—</span>
-                    )}
-                  </TableCell>
-                  <TableCell className="text-center">
-                    <Button
-                      variant="link"
-                      className="p-0 h-auto"
-                      onClick={async () => {
-                        try {
-                          setValidationError(null)
-                          setShowValidationResults(false)
-                          setValidationResponse(null)
-                          setValidationResults(null)
-                          setValidationLogs(null)
-                          // Store project info for results page
-                          sessionStorage.setItem("xrapper_project_id", String(project.id));
-                          sessionStorage.setItem("xrapper_project_name", project.name);
-                          if (project.domain) {
-                            sessionStorage.setItem("xrapper_project_domain", project.domain);
-                          }
-                          sessionStorage.removeItem("xrapper_view_only")
-                          // Call the validation API (fire and forget)
-                          const normalizedProjectUrl = normalizeUrl(project.domain || '');
-                          const validationPayload = {
-                            project_id: project.id,
-                            website_url: normalizedProjectUrl || undefined,
-                            headless: false,
-                            validation_type: analyticsToolToValidationType(project.analyticsTool),
-                          }
-                          if (!startValidationRequest(validationPayload)) return
-                          navigate('/validate/results')
-                        } catch (error) {
-                          setValidationError(error instanceof Error ? error.message : 'Validation failed')
-                        }
-                      }}
-                      disabled={pythonServiceConnected === false}
-                    >
-                      Validate
-                    </Button>
+              {isProjectsLoading ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                    Loading projects...
                   </TableCell>
                 </TableRow>
-              ))}
+              ) : paginatedProjects.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                    No projects found
+                  </TableCell>
+                </TableRow>
+              ) : (
+                paginatedProjects.map((project) => (
+                  <TableRow key={project.id}>
+                    <TableCell className="font-medium pl-7">{project.name}</TableCell>
+                    <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
+                    <TableCell className="text-center">{project.platform}</TableCell>
+                    <TableCell className="text-center">{project.industry}</TableCell>
+                    <TableCell className="text-center">
+                      <Badge className={getStatusColor(getValidateStatus(project.validateStatus))}>
+                        {getValidateStatus(project.validateStatus)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-center">{project.createdDate}</TableCell>
+                    <TableCell className="text-center">
+                      {project.validateStatus === 100 ? (
+                        <Button
+                          variant="link"
+                          className="p-0 h-auto inline-flex items-center gap-1"
+                          onClick={() => {
+                            setValidationError(null)
+                            sessionStorage.setItem("xrapper_project_id", String(project.id))
+                            sessionStorage.setItem("xrapper_project_name", project.name)
+                            if (project.domain) {
+                              sessionStorage.setItem("xrapper_project_domain", project.domain)
+                            }
+                            sessionStorage.setItem("xrapper_view_only", "1")
+                            navigate("/validate/results")
+                          }}
+                        >
+                          <Eye className="h-4 w-4" />
+                          View
+                        </Button>
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <Button
+                        variant="link"
+                        className="p-0 h-auto"
+                        onClick={async () => {
+                          try {
+                            setValidationError(null)
+                            setShowValidationResults(false)
+                            setValidationResponse(null)
+                            setValidationResults(null)
+                            setValidationLogs(null)
+                            sessionStorage.setItem("xrapper_project_id", String(project.id));
+                            sessionStorage.setItem("xrapper_project_name", project.name);
+                            if (project.domain) {
+                              sessionStorage.setItem("xrapper_project_domain", project.domain);
+                            }
+                            sessionStorage.removeItem("xrapper_view_only")
+                            const normalizedProjectUrl = normalizeUrl(project.domain || '');
+                            const validationPayload = {
+                              project_id: project.id,
+                              website_url: normalizedProjectUrl || undefined,
+                              headless: false,
+                              validation_type: analyticsToolToValidationType(project.analyticsTool),
+                            }
+                            if (!startValidationRequest(validationPayload)) return
+                            navigate('/validate/results')
+                          } catch (error) {
+                            setValidationError(error instanceof Error ? error.message : 'Validation failed')
+                          }
+                        }}
+                        disabled={pythonServiceConnected === false}
+                      >
+                        Validate
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </div>
         {/* Pagination Controls */}
-        <ProjectPagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          totalCount={filteredAndSortedProjects.length}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setCurrentPage(1); // Reset to first page on page size change
-          }}
-        />
+        {!isProjectsLoading && filteredAndSortedProjects.length > 0 && (
+          <ProjectPagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalCount={filteredAndSortedProjects.length}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setCurrentPage(1); // Reset to first page on page size change
+            }}
+          />
+        )}
       </div>
     </div>
   )

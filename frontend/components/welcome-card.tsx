@@ -1,6 +1,7 @@
 "use client";
 
 import { Activity, TrendingUp, CheckCircle, Upload } from "lucide-react";
+import { StatCardValue } from "@/components/stat-card-value";
 
 interface WelcomeCardProps {
   readonly dashboardCounts: {
@@ -11,10 +12,11 @@ interface WelcomeCardProps {
   readonly deployStatusCount?: number;
   readonly validatedCount?: number;
   readonly deployCount?: number;
+  readonly isLoading?: boolean;
   readonly onCreateProject?: () => void;
 }
 
-export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedCount = 0, deployCount = 0, onCreateProject }: WelcomeCardProps) {
+export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedCount = 0, deployCount = 0, isLoading = false, onCreateProject }: WelcomeCardProps) {
   // Ensure dashboardCounts has default values
   const counts = dashboardCounts || { total_projects: 0, total_goals: 0, total_websites: 0 };
   
@@ -74,7 +76,7 @@ export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedC
                 </div>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-muted-foreground">{card.label}</p>
-                  <h3 className="text-2xl font-bold">{card.value}</h3>
+                  <StatCardValue isLoading={isLoading} value={card.value} className="text-2xl font-bold" />
                 </div>
               </div>
             );

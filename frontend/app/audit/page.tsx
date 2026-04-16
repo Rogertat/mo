@@ -49,6 +49,8 @@ export default function AuditPage() {
     initialAuditSessionId || null
   )
   const [projects, setProjects] = useState<any[]>([])
+  const [isProjectsLoading, setIsProjectsLoading] = useState(true)
+  const [hasLoadedProjectsOnce, setHasLoadedProjectsOnce] = useState(false)
   const hasCheckedInitialAuditStatusRef = useRef(false)
   const hasSwitchedToResultsRef = useRef(false)
   const hasRestoredFromStorageRef = useRef(false)
@@ -349,6 +351,9 @@ export default function AuditPage() {
   }
 
   const loadProjects = async () => {
+    if (!hasLoadedProjectsOnce) {
+      setIsProjectsLoading(true)
+    }
     try {
       const projectData = await AuditApiService.getProjects()
       console.log("Loaded projects:", projectData)
@@ -381,6 +386,9 @@ export default function AuditPage() {
     } catch (err) {
       console.error("Error loading projects:", err)
       setProjects([])
+    } finally {
+      setIsProjectsLoading(false)
+      setHasLoadedProjectsOnce(true)
     }
   }
   
@@ -697,6 +705,7 @@ export default function AuditPage() {
                    projectId={selectedProject?.id}
                    projectName={selectedProject?.title}
                    projects={projects}
+                   isLoading={isProjectsLoading}
                    onProjectRefresh={loadProjects}
                  />
                )}
