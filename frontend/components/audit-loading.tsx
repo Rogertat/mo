@@ -198,13 +198,15 @@ function extractParallelUrlProgressFromFormattedLogs(logs: string[]): {
 }
 
 function AuditPageProgressGrid({
-  totalPages,
+  totalPlannedPages,
+  plannedTotalResolved,
   completedPages,
   inProgressPages,
   pagesCrawled,
   isCancelled,
 }: {
-  totalPages: number
+  totalPlannedPages: number
+  plannedTotalResolved: boolean
   completedPages: number
   inProgressPages: number
   pagesCrawled: number
@@ -225,7 +227,16 @@ function AuditPageProgressGrid({
         <p className="mt-1 text-2xl font-semibold tabular-nums text-gray-900">
           {pagesCrawled}
         </p>
-        <p className="mt-1 text-xs text-gray-500">Of {totalPages} planned</p>
+        {isCancelled && !plannedTotalResolved ? (
+          <p className="mt-1 text-xs text-gray-500">Total pages not resolved</p>
+        ) : plannedTotalResolved ? (
+          <p className="mt-1 text-xs text-gray-500">Of {Math.max(1, totalPlannedPages)} planned</p>
+        ) : (
+          <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-gray-500">
+            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-gray-400" aria-hidden />
+            <span>Resolving unique page count</span>
+          </p>
+        )}
       </div>
       <div className="rounded-lg border border-gray-100 bg-white/90 px-3 py-4 text-center">
         <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
@@ -256,14 +267,30 @@ interface AuditLoadingProps {
   readonly auditType?: AuditType | string
 }
 
+function initialTotalUrlsFromDepth(d: string): number {
+  if (d === "single") return 1
+  const n = Number.parseInt(String(d), 10)
+  return Number.isFinite(n) && n > 0 ? n : 1
+}
+
+function initialPlannedResolvedFromDepth(d: string): boolean {
+  if (d === "single") return true
+  const n = Number.parseInt(String(d), 10)
+  return Number.isFinite(n) && n > 0
+}
+
 export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType = "adobe_launch" }: AuditLoadingProps) {
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
     new Date(d ?? Date.now()).toLocaleTimeString(undefined, { hour12: true})
+  const depthKey = depth ?? "10"
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Auditing")
-  const [totalUrls, setTotalUrls] = useState<number>(1)
+  const [totalUrls, setTotalUrls] = useState<number>(() => initialTotalUrlsFromDepth(depthKey))
+  const [plannedTotalResolved, setPlannedTotalResolved] = useState<boolean>(() =>
+    initialPlannedResolvedFromDepth(depthKey)
+  )
   const [completedUrls, setCompletedUrls] = useState<number>(0)
   const [inProgressUrls, setInProgressUrls] = useState<number>(0)
   const [currentUrlIndex, setCurrentUrlIndex] = useState<number>(0)
@@ -365,9 +392,19 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     // Start at 5% immediately; remaining progress will range 5–99 until finalization
     setProgress(5)
     setActivity("Auditing")
-    const plannedPages =
-      depth === "single" ? 1 : Math.max(1, Number.parseInt(String(depth), 10) || 10)
-    setTotalUrls(plannedPages)
+    const isSingle = depth === "single"
+    const parsedDepth = Number.parseInt(String(depth), 10)
+    const hasNumericPageDepth = !isSingle && Number.isFinite(parsedDepth) && parsedDepth > 0
+    if (isSingle) {
+      setTotalUrls(1)
+      setPlannedTotalResolved(true)
+    } else if (hasNumericPageDepth) {
+      setTotalUrls(parsedDepth)
+      setPlannedTotalResolved(true)
+    } else {
+      setTotalUrls(1)
+      setPlannedTotalResolved(false)
+    }
     setCompletedUrls(0)
     setCurrentUrlIndex(0)
     console.log('🔍 Audit depth:', depth, '| Multi-URL:', isMultiUrl)
@@ -481,7 +518,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
           fromText.completedUrls
         const currentIdxNext = fromData.currentUrlIndex ?? fromText.currentUrlIndex
 
-        if (totalNext !== undefined) setTotalUrls(totalNext)
+        if (totalNext !== undefined) {
+          setTotalUrls(totalNext)
+          setPlannedTotalResolved(true)
+        }
         if (completedNext !== undefined) setCompletedUrls(completedNext)
         if (currentIdxNext !== undefined) setCurrentUrlIndex(currentIdxNext)
         setInProgressUrls(fromParallel.inProgressCount)
@@ -677,6 +717,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       setProgress(100)
       setActivity("Completed")
     }
+    setPlannedTotalResolved(true)
     setCompletedUrls(totalUrlsRef.current)
     emitCompletionEvents(auditId)
   }
@@ -734,7 +775,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const updateUrlInformation = (statusData: any) => {
     if (statusData.total_urls != null) {
       const v = Number(statusData.total_urls)
-      if (Number.isFinite(v) && v > 0) setTotalUrls(Math.floor(v))
+      if (Number.isFinite(v) && v > 0) {
+        setTotalUrls(Math.floor(v))
+        setPlannedTotalResolved(true)
+      }
     }
     if (statusData.current_url_index != null) {
       const v = Number(statusData.current_url_index)
@@ -834,7 +878,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     }
   }, [logs])
 
-  const totalPagesSafe = Math.max(1, totalUrls)
+  const totalPagesSafe = plannedTotalResolved
+    ? Math.max(1, totalUrls)
+    : Math.max(1, completedUrls + inProgressUrls)
   const completedSafe = Math.min(Math.max(0, completedUrls), totalPagesSafe)
   const inProgressSafe = Math.min(
     Math.max(0, inProgressUrls),
@@ -858,7 +904,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
           </div>
 
           <AuditPageProgressGrid
-            totalPages={totalPagesSafe}
+            totalPlannedPages={Math.max(1, totalUrls)}
+            plannedTotalResolved={plannedTotalResolved}
             completedPages={completedSafe}
             inProgressPages={inProgressSafe}
             pagesCrawled={pagesCrawled}

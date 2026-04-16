@@ -457,13 +457,15 @@ export default function XrapperResultsPage() {
                           console.log(url, issues);
                           return (
                             <AccordionItem value={url} key={url}>
-                              <AccordionTrigger className="flex items-center justify-between">
-                                <span className="text-left">{url}</span>
+                              <AccordionTrigger className="w-full">
+                                <span className="min-w-0 flex-1 text-left break-all whitespace-normal pr-2">
+                                  {url}
+                                </span>
                                 <a 
                                   href={url} 
                                   target="_blank" 
                                   rel="noopener noreferrer"
-                                  className="text-blue-600 hover:text-blue-800 hover:underline cursor-pointer ml-2"
+                                  className="shrink-0 text-blue-600 hover:text-blue-800 hover:underline cursor-pointer ml-2"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   <ExternalLink className="h-4 w-4" />
