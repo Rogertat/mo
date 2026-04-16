@@ -474,6 +474,9 @@ class AepWebSdkAuditEngine:
                     "result": scroll_results.get("result"),
                     "scroll_events_count": scroll_results.get("scroll_events_count", 0),
                     "adobe_analytics_scroll_count": scroll_results.get("adobe_analytics_scroll_count", 0),
+                    "adobe_analytics_scroll_pev2_count": scroll_results.get("adobe_analytics_scroll_pev2_count", 0),
+                    "adobe_aa_scroll_milestones_summary": scroll_results.get("adobe_aa_scroll_milestones_summary", ""),
+                    "adobe_aa_scroll_milestones": scroll_results.get("adobe_aa_scroll_milestones", {}),
                     "websdk_scroll_count": scroll_results.get("websdk_scroll_count", 0),
                     "websdk_scroll_percents": scroll_results.get("websdk_scroll_percents", []),
                     "websdk_scroll_buckets": scroll_results.get("websdk_scroll_buckets", []),
@@ -1674,18 +1677,25 @@ class AepWebSdkAuditEngine:
         # Scroll depth (AEP Web SDK)
         if scroll_results:
             scroll_pass = scroll_results.get("result") == "PASS"
-            ms_summary = scroll_results.get("websdk_scroll_milestones_summary") or ""
+            aa_pev2_n = int(scroll_results.get("adobe_analytics_scroll_pev2_count", 0) or 0)
+            aa_ms_summary = (scroll_results.get("adobe_aa_scroll_milestones_summary") or "").strip()
+            ws_ms_summary = (scroll_results.get("websdk_scroll_milestones_summary") or "").strip()
             websdk_n = int(scroll_results.get("websdk_scroll_count", 0) or 0)
             all_ms = bool(scroll_results.get("websdk_scroll_milestones_all_met"))
             evidence = [
                 f"Scroll events: {scroll_results.get('scroll_events_count', 0)}",
+                f"Adobe AA pev2 scroll: {aa_pev2_n}",
                 f"WebSDK scroll: {websdk_n}",
             ]
-            if ms_summary:
-                evidence.append(f"WebSDK depth milestones: {ms_summary}")
+            if aa_pev2_n > 0 and aa_ms_summary:
+                evidence.append(f"Adobe AA pev2 depth milestones: {aa_ms_summary}")
+            elif websdk_n > 0 and ws_ms_summary:
+                evidence.append(f"WebSDK depth milestones: {ws_ms_summary}")
             details = "Scroll depth analysis completed for AEP Web SDK"
-            if ms_summary:
-                details = f"{details}. {ms_summary}"
+            if aa_pev2_n > 0 and aa_ms_summary:
+                details = f"{details}. {aa_ms_summary}"
+            elif websdk_n > 0 and ws_ms_summary:
+                details = f"{details}. {ws_ms_summary}"
             rec_ok = "Scroll depth analysis completed successfully"
             rec_fail = "Implement scroll depth tracking with AEP sendEvent"
             rec_partial = (

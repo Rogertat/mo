@@ -487,6 +487,8 @@ class AdvancedAnalyticsAuditEngine:
                         "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                         "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
                         "adobe_analytics_scroll_pev2_count": scroll_results.get('adobe_analytics_scroll_pev2_count', 0),
+                        "adobe_aa_scroll_milestones_summary": scroll_results.get('adobe_aa_scroll_milestones_summary', ''),
+                        "adobe_aa_scroll_milestones": scroll_results.get('adobe_aa_scroll_milestones', {}),
                         "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
                         "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
                         "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
@@ -755,6 +757,8 @@ class AdvancedAnalyticsAuditEngine:
                     "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                     "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
                     "adobe_analytics_scroll_pev2_count": scroll_results.get('adobe_analytics_scroll_pev2_count', 0),
+                    "adobe_aa_scroll_milestones_summary": scroll_results.get('adobe_aa_scroll_milestones_summary', ''),
+                    "adobe_aa_scroll_milestones": scroll_results.get('adobe_aa_scroll_milestones', {}),
                     "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
                     "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
                     "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
@@ -3647,6 +3651,7 @@ class AdvancedAnalyticsAuditEngine:
         ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
         ws_ms_summary = (scroll_results.get("websdk_scroll_milestones_summary") or "").strip()
         ga4_ms_summary = (scroll_results.get("ga4_scroll_milestones_summary") or "").strip()
+        aa_ms_summary = (scroll_results.get("adobe_aa_scroll_milestones_summary") or "").strip()
         if scroll_result == "PASS":
             status = "PASS"
         elif scroll_result == "WARN":
@@ -3658,13 +3663,17 @@ class AdvancedAnalyticsAuditEngine:
             details = "Scroll depth analysis completed"
             if audit_mode == "gtm" and ga4_ms_summary:
                 details = f"{details}. {ga4_ms_summary}"
-            elif audit_mode != "gtm" and ws_ms_summary:
+            elif aa_pev2_scroll > 0 and aa_ms_summary:
+                details = f"{details}. {aa_ms_summary}"
+            elif websdk_scroll > 0 and ws_ms_summary:
                 details = f"{details}. {ws_ms_summary}"
         elif status == "WARN":
             details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
             if audit_mode == "gtm" and ga4_ms_summary:
                 details = f"{details} {ga4_ms_summary}"
-            elif audit_mode != "gtm" and ws_ms_summary:
+            elif aa_pev2_scroll > 0 and aa_ms_summary:
+                details = f"{details} {aa_ms_summary}"
+            elif websdk_scroll > 0 and ws_ms_summary:
                 details = f"{details} {ws_ms_summary}"
         else:
             if audit_mode == "gtm" and ga4_scroll > 0:
@@ -3700,7 +3709,9 @@ class AdvancedAnalyticsAuditEngine:
             if ga4_ms_summary:
                 evidence.append(f"GA4 depth milestones: {ga4_ms_summary}")
         else:
-            if ws_ms_summary:
+            if aa_pev2_scroll > 0 and aa_ms_summary:
+                evidence.append(f"Adobe AA pev2 depth milestones: {aa_ms_summary}")
+            elif websdk_scroll > 0 and ws_ms_summary:
                 evidence.append(f"WebSDK depth milestones: {ws_ms_summary}")
 
         rec_pass = "Scroll tracking is working properly"

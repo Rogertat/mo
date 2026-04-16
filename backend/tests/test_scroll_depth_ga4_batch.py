@@ -200,3 +200,23 @@ def test_adobe_mode_still_passes_any_b_ss_without_pev2_check():
 def test_aa_beacon_pev2_reads_query_string():
     u = "https://x.sc.omtrdc.net/b/ss/rsid/1?ns=1&pev2=scroll%2075&pe=lnk_o"
     assert _aa_beacon_pev2(u, None) == "scroll 75"
+
+
+def test_adobe_aa_pev2_milestones_summary_matches_scroll_depths():
+    scroll = [
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 25",
+            "is_aa_scroll_beacon": True,
+        },
+        {
+            "type": _AA,
+            "url": "https://metrics.example.com/b/ss/rsid/1",
+            "aa_pev2": "scroll 100",
+            "is_aa_scroll_beacon": True,
+        },
+    ]
+    r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
+    s = r["adobe_aa_scroll_milestones_summary"]
+    assert "25%=yes" in s and "75%=yes" in s and "100%=yes" in s
