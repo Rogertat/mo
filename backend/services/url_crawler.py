@@ -1,9 +1,18 @@
 import asyncio
-import time
-from playwright.async_api import async_playwright
-from urllib.parse import urljoin, urlparse
-import sys
+from collections import deque
 import json
+import logging
+import re
+import sys
+import time
+from urllib.error import URLError
+from urllib.request import urlopen
+from urllib.parse import urljoin, urlparse
+from xml.etree import ElementTree as ET
+from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
+from crawl4ai.extraction_strategy import NoExtractionStrategy
+
+logger = logging.getLogger(__name__)
 
 
 def normalize_host(host: str) -> str:
@@ -26,6 +35,11 @@ def normalize_url(url):
     """
     # Parse the URL
     parsed = urlparse(url)
+    netloc = (parsed.netloc or "").lower()
+    if parsed.scheme == "http" and netloc.endswith(":80"):
+        netloc = netloc[:-3]
+    elif parsed.scheme == "https" and netloc.endswith(":443"):
+        netloc = netloc[:-4]
     path = parsed.path
     
     # Always remove trailing slash to normalize URLs
@@ -34,7 +48,7 @@ def normalize_url(url):
         path = path.rstrip('/')
     
     # Rebuild URL
-    normalized = f"{parsed.scheme}://{parsed.netloc}{path}"
+    normalized = f"{parsed.scheme.lower()}://{netloc}{path}"
     if parsed.query:
         normalized += f"?{parsed.query}"
     
@@ -106,6 +120,167 @@ def is_analyzable_url(url):
     
     return True
 
+
+def host_matches_scope(link_host: str, input_host: str) -> bool:
+    """Match same domain or subdomain scope."""
+    if not link_host or not input_host:
+        return False
+    return link_host == input_host or link_host.endswith(f".{input_host}")
+
+
+def _extract_local_name(tag: str) -> str:
+    """Return XML local name without namespace."""
+    return tag.rsplit("}", 1)[-1] if "}" in tag else tag
+
+
+def _read_text_url(url: str, timeout_sec: int = 12):
+    """Fetch URL content as text (best effort)."""
+    try:
+        with urlopen(url, timeout=timeout_sec) as response:  # nosec B310
+            content_type = (response.headers.get("Content-Type") or "").lower()
+            body = response.read()
+            charset = "utf-8"
+            if "charset=" in content_type:
+                charset = content_type.split("charset=", 1)[1].split(";", 1)[0].strip() or "utf-8"
+            return body.decode(charset, errors="replace")
+    except (URLError, TimeoutError, OSError):
+        return None
+
+
+def _extract_links_from_html(html: str, base_url: str):
+    """Extract absolute links from HTML href attributes."""
+    links = []
+    for match in re.finditer(r'href=["\']([^"\']+)["\']', html or "", re.I):
+        raw = (match.group(1) or "").strip()
+        if not raw:
+            continue
+        lowered = raw.lower()
+        if lowered.startswith(("javascript:", "mailto:", "tel:")):
+            continue
+        try:
+            links.append(normalize_url(urljoin(base_url, raw)))
+        except Exception:
+            continue
+    return links
+
+
+async def _crawl_html_with_retry(
+    crawler: AsyncWebCrawler,
+    target_url: str,
+    run_cfg: CrawlerRunConfig,
+    max_attempts: int = 3,
+):
+    """Run crawl4ai with bounded retries and return html/status/final_url."""
+    last_error = None
+    for attempt in range(1, max_attempts + 1):
+        try:
+            result = await asyncio.wait_for(crawler.arun(url=target_url, config=run_cfg), timeout=70)
+            if getattr(result, "success", False):
+                return (
+                    result.html or "",
+                    getattr(result, "status_code", None),
+                    getattr(result, "url", target_url) or target_url,
+                    attempt - 1,
+                    None,
+                )
+            last_error = RuntimeError(
+                f"crawl4ai unsuccessful status={getattr(result, 'status_code', None)}"
+            )
+        except Exception as crawl_error:
+            last_error = crawl_error
+        if attempt < max_attempts:
+            await asyncio.sleep(min(2 * attempt, 5))
+    return "", None, target_url, max_attempts - 1, last_error
+
+
+async def _discover_sitemap_urls(base_url: str, input_host: str, max_links: int, audit_logger=None):
+    """Discover URLs from sitemap files and robots.txt sitemap declarations."""
+    discovered = set()
+    parsed_base = urlparse(base_url)
+    site_root = f"{parsed_base.scheme}://{parsed_base.netloc}"
+
+    sitemap_candidates = [
+        f"{site_root}/sitemap.xml",
+        f"{site_root}/sitemap_index.xml",
+        f"{site_root}/sitemap-index.xml",
+        f"{site_root}/sitemap/sitemap.xml",
+    ]
+
+    robots_url = f"{site_root}/robots.txt"
+    robots_text = await asyncio.to_thread(_read_text_url, robots_url)
+    if robots_text:
+        for line in robots_text.splitlines():
+            line = line.strip()
+            if line.lower().startswith("sitemap:"):
+                sitemap_url = line.split(":", 1)[1].strip()
+                if sitemap_url:
+                    sitemap_candidates.append(urljoin(f"{site_root}/", sitemap_url))
+
+    queue = deque(dict.fromkeys(sitemap_candidates))
+    visited_sitemaps = set()
+    while queue and len(discovered) < max_links:
+        sitemap_url = queue.popleft()
+        if sitemap_url in visited_sitemaps:
+            continue
+        visited_sitemaps.add(sitemap_url)
+
+        sitemap_text = await asyncio.to_thread(_read_text_url, sitemap_url)
+        if not sitemap_text:
+            continue
+
+        try:
+            root = ET.fromstring(sitemap_text)
+        except ET.ParseError:
+            continue
+
+        root_name = _extract_local_name(root.tag).lower()
+        if root_name == "sitemapindex":
+            for node in root.iter():
+                if _extract_local_name(node.tag).lower() != "loc":
+                    continue
+                child_sitemap = (node.text or "").strip()
+                if child_sitemap and child_sitemap not in visited_sitemaps:
+                    queue.append(child_sitemap)
+            continue
+
+        if root_name != "urlset":
+            continue
+
+        for node in root.iter():
+            if _extract_local_name(node.tag).lower() != "loc":
+                continue
+            raw_url = (node.text or "").strip()
+            if not raw_url:
+                continue
+            parsed_url = urlparse(raw_url)
+            link_host = normalize_host(parsed_url.netloc)
+            if parsed_url.scheme not in ("http", "https") or not host_matches_scope(link_host, input_host):
+                continue
+            if not is_analyzable_url(raw_url):
+                continue
+            clean_url = remove_tracking_params(raw_url)
+            discovered.add(normalize_url(clean_url))
+            if len(discovered) >= max_links:
+                break
+
+    logger.info(
+        "Crawler: sitemap discovery completed base_url=%s sitemap_files=%s sitemap_urls=%s",
+        base_url,
+        len(visited_sitemaps),
+        len(discovered),
+    )
+    if audit_logger:
+        audit_logger.info(
+            "Crawler: sitemap discovery completed",
+            {
+                "event": "crawler_sitemap_done",
+                "crawl_url": base_url,
+                "sitemap_files": len(visited_sitemaps),
+                "sitemap_urls": len(discovered),
+            },
+        )
+    return discovered
+
 async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
     """
     Crawls a single page and extracts all same-domain URLs.
@@ -122,210 +297,241 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
     input_host = normalize_host(parsed_input.netloc)
     input_scheme = parsed_input.scheme or "https"
     
-    # Set to store unique URLs
     unique_urls = set()
+    pages_crawled = 0
 
     # Counters must be defined outside try so failures still log safely
-    filtered_out = 0
     non_http = 0
     other_domain = 0
     non_analyzable = 0
     tracking_stripped = 0
-    
-    async with async_playwright() as p:
-        # Launch browser
-        browser = await p.chromium.launch(headless=True)
-        page = await browser.new_page()
-        
-        try:
-            if audit_logger:
-                audit_logger.info(
-                    "Crawler: starting URL discovery",
-                    {
-                        "event": "crawler_start",
-                        "crawl_url": url,
-                        "host": input_host,
-                    },
-                )
-            
-            # Navigate to the page
-            nav_start = time.time()
-            # Some modern sites never reach "networkidle" due to long-polling, personalization, etc.
-            # Use domcontentloaded for reliability, then wait briefly for network to settle (best-effort).
-            resp = await page.goto(url, wait_until="domcontentloaded", timeout=60000)
-            try:
-                await page.wait_for_load_state("networkidle", timeout=8000)
-            except Exception:
-                # Best-effort only; continue even if network never becomes idle
-                pass
-            nav_ms = int((time.time() - nav_start) * 1000)
-            if audit_logger:
-                audit_logger.info(
-                    "Crawler: page loaded",
-                    {
-                        "event": "crawler_loaded",
-                        "crawl_url": url,
-                        "final_url": getattr(page, "url", None),
-                        "status": getattr(resp, "status", None) if resp else None,
-                        "navigation_ms": nav_ms,
-                    },
-                )
-            
-            # Extract links primarily from navigation elements, with a safe fallback
-            links = await page.evaluate("""
-                () => {
-                    // Define navigation selectors - comprehensive list
-                    const navSelectors = [
-                        'nav', 'header',
-                        '[role="navigation"]',
-                        '.nav', '.navigation', '.navbar', '.nav-bar',
-                        '.menu', '.main-menu', '.primary-menu', '.primary-nav',
-                        '.site-nav', '.site-navigation', '.site-menu',
-                        '.header-nav', '.header-menu', '.header-navigation',
-                        '.top-nav', '.top-menu', '.top-navigation',
-                        '.mega-menu', '.megamenu',
-                        '#nav', '#navigation', '#navbar', '#menu',
-                        '#main-menu', '#primary-menu', '#primary-nav',
-                        '#site-nav', '#site-navigation', '#site-menu',
-                        '#header-nav', '#header-menu', '#top-nav',
-                        '[class*="nav"]', '[class*="menu"]',
-                        '[id*="nav"]', '[id*="menu"]',
-                        '.desktop-nav', '.mobile-nav',
-                        '.global-nav', '.global-menu',
-                        '.utility-nav', '.utility-menu'
-                    ];
-                    
-                    const links = new Set();
-                    
-                    // Try each selector
-                    navSelectors.forEach(selector => {
-                        try {
-                            const elements = document.querySelectorAll(selector);
-                            elements.forEach(element => {
-                                // Get all links within this navigation element
-                                const anchors = element.querySelectorAll('a[href]');
-                                anchors.forEach(a => links.add(a.href));
-                            });
-                        } catch (e) {
-                            // Skip invalid selectors
-                        }
-                    });
+    navigation_failures = 0
+    retry_attempts_used = 0
 
-                    // Fallback: if we didn't find enough links in nav areas,
-                    // also collect all same-page anchors to better support
-                    // sites with custom or non-semantic navigation markup.
-                    if (links.size < 5) {
-                        const allAnchors = document.querySelectorAll('a[href]');
-                        allAnchors.forEach(a => {
-                            try {
-                                links.add(a.href);
-                            } catch (e) {
-                                // Ignore bad hrefs
-                            }
-                        });
-                    }
-                    
-                    return Array.from(links);
-                }
-            """)
+    if audit_logger:
+        audit_logger.info(
+            "Crawler: starting URL discovery",
+            {
+                "event": "crawler_start",
+                "crawl_url": url,
+                "host": input_host,
+            },
+        )
 
-            if isinstance(links, list) and len(links) > max_links:
-                # Avoid massive payloads / slowdowns on link-heavy pages
-                links = links[:max_links]
+    sitemap_urls = await _discover_sitemap_urls(url, input_host, max_links, audit_logger=audit_logger)
+    unique_urls.update(sitemap_urls)
+
+    queue = deque([url])
+    seen_pages = {normalize_url(remove_tracking_params(url))}
+    for sitemap_url in sitemap_urls:
+        if sitemap_url not in seen_pages:
+            seen_pages.add(sitemap_url)
+            queue.append(sitemap_url)
+        if len(queue) >= max_links:
+            break
+
+    browser_cfg = BrowserConfig(
+        browser_type="chromium",
+        headless=True,
+        verbose=False,
+        extra_args=[
+            "--no-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+            "--disable-extensions",
+        ],
+    )
+    run_cfg = CrawlerRunConfig(
+        cache_mode=CacheMode.BYPASS,
+        extraction_strategy=NoExtractionStrategy(),
+        page_timeout=60000,
+        wait_until="domcontentloaded",
+        scan_full_page=False,
+        simulate_user=False,
+        magic=False,
+    )
+
+    try:
+        async with AsyncWebCrawler(config=browser_cfg) as crawler:
+            while queue and len(unique_urls) < max_links:
+                current_url = queue.popleft()
+                pages_crawled += 1
+
+                nav_start = time.time()
+                html, status_code, final_url, retry_count, crawl_error = await _crawl_html_with_retry(
+                    crawler, current_url, run_cfg, max_attempts=3
+                )
+                retry_attempts_used += retry_count
+                if crawl_error is not None:
+                    navigation_failures += 1
+                    logger.warning(
+                        "Crawler: page navigation failed crawl_url=%s target_url=%s error=%s",
+                        url,
+                        current_url,
+                        str(crawl_error),
+                    )
+                    continue
+
+                nav_ms = int((time.time() - nav_start) * 1000)
                 if audit_logger:
-                    audit_logger.warning(
-                        "Crawler: link list truncated for performance",
+                    audit_logger.info(
+                        "Crawler: page loaded",
                         {
-                            "event": "crawler_links_truncated",
-                            "max_links": max_links,
-                            "original_count": len(links),
+                            "event": "crawler_loaded",
+                            "crawl_url": current_url,
+                            "final_url": final_url,
+                            "status": status_code,
+                            "navigation_ms": nav_ms,
                         },
                     )
-            if audit_logger:
-                audit_logger.info(
-                    "Crawler: extracted candidate links",
-                    {
-                        "event": "crawler_extracted_links",
-                        "count": len(links) if isinstance(links, list) else 0,
-                        "max_links": max_links,
-                    },
-                )
-            
-            # Process each link
-            for link in links:
-                # Convert relative URLs to absolute
-                absolute_url = urljoin(url, link)
-                
-                # Parse the URL
-                parsed_url = urlparse(absolute_url)
 
-                # Normalize scheme and host for comparison
-                link_scheme = parsed_url.scheme or input_scheme
-                link_host = normalize_host(parsed_url.netloc)
-                
-                # Treat same normalized host as same site and restrict to http/https
-                if link_host == input_host and link_scheme in ("http", "https"):
-                    # Check if URL is analyzable (not a file)
+                links = _extract_links_from_html(html, final_url or current_url)
+                raw_candidate_count = len(links)
+                if len(links) > max_links:
+                    links = links[:max_links]
+                    logger.info(
+                        "Crawler: link list truncated crawl_url=%s target_url=%s raw_candidates=%s kept=%s max_links=%s",
+                        url,
+                        current_url,
+                        raw_candidate_count,
+                        len(links),
+                        max_links,
+                    )
+                    if audit_logger:
+                        audit_logger.warning(
+                            "Crawler: link list truncated for performance",
+                            {
+                                "event": "crawler_links_truncated",
+                                "crawl_url": current_url,
+                                "max_links": max_links,
+                                "original_count": raw_candidate_count,
+                            },
+                        )
+                logger.info(
+                    "Crawler: candidate links from DOM crawl_url=%s target_url=%s candidate_count=%s max_links=%s",
+                    url,
+                    current_url,
+                    raw_candidate_count,
+                    max_links,
+                )
+                if audit_logger:
+                    audit_logger.info(
+                        "Crawler: extracted candidate links",
+                        {
+                            "event": "crawler_extracted_links",
+                            "crawl_url": current_url,
+                            "count": len(links),
+                            "max_links": max_links,
+                        },
+                    )
+
+                for absolute_url in links:
+                    parsed_url = urlparse(absolute_url)
+                    link_scheme = parsed_url.scheme or input_scheme
+                    link_host = normalize_host(parsed_url.netloc)
+
+                    if not host_matches_scope(link_host, input_host):
+                        other_domain += 1
+                        continue
+                    if link_scheme not in ("http", "https"):
+                        non_http += 1
+                        continue
                     if not is_analyzable_url(absolute_url):
                         non_analyzable += 1
                         continue
-                    
-                    # Remove tracking parameters
+
                     clean_url = remove_tracking_params(absolute_url)
                     if clean_url != absolute_url:
                         tracking_stripped += 1
-                    
-                    # Normalize URL (remove trailing slashes)
                     normalized_url = normalize_url(clean_url)
-                    
-                    unique_urls.add(normalized_url)
-                else:
-                    # Count reasons for filtering out
-                    if link_scheme not in ("http", "https"):
-                        non_http += 1
-                    elif link_host != input_host:
-                        other_domain += 1
-                    else:
-                        filtered_out += 1
-            
-        except Exception as e:
-            if audit_logger:
-                audit_logger.error(
-                    "Crawler: error crawling page",
-                    {
-                        "event": "crawler_error",
-                        "crawl_url": url,
-                        "error": str(e),
-                        "error_type": type(e).__name__,
-                    },
-                )
-        
-        finally:
-            await browser.close()
+                    if normalized_url not in unique_urls:
+                        unique_urls.add(normalized_url)
+                    if normalized_url not in seen_pages and len(seen_pages) < max_links:
+                        seen_pages.add(normalized_url)
+                        queue.append(normalized_url)
+
+                if pages_crawled % 25 == 0:
+                    logger.info(
+                        "Crawler: progress crawl_url=%s pages_crawled=%s queue_size=%s unique_urls=%s retries_used=%s nav_failures=%s",
+                        url,
+                        pages_crawled,
+                        len(queue),
+                        len(unique_urls),
+                        retry_attempts_used,
+                        navigation_failures,
+                    )
+                    if audit_logger:
+                        audit_logger.info(
+                            "Crawler: crawl progress",
+                            {
+                                "event": "crawler_progress",
+                                "crawl_url": url,
+                                "pages_crawled": pages_crawled,
+                                "queue_size": len(queue),
+                                "unique_urls": len(unique_urls),
+                                "retry_attempts_used": retry_attempts_used,
+                                "navigation_failures": navigation_failures,
+                            },
+                        )
+    except Exception as e:
+        logger.error(
+            "Crawler: error crawling page crawl_url=%s error_type=%s error=%s",
+            url,
+            type(e).__name__,
+            str(e),
+        )
+        if audit_logger:
+            audit_logger.error(
+                "Crawler: error crawling page",
+                {
+                    "event": "crawler_error",
+                    "crawl_url": url,
+                    "error": str(e),
+                    "error_type": type(e).__name__,
+                },
+            )
     
     # Convert set to sorted list
     url_list = sorted(list(unique_urls))
 
+    elapsed_ms = int((time.time() - start) * 1000)
+    logger.info(
+        "Crawler: URL discovery completed crawl_url=%s unique_urls=%s pages_crawled=%s elapsed_ms=%s "
+        "filtered_non_http=%s filtered_other_domain=%s filtered_non_analyzable=%s tracking_params_stripped=%s "
+        "retry_attempts_used=%s navigation_failures=%s",
+        url,
+        len(url_list),
+        pages_crawled,
+        elapsed_ms,
+        non_http,
+        other_domain,
+        non_analyzable,
+        tracking_stripped,
+        retry_attempts_used,
+        navigation_failures,
+    )
     if audit_logger:
-        elapsed_ms = int((time.time() - start) * 1000)
         audit_logger.info(
             "Crawler: URL discovery completed",
             {
                 "event": "crawler_done",
                 "crawl_url": url,
                 "unique_urls": len(url_list),
+                "pages_crawled": pages_crawled,
                 "filtered": {
                     "non_http": non_http,
                     "other_domain": other_domain,
                     "non_analyzable": non_analyzable,
                     "tracking_params_stripped": tracking_stripped,
+                    "navigation_failures": navigation_failures,
+                    "retry_attempts_used": retry_attempts_used,
                 },
                 "elapsed_ms": elapsed_ms,
                 # Don't send full list (can be huge); sample first few
                 "sample_urls": url_list[:10],
             },
         )
-    
+
     return url_list
 
 def main():
@@ -348,7 +554,7 @@ def main():
     
     # Print the JSON list
     print("\n" + urls_json)
-    print(f"\n✓ Successfully crawled {len(url_list)} unique URLs")
+    print(f"\nSuccessfully crawled {len(url_list)} unique URLs")
 
 if __name__ == "__main__":
     main()

@@ -224,19 +224,19 @@ function AuditPageProgressGrid({
         <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
           Pages crawled
         </p>
-        <p className="mt-1 text-2xl font-semibold tabular-nums text-gray-900">
-          {pagesCrawled}
-        </p>
+        {plannedTotalResolved ? (
+          <p className="mt-1 text-2xl font-semibold tabular-nums text-gray-900">
+            {Math.max(1, totalPlannedPages)}
+          </p>
+        ) : null}
         {isCancelled && !plannedTotalResolved ? (
           <p className="mt-1 text-xs text-gray-500">Total pages not resolved</p>
-        ) : plannedTotalResolved ? (
-          <p className="mt-1 text-xs text-gray-500">Of {Math.max(1, totalPlannedPages)} planned</p>
-        ) : (
+        ) : !plannedTotalResolved ? (
           <p className="mt-1 flex items-center justify-center gap-1.5 text-xs text-gray-500">
             <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-gray-400" aria-hidden />
             <span>Resolving unique page count</span>
           </p>
-        )}
+        ) : null}
       </div>
       <div className="rounded-lg border border-gray-100 bg-white/90 px-3 py-4 text-center">
         <p className="text-xs font-medium uppercase tracking-wide text-gray-400">
@@ -273,12 +273,6 @@ function initialTotalUrlsFromDepth(d: string): number {
   return Number.isFinite(n) && n > 0 ? n : 1
 }
 
-function initialPlannedResolvedFromDepth(d: string): boolean {
-  if (d === "single") return true
-  const n = Number.parseInt(String(d), 10)
-  return Number.isFinite(n) && n > 0
-}
-
 export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType = "adobe_launch" }: AuditLoadingProps) {
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
@@ -288,9 +282,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Auditing")
   const [totalUrls, setTotalUrls] = useState<number>(() => initialTotalUrlsFromDepth(depthKey))
-  const [plannedTotalResolved, setPlannedTotalResolved] = useState<boolean>(() =>
-    initialPlannedResolvedFromDepth(depthKey)
-  )
+  const [plannedTotalResolved, setPlannedTotalResolved] = useState<boolean>(false)
   const [completedUrls, setCompletedUrls] = useState<number>(0)
   const [inProgressUrls, setInProgressUrls] = useState<number>(0)
   const [currentUrlIndex, setCurrentUrlIndex] = useState<number>(0)
@@ -303,6 +295,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const totalUrlsRef = useRef(1)
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  const progressStorageKey = auditSessionId
+    ? `xelera:audit-loading-progress:${auditSessionId}`
+    : null
 
   const handleCancelClick = () => {
     if (!auditSessionId || isCancelling || isCancelled) return
@@ -377,7 +372,6 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   useEffect(() => {
     // Reset per-session incremental state to avoid skipping logs from new audits.
     lastLogIndexRef.current = 0
-    currentProgressRef.current = 5
     delayedLogTimersRef.current.forEach((timerId) => clearTimeout(timerId))
     delayedLogTimersRef.current = []
 
@@ -385,30 +379,112 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     const auditMode = isMultiUrl ? 'multi-URL' : 'single-page'
     const pageCount = isMultiUrl ? ` (${depth} pages)` : ''
     const startingMessage = `[${fmtUtc()}] Starting ${auditMode} audit${pageCount}`
-    setLogs([
+    const startingLogs = [
       startingMessage,
       `[${fmtUtc()}] Initializing audit engine...`
-    ])
-    // Start at 5% immediately; remaining progress will range 5–99 until finalization
-    setProgress(5)
-    setActivity("Auditing")
-    const isSingle = depth === "single"
-    const parsedDepth = Number.parseInt(String(depth), 10)
-    const hasNumericPageDepth = !isSingle && Number.isFinite(parsedDepth) && parsedDepth > 0
-    if (isSingle) {
-      setTotalUrls(1)
-      setPlannedTotalResolved(true)
-    } else if (hasNumericPageDepth) {
-      setTotalUrls(parsedDepth)
-      setPlannedTotalResolved(true)
-    } else {
-      setTotalUrls(1)
-      setPlannedTotalResolved(false)
+    ]
+
+    const restoreFromStorage = () => {
+      if (!progressStorageKey || typeof window === "undefined") return false
+      try {
+        const raw = window.sessionStorage.getItem(progressStorageKey)
+        if (!raw) return false
+        const saved = JSON.parse(raw) as {
+          progress?: number
+          activity?: string
+          totalUrls?: number
+          completedUrls?: number
+          inProgressUrls?: number
+          currentUrlIndex?: number
+        }
+        const savedProgress = Number(saved.progress)
+        if (!Number.isFinite(savedProgress)) return false
+        const normalizedProgress = Math.max(5, Math.min(100, Math.round(savedProgress)))
+        currentProgressRef.current = normalizedProgress
+        setProgress(normalizedProgress)
+        setActivity(
+          typeof saved.activity === "string" && saved.activity.trim()
+            ? saved.activity
+            : "Auditing"
+        )
+        if (Number.isFinite(Number(saved.totalUrls)) && Number(saved.totalUrls) > 0) {
+          setTotalUrls(Math.floor(Number(saved.totalUrls)))
+        }
+        if (Number.isFinite(Number(saved.completedUrls)) && Number(saved.completedUrls) >= 0) {
+          setCompletedUrls(Math.floor(Number(saved.completedUrls)))
+        }
+        if (Number.isFinite(Number(saved.inProgressUrls)) && Number(saved.inProgressUrls) >= 0) {
+          setInProgressUrls(Math.floor(Number(saved.inProgressUrls)))
+        }
+        if (Number.isFinite(Number(saved.currentUrlIndex)) && Number(saved.currentUrlIndex) >= 0) {
+          setCurrentUrlIndex(Math.floor(Number(saved.currentUrlIndex)))
+        }
+        return true
+      } catch {
+        return false
+      }
     }
-    setCompletedUrls(0)
-    setCurrentUrlIndex(0)
+
+    const restored = restoreFromStorage()
+    if (!restored) {
+      setLogs(startingLogs)
+      // Start at 5% immediately; remaining progress will range 5–99 until finalization
+      currentProgressRef.current = 5
+      setProgress(5)
+      setActivity("Auditing")
+    }
+    const plannedPages =
+      depth === "single" ? 1 : Math.max(1, Number.parseInt(String(depth), 10) || 10)
+    if (!restored) {
+      setTotalUrls(plannedPages)
+      setCompletedUrls(0)
+      setInProgressUrls(0)
+    }
+    if (!restored) {
+      setCurrentUrlIndex(0)
+    }
     console.log('🔍 Audit depth:', depth, '| Multi-URL:', isMultiUrl)
-  }, [depth, auditSessionId])
+  }, [depth, auditSessionId, progressStorageKey])
+
+  // Persist progress so navigation/remount can resume from real state.
+  useEffect(() => {
+    if (!progressStorageKey || typeof window === "undefined") return
+    try {
+      let existingProgress = 0
+      try {
+        const rawExisting = window.sessionStorage.getItem(progressStorageKey)
+        if (rawExisting) {
+          const parsedExisting = JSON.parse(rawExisting) as { progress?: number }
+          const value = Number(parsedExisting.progress)
+          if (Number.isFinite(value) && value > 0) existingProgress = Math.floor(value)
+        }
+      } catch {
+        // Ignore malformed previous payloads.
+      }
+      const progressToPersist = Math.max(existingProgress, Math.floor(progress))
+      window.sessionStorage.setItem(
+        progressStorageKey,
+        JSON.stringify({
+          progress: progressToPersist,
+          activity,
+          totalUrls,
+          completedUrls,
+          inProgressUrls,
+          currentUrlIndex,
+        })
+      )
+    } catch {
+      // Ignore private mode/quota errors.
+    }
+  }, [
+    progressStorageKey,
+    progress,
+    activity,
+    totalUrls,
+    completedUrls,
+    inProgressUrls,
+    currentUrlIndex,
+  ])
 
   useEffect(() => {
     totalUrlsRef.current = totalUrls
@@ -470,7 +546,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       if (progress === 0) {
         setActivity("Auditing")
       } else if (progress < 100) {
-        setActivity(`Processing URLs... ${progress}% complete`)
+        setActivity(`Auditing... ${progress}% complete`)
       } else if (progress === 100) {
         setActivity("Finalizing results...")
       }
@@ -527,8 +603,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
         setInProgressUrls(fromParallel.inProgressCount)
 
         // Always recompute progress, even if no new log lines arrived.
+        const prevProgress = currentProgressRef.current
         const newProgress = updateProgressFromLogs(allFormattedLogs)
-        if (newProgress > currentProgressRef.current) {
+        if (newProgress > prevProgress) {
           updateActivityFromProgress(newProgress)
         }
 
@@ -696,6 +773,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     const stepsPerUrl = STEP_PATTERNS.length
     const totalStepHits = countStepHits(logs, STEP_PATTERNS)
 
+    // If we can infer URL totals but detect no recognizable step signals yet,
+    // avoid pinning at 5% and let log growth drive interim progress.
+    if (totalUrlsDetected && completedUrlsDetected === 0 && totalStepHits === 0) {
+      return calculateProgressWithoutTotal(completedUrlsDetected, logs)
+    }
+
     // Calculate progress
     if (!totalUrlsDetected || totalUrlsDetected <= 0) {
       return calculateProgressWithoutTotal(completedUrlsDetected, logs)
@@ -724,6 +807,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
   // Helper: Calculate progress from backend status data
   const calculateProgressFromStatus = (statusData: any): number => {
+    const backendProgress = Number(statusData?.progress_percentage)
+    if (Number.isFinite(backendProgress) && backendProgress >= 0) {
+      if (backendProgress >= 100) return 100
+      return Math.max(5, Math.min(99, Math.round(backendProgress)))
+    }
+
     const tUrls = Number(statusData?.total_urls)
     const cUrls = Number(statusData?.completed_urls)
     const stepsPerUrl = Number(statusData?.steps_per_url)
@@ -760,7 +849,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     if (computedProgress === 0) {
       setActivity("Auditing")
     } else if (computedProgress < 100) {
-      setActivity(`Processing URLs... ${computedProgress}% complete`)
+      setActivity(`Auditing... ${computedProgress}% complete`)
     } else if (computedProgress === 100) {
       setActivity("Finalizing results...")
     }

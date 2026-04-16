@@ -7,6 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/use-toast"
 import { ApiClient } from "@/lib/api-config"
+import { ProjectPagination } from "@/components/project-pagination"
 import {
   Search,
   Download,
@@ -99,8 +100,11 @@ function CategoryIcon({ category }: { category: ActivityCategory }) {
 export function SettingsActivityLog() {
   const [rows, setRows] = useState<ActivityLogRow[]>([])
   const [isLoading, setIsLoading] = useState(false)
+  const [isExporting, setIsExporting] = useState(false)
   const [activitySearch, setActivitySearch] = useState("")
   const [categoryFilter, setCategoryFilter] = useState<ActivityCategory | "all">("all")
+  const [currentPage, setCurrentPage] = useState(1)
+  const [pageSize, setPageSize] = useState(10)
 
   const filtered = useMemo(() => {
     const q = activitySearch.trim().toLowerCase()
@@ -113,44 +117,100 @@ export function SettingsActivityLog() {
     })
   }, [rows, activitySearch, categoryFilter])
 
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize))
+  const paginatedRows = useMemo(() => {
+    const start = (currentPage - 1) * pageSize
+    return filtered.slice(start, start + pageSize)
+  }, [filtered, currentPage, pageSize])
+
   const handleRefresh = () => {
     void fetchActivities()
   }
 
-  const handleExport = () => {
-    if (filtered.length === 0) {
+  const mapActivities = (activities: any[]): ActivityLogRow[] =>
+    activities.map((a: any) => ({
+      id: a.id,
+      category: (a.category as ActivityCategory) ?? "project",
+      action: a.action,
+      description: a.description ?? "",
+      details: (a.details ?? {}) as Record<string, unknown>,
+      timestamp: a.created_at ?? new Date().toISOString(),
+      actor_email: a.actor_email ?? null,
+    }))
+
+  const fetchAllActivitiesForExport = async (): Promise<ActivityLogRow[]> => {
+    const batchSize = 500
+    const maxRows = 20000
+    const allRows: ActivityLogRow[] = []
+    let skip = 0
+
+    while (allRows.length < maxRows) {
+      const res = await ApiClient.get<{ activities?: any[] }>("/activity", {
+        category: categoryFilter,
+        search: activitySearch || undefined,
+        skip,
+        limit: batchSize,
+      })
+
+      const activities = Array.isArray(res?.activities) ? res.activities : []
+      if (activities.length === 0) break
+
+      allRows.push(...mapActivities(activities))
+      if (activities.length < batchSize) break
+      skip += activities.length
+    }
+
+    return allRows
+  }
+
+  const handleExport = async () => {
+    setIsExporting(true)
+    try {
+      const exportRows = await fetchAllActivitiesForExport()
+
+      if (exportRows.length === 0) {
+        toast({
+          title: "Nothing to export",
+          description: "Adjust filters or add activities first.",
+          variant: "destructive",
+        })
+        return
+      }
+
+      const header = ["timestamp", "category", "description", "details"]
+      const lines = [
+        header.join(","),
+        ...exportRows.map((r) => {
+          const cells = [
+            r.timestamp,
+            r.category,
+            r.description.replace(/"/g, '""'),
+            JSON.stringify(r.details).replace(/"/g, '""'),
+          ]
+          return cells.map((c) => `"${c}"`).join(",")
+        }),
+      ]
+      const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" })
+      const url = URL.createObjectURL(blob)
+      const a = document.createElement("a")
+      a.href = url
+      a.download = `activity-log-${new Date().toISOString().slice(0, 10)}.csv`
+      a.click()
+      URL.revokeObjectURL(url)
       toast({
-        title: "Nothing to export",
-        description: "Adjust filters or add activities first.",
+        title: "Exported",
+        description: `${exportRows.length} row(s) downloaded as CSV.`,
+        variant: "default",
+      })
+    } catch (e: any) {
+      toast({
+        title: "Export failed",
+        description: e?.message ?? "Failed to fetch activities for export.",
         variant: "destructive",
       })
-      return
+    } finally {
+      setIsExporting(false)
     }
-    const header = ["timestamp", "category", "description", "details"]
-    const lines = [
-      header.join(","),
-      ...filtered.map((r) => {
-        const cells = [
-          r.timestamp,
-          r.category,
-          r.description.replace(/"/g, '""'),
-          JSON.stringify(r.details).replace(/"/g, '""'),
-        ]
-        return cells.map((c) => `"${c}"`).join(",")
-      }),
-    ]
-    const blob = new Blob([lines.join("\n")], { type: "text/csv;charset=utf-8" })
-    const url = URL.createObjectURL(blob)
-    const a = document.createElement("a")
-    a.href = url
-    a.download = `activity-log-${new Date().toISOString().slice(0, 10)}.csv`
-    a.click()
-    URL.revokeObjectURL(url)
-    toast({
-      title: "Exported",
-      description: `${filtered.length} row(s) downloaded as CSV.`,
-      variant: "default",
-    })
   }
 
   const fetchActivities = async () => {
@@ -163,17 +223,8 @@ export function SettingsActivityLog() {
         limit: 200,
       })
       const activities = Array.isArray(res?.activities) ? res.activities : []
-      const mapped: ActivityLogRow[] = activities.map((a: any) => ({
-        id: a.id,
-        category: (a.category as ActivityCategory) ?? "project",
-        action: a.action,
-        description: a.description ?? "",
-        details: (a.details ?? {}) as Record<string, unknown>,
-        timestamp: a.created_at ?? new Date().toISOString(),
-        actor_email: a.actor_email ?? null,
-      }))
+      const mapped: ActivityLogRow[] = mapActivities(activities)
       setRows(mapped)
-      toast({ title: "Loaded", description: `Fetched ${mapped.length} activities.`, variant: "default" })
     } catch (e: any) {
       toast({
         title: "Failed to load activities",
@@ -190,6 +241,16 @@ export function SettingsActivityLog() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  useEffect(() => {
+    setCurrentPage(1)
+  }, [activitySearch, categoryFilter, pageSize])
+
+  useEffect(() => {
+    if (currentPage > totalPages) {
+      setCurrentPage(totalPages)
+    }
+  }, [currentPage, totalPages])
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -201,9 +262,9 @@ export function SettingsActivityLog() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <Button type="button" variant="outline" className="h-10" onClick={handleExport}>
+          <Button type="button" variant="outline" className="h-10" onClick={() => void handleExport()} disabled={isExporting}>
             <Download className="h-4 w-4 mr-2" />
-            Export
+            {isExporting ? "Exporting..." : "Export"}
           </Button>
           <Button type="button" variant="outline" className="h-10" onClick={handleRefresh}>
             <RefreshCw className="h-4 w-4 mr-2" />
@@ -256,7 +317,7 @@ export function SettingsActivityLog() {
                 </TableCell>
               </TableRow>
             ) : (
-              filtered.map((row, i) => (
+              paginatedRows.map((row, i) => (
                 <TableRow key={row.id} className={i % 2 === 1 ? "bg-muted/20" : undefined}>
                   <TableCell className="align-middle">
                     <CategoryIcon category={row.category} />
@@ -276,6 +337,14 @@ export function SettingsActivityLog() {
           </TableBody>
         </Table>
       </div>
+      <ProjectPagination
+        currentPage={currentPage}
+        totalPages={totalPages}
+        totalCount={filtered.length}
+        pageSize={pageSize}
+        onPageChange={setCurrentPage}
+        onPageSizeChange={setPageSize}
+      />
     </div>
   )
 }

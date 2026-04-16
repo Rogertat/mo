@@ -30,7 +30,7 @@ class _PrintAuditLogger:
 
 
 async def main() -> None:
-    url = "https://www.embedur.ai/"
+    url = sys.argv[1] if len(sys.argv) > 1 else "https://www.embedur.ai/"
     logger = _PrintAuditLogger()
     eng = AdvancedAnalyticsAuditEngine(None, audit_type="gtm")
     res = await eng.run_comprehensive_audit(url, logger, audit_session_id="local")
