@@ -23,6 +23,7 @@ interface Project {
 
 interface RecentProjectsSummaryProps {
   readonly projects: Project[];
+  readonly isLoading?: boolean;
   readonly onViewProject?: (projectId: number) => void;
 }
 
@@ -61,7 +62,7 @@ const getDashboardStatus = (stage: string): "Completed" | "In Progress" => {
   return stage === "Complete" ? "Completed" : "In Progress";
 };
 
-export function RecentProjectsSummary({ projects, onViewProject }: RecentProjectsSummaryProps) {
+export function RecentProjectsSummary({ projects, isLoading = false, onViewProject }: RecentProjectsSummaryProps) {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
   const [searchQuery, setSearchQuery] = useState("");
@@ -284,7 +285,11 @@ export function RecentProjectsSummary({ projects, onViewProject }: RecentProject
         </div>
       </div>
 
-      {filteredAndSortedProjects.length === 0 ? (
+      {isLoading ? (
+        <div className="text-center py-8">
+          <p className="text-muted-foreground">Loading projects...</p>
+        </div>
+      ) : filteredAndSortedProjects.length === 0 ? (
         <div className="text-center py-8">
           <p className="text-muted-foreground">
             {hasActiveFilters ? "No projects match your filters" : "No projects found"}

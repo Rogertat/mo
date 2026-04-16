@@ -29,6 +29,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { useProgress } from "@/context/progress-context"
 import { ProjectPagination } from "@/components/project-pagination"
+import { StatCardValue } from "@/components/stat-card-value"
 import { TipCard } from '@/components/ui/tip-card'
 
 
@@ -104,6 +105,7 @@ const analyticsToolSearchText = (toolRaw: unknown): string => {
 
 export default function DesignPage() {
   const [projects, setProjects] = useState<Project[]>([]) // State for projects
+  const [isProjectsLoading, setIsProjectsLoading] = useState(true)
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false) // State for modal visibility
   const [searchTerm, setSearchTerm] = useState("")
   const [filterIndustry, setFilterIndustry] = useState("")
@@ -117,6 +119,7 @@ export default function DesignPage() {
     total_goals_mapped: 0,
     total_kpis_mapped: 0,
   });
+  const [isCountsLoading, setIsCountsLoading] = useState(true)
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
@@ -126,17 +129,22 @@ export default function DesignPage() {
 
   useEffect(() => {
     const fetchData = async () => {
-      const [fetchedProjects, fetchedCounts] = await Promise.all([
-        getProjects(),
-        getXdrDashboardCounts(),
-      ]);
-      setProjects(fetchedProjects);
-      setDashboardCounts(fetchedCounts);
-      setCurrentMainStep("xdr")
-      setCurrentSubStep("define-goals")
+      try {
+        const [fetchedProjects, fetchedCounts] = await Promise.all([
+          getProjects(),
+          getXdrDashboardCounts(),
+        ]);
+        setProjects(fetchedProjects);
+        setDashboardCounts(fetchedCounts);
+        setCurrentMainStep("xdr")
+        setCurrentSubStep("define-goals")
 
-      // Console log the dashboard counts here
-      console.log("XDR Dashboard Counts API response:", fetchedCounts);
+        // Console log the dashboard counts here
+        console.log("XDR Dashboard Counts API response:", fetchedCounts);
+      } finally {
+        setIsProjectsLoading(false)
+        setIsCountsLoading(false)
+      }
     };
     fetchData();
   }, []);
@@ -188,6 +196,8 @@ const fetchDashboardData = async () => {
     console.log("Dashboard data refreshed:", fetchedCounts);
   } catch (error) {
     console.error('Failed to refresh dashboard data:', error);
+  } finally {
+    setIsCountsLoading(false)
   }
 };
 
@@ -331,7 +341,11 @@ const fetchDashboardData = async () => {
             <Play className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">{dashboardCounts.total_projects}</div>
+            <StatCardValue
+              isLoading={isCountsLoading}
+              value={dashboardCounts.total_projects}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
         <Card>
@@ -340,7 +354,11 @@ const fetchDashboardData = async () => {
             <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">{goalsDefinedProjectCount}</div>
+            <StatCardValue
+              isLoading={isCountsLoading}
+              value={goalsDefinedProjectCount}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
         {/* <Card>
@@ -490,46 +508,59 @@ const fetchDashboardData = async () => {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {paginatedProjects.map((project) => (
-                <TableRow key={project.id}>
-                  <TableCell className="font-medium pl-7">{project.name}</TableCell>
-                  <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
-                  <TableCell className="text-center">{project.platform}</TableCell>
-                  <TableCell className="text-center">{project.industry}</TableCell>
-                  <TableCell className="text-center">
-                    {/* <Badge className={getStageColor(project.stage)}>{project.stage}</Badge>
-                  </TableCell>
-                  <TableCell className="text-center"> */}
-                    <Badge className={getStatusColor(getGoalStatus(project.xdrStatus))}>
-                      {getGoalStatus(project.xdrStatus)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-center">
-                    <div className="flex items-center justify-center space-x-2">
-                      <Link to={`/define-goal/goals/${project.id}`}>
-                        <Button variant="ghost" size="sm" className="text-primary">
-                          Define Goals
-                        </Button>
-                      </Link>
-                    </div>
+              {isProjectsLoading ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                    Loading projects...
                   </TableCell>
                 </TableRow>
-              ))}
+              ) : paginatedProjects.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                    No projects found
+                  </TableCell>
+                </TableRow>
+              ) : (
+                paginatedProjects.map((project) => (
+                  <TableRow key={project.id}>
+                    <TableCell className="font-medium pl-7">{project.name}</TableCell>
+                    <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
+                    <TableCell className="text-center">{project.platform}</TableCell>
+                    <TableCell className="text-center">{project.industry}</TableCell>
+                    <TableCell className="text-center">
+                      <Badge className={getStatusColor(getGoalStatus(project.xdrStatus))}>
+                        {getGoalStatus(project.xdrStatus)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-center">
+                      <div className="flex items-center justify-center space-x-2">
+                        <Link to={`/define-goal/goals/${project.id}`}>
+                          <Button variant="ghost" size="sm" className="text-primary">
+                            Define Goals
+                          </Button>
+                        </Link>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </div>
         {/* Pagination Controls */}
-        <ProjectPagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          totalCount={filteredAndSortedProjects.length}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setCurrentPage(1); // Reset to first page on page size change
-          }}
-        />
+        {!isProjectsLoading && filteredAndSortedProjects.length > 0 && (
+          <ProjectPagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalCount={filteredAndSortedProjects.length}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setCurrentPage(1); // Reset to first page on page size change
+            }}
+          />
+        )}
         {/* Floating Step 1 Tip Card */}
         <TipCard
           id="xdr-step-1-goals"
