@@ -25,6 +25,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
+import { ProjectPagination } from "@/components/project-pagination"
 
 export default function SettingsPage() {
   const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity">("users")
@@ -38,6 +39,8 @@ export default function SettingsPage() {
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({})
   const [newUserPassword, setNewUserPassword] = useState("")
   const [newUserPasswordConfirm, setNewUserPasswordConfirm] = useState("")
+  const [usersCurrentPage, setUsersCurrentPage] = useState(1)
+  const [usersPageSize, setUsersPageSize] = useState(5)
   const [editOpen, setEditOpen] = useState(false)
   const [editingUser, setEditingUser] = useState<User | null>(null)
   const [editName, setEditName] = useState("")
@@ -215,12 +218,24 @@ export default function SettingsPage() {
     return matchesQuery && matchesStatus && matchesRole
   })
 
+  const usersTotalPages = Math.max(1, Math.ceil(filteredUsers.length / usersPageSize))
+  const paginatedUsers = filteredUsers.slice(
+    (usersCurrentPage - 1) * usersPageSize,
+    usersCurrentPage * usersPageSize
+  )
+
+  useEffect(() => {
+    if (usersCurrentPage > usersTotalPages) {
+      setUsersCurrentPage(usersTotalPages)
+    }
+  }, [usersCurrentPage, usersTotalPages])
+
   const allVisibleSelected =
-    filteredUsers.length > 0 && filteredUsers.every((u) => selectedIds[normalizeId(u.id)])
+    paginatedUsers.length > 0 && paginatedUsers.every((u) => selectedIds[normalizeId(u.id)])
 
   const toggleSelectAllVisible = (checked: boolean) => {
     const next = { ...selectedIds }
-    for (const u of filteredUsers) {
+    for (const u of paginatedUsers) {
       next[normalizeId(u.id)] = checked
     }
     setSelectedIds(next)
@@ -312,11 +327,20 @@ export default function SettingsPage() {
                       className="pl-9"
                       placeholder="Search by name or email..."
                       value={search}
-                      onChange={(e) => setSearch(e.target.value)}
+                      onChange={(e) => {
+                        setSearch(e.target.value)
+                        setUsersCurrentPage(1)
+                      }}
                     />
                   </div>
                   <div className="flex gap-3">
-                    <Select value={roleFilter} onValueChange={(v: "all" | UserRole) => setRoleFilter(v)}>
+                    <Select
+                      value={roleFilter}
+                      onValueChange={(v: "all" | UserRole) => {
+                        setRoleFilter(v)
+                        setUsersCurrentPage(1)
+                      }}
+                    >
                       <SelectTrigger className="w-[160px]">
                         <SelectValue placeholder="All Roles" />
                       </SelectTrigger>
@@ -329,7 +353,10 @@ export default function SettingsPage() {
                     </Select>
                     <Select
                       value={statusFilter}
-                      onValueChange={(v: "all" | "active" | "inactive") => setStatusFilter(v)}
+                      onValueChange={(v: "all" | "active" | "inactive") => {
+                        setStatusFilter(v)
+                        setUsersCurrentPage(1)
+                      }}
                     >
                       <SelectTrigger className="w-[160px]">
                         <SelectValue placeholder="All Status" />
@@ -358,7 +385,7 @@ export default function SettingsPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {filteredUsers.map((user) => (
+                      {paginatedUsers.map((user) => (
                         <TableRow key={user.id}>
                           <TableCell>
                             <Checkbox
@@ -421,6 +448,17 @@ export default function SettingsPage() {
                     </TableBody>
                   </Table>
                 </div>
+                <ProjectPagination
+                  currentPage={usersCurrentPage}
+                  totalPages={usersTotalPages}
+                  totalCount={filteredUsers.length}
+                  pageSize={usersPageSize}
+                  onPageChange={setUsersCurrentPage}
+                  onPageSizeChange={(size) => {
+                    setUsersPageSize(size)
+                    setUsersCurrentPage(1)
+                  }}
+                />
               </div>
             </div>
           </div>
@@ -838,10 +876,15 @@ export default function SettingsPage() {
                     <ChevronLeft className="h-4 w-4 mr-1" />
                     Back
                   </Button>
-                  <div>
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="text-2xl font-semibold tracking-tight">
                       {activeIntegration === "sso" ? "SSO Details" : "Web Proxy Details"}
                     </h3>
+                    {activeIntegration === "web_proxy" && !isWebProxyLoading ? (
+                      <Badge variant={webProxyEnabled ? "active" : "inactive"} size="sm">
+                        {webProxyEnabled ? "Connected" : "Disconnected"}
+                      </Badge>
+                    ) : null}
                   </div>
                 </div>
 
@@ -912,19 +955,42 @@ export default function SettingsPage() {
                     </>
                   ) : (
                     <>
-                      <Button
-                        type="button"
-                        variant="destructive"
-                        className="h-10"
-                        disabled={isWebProxySaving}
-                        onClick={async () => {
-                          const ok = await saveWebProxySettings(false)
-                          if (!ok) return
-                        }}
-                      >
-                        <Trash2 className="h-4 w-4 mr-2" />
-                        Disable Web Proxy
-                      </Button>
+                      {webProxyEnabled ? (
+                        <Button
+                          type="button"
+                          variant="destructive"
+                          className="h-10 min-w-[11rem]"
+                          disabled={isWebProxySaving}
+                          onClick={async () => {
+                            const ok = await saveWebProxySettings(false)
+                            if (!ok) return
+                          }}
+                        >
+                          <Trash2 className="h-4 w-4 mr-2" />
+                          {isWebProxySaving ? "Disabling..." : "Disable Web Proxy"}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          className="h-10 min-w-[11rem] bg-green-600 hover:bg-green-700"
+                          disabled={isWebProxySaving}
+                          onClick={async () => {
+                            if (!webProxyEntries.trim()) {
+                              toast({
+                                title: "Missing proxy details",
+                                description: "Enter proxy entries before enabling Web Proxy.",
+                                variant: "destructive",
+                              })
+                              return
+                            }
+                            const ok = await saveWebProxySettings(true)
+                            if (!ok) return
+                          }}
+                        >
+                          <Check className="h-4 w-4 mr-2" />
+                          {isWebProxySaving ? "Enabling..." : "Enable Web Proxy"}
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         className="h-10 bg-green-600 hover:bg-green-700"
@@ -1040,16 +1106,6 @@ export default function SettingsPage() {
                     <p className="text-sm text-muted-foreground">Loading Web Proxy settings...</p>
                   ) : (
                     <>
-                      <div className="flex items-center gap-3 pt-1">
-                        <Checkbox
-                          id="webProxyEnabled"
-                          checked={webProxyEnabled}
-                          onCheckedChange={(v) => setWebProxyEnabled(Boolean(v))}
-                        />
-                        <Label htmlFor="webProxyEnabled" className="cursor-pointer">
-                          Enable Web Proxy
-                        </Label>
-                      </div>
                       <p className="text-sm text-muted-foreground">
                         Configure proxy entries in format:
                         {" "}

@@ -14,8 +14,6 @@ import {
 import {
   CheckCircle,
   AlertTriangle,
-  Upload,
-  Plus,
   Search,
   Filter,
   ArrowDownWideNarrow,
@@ -27,7 +25,6 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
 import { useEffect, useState, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
@@ -191,7 +188,6 @@ const createFullProjectDetails = (project: Project, details: any) => {
 };
 
 export default function AutoTagPage() {
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [isConfigureModalOpen, setIsConfigureModalOpen] = useState(false); // New state for configure modal
   const [selectedProjectForConfigure, setSelectedProjectForConfigure] =
     useState<Project | null>(null); // New state for selected project
@@ -487,40 +483,6 @@ export default function AutoTagPage() {
               Automate full-site analytics tagging with zero manual effort
             </p>
           </div>
-        </div>
-
-        <div className="flex items-center space-x-2">
-          <Dialog open={isCreateModalOpen} onOpenChange={setIsCreateModalOpen}>
-            <DialogTrigger asChild>
-              <Button>
-                <Plus className="mr-2 h-4 w-4" />
-                Create Deploy
-              </Button>
-            </DialogTrigger>
-            <DialogContent className="sm:max-w-[600px] max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Upload Deploy Configuration</DialogTitle>
-                <DialogDescription>
-                  Upload an existing tag configuration file.
-                </DialogDescription>
-              </DialogHeader>
-              <div className="space-y-6 py-4">
-                {/* Only show Upload Configuration */}
-                <Card>
-                  <CardContent className="flex flex-col items-center justify-center gap-4 p-6 border-2 border-dashed rounded-md">
-                    <Upload className="h-12 w-12 text-muted-foreground" />
-                    <p className="text-muted-foreground">
-                      Drag and drop your file here, or click to browse
-                    </p>
-                    <Input type="file" className="max-w-xs" />
-                    <Button variant="outline" disabled>
-                      Upload File
-                    </Button>
-                  </CardContent>
-                </Card>
-              </div>
-            </DialogContent>
-          </Dialog>
         </div>
       </div>
 
