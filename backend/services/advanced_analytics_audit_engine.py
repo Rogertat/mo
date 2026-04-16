@@ -3897,15 +3897,23 @@ class AdvancedAnalyticsAuditEngine:
             if not url.startswith(('http://', 'https://')):
                 url = f"https://{url}"
 
-            # Navigate page to URL if not already there (aligns with analyzer expectations)
+            # GTM: always reload target URL before scroll capture; same tab after CTA/form can block one-shot scroll tags.
+            # Others: only navigate when the Playwright page URL does not match the audit target.
             try:
                 current_url = self.page.url
             except Exception:
                 current_url = ''
             normalized_current = current_url.replace('https://', '').replace('http://', '').rstrip('/')
             normalized_target = url.replace('https://', '').replace('http://', '').rstrip('/')
-            if normalized_current != normalized_target and not normalized_current.startswith(normalized_target):
-                self.audit_logger.info(f"Navigating to URL for scroll analysis: {url}")
+            force_fresh_scroll_navigation = self.audit_type == "gtm"
+            if force_fresh_scroll_navigation or (
+                normalized_current != normalized_target
+                and not normalized_current.startswith(normalized_target)
+            ):
+                nav_reason = "fresh_session" if force_fresh_scroll_navigation else "url_mismatch"
+                self.audit_logger.info(
+                    f"Navigating to URL for scroll analysis: {url} (reason={nav_reason})"
+                )
                 await self.page.goto(url, wait_until="load", timeout=60000)
                 try:
                     await self.page.wait_for_load_state("networkidle", timeout=10000)
