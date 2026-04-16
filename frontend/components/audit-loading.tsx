@@ -273,12 +273,6 @@ function initialTotalUrlsFromDepth(d: string): number {
   return Number.isFinite(n) && n > 0 ? n : 1
 }
 
-function initialPlannedResolvedFromDepth(d: string): boolean {
-  if (d === "single") return true
-  const n = Number.parseInt(String(d), 10)
-  return Number.isFinite(n) && n > 0
-}
-
 export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType = "adobe_launch" }: AuditLoadingProps) {
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
@@ -288,9 +282,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Auditing")
   const [totalUrls, setTotalUrls] = useState<number>(() => initialTotalUrlsFromDepth(depthKey))
-  const [plannedTotalResolved, setPlannedTotalResolved] = useState<boolean>(() =>
-    initialPlannedResolvedFromDepth(depthKey)
-  )
+  const [plannedTotalResolved, setPlannedTotalResolved] = useState<boolean>(false)
   const [completedUrls, setCompletedUrls] = useState<number>(0)
   const [inProgressUrls, setInProgressUrls] = useState<number>(0)
   const [currentUrlIndex, setCurrentUrlIndex] = useState<number>(0)
@@ -392,19 +384,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     // Start at 5% immediately; remaining progress will range 5–99 until finalization
     setProgress(5)
     setActivity("Auditing")
-    const isSingle = depth === "single"
-    const parsedDepth = Number.parseInt(String(depth), 10)
-    const hasNumericPageDepth = !isSingle && Number.isFinite(parsedDepth) && parsedDepth > 0
-    if (isSingle) {
-      setTotalUrls(1)
-      setPlannedTotalResolved(true)
-    } else if (hasNumericPageDepth) {
-      setTotalUrls(parsedDepth)
-      setPlannedTotalResolved(true)
-    } else {
-      setTotalUrls(1)
-      setPlannedTotalResolved(false)
-    }
+    setTotalUrls(initialTotalUrlsFromDepth(String(depth)))
+    setPlannedTotalResolved(false)
     setCompletedUrls(0)
     setCurrentUrlIndex(0)
     console.log('🔍 Audit depth:', depth, '| Multi-URL:', isMultiUrl)
