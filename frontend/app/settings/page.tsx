@@ -25,6 +25,7 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
+import { ProjectPagination } from "@/components/project-pagination"
 
 export default function SettingsPage() {
   const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity">("users")
@@ -38,6 +39,8 @@ export default function SettingsPage() {
   const [selectedIds, setSelectedIds] = useState<Record<string, boolean>>({})
   const [newUserPassword, setNewUserPassword] = useState("")
   const [newUserPasswordConfirm, setNewUserPasswordConfirm] = useState("")
+  const [usersCurrentPage, setUsersCurrentPage] = useState(1)
+  const [usersPageSize, setUsersPageSize] = useState(5)
   const [editOpen, setEditOpen] = useState(false)
   const [editingUser, setEditingUser] = useState<User | null>(null)
   const [editName, setEditName] = useState("")
@@ -215,12 +218,24 @@ export default function SettingsPage() {
     return matchesQuery && matchesStatus && matchesRole
   })
 
+  const usersTotalPages = Math.max(1, Math.ceil(filteredUsers.length / usersPageSize))
+  const paginatedUsers = filteredUsers.slice(
+    (usersCurrentPage - 1) * usersPageSize,
+    usersCurrentPage * usersPageSize
+  )
+
+  useEffect(() => {
+    if (usersCurrentPage > usersTotalPages) {
+      setUsersCurrentPage(usersTotalPages)
+    }
+  }, [usersCurrentPage, usersTotalPages])
+
   const allVisibleSelected =
-    filteredUsers.length > 0 && filteredUsers.every((u) => selectedIds[normalizeId(u.id)])
+    paginatedUsers.length > 0 && paginatedUsers.every((u) => selectedIds[normalizeId(u.id)])
 
   const toggleSelectAllVisible = (checked: boolean) => {
     const next = { ...selectedIds }
-    for (const u of filteredUsers) {
+    for (const u of paginatedUsers) {
       next[normalizeId(u.id)] = checked
     }
     setSelectedIds(next)
@@ -312,11 +327,20 @@ export default function SettingsPage() {
                       className="pl-9"
                       placeholder="Search by name or email..."
                       value={search}
-                      onChange={(e) => setSearch(e.target.value)}
+                      onChange={(e) => {
+                        setSearch(e.target.value)
+                        setUsersCurrentPage(1)
+                      }}
                     />
                   </div>
                   <div className="flex gap-3">
-                    <Select value={roleFilter} onValueChange={(v: "all" | UserRole) => setRoleFilter(v)}>
+                    <Select
+                      value={roleFilter}
+                      onValueChange={(v: "all" | UserRole) => {
+                        setRoleFilter(v)
+                        setUsersCurrentPage(1)
+                      }}
+                    >
                       <SelectTrigger className="w-[160px]">
                         <SelectValue placeholder="All Roles" />
                       </SelectTrigger>
@@ -329,7 +353,10 @@ export default function SettingsPage() {
                     </Select>
                     <Select
                       value={statusFilter}
-                      onValueChange={(v: "all" | "active" | "inactive") => setStatusFilter(v)}
+                      onValueChange={(v: "all" | "active" | "inactive") => {
+                        setStatusFilter(v)
+                        setUsersCurrentPage(1)
+                      }}
                     >
                       <SelectTrigger className="w-[160px]">
                         <SelectValue placeholder="All Status" />
@@ -358,7 +385,7 @@ export default function SettingsPage() {
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {filteredUsers.map((user) => (
+                      {paginatedUsers.map((user) => (
                         <TableRow key={user.id}>
                           <TableCell>
                             <Checkbox
@@ -421,6 +448,17 @@ export default function SettingsPage() {
                     </TableBody>
                   </Table>
                 </div>
+                <ProjectPagination
+                  currentPage={usersCurrentPage}
+                  totalPages={usersTotalPages}
+                  totalCount={filteredUsers.length}
+                  pageSize={usersPageSize}
+                  onPageChange={setUsersCurrentPage}
+                  onPageSizeChange={(size) => {
+                    setUsersPageSize(size)
+                    setUsersCurrentPage(1)
+                  }}
+                />
               </div>
             </div>
           </div>
