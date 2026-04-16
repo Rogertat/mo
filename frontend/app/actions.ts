@@ -492,6 +492,75 @@ function getStoredAuthToken(): string | null {
   return window.sessionStorage.getItem("authToken") || window.localStorage.getItem("authToken");
 }
 
+export type WebProxyIntegrationSettings = {
+  integration: "web_proxy";
+  enabled: boolean;
+  proxy_entries?: string;
+  source?: "database";
+  updated_at?: string | null;
+  updated_by_email?: string | null;
+};
+
+export async function getWebProxyIntegrationSettings(): Promise<{
+  success: boolean;
+  data?: WebProxyIntegrationSettings;
+  message?: string;
+}> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/web-proxy`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail || err?.message || `Failed to fetch web proxy settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as WebProxyIntegrationSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error fetching web proxy settings:", error);
+    return { success: false, message: "Failed to fetch web proxy settings due to server error" };
+  }
+}
+
+export async function updateWebProxyIntegrationSettings(
+  enabled: boolean,
+  proxyEntries: string
+): Promise<{ success: boolean; data?: WebProxyIntegrationSettings; message?: string }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/web-proxy`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ enabled, proxy_entries: proxyEntries }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail || err?.message || `Failed to update web proxy settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as WebProxyIntegrationSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error updating web proxy settings:", error);
+    return { success: false, message: "Failed to update web proxy settings due to server error" };
+  }
+}
+
 function mapBackendUserToFrontend(u: any): User {
   const id = u?.id ?? u?.user?.id;
   const name = String(u?.name ?? u?.user?.name ?? "").trim();
@@ -670,7 +739,11 @@ function transformApiProject(apiProject: any): Project {
       : Number(apiProject.validate_status ?? 0);
   
   const mappedStage = mapStatusToStage(normalizedXdrStatus, normalizedTagxpertStatus, normalizedValidateStatus);
-  const mappedStatus = mapStatusToProjectStatus(normalizedXdrStatus, normalizedTagxpertStatus);
+  const mappedStatus = mapStatusToProjectStatus(
+    normalizedXdrStatus,
+    normalizedTagxpertStatus,
+    normalizedValidateStatus
+  );
 
   const transformedProject: Project = {
     id: apiProject.id,
@@ -727,11 +800,17 @@ function mapStatusToStage(xdrStatus: number, tagxpertStatus: number, validateSta
   return "Design"
 }
 
-function mapStatusToProjectStatus(xdrStatus: number, tagxpertStatus: number): ProjectStatus {
+function mapStatusToProjectStatus(
+  xdrStatus: number,
+  tagxpertStatus: number,
+  validateStatus: number
+): ProjectStatus {
   const normalizedXdr = Number.isFinite(xdrStatus) ? xdrStatus : 0;
   const normalizedTagxpert = Number.isFinite(tagxpertStatus) ? tagxpertStatus : 0;
+  const normalizedValidate = Number.isFinite(validateStatus) ? validateStatus : 0;
 
-  if (normalizedXdr === 100 && normalizedTagxpert === 100) return "Validated";
+  if (normalizedValidate === 100) return "Validated";
+  if (normalizedXdr === 100 && normalizedTagxpert === 100) return "Completed";
   if (normalizedXdr === 100) return "Completed";
   if (normalizedXdr >= 25 || normalizedTagxpert >= 25) return "In Progress";
   return "Issue";

@@ -1,0 +1,57 @@
+2026-04-13 18:36:29 - [DUPLICATE_DETECTION] - INFO - ================================================================================
+2026-04-13 18:36:29 - [DUPLICATE_DETECTION] - INFO - DUPLICATE DETECTION ANALYSIS STARTED
+2026-04-13 18:36:29 - [DUPLICATE_DETECTION] - INFO - Total requests to analyze: 8
+2026-04-13 18:36:29 - [DUPLICATE_DETECTION] - INFO - ================================================================================
+2026-04-13 18:36:29 - [DUPLICATE_DETECTION] - DEBUG - Processing event #1: path=/interact, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=2026-04-13T13:05:23.911Z, parsed_dt=2026-04-13 13:05:23.911000+00:00, using_dt=2026-04-13 13:05:23.911000+00:00
+2026-04-13 18:36:29 - [DUPLICATE_DETECTION] - DEBUG - Processing event #2: path=/ee, config_id=unknown, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:05:36.786785+00:00
+2026-04-13 18:36:29 - [DUPLICATE_DETECTION] - DEBUG - Processing event #3: path=/ee, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:05:47.954612+00:00
+2026-04-13 18:36:29 - [DUPLICATE_DETECTION] - DEBUG - Processing event #4: path=/ee, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:05:47.955275+00:00
+2026-04-13 18:36:29 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=0.001s, key=('/ee', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:05:47.955275+00:00, previous=2026-04-13 13:05:47.954612+00:00
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - DEBUG - Processing event #5: path=/ee, config_id=unknown, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:05:49.809758+00:00
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=13.023s, key=('/ee', 'unknown', 'unknown'), current=2026-04-13 13:05:49.809758+00:00, previous=2026-04-13 13:05:36.786785+00:00
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - DEBUG - Processing event #6: path=/ee, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:05:51.036534+00:00
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=3.081s, key=('/ee', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:05:51.036534+00:00, previous=2026-04-13 13:05:47.955275+00:00
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - DEBUG - Processing event #7: path=/ee, config_id=unknown, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:05:54.581046+00:00
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=4.771s, key=('/ee', 'unknown', 'unknown'), current=2026-04-13 13:05:54.581046+00:00, previous=2026-04-13 13:05:49.809758+00:00
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - DEBUG - Processing event #8: path=/ee, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:06:07.347789+00:00
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=16.311s, key=('/ee', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:06:07.347789+00:00, previous=2026-04-13 13:05:51.036534+00:00
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - INFO - ================================================================================
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - INFO - DUPLICATE DETECTION SUMMARY
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - INFO - Total events processed: 8
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - INFO - Duplicates found: 1
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - INFO - Unique (base_url, eventType) combinations: 3
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - INFO - Duplicate detection status: FAIL
+2026-04-13 18:36:33 - [DUPLICATE_DETECTION] - INFO - ================================================================================
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - INFO - ================================================================================
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - INFO - DUPLICATE DETECTION ANALYSIS STARTED
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - INFO - Total requests to analyze: 13
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - INFO - ================================================================================
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - DEBUG - Processing event #1: path=/interact, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=2026-04-13T13:08:35.019Z, parsed_dt=2026-04-13 13:08:35.019000+00:00, using_dt=2026-04-13 13:08:35.019000+00:00
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - DEBUG - Processing event #2: path=/interact, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=2026-04-13T13:08:47.246Z, parsed_dt=2026-04-13 13:08:47.246000+00:00, using_dt=2026-04-13 13:08:47.246000+00:00
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=12.227s, key=('/interact', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:08:47.246000+00:00, previous=2026-04-13 13:08:35.019000+00:00
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - DEBUG - Processing event #3: path=/interact, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=web.webpagedetails.pageviews, payload_ts=2026-04-13T13:08:47.521Z, parsed_dt=2026-04-13 13:08:47.521000+00:00, using_dt=2026-04-13 13:08:47.521000+00:00
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - DEBUG - Processing event #4: path=/ee, config_id=unknown, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:08:47.678897+00:00
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - DEBUG - Processing event #5: path=/ee, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:08:58.077026+00:00
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - DEBUG - Processing event #6: path=/ee, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:08:58.077575+00:00
+2026-04-13 18:39:40 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=0.001s, key=('/ee', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:08:58.077575+00:00, previous=2026-04-13 13:08:58.077026+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Processing event #7: path=/interact, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=2026-04-13T13:09:01.872Z, parsed_dt=2026-04-13 13:09:01.872000+00:00, using_dt=2026-04-13 13:09:01.872000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=14.626s, key=('/interact', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:09:01.872000+00:00, previous=2026-04-13 13:08:47.246000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Processing event #8: path=/interact, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=2026-04-13T13:09:03.396Z, parsed_dt=2026-04-13 13:09:03.396000+00:00, using_dt=2026-04-13 13:09:03.396000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=1.524s, key=('/interact', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:09:03.396000+00:00, previous=2026-04-13 13:09:01.872000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Processing event #9: path=/interact, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=2026-04-13T13:09:04.792Z, parsed_dt=2026-04-13 13:09:04.792000+00:00, using_dt=2026-04-13 13:09:04.792000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=1.396s, key=('/interact', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:09:04.792000+00:00, previous=2026-04-13 13:09:03.396000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Processing event #10: path=/interact, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=web.webpagedetails.pageviews, payload_ts=2026-04-13T13:09:04.905Z, parsed_dt=2026-04-13 13:09:04.905000+00:00, using_dt=2026-04-13 13:09:04.905000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=17.384s, key=('/interact', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'web.webpagedetails.pageviews'), current=2026-04-13 13:09:04.905000+00:00, previous=2026-04-13 13:08:47.521000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Processing event #11: path=/ee, config_id=unknown, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:09:05.079655+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=17.401s, key=('/ee', 'unknown', 'unknown'), current=2026-04-13 13:09:05.079655+00:00, previous=2026-04-13 13:08:47.678897+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Processing event #12: path=/ee, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=None, parsed_dt=None, using_dt=2026-04-13 13:09:17.811357+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=19.734s, key=('/ee', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:09:17.811357+00:00, previous=2026-04-13 13:08:58.077575+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Processing event #13: path=/interact, config_id=daf84111-2a94-4c3f-a927-4319fc7702fe, eventType=unknown, payload_ts=2026-04-13T13:09:28.107Z, parsed_dt=2026-04-13 13:09:28.107000+00:00, using_dt=2026-04-13 13:09:28.107000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - DEBUG - Comparing with previous: diff=23.315s, key=('/interact', 'daf84111-2a94-4c3f-a927-4319fc7702fe', 'unknown'), current=2026-04-13 13:09:28.107000+00:00, previous=2026-04-13 13:09:04.792000+00:00
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - INFO - ================================================================================
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - INFO - DUPLICATE DETECTION SUMMARY
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - INFO - Total events processed: 13
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - INFO - Duplicates found: 1
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - INFO - Unique (base_url, eventType) combinations: 4
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - INFO - Duplicate detection status: FAIL
+2026-04-13 18:39:44 - [DUPLICATE_DETECTION] - INFO - ================================================================================

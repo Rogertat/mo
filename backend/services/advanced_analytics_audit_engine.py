@@ -486,6 +486,9 @@ class AdvancedAnalyticsAuditEngine:
                         "audit_mode": scroll_results.get("audit_mode"),
                         "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                         "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
+                        "adobe_analytics_scroll_pev2_count": scroll_results.get('adobe_analytics_scroll_pev2_count', 0),
+                        "adobe_aa_scroll_milestones_summary": scroll_results.get('adobe_aa_scroll_milestones_summary', ''),
+                        "adobe_aa_scroll_milestones": scroll_results.get('adobe_aa_scroll_milestones', {}),
                         "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
                         "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
                         "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
@@ -753,6 +756,9 @@ class AdvancedAnalyticsAuditEngine:
                     "audit_mode": scroll_results.get("audit_mode"),
                     "scroll_events_count": scroll_results.get('scroll_events_count', 0),
                     "adobe_analytics_scroll_count": scroll_results.get('adobe_analytics_scroll_count', 0),
+                    "adobe_analytics_scroll_pev2_count": scroll_results.get('adobe_analytics_scroll_pev2_count', 0),
+                    "adobe_aa_scroll_milestones_summary": scroll_results.get('adobe_aa_scroll_milestones_summary', ''),
+                    "adobe_aa_scroll_milestones": scroll_results.get('adobe_aa_scroll_milestones', {}),
                     "websdk_scroll_count": scroll_results.get('websdk_scroll_count', 0),
                     "websdk_scroll_percents": scroll_results.get('websdk_scroll_percents', []),
                     "websdk_scroll_buckets": scroll_results.get('websdk_scroll_buckets', []),
@@ -1016,11 +1022,9 @@ class AdvancedAnalyticsAuditEngine:
 
     async def _run_gtm_tag_presence_audit(self, url: str) -> List[Dict[str, Any]]:
         """
-        Inspect the DOM for GTM script/noscript snippet presence.
-        This is intentionally tolerant of modern CMP / lazy-load setups:
-          - PASS: script + noscript iframe present
-          - WARN: script present, noscript missing
-          - FAIL: no GTM snippet found
+        Inspect the DOM for GTM gtm.js script presence only (no noscript requirement).
+          - PASS: script[src*="googletagmanager.com/gtm.js"] in head or body
+          - FAIL: no matching GTM script in the DOM
         """
         scenarios: List[Dict[str, Any]] = []
         page = self.page
@@ -1034,18 +1038,15 @@ class AdvancedAnalyticsAuditEngine:
                     const head = document.head || document.querySelector('head');
                     const body = document.body || document.querySelector('body');
                     const scriptSelector = 'script[src*="googletagmanager.com/gtm.js"]';
-                    const nsSelector = 'noscript iframe[src*="googletagmanager.com/ns.html"]';
 
                     const scriptInHead = !!(head && head.querySelector(scriptSelector));
                     const scriptInBody = !!(body && body.querySelector(scriptSelector));
                     const anyScript = scriptInHead || scriptInBody;
-                    const noscriptIframe = !!document.querySelector(nsSelector);
 
                     return {
                         scriptInHead,
                         scriptInBody,
                         anyScript,
-                        noscriptIframe,
                     };
                 }
                 """
@@ -1056,21 +1057,13 @@ class AdvancedAnalyticsAuditEngine:
 
         script_in_head = bool(result.get("scriptInHead"))
         any_script = bool(result.get("anyScript"))
-        noscript_iframe = bool(result.get("noscriptIframe"))
 
-        if any_script and noscript_iframe:
+        if any_script:
             status = "PASS"
-            details = "GTM script and noscript iframe snippet are both present."
-        elif any_script and not noscript_iframe:
-            status = "WARN"
-            details = (
-                "GTM script is present but noscript iframe is missing. "
-                "This is often acceptable for modern CMP / lazy-load setups, "
-                "but may reduce coverage for users without JavaScript."
-            )
+            details = "GTM gtm.js script tag detected in the DOM."
         else:
             status = "FAIL"
-            details = "No GTM script or noscript snippet was detected in the DOM."
+            details = "No GTM gtm.js script was detected in the DOM."
 
         evidence: List[str] = []
         if script_in_head:
@@ -1080,10 +1073,7 @@ class AdvancedAnalyticsAuditEngine:
         else:
             evidence.append("No <script src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXX\"> found.")
 
-        if noscript_iframe:
-            evidence.append("GTM <noscript><iframe src=\"https://www.googletagmanager.com/ns.html?id=GTM-XXXX\"></iframe></noscript> found.")
-        else:
-            evidence.append("No GTM noscript iframe found.")
+        logger.info("GTM tag presence audit url=%s status=%s", url, status)
 
         scenarios.append(
             {
@@ -1093,11 +1083,9 @@ class AdvancedAnalyticsAuditEngine:
                 "evidence": evidence,
                 "details": details,
                 "recommendation": (
-                    "Keep GTM script in <head> with a matching noscript iframe for optimal coverage."
+                    "Keep the GTM container script loading reliably (prefer <head> for early initialization)."
                     if status == "PASS"
-                    else "Ensure the GTM script is present in <head> and consider adding the noscript iframe for non‑JS users."
-                    if status == "WARN"
-                    else "Implement the standard GTM container snippet (script + noscript) on this page."
+                    else "Add the GTM container script so gtm.js loads from googletagmanager.com on this page."
                 ),
             }
         )
@@ -2044,8 +2032,7 @@ class AdvancedAnalyticsAuditEngine:
                     scroll_cta_mis = []
                 if scroll_cta_mis:
                     audit_log.warning(
-                        'GA4 "scroll" event includes CTA parameters for "%s"; use a click event name for the CTA tag.',
-                        text,
+                        f'GA4 "scroll" event includes CTA parameters for "{text}"; use a click event name for the CTA tag.'
                     )
                     scenarios.append({
                         "scenario_id": "gtm_cta_scroll_event_name_mismatch",
@@ -2198,10 +2185,8 @@ class AdvancedAnalyticsAuditEngine:
             ]
             if not proof_hits:
                 audit_log.info(
-                    "GTM CTA strict proof: no click/download/submit GA4 event after click for CTA=%r; "
-                    "observed_non_baseline=%s",
-                    text,
-                    [_ga4_hit_event_norm(e) for e in new_events[:5]],
+                    f"GTM CTA strict proof: no click/download/submit GA4 event after click for CTA={text!r}; "
+                    f"observed_non_baseline={[_ga4_hit_event_norm(e) for e in new_events[:5]]}"
                 )
                 scenarios.append({
                     "scenario_id": "gtm_cta_tracking_missing",
@@ -3653,36 +3638,69 @@ class AdvancedAnalyticsAuditEngine:
                 "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate scroll tracking manually for this page."
             }
 
-        audit_mode = (scroll_results.get("audit_mode") or ("gtm" if self.audit_type == "gtm" else "adobe")).strip().lower()
+        audit_mode = (
+            scroll_results.get("audit_mode")
+            or ("gtm" if self.audit_type == "gtm" else "adobe_launch")
+        ).strip().lower()
         scroll_result = scroll_results.get('result')
         scroll_events = scroll_results.get('scroll_events_count', 0)
         aa_scroll = scroll_results.get('adobe_analytics_scroll_count', 0)
+        aa_pev2_scroll = scroll_results.get('adobe_analytics_scroll_pev2_count', 0)
         websdk_scroll = scroll_results.get('websdk_scroll_count', 0)
         ga4_scroll = scroll_results.get('ga4_scroll_count', 0)
         ga4_percents = scroll_results.get('ga4_scroll_percents', []) or []
         ws_ms_summary = (scroll_results.get("websdk_scroll_milestones_summary") or "").strip()
         ga4_ms_summary = (scroll_results.get("ga4_scroll_milestones_summary") or "").strip()
-        status = "PASS" if scroll_result == 'PASS' else "FAIL"
+        aa_ms_summary = (scroll_results.get("adobe_aa_scroll_milestones_summary") or "").strip()
+        if scroll_result == "PASS":
+            status = "PASS"
+        elif scroll_result == "WARN":
+            status = "WARN"
+        else:
+            status = "FAIL"
 
         if status == "PASS":
             details = "Scroll depth analysis completed"
             if audit_mode == "gtm" and ga4_ms_summary:
                 details = f"{details}. {ga4_ms_summary}"
-            elif audit_mode != "gtm" and ws_ms_summary:
+            elif aa_pev2_scroll > 0 and aa_ms_summary:
+                details = f"{details}. {aa_ms_summary}"
+            elif websdk_scroll > 0 and ws_ms_summary:
                 details = f"{details}. {ws_ms_summary}"
+        elif status == "WARN":
+            details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
+            if audit_mode == "gtm" and ga4_ms_summary:
+                details = f"{details} {ga4_ms_summary}"
+            elif aa_pev2_scroll > 0 and aa_ms_summary:
+                details = f"{details} {aa_ms_summary}"
+            elif websdk_scroll > 0 and ws_ms_summary:
+                details = f"{details} {ws_ms_summary}"
         else:
-            details = (
-                "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
-                "after automated scrolling. "
-                f"Scroll events captured={scroll_events}, "
-                f"Adobe Analytics scroll calls={aa_scroll}, "
-                f"Web SDK scroll calls={websdk_scroll}."
-                f" GA4 scroll calls={ga4_scroll}."
-            )
+            if audit_mode == "gtm" and ga4_scroll > 0:
+                details = (
+                    "Scroll-classified GA4 hits were seen but no 25/50/75/100% depth milestones were confirmed. "
+                    + (ga4_ms_summary or "Milestone summary unavailable.")
+                )
+            elif audit_mode == "adobe_launch" and aa_scroll > 0 and aa_pev2_scroll == 0:
+                details = (
+                    "Scroll depth analysis: Adobe /b/ss/ calls were seen while scrolling, "
+                    "but no beacon had pev2 indicating a scroll hit (e.g. pev2=scroll 75). "
+                    f"AA /b/ss/ calls={aa_scroll}, pev2 scroll hits={aa_pev2_scroll}."
+                )
+            else:
+                details = (
+                    "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
+                    "after automated scrolling. "
+                    f"Scroll events captured={scroll_events}, "
+                    f"Adobe Analytics scroll calls={aa_scroll}, "
+                    f"Web SDK scroll calls={websdk_scroll}."
+                    f" GA4 scroll calls={ga4_scroll}."
+                )
 
         evidence = [
             f"Scroll events: {scroll_events}",
             f"Adobe Analytics: {aa_scroll}",
+            f"Adobe Analytics pev2 scroll: {aa_pev2_scroll}",
             f"WebSDK: {websdk_scroll}",
             f"GA4: {ga4_scroll}",
             f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
@@ -3691,8 +3709,18 @@ class AdvancedAnalyticsAuditEngine:
             if ga4_ms_summary:
                 evidence.append(f"GA4 depth milestones: {ga4_ms_summary}")
         else:
-            if ws_ms_summary:
+            if aa_pev2_scroll > 0 and aa_ms_summary:
+                evidence.append(f"Adobe AA pev2 depth milestones: {aa_ms_summary}")
+            elif websdk_scroll > 0 and ws_ms_summary:
                 evidence.append(f"WebSDK depth milestones: {ws_ms_summary}")
+
+        rec_pass = "Scroll tracking is working properly"
+        rec_warn = (
+            "GA4 scroll events did not cover all depth milestones; ensure percent_scrolled (or equivalent) "
+            "is sent for 25%, 50%, 75%, and 100% as users scroll."
+        )
+        rec_fail = "Implement or fix scroll depth tracking"
+        recommendation = rec_pass if status == "PASS" else rec_warn if status == "WARN" else rec_fail
 
         return {
             "scenario_id": "scroll_depth_tracking",
@@ -3700,7 +3728,7 @@ class AdvancedAnalyticsAuditEngine:
             "status": status,
             "evidence": evidence,
             "details": details,
-            "recommendation": "Scroll tracking is working properly" if status == "PASS" else "Implement or fix scroll depth tracking"
+            "recommendation": recommendation,
         }
     
     def _generate_evidence_summary(self, detection_results: Dict[str, Any], url: str) -> Dict[str, Any]:
@@ -3887,7 +3915,13 @@ class AdvancedAnalyticsAuditEngine:
 
             # Scroll depth analyzer is shared between Adobe and GTM audits; pass mode so
             # GTM audits validate GA4 milestones instead of requiring Adobe beacons.
-            mode = "gtm" if self.audit_type == "gtm" else "adobe"
+            mode = (
+                "gtm"
+                if self.audit_type == "gtm"
+                else "aep_websdk"
+                if self.audit_type == "aep_websdk"
+                else "adobe_launch"
+            )
             results = await run_scroll_depth_analysis(self.page, url, self.audit_logger, audit_mode=mode)
             self.audit_logger.info(
                 f"Scroll depth analysis completed: result={results.get('result')} events={results.get('scroll_events_count', 0)}"

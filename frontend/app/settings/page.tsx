@@ -1,16 +1,27 @@
 "use client"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
 import { Label } from "@/components/ui/label"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText } from "lucide-react"
+import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect } from "react"
-import { addUser, deleteUser, getUsers, setUserStatus, updateUser, type User, type UserRole } from "@/app/actions"
+import {
+  addUser,
+  deleteUser,
+  getUsers,
+  setUserStatus,
+  updateUser,
+  getWebProxyIntegrationSettings,
+  updateWebProxyIntegrationSettings,
+  type User,
+  type UserRole,
+} from "@/app/actions"
 import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
@@ -40,13 +51,20 @@ export default function SettingsPage() {
   const [deletingUser, setDeletingUser] = useState<User | null>(null)
   const [isDeletingUser, setIsDeletingUser] = useState(false)
 
-  const [activeIntegration, setActiveIntegration] = useState<"sso" | null>(null)
+  const [activeIntegration, setActiveIntegration] = useState<"sso" | "web_proxy" | null>(null)
   const [ssoBasicOpen, setSsoBasicOpen] = useState(true)
   const [ssoEnabled, setSsoEnabled] = useState(true)
   const [ssoEntryPointUrl, setSsoEntryPointUrl] = useState("")
   const [ssoIssuerEntityId, setSsoIssuerEntityId] = useState("")
   const [ssoAcsUrl, setSsoAcsUrl] = useState("")
   const [ssoSloUrl, setSsoSloUrl] = useState("")
+  const [webProxyEnabled, setWebProxyEnabled] = useState(false)
+  const [webProxyEntries, setWebProxyEntries] = useState("")
+  const [webProxySource, setWebProxySource] = useState<"database" | null>(null)
+  const [webProxyUpdatedAt, setWebProxyUpdatedAt] = useState<string | null>(null)
+  const [webProxyUpdatedBy, setWebProxyUpdatedBy] = useState<string | null>(null)
+  const [isWebProxyLoading, setIsWebProxyLoading] = useState(false)
+  const [isWebProxySaving, setIsWebProxySaving] = useState(false)
 
   const handleAddUser = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -123,6 +141,50 @@ export default function SettingsPage() {
       })
     }
   }, [addUserState])
+
+  const loadWebProxySettings = async () => {
+    setIsWebProxyLoading(true)
+    const result = await getWebProxyIntegrationSettings()
+    setIsWebProxyLoading(false)
+    if (!result.success || !result.data) {
+      toast({
+        title: "Error",
+        description: result.message || "Failed to load Web Proxy settings.",
+        variant: "destructive",
+      })
+      return
+    }
+    setWebProxyEnabled(!!result.data.enabled)
+    setWebProxyEntries(String(result.data.proxy_entries || ""))
+    setWebProxySource(result.data.source ?? null)
+    setWebProxyUpdatedAt(result.data.updated_at ?? null)
+    setWebProxyUpdatedBy(result.data.updated_by_email ?? null)
+  }
+
+  const saveWebProxySettings = async (enabled: boolean) => {
+    setIsWebProxySaving(true)
+    const result = await updateWebProxyIntegrationSettings(enabled, webProxyEntries)
+    setIsWebProxySaving(false)
+    if (!result.success || !result.data) {
+      toast({
+        title: "Error",
+        description: result.message || "Failed to save Web Proxy settings.",
+        variant: "destructive",
+      })
+      return false
+    }
+    setWebProxyEnabled(!!result.data.enabled)
+    setWebProxyEntries(String(result.data.proxy_entries || ""))
+    setWebProxySource(result.data.source ?? null)
+    setWebProxyUpdatedAt(result.data.updated_at ?? null)
+    setWebProxyUpdatedBy(result.data.updated_by_email ?? null)
+    toast({
+      title: "Saved",
+      description: `Web Proxy has been ${result.data.enabled ? "enabled" : "disabled"}.`,
+      variant: "default",
+    })
+    return true
+  }
 
   const normalizeId = (id: User["id"]) => String(id)
 
@@ -740,6 +802,27 @@ export default function SettingsPage() {
                     </div>
                   </div>
                 </button>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setActiveIntegration("web_proxy")
+                    await loadWebProxySettings()
+                  }}
+                  className="text-left rounded-2xl border bg-white/60 hover:bg-white transition-colors shadow-sm p-10 min-h-[220px] md:col-span-2 xl:col-span-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <div className="flex flex-col items-center text-center gap-5 h-full justify-center">
+                    <div className="h-14 w-14 rounded-full bg-green-600/10 border border-green-600/20 flex items-center justify-center">
+                      <Network className="h-7 w-7 text-green-700" />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="text-xl font-semibold tracking-tight">Web Proxy</div>
+                      <div className="text-base text-muted-foreground max-w-[44ch]">
+                        Configure and enable/disable proxy usage for web scanning and tracking analysis.
+                      </div>
+                    </div>
+                  </div>
+                </button>
               </div>
             </>
           ) : (
@@ -756,159 +839,249 @@ export default function SettingsPage() {
                     Back
                   </Button>
                   <div>
-                    <h3 className="text-2xl font-semibold tracking-tight">SSO Details</h3>
+                    <h3 className="text-2xl font-semibold tracking-tight">
+                      {activeIntegration === "sso" ? "SSO Details" : "Web Proxy Details"}
+                    </h3>
                   </div>
                 </div>
 
                 <div className="flex items-center gap-3 flex-wrap justify-end">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setSsoBasicOpen((v) => !v)}
-                    className="h-10"
-                  >
-                    {ssoBasicOpen ? <ChevronUp className="h-4 w-4 mr-2" /> : <ChevronDown className="h-4 w-4 mr-2" />}
-                    Collapse All
-                  </Button>
+                  {activeIntegration === "sso" ? (
+                    <>
+                      <Button
+                        type="button"
+                        variant="outline"
+                        onClick={() => setSsoBasicOpen((v) => !v)}
+                        className="h-10"
+                      >
+                        {ssoBasicOpen ? <ChevronUp className="h-4 w-4 mr-2" /> : <ChevronDown className="h-4 w-4 mr-2" />}
+                        Collapse All
+                      </Button>
 
-                  <Button
-                    type="button"
-                    variant="destructive"
-                    onClick={() => {
-                      setSsoEnabled(false)
-                      setSsoEntryPointUrl("")
-                      setSsoIssuerEntityId("")
-                      setSsoAcsUrl("")
-                      setSsoSloUrl("")
-                      toast({
-                        title: "SSO Disabled",
-                        description: "SSO configuration has been disabled.",
-                        variant: "default",
-                      })
-                    }}
-                    className="h-10"
-                  >
-                    <Trash2 className="h-4 w-4 mr-2" />
-                    Disable SSO
-                  </Button>
-
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      if (ssoEnabled) {
-                        const missing: string[] = []
-                        if (!ssoEntryPointUrl.trim()) missing.push("Entry Point URL")
-                        if (!ssoIssuerEntityId.trim()) missing.push("Issuer/Entity ID")
-                        if (!ssoAcsUrl.trim()) missing.push("Callback URL")
-
-                        if (missing.length) {
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        onClick={() => {
+                          setSsoEnabled(false)
+                          setSsoEntryPointUrl("")
+                          setSsoIssuerEntityId("")
+                          setSsoAcsUrl("")
+                          setSsoSloUrl("")
                           toast({
-                            title: "Missing required fields",
-                            description: `Please fill: ${missing.join(", ")}`,
-                            variant: "destructive",
+                            title: "SSO Disabled",
+                            description: "SSO configuration has been disabled.",
+                            variant: "default",
                           })
-                          return
-                        }
-                      }
+                        }}
+                        className="h-10"
+                      >
+                        <Trash2 className="h-4 w-4 mr-2" />
+                        Disable SSO
+                      </Button>
 
-                      toast({
-                        title: "Saved",
-                        description: "SSO configuration saved successfully.",
-                        variant: "default",
-                      })
-                    }}
-                    className="h-10 bg-green-600 hover:bg-green-700"
-                  >
-                    <Save className="h-4 w-4 mr-2" />
-                    Save
-                  </Button>
+                      <Button
+                        type="button"
+                        onClick={() => {
+                          if (ssoEnabled) {
+                            const missing: string[] = []
+                            if (!ssoEntryPointUrl.trim()) missing.push("Entry Point URL")
+                            if (!ssoIssuerEntityId.trim()) missing.push("Issuer/Entity ID")
+                            if (!ssoAcsUrl.trim()) missing.push("Callback URL")
+
+                            if (missing.length) {
+                              toast({
+                                title: "Missing required fields",
+                                description: `Please fill: ${missing.join(", ")}`,
+                                variant: "destructive",
+                              })
+                              return
+                            }
+                          }
+
+                          toast({
+                            title: "Saved",
+                            description: "SSO configuration saved successfully.",
+                            variant: "default",
+                          })
+                        }}
+                        className="h-10 bg-green-600 hover:bg-green-700"
+                      >
+                        <Save className="h-4 w-4 mr-2" />
+                        Save
+                      </Button>
+                    </>
+                  ) : (
+                    <>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        className="h-10"
+                        disabled={isWebProxySaving}
+                        onClick={async () => {
+                          const ok = await saveWebProxySettings(false)
+                          if (!ok) return
+                        }}
+                      >
+                        <Trash2 className="h-4 w-4 mr-2" />
+                        Disable Web Proxy
+                      </Button>
+                      <Button
+                        type="button"
+                        className="h-10 bg-green-600 hover:bg-green-700"
+                        disabled={isWebProxySaving}
+                        onClick={async () => {
+                          if (webProxyEnabled && !webProxyEntries.trim()) {
+                            toast({
+                              title: "Missing proxy details",
+                              description: "Enter proxy entries before enabling Web Proxy.",
+                              variant: "destructive",
+                            })
+                            return
+                          }
+                          await saveWebProxySettings(webProxyEnabled)
+                        }}
+                      >
+                        <Save className="h-4 w-4 mr-2" />
+                        {isWebProxySaving ? "Saving..." : "Save"}
+                      </Button>
+                    </>
+                  )}
                 </div>
               </div>
 
-              <div className="rounded-2xl border bg-white/60 shadow-sm overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setSsoBasicOpen((v) => !v)}
-                  className="w-full text-left px-6 py-4 flex items-center justify-between hover:bg-white transition-colors"
-                >
-                  <div className="text-base font-semibold">Basic Configuration</div>
-                  {ssoBasicOpen ? (
-                    <ChevronUp className="h-5 w-5 text-muted-foreground" />
-                  ) : (
-                    <ChevronDown className="h-5 w-5 text-muted-foreground" />
-                  )}
-                </button>
+              {activeIntegration === "sso" ? (
+                <div className="rounded-2xl border bg-white/60 shadow-sm overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => setSsoBasicOpen((v) => !v)}
+                    className="w-full text-left px-6 py-4 flex items-center justify-between hover:bg-white transition-colors"
+                  >
+                    <div className="text-base font-semibold">Basic Configuration</div>
+                    {ssoBasicOpen ? (
+                      <ChevronUp className="h-5 w-5 text-muted-foreground" />
+                    ) : (
+                      <ChevronDown className="h-5 w-5 text-muted-foreground" />
+                    )}
+                  </button>
 
-                {ssoBasicOpen && (
-                  <div className="px-6 pb-6 space-y-6">
-                    <div className="flex items-center gap-3 pt-2">
-                      <Checkbox
-                        id="ssoEnabled"
-                        checked={ssoEnabled}
-                        onCheckedChange={(v) => setSsoEnabled(Boolean(v))}
-                      />
-                      <Label htmlFor="ssoEnabled" className="cursor-pointer">
-                        Enable SSO Authentication
-                      </Label>
-                    </div>
-
-                    <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                      <div className="space-y-2">
-                        <Label htmlFor="ssoEntryPointUrl">
-                          Entry Point URL (IdP SSO URL) <span className="text-red-500">*</span>
-                        </Label>
-                        <Input
-                          id="ssoEntryPointUrl"
-                          value={ssoEntryPointUrl}
-                          onChange={(e) => setSsoEntryPointUrl(e.target.value)}
-                          placeholder=""
-                          disabled={!ssoEnabled}
+                  {ssoBasicOpen && (
+                    <div className="px-6 pb-6 space-y-6">
+                      <div className="flex items-center gap-3 pt-2">
+                        <Checkbox
+                          id="ssoEnabled"
+                          checked={ssoEnabled}
+                          onCheckedChange={(v) => setSsoEnabled(Boolean(v))}
                         />
+                        <Label htmlFor="ssoEnabled" className="cursor-pointer">
+                          Enable SSO Authentication
+                        </Label>
                       </div>
 
-                      <div className="space-y-2">
-                        <Label htmlFor="ssoIssuerEntityId">
-                          Issuer/Entity ID (SP Entity ID) <span className="text-red-500">*</span>
-                        </Label>
-                        <Input
-                          id="ssoIssuerEntityId"
-                          value={ssoIssuerEntityId}
-                          onChange={(e) => setSsoIssuerEntityId(e.target.value)}
-                          placeholder=""
-                          disabled={!ssoEnabled}
-                        />
-                      </div>
-
-                      <div className="space-y-2">
-                        <Label htmlFor="ssoAcsUrl">
-                          Callback URL (ACS URL) <span className="text-red-500">*</span>
-                        </Label>
-                        <Input
-                          id="ssoAcsUrl"
-                          value={ssoAcsUrl}
-                          onChange={(e) => setSsoAcsUrl(e.target.value)}
-                          placeholder=""
-                          disabled={!ssoEnabled}
-                        />
-                      </div>
-
-                      <div className="space-y-2">
-                        <div className="flex items-baseline gap-2">
-                          <Label htmlFor="ssoSloUrl">Logout URL (SLO URL)</Label>
-                          <span className="text-xs text-muted-foreground">(optional)</span>
+                      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                        <div className="space-y-2">
+                          <Label htmlFor="ssoEntryPointUrl">
+                            Entry Point URL (IdP SSO URL) <span className="text-red-500">*</span>
+                          </Label>
+                          <Input
+                            id="ssoEntryPointUrl"
+                            value={ssoEntryPointUrl}
+                            onChange={(e) => setSsoEntryPointUrl(e.target.value)}
+                            placeholder=""
+                            disabled={!ssoEnabled}
+                          />
                         </div>
-                        <Input
-                          id="ssoSloUrl"
-                          value={ssoSloUrl}
-                          onChange={(e) => setSsoSloUrl(e.target.value)}
-                          placeholder=""
-                          disabled={!ssoEnabled}
-                        />
+
+                        <div className="space-y-2">
+                          <Label htmlFor="ssoIssuerEntityId">
+                            Issuer/Entity ID (SP Entity ID) <span className="text-red-500">*</span>
+                          </Label>
+                          <Input
+                            id="ssoIssuerEntityId"
+                            value={ssoIssuerEntityId}
+                            onChange={(e) => setSsoIssuerEntityId(e.target.value)}
+                            placeholder=""
+                            disabled={!ssoEnabled}
+                          />
+                        </div>
+
+                        <div className="space-y-2">
+                          <Label htmlFor="ssoAcsUrl">
+                            Callback URL (ACS URL) <span className="text-red-500">*</span>
+                          </Label>
+                          <Input
+                            id="ssoAcsUrl"
+                            value={ssoAcsUrl}
+                            onChange={(e) => setSsoAcsUrl(e.target.value)}
+                            placeholder=""
+                            disabled={!ssoEnabled}
+                          />
+                        </div>
+
+                        <div className="space-y-2">
+                          <div className="flex items-baseline gap-2">
+                            <Label htmlFor="ssoSloUrl">Logout URL (SLO URL)</Label>
+                            <span className="text-xs text-muted-foreground">(optional)</span>
+                          </div>
+                          <Input
+                            id="ssoSloUrl"
+                            value={ssoSloUrl}
+                            onChange={(e) => setSsoSloUrl(e.target.value)}
+                            placeholder=""
+                            disabled={!ssoEnabled}
+                          />
+                        </div>
                       </div>
                     </div>
-                  </div>
-                )}
-              </div>
+                  )}
+                </div>
+              ) : (
+                <div className="rounded-2xl border bg-white/60 shadow-sm p-6 space-y-5">
+                  {isWebProxyLoading ? (
+                    <p className="text-sm text-muted-foreground">Loading Web Proxy settings...</p>
+                  ) : (
+                    <>
+                      <div className="flex items-center gap-3 pt-1">
+                        <Checkbox
+                          id="webProxyEnabled"
+                          checked={webProxyEnabled}
+                          onCheckedChange={(v) => setWebProxyEnabled(Boolean(v))}
+                        />
+                        <Label htmlFor="webProxyEnabled" className="cursor-pointer">
+                          Enable Web Proxy
+                        </Label>
+                      </div>
+                      <p className="text-sm text-muted-foreground">
+                        Configure proxy entries in format:
+                        {" "}
+                        <span className="font-mono text-xs">host:port:user:pass</span>
+                        {" "}
+                        (comma-separated for multiple entries).
+                      </p>
+                      <div className="space-y-2">
+                        <Label htmlFor="webProxyEntries">Proxy Entries</Label>
+                        <Textarea
+                          id="webProxyEntries"
+                          value={webProxyEntries}
+                          onChange={(e) => setWebProxyEntries(e.target.value)}
+                          placeholder="31.59.20.176:6754:user:pass,23.95.150.145:6114:user:pass"
+                          rows={5}
+                        />
+                      </div>
+                      <p className="text-sm text-muted-foreground">
+                        When enabled and saved, Web Proxy is used for quick analytics scan and CTA tracking analysis.
+                        When disabled, those flows run without proxy.
+                      </p>
+                      <div className="text-xs text-muted-foreground space-y-1">
+                        <p>Source: {webProxySource === "database" ? "Saved in Settings" : "Not configured"}</p>
+                        {webProxyUpdatedAt ? (
+                          <p>Last updated: {new Date(webProxyUpdatedAt).toLocaleString()}</p>
+                        ) : null}
+                        {webProxyUpdatedBy ? <p>Updated by: {webProxyUpdatedBy}</p> : null}
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
             </div>
           )}
         </div>
