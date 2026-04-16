@@ -263,7 +263,11 @@ class ComprehensiveAuditService:
                     # Ensure URL has protocol for crawling
                     crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
                     audit_logger.info(f"Crawling {crawl_url} to discover URLs...")
-                    discovered_urls = await crawl_page(crawl_url, audit_logger=audit_logger)
+                    discovered_urls = await crawl_page(
+                        crawl_url,
+                        audit_logger=audit_logger,
+                        max_links=url_limit,
+                    )
                     audit_logger.info(f"Discovered {len(discovered_urls)} URLs")
                     logger.info(
                         "Comprehensive audit crawl: discovered_urls_count=%s crawl_url=%s audit_session_id=%s",
