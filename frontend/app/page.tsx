@@ -150,6 +150,7 @@ const getStageColor = (stage: ProjectStage) => {
 export default function Dashboard() {
   const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [isProjectsLoading, setIsProjectsLoading] = useState(true);
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [selectedProject, setSelectedProject] = useState<Project | null>(null);
   const [loadingDetails, setLoadingDetails] = useState(false);
@@ -164,6 +165,9 @@ export default function Dashboard() {
     total_projects: 0,
     total_goals: 0,
   });
+  const [isProjectCountsLoading, setIsProjectCountsLoading] = useState(true);
+  const [isValidatedCountLoading, setIsValidatedCountLoading] = useState(true);
+  const [isDeployCountLoading, setIsDeployCountLoading] = useState(true);
 
   const [configurationsCount, setConfigurationsCount] = useState(0);
   const [validatedCount, setValidatedCount] = useState(0);
@@ -213,8 +217,12 @@ export default function Dashboard() {
   // Critical: Fetch projects immediately (needed for main content)
   useEffect(() => {
     const fetchProjects = async () => {
-      const fetchedProjects = await getProjects();
-      setProjects(fetchedProjects);
+      try {
+        const fetchedProjects = await getProjects();
+        setProjects(fetchedProjects);
+      } finally {
+        setIsProjectsLoading(false);
+      }
     };
     fetchProjects();
   }, []);
@@ -222,9 +230,13 @@ export default function Dashboard() {
   // Non-critical: Defer dashboard counts (can load after initial render)
   useEffect(() => {
     const fetchCounts = async () => {
-      const counts = await getDashboardCounts();
-      setDashboardCounts(counts);
-      console.log("Dashboard Counts API response:", counts);
+      try {
+        const counts = await getDashboardCounts();
+        setDashboardCounts(counts);
+        console.log("Dashboard Counts API response:", counts);
+      } finally {
+        setIsProjectCountsLoading(false);
+      }
     };
     // Defer to idle to avoid blocking main thread
     deferToIdle(fetchCounts);
@@ -244,9 +256,13 @@ export default function Dashboard() {
   // Non-critical: Defer validated projects count (can load after initial render)
   useEffect(() => {
     const fetchValidatedCount = async () => {
-      const { validated_projects_count } = await getXrapperValidatedProjectsCount();
-      setValidatedCount(validated_projects_count ?? 0);
-      console.log("Validated Projects Count:", validated_projects_count);
+      try {
+        const { validated_projects_count } = await getXrapperValidatedProjectsCount();
+        setValidatedCount(validated_projects_count ?? 0);
+        console.log("Validated Projects Count:", validated_projects_count);
+      } finally {
+        setIsValidatedCountLoading(false);
+      }
     };
     // Defer to idle to avoid blocking main thread
     deferToIdle(fetchValidatedCount);
@@ -262,6 +278,8 @@ export default function Dashboard() {
       } catch (error) {
         console.error("Error fetching deploy count:", error);
         setDeployCount(0);
+      } finally {
+        setIsDeployCountLoading(false);
       }
     };
     // Defer to idle to avoid blocking main thread
@@ -354,7 +372,7 @@ export default function Dashboard() {
         'E-commerce': ['shop', 'store', 'buy', 'cart', 'checkout', 'product', 'sale', 'retail', 'merchant', 'marketplace', 'ecommerce', 'e-commerce'],
         'Healthcare': ['health', 'medical', 'hospital', 'clinic', 'pharmacy', 'doctor', 'patient', 'care', 'wellness', 'therapy'],
         'Education': ['school', 'university', 'college', 'education', 'learn', 'course', 'student', 'academy', 'training'],
-        'Technology': ['tech', 'software', 'app', 'digital', 'cloud', 'data', 'ai', 'it', 'developer', 'code'],
+        'Technology': ['tech', 'software', 'app', 'digital', 'cloud', 'data', 'ai', 'it', 'developer', 'code', 'cyber', 'security', 'secure', 'network', 'internet', 'connect', 'connectivity', 'broadband', 'telecom', 'fiber', 'fibre', 'mssp', 'viewqwest', 'qwest'],
         'Retail': ['retail', 'shop', 'store', 'boutique', 'outlet', 'mall'],
         'Travel': ['travel', 'hotel', 'flight', 'trip', 'vacation', 'booking', 'resort', 'tour'],
         'Food & Beverage': ['food', 'restaurant', 'cafe', 'dining', 'beverage', 'bar', 'kitchen'],
@@ -409,9 +427,11 @@ export default function Dashboard() {
       // Suggest and auto-select industry based on domain keywords
       const suggestedIndustry = await suggestIndustryFromDomain(url);
       
-      // Use detected industry or default to first available industry
-      const industryName = suggestedIndustry?.name || industries[0]?.name || "";
-      const industryId = suggestedIndustry?.id || industries[0]?.id;
+      // Use detected industry or safely fall back to "Other" before using the first available option.
+      const fallbackIndustry =
+        industries.find((industry) => industry.name.toLowerCase() === "other") || industries[0];
+      const industryName = suggestedIndustry?.name || fallbackIndustry?.name || "";
+      const industryId = suggestedIndustry?.id || fallbackIndustry?.id;
 
       if (!industryName || !industryId) {
         toast({
@@ -1154,76 +1174,92 @@ export default function Dashboard() {
         <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
             {/* Project Setup Container - Dynamic */}
             <div className="px-6 pb-6 pt-6">
-              {/* Step 1: Domain URL Input - Always visible */}
-              <div className="flex flex-col">
-                <div className="mb-4">
-                  <h2 className="text-2xl font-semibold mb-2">{getStepHeading(1).title}</h2>
-                  <p className="text-sm text-muted-foreground">
-                    {getStepHeading(1).description}
+              {isProjectsLoading ? (
+                <div className="flex min-h-[220px] flex-col justify-center">
+                  <h2 className="text-2xl font-semibold mb-2">Loading Dashboard</h2>
+                  <p className="text-sm text-muted-foreground mb-6">
+                    Loading projects and dashboard details...
                   </p>
-                </div>
-                <div className="mb-4">
-                  <Label className="text-sm font-medium mb-2 block">Analytics Implementation</Label>
-                  <p className="text-sm text-muted-foreground">
-                    We’ll auto-detect Launch / Tealium / AEP / GTM after you enter a URL and start the scan.
-                  </p>
-                </div>
-                <div className="flex items-end gap-4">
-                  <div className="flex-1">
-                    <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
-                      Domain URL
-                    </label>
-                    <input
-                      id="domainUrl"
-                      type="text"
-                      placeholder="https://example.com"
-                      value={domainUrl}
-                      onChange={(e) => setDomainUrl(e.target.value)}
-                      disabled={isScanning || isCreatingProject}
-                      className="w-full px-4 py-2.5 rounded-md border border-gray-200 bg-white hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary/15 focus:ring-offset-2 focus:border-primary disabled:bg-gray-50 disabled:cursor-not-allowed"
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
-                          handleStartSmartScan();
-                        }
-                      }}
-                    />
-                  </div>
-                  <div className="flex items-center gap-3">
-                    {isScanning && (
-                      <CircularProgress progress={scanProgress} size={40} />
-                    )}
-                    <Button 
-                      onClick={handleStartSmartScan}
-                      disabled={!domainUrl.trim() || isCreatingProject || isScanning}
-                      className="px-6 py-2.5 h-10 rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                    >
-                      <Plus className="mr-1 h-4 w-4" />
-                      {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Create Project"}
-                    </Button>
+                  <div className="space-y-4">
+                    <div className="h-4 w-40 animate-pulse rounded bg-muted" />
+                    <div className="h-10 w-full animate-pulse rounded-md bg-muted" />
+                    <div className="h-10 w-36 animate-pulse rounded-md bg-muted" />
                   </div>
                 </div>
-              </div>
+              ) : (
+                <>
+                  {/* Step 1: Domain URL Input - Always visible */}
+                  <div className="flex flex-col">
+                    <div className="mb-4">
+                      <h2 className="text-2xl font-semibold mb-2">{getStepHeading(1).title}</h2>
+                      <p className="text-sm text-muted-foreground">
+                        {getStepHeading(1).description}
+                      </p>
+                    </div>
+                    <div className="mb-4">
+                      <Label className="text-sm font-medium mb-2 block">Analytics Implementation</Label>
+                      <p className="text-sm text-muted-foreground">
+                        We’ll auto-detect Launch / Tealium / AEP / GTM after you enter a URL and start the scan.
+                      </p>
+                    </div>
+                    <div className="flex items-end gap-4">
+                      <div className="flex-1">
+                        <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
+                          Domain URL
+                        </label>
+                        <input
+                          id="domainUrl"
+                          type="text"
+                          placeholder="https://example.com"
+                          value={domainUrl}
+                          onChange={(e) => setDomainUrl(e.target.value)}
+                          disabled={isScanning || isCreatingProject}
+                          className="w-full px-4 py-2.5 rounded-md border border-gray-200 bg-white hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary/15 focus:ring-offset-2 focus:border-primary disabled:bg-gray-50 disabled:cursor-not-allowed"
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
+                              handleStartSmartScan();
+                            }
+                          }}
+                        />
+                      </div>
+                      <div className="flex items-center gap-3">
+                        {isScanning && (
+                          <CircularProgress progress={scanProgress} size={40} />
+                        )}
+                        <Button 
+                          onClick={handleStartSmartScan}
+                          disabled={!domainUrl.trim() || isCreatingProject || isScanning}
+                          className="px-6 py-2.5 h-10 rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Plus className="mr-1 h-4 w-4" />
+                          {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Create Project"}
+                        </Button>
+                      </div>
+                    </div>
+                  </div>
 
-              {/* Step 2: Scan Results - Shown below Step 1 when scan is complete */}
-              {containerStep === 2 && scanResults && (
-                <div className="flex flex-col mt-6">
-                  <div className="mb-4">
-                    <h2 className="text-2xl font-semibold mb-2">{getStepHeading(2).title}</h2>
-                    <p className="text-sm text-muted-foreground">
-                      {getStepHeading(2).description}
-                    </p>
-                  </div>
-                  <ScanResultStep 
-                    scanResults={scanResults}
-                    onRunAudit={handleRunAudit}
-                    onStartKPIs={handleStartKPIs}
-                    analyticsImplementationType={
-                      scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
-                    }
-                    projectId={createdProject?.id}
-                    onToolSelected={handleToolSelected}
-                  />
-                </div>
+                  {/* Step 2: Scan Results - Shown below Step 1 when scan is complete */}
+                  {containerStep === 2 && scanResults && (
+                    <div className="flex flex-col mt-6">
+                      <div className="mb-4">
+                        <h2 className="text-2xl font-semibold mb-2">{getStepHeading(2).title}</h2>
+                        <p className="text-sm text-muted-foreground">
+                          {getStepHeading(2).description}
+                        </p>
+                      </div>
+                      <ScanResultStep 
+                        scanResults={scanResults}
+                        onRunAudit={handleRunAudit}
+                        onStartKPIs={handleStartKPIs}
+                        analyticsImplementationType={
+                          scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
+                        }
+                        projectId={createdProject?.id}
+                        onToolSelected={handleToolSelected}
+                      />
+                    </div>
+                  )}
+                </>
               )}
 
         </div>
@@ -1238,6 +1274,7 @@ export default function Dashboard() {
                   dashboardCounts={dashboardCounts}
                   deployCount={deployCount}
                   validatedCount={validatedCount}
+                  isLoading={isProjectCountsLoading || isValidatedCountLoading || isDeployCountLoading}
                 />
               </Suspense>
             </div>
@@ -1250,6 +1287,7 @@ export default function Dashboard() {
             <BentoGridItem className="min-h-[400px]">
               <RecentProjectsSummary 
                 projects={projects} 
+                isLoading={isProjectsLoading}
                 onViewProject={handleViewProject}
               />
             </BentoGridItem>

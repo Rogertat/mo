@@ -53,6 +53,7 @@ import {
 
 import { useProgress } from "@/context/progress-context";
 import { ProjectPagination } from "@/components/project-pagination";
+import { StatCardValue } from "@/components/stat-card-value";
 
 // Helper functions to reduce nesting levels
 
@@ -192,6 +193,7 @@ export default function AutoTagPage() {
   const [selectedProjectForConfigure, setSelectedProjectForConfigure] =
     useState<Project | null>(null); // New state for selected project
   const [allProjects, setAllProjects] = useState<Project[]>([]); // Renamed to avoid conflict with local 'projects'
+  const [isProjectsLoading, setIsProjectsLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState("");
   const [filterIndustry, setFilterIndustry] = useState("");
   const [filterPlatform, setFilterPlatform] = useState("");
@@ -208,6 +210,7 @@ export default function AutoTagPage() {
     successful_integrations: 0,
     integration_errors: 0,
   });
+  const [isStatsLoading, setIsStatsLoading] = useState(true);
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress();
   const navigate = useNavigate();
@@ -224,20 +227,28 @@ export default function AutoTagPage() {
   useEffect(() => {
     const fetchProjects = async () => {
       console.log("🔄 Fetching projects for Auto-Tag dashboard...");
-      const fetchedProjects = await getProjects();
-      logProjectsData(fetchedProjects, "📋 All fetched projects:");
+      try {
+        const fetchedProjects = await getProjects();
+        logProjectsData(fetchedProjects, "📋 All fetched projects:");
 
-      // Filter projects to show only those where Design is complete (xdr_status >= 100)
-      const autoTagEligibleProjects = filterEligibleProjects(fetchedProjects);
-      logEligibleProjects(autoTagEligibleProjects);
-      setAllProjects(autoTagEligibleProjects);
+        // Filter projects to show only those where Design is complete (xdr_status >= 100)
+        const autoTagEligibleProjects = filterEligibleProjects(fetchedProjects);
+        logEligibleProjects(autoTagEligibleProjects);
+        setAllProjects(autoTagEligibleProjects);
+      } finally {
+        setIsProjectsLoading(false);
+      }
     };
 
     const fetchAutotagStats = async () => {
       console.log("🔄 Fetching autotag statistics...");
-      const stats = await getAutotagStats();
-      setAutotagStats(stats);
-      console.log("📊 Autotag stats:", stats);
+      try {
+        const stats = await getAutotagStats();
+        setAutotagStats(stats);
+        console.log("📊 Autotag stats:", stats);
+      } finally {
+        setIsStatsLoading(false);
+      }
     };
 
     fetchProjects();
@@ -496,7 +507,11 @@ export default function AutoTagPage() {
             <Play className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">{autotagStats.auto_tags_initiated}</div>
+            <StatCardValue
+              isLoading={isStatsLoading}
+              value={autotagStats.auto_tags_initiated}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
         <Card>
@@ -507,7 +522,11 @@ export default function AutoTagPage() {
             <AlertTriangle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">{autotagStats.integration_errors}</div>
+            <StatCardValue
+              isLoading={isStatsLoading}
+              value={autotagStats.integration_errors}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
         <Card>
@@ -518,7 +537,11 @@ export default function AutoTagPage() {
             <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">{autotagStats.successful_integrations}</div>
+            <StatCardValue
+              isLoading={isStatsLoading}
+              value={autotagStats.successful_integrations}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
       </div>
@@ -696,67 +719,83 @@ export default function AutoTagPage() {
               </TableRow>
             </TableHeader>
             <TableBody>
-              {paginatedProjects.map((project) => (
-                <TableRow key={project.id}>
-                  <TableCell className="font-medium pl-7">{project.name}</TableCell>
-                  <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
-                  <TableCell className="text-center">{project.platform}</TableCell>
-                  <TableCell className="text-center">{project.industry}</TableCell>
-                  <TableCell className="text-center">
-                    <Badge className={getStatusColor(getDeployStatus(project.tagxpertStatus))}>
-                      {getDeployStatus(project.tagxpertStatus)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-center">{project.createdDate}</TableCell>
-                  <TableCell className="text-center">
-                    <div className="flex items-center justify-center flex-wrap gap-2">
-                      {activeImplementations.some(
-                        (a) => a.project_id === project.id
-                      ) && (
-                        <Button
-                          variant="default"
-                          size="sm"
-                          onClick={() => {
-                            const a = activeImplementations.find(
-                              (x) => x.project_id === project.id
-                            );
-                            if (a) {
-                              navigate(
-                                `/deploy/process/${project.id}?implementationId=${encodeURIComponent(a.implementation_id)}`
-                              );
-                            }
-                          }}
-                        >
-                          Resume deploy
-                        </Button>
-                      )}
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => handleOpenConfigureModal(project)}
-                        className="text-primary"
-                      >
-                        Configure
-                      </Button>
-                    </div>
+              {isProjectsLoading ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                    Loading projects...
                   </TableCell>
                 </TableRow>
-              ))}
+              ) : paginatedProjects.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={7} className="text-center py-8 text-muted-foreground">
+                    No projects found
+                  </TableCell>
+                </TableRow>
+              ) : (
+                paginatedProjects.map((project) => (
+                  <TableRow key={project.id}>
+                    <TableCell className="font-medium pl-7">{project.name}</TableCell>
+                    <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
+                    <TableCell className="text-center">{project.platform}</TableCell>
+                    <TableCell className="text-center">{project.industry}</TableCell>
+                    <TableCell className="text-center">
+                      <Badge className={getStatusColor(getDeployStatus(project.tagxpertStatus))}>
+                        {getDeployStatus(project.tagxpertStatus)}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-center">{project.createdDate}</TableCell>
+                    <TableCell className="text-center">
+                      <div className="flex items-center justify-center flex-wrap gap-2">
+                        {activeImplementations.some(
+                          (a) => a.project_id === project.id
+                        ) && (
+                          <Button
+                            variant="default"
+                            size="sm"
+                            onClick={() => {
+                              const a = activeImplementations.find(
+                                (x) => x.project_id === project.id
+                              );
+                              if (a) {
+                                navigate(
+                                  `/deploy/process/${project.id}?implementationId=${encodeURIComponent(a.implementation_id)}`
+                                );
+                              }
+                            }}
+                          >
+                            Resume deploy
+                          </Button>
+                        )}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => handleOpenConfigureModal(project)}
+                          className="text-primary"
+                        >
+                          Configure
+                        </Button>
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
             </TableBody>
           </Table>
         </div>
         {/* Pagination Controls */}
-        <ProjectPagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          totalCount={filteredAndSortedProjects.length}
-          pageSize={pageSize}
-          onPageChange={setCurrentPage}
-          onPageSizeChange={(size) => {
-            setPageSize(size);
-            setCurrentPage(1); // Reset to first page on page size change
-          }}
-        />
+        {!isProjectsLoading && filteredAndSortedProjects.length > 0 && (
+          <ProjectPagination
+            currentPage={currentPage}
+            totalPages={totalPages}
+            totalCount={filteredAndSortedProjects.length}
+            pageSize={pageSize}
+            onPageChange={setCurrentPage}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              setCurrentPage(1); // Reset to first page on page size change
+            }}
+          />
+        )}
       </div>
 
       {/* Configure Auto-Tag Modal */}

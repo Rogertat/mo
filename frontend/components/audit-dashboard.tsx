@@ -42,6 +42,7 @@ import {
   generateFilename,
 } from "@/lib/audit-export-utils"
 import { ProjectPagination } from "@/components/project-pagination"
+import { StatCardValue } from "@/components/stat-card-value"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
 interface AuditProjectItem {
@@ -61,12 +62,13 @@ interface AuditDashboardProps {
   readonly projectId?: number
   readonly projectName?: string
   readonly projects?: AuditProjectItem[]
+  readonly isLoading?: boolean
   readonly onProjectRefresh?: () => void
 }
 
 // Removed hardcoded auditProjects - now using real data from API
 
-export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], onProjectRefresh }: AuditDashboardProps) {
+export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], isLoading = false, onProjectRefresh }: AuditDashboardProps) {
   const navigate = useNavigate()
   // Commented out - summary feature not currently used (referenced in commented-out UI sections)
   // const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
@@ -850,9 +852,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">
-              {projects.filter((project: any) => project.latest_status === 'Completed').length}
-            </div>
+            <StatCardValue
+              isLoading={isLoading}
+              value={projects.filter((project: any) => project.latest_status === 'Completed').length}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
 
@@ -877,9 +881,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Clock className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">
-              {projects.filter((project: any) => project.latest_status === 'Yet to start').length}
-            </div>
+            <StatCardValue
+              isLoading={isLoading}
+              value={projects.filter((project: any) => project.latest_status === 'Yet to start').length}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
 
@@ -904,9 +910,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <XCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">
-              {projects.filter((project: any) => project.latest_status === 'Cancelled').length}
-            </div>
+            <StatCardValue
+              isLoading={isLoading}
+              value={projects.filter((project: any) => project.latest_status === 'Cancelled').length}
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
 
@@ -927,12 +935,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <AlertTriangle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
           </CardHeader>
           <CardContent>
-            <div className="text-xl font-bold">
-              {projects.filter((project: any) => 
+            <StatCardValue
+              isLoading={isLoading}
+              value={projects.filter((project: any) => 
                 project.latest_status === 'Completed' && 
                 project.latest_health_score < 60
               ).length}
-            </div>
+              className="text-xl font-bold"
+            />
           </CardContent>
         </Card>
 
@@ -1190,6 +1200,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               {(() => {
                 const filteredProjects = getFilteredProjects()
                 const paginatedProjects = getPaginatedProjects()
+                if (isLoading) {
+                  return (
+                    <TableRow>
+                      <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                        Loading projects...
+                      </TableCell>
+                    </TableRow>
+                  )
+                }
                 if (filteredProjects.length === 0) {
                   return (
                     <TableRow>

@@ -225,9 +225,12 @@ function AuditPageProgressGrid({
           Pages crawled
         </p>
         {plannedTotalResolved ? (
-          <p className="mt-1 text-2xl font-semibold tabular-nums text-gray-900">
-            {Math.max(1, totalPlannedPages)}
-          </p>
+          <>
+            <p className="mt-1 text-2xl font-semibold tabular-nums text-gray-900">
+              {Math.max(1, totalPlannedPages)}
+            </p>
+            <p className="mt-1 text-xs text-gray-500">Unique pages found</p>
+          </>
         ) : null}
         {isCancelled && !plannedTotalResolved ? (
           <p className="mt-1 text-xs text-gray-500">Total pages not resolved</p>
@@ -298,6 +301,21 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const progressStorageKey = auditSessionId
     ? `xelera:audit-loading-progress:${auditSessionId}`
     : null
+
+  const getSmoothedProgress = (targetProgress: number) => {
+    const current = currentProgressRef.current
+    if (targetProgress <= current) return current
+    if (targetProgress >= 100) return 100
+
+    const remainingGap = targetProgress - current
+    const maxStep =
+      current < 20 ? 6 :
+      current < 50 ? 8 :
+      current < 80 ? 10 :
+      5
+
+    return Math.min(targetProgress, current + Math.min(maxStep, Math.max(2, remainingGap)))
+  }
 
   const handleCancelClick = () => {
     if (!auditSessionId || isCancelling || isCancelled) return
@@ -533,9 +551,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       const newProgress = calculateProgressFromLogs(allFormattedLogs)
       
       if (newProgress > currentProgressRef.current) {
-        currentProgressRef.current = newProgress
-        setProgress(newProgress)
-        return newProgress
+        const smoothedProgress = getSmoothedProgress(newProgress)
+        currentProgressRef.current = smoothedProgress
+        setProgress(smoothedProgress)
+        return smoothedProgress
       }
       
       return currentProgressRef.current
@@ -842,20 +861,21 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       return
     }
 
-    currentProgressRef.current = computedProgress
-    setProgress(computedProgress)
+    const smoothedProgress = getSmoothedProgress(computedProgress)
+    currentProgressRef.current = smoothedProgress
+    setProgress(smoothedProgress)
 
     // Update activity based on progress
-    if (computedProgress === 0) {
+    if (smoothedProgress === 0) {
       setActivity("Auditing")
-    } else if (computedProgress < 100) {
-      setActivity(`Auditing... ${computedProgress}% complete`)
-    } else if (computedProgress === 100) {
+    } else if (smoothedProgress < 100) {
+      setActivity(`Auditing... ${smoothedProgress}% complete`)
+    } else if (smoothedProgress === 100) {
       setActivity("Finalizing results...")
     }
 
     // Use backend activity if available
-    if (statusData.current_activity && computedProgress < 100) {
+    if (statusData.current_activity && smoothedProgress < 100) {
       setActivity(statusData.current_activity)
     }
   }
