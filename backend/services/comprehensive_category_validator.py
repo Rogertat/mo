@@ -901,6 +901,8 @@ class ComprehensiveAuditService:
             return 1
         elif audit_depth == "10":
             return 10
+        elif audit_depth == "25":
+            return 25
         elif audit_depth == "50":
             return 50
         elif audit_depth == "100":

@@ -1,8 +1,8 @@
 // Maps API values to Johari-aligned labels used in audit UI (cards + tables).
 const SCENARIO_STATUS_JOHARI_LABEL: Record<string, string> = {
-  PASS: "Well Done",
-  WARN: "Confusion",
-  FAIL: "DARK",
+  PASS: "Accurate",
+  WARN: "Mistracked",
+  FAIL: "Dark",
 }
 
 export function scenarioStatusDisplayLabel(

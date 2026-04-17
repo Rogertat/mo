@@ -50,6 +50,11 @@ const DEFAULT_IMPACT = 'Incomplete analytics leads to unreliable reporting and w
 const PASS_IMPACT = 'No business impact; tracking is in place.';
 const AEP_CTA_DUPLICATE_WARN_IMPACT =
   'Multiple AEP link-click events fired for one interaction; click counts may inflate. Review Launch/rules so only one sendEvent fires per click.';
+const EXPORT_STATUS_LABELS: Record<string, string> = {
+  PASS: 'Accurate',
+  WARN: 'Mistracked',
+  FAIL: 'Dark',
+};
 
 // Extend jsPDF type to include autoTable
 // NOSONAR: Interface name must match the external library's class name (jsPDF)
@@ -398,6 +403,12 @@ function normalizeUrl(raw?: string): string {
   }
 }
 
+function getExportStatusLabel(status: string | undefined | null): string {
+  const normalized = String(status ?? '').trim().toUpperCase();
+  if (!normalized) return 'UNKNOWN';
+  return EXPORT_STATUS_LABELS[normalized] ?? normalized;
+}
+
 /**
  * Helper function to get pages grouped by URL
  * These are the ONLY URLs that were actually analyzed
@@ -588,12 +599,15 @@ export function generateCSVReport(data: AuditExportData): Blob {
   // Page-Based Results Section - All URLs grouped
   csvData.push('=== PAGE-BASED AUDIT RESULTS ===');
   urlGroups.forEach((urlGroup, urlIndex) => {
-    if (urlGroup.pages.length > 0) {
+    const exportPages = urlGroup.pages.filter(
+      (page) => String(page.status || '').toUpperCase() !== 'INFO'
+    );
+    if (exportPages.length > 0) {
       csvData.push(`--- URL ${urlIndex + 1}: ${q(urlGroup.url)} ---`);
       csvData.push('Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Impact');
-      urlGroup.pages.forEach((page) => {
+      exportPages.forEach((page) => {
         csvData.push(
-          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(page.status)},${q(page.details)},${q(page.recommendation)},${q(page.impact)}`
+          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(getExportStatusLabel(page.status))},${q(page.details)},${q(page.recommendation)},${q(page.impact)}`
         );
       });
       csvData.push('');
@@ -650,14 +664,17 @@ export function generateXLSXReport(data: AuditExportData): Blob {
   // Sheet 2: Page-Based Results - All URLs grouped
   const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation', 'Impact']];
   urlGroups.forEach((urlGroup, urlIndex) => {
-    if (urlGroup.pages.length > 0) {
+    const excelPages = urlGroup.pages.filter(
+      (page) => String(page.status || '').toUpperCase() !== 'INFO'
+    );
+    if (excelPages.length > 0) {
       pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '', '']);
-      urlGroup.pages.forEach((page) => {
+      excelPages.forEach((page) => {
         pageData.push([
           page.url,
           page.scenarioId,
           page.scenarioTitle,
-          page.status,
+          getExportStatusLabel(page.status),
           page.details,
           page.recommendation,
           page.impact,
@@ -770,19 +787,22 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
   checkNewPage(40);
   addSectionHeader('PAGE-BASED AUDIT RESULTS');
   urlGroups.forEach((urlGroup, urlIndex) => {
-    if (urlGroup.pages.length > 0) {
+    const exportPages = urlGroup.pages.filter(
+      (page) => String(page.status || '').toUpperCase() !== 'INFO'
+    );
+    if (exportPages.length > 0) {
       checkNewPage(20);
       addSubsectionHeader(`URL ${urlIndex + 1}: ${urlGroup.url}`);
       const pageTableData = [
         ['Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation', 'Impact'],
       ];
-      urlGroup.pages.forEach((page) => {
+      exportPages.forEach((page) => {
         const recommendation = page.recommendation || '';
         const impact = page.impact || '';
         pageTableData.push([
           page.scenarioId,
           page.scenarioTitle.substring(0, 25) + (page.scenarioTitle.length > 25 ? '...' : ''),
-          page.status,
+          getExportStatusLabel(page.status),
           page.details.substring(0, 30) + (page.details.length > 30 ? '...' : ''),
           recommendation.substring(0, 40) + (recommendation.length > 40 ? '...' : ''),
           impact.substring(0, 35) + (impact.length > 35 ? '...' : ''),
