@@ -515,7 +515,7 @@ export default function AuditTrendsPage() {
         <Card className={metricCardClass}>
           <CardContent className="flex h-full flex-col justify-between p-2.5 pt-2">
             <div className="flex items-start justify-between gap-2">
-              <CardTitle className="text-[13px] font-bold leading-tight text-black">Well Done</CardTitle>
+              <CardTitle className="text-[13px] font-bold leading-tight text-black">Accurate</CardTitle>
               <div
                 className={cn(
                   "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 bg-white",
@@ -567,7 +567,7 @@ export default function AuditTrendsPage() {
         <Card className={metricCardClass}>
           <CardContent className="flex h-full flex-col justify-between p-2.5 pt-2">
             <div className="flex items-start justify-between gap-2">
-              <CardTitle className="text-[13px] font-bold leading-tight text-black">Confusion</CardTitle>
+              <CardTitle className="text-[13px] font-bold leading-tight text-black">Mistracked</CardTitle>
               <div
                 className={cn(
                   "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 bg-white",
@@ -621,7 +621,7 @@ export default function AuditTrendsPage() {
         <Card className={metricCardClass}>
           <CardContent className="flex h-full flex-col justify-between p-2.5 pt-2">
             <div className="flex items-start justify-between gap-2">
-              <CardTitle className="text-[13px] font-bold leading-tight text-black">DARK</CardTitle>
+              <CardTitle className="text-[13px] font-bold leading-tight text-black">Dark</CardTitle>
               <div
                 className={cn(
                   "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 bg-white",
@@ -760,7 +760,7 @@ export default function AuditTrendsPage() {
                     stroke="#16a34a"
                     strokeWidth={2}
                     dot
-                    name="Well Done"
+                    name="Accurate"
                   />
                   <Line
                     type="monotone"
@@ -768,7 +768,7 @@ export default function AuditTrendsPage() {
                     stroke="#f59e0b"
                     strokeWidth={2}
                     dot
-                    name="Confusion"
+                    name="Mistracked"
                   />
                   <Line
                     type="monotone"
@@ -776,7 +776,7 @@ export default function AuditTrendsPage() {
                     stroke="#dc2626"
                     strokeWidth={2}
                     dot
-                    name="DARK"
+                    name="Dark"
                   />
                 </LineChart>
               </ResponsiveContainer>

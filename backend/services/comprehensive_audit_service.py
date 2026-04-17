@@ -18,7 +18,10 @@ from services.audit_logger import AuditLogger
 from websocket_manager import websocket_manager
 from database import get_db_session, DatabaseSessionManager, engine
 # AdvancedAnalyticsAuditEngine is the only audit engine now
-from services.url_crawler import crawl_page  # Import the URL crawler
+try:
+    from services.url_crawler import crawl_page  # Import the URL crawler
+except ImportError:
+    crawl_page = None
 from services.audit_issue_counting import count_ui_aligned_total_issues
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 
@@ -260,6 +263,9 @@ class ComprehensiveAuditService:
                 })
                 
                 try:
+                    if crawl_page is None:
+                        raise RuntimeError("url_crawler_dependency_unavailable")
+
                     # Ensure URL has protocol for crawling
                     crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
                     audit_logger.info(f"Crawling {crawl_url} to discover URLs...")
@@ -1511,6 +1517,7 @@ class ComprehensiveAuditService:
         The mapping is aligned with the UI labels:
         - "single" → 1 page
         - "10"     → 10 pages (Quick Audit)
+        - "25"     → 25 pages (Focused Audit)
         - "50"     → 50 pages (Standard Audit)
         - "100"    → 100 pages (Deep Audit)
         - "all"    → effectively all pages (very high cap)
@@ -1522,6 +1529,8 @@ class ComprehensiveAuditService:
             return 1
         if depth == "10":
             return 10
+        if depth == "25":
+            return 25
         if depth == "50":
             return 50
         if depth == "100":

@@ -2009,9 +2009,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <div className="grid gap-3 md:grid-cols-4">
               {([
                 { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
-                { key: "open", title: "Well Done", icon: ThumbsUp, desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
-                { key: "blind", title: "Confusion", icon: AlertTriangle, desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-                { key: "hiddenUnknown", title: "DARK", icon: EyeOff, desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+                { key: "open", title: "Accurate", icon: ThumbsUp, desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
+                { key: "blind", title: "Mistracked", icon: AlertTriangle, desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+                { key: "hiddenUnknown", title: "Dark", icon: EyeOff, desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
               ] as const satisfies ReadonlyArray<{
                 key: JohariFilter
                 title: string

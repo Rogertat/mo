@@ -9,8 +9,20 @@ from urllib.error import URLError
 from urllib.request import urlopen
 from urllib.parse import urljoin, urlparse
 from xml.etree import ElementTree as ET
-from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
-from crawl4ai.extraction_strategy import NoExtractionStrategy
+try:
+    from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
+    from crawl4ai.extraction_strategy import NoExtractionStrategy
+    CRAWL4AI_AVAILABLE = True
+    CRAWL4AI_IMPORT_ERROR = ""
+except ImportError as import_error:
+    # Keep crawler importable even when optional crawl4ai dependency is missing.
+    AsyncWebCrawler = None
+    BrowserConfig = None
+    CacheMode = None
+    CrawlerRunConfig = None
+    NoExtractionStrategy = None
+    CRAWL4AI_AVAILABLE = False
+    CRAWL4AI_IMPORT_ERROR = str(import_error)
 
 logger = logging.getLogger(__name__)
 
@@ -164,22 +176,69 @@ def _extract_links_from_html(html: str, base_url: str):
     return links
 
 
+def _extract_links_from_result_links(result_links, base_url: str):
+    """Extract absolute links from crawl result metadata when available."""
+    links = []
+    if not result_links:
+        return links
+
+    candidates = []
+    if isinstance(result_links, dict):
+        for value in result_links.values():
+            if isinstance(value, list):
+                candidates.extend(value)
+            elif value:
+                candidates.append(value)
+    elif isinstance(result_links, list):
+        candidates = result_links
+    else:
+        candidates = [result_links]
+
+    for candidate in candidates:
+        raw = None
+        if isinstance(candidate, str):
+            raw = candidate.strip()
+        elif isinstance(candidate, dict):
+            raw = (
+                candidate.get("href")
+                or candidate.get("url")
+                or candidate.get("link")
+                or candidate.get("src")
+            )
+            raw = str(raw).strip() if raw is not None else None
+        if not raw:
+            continue
+
+        lowered = raw.lower()
+        if lowered.startswith(("javascript:", "mailto:", "tel:")):
+            continue
+
+        try:
+            links.append(normalize_url(urljoin(base_url, raw)))
+        except Exception:
+            continue
+    return links
+
+
 async def _crawl_html_with_retry(
     crawler: AsyncWebCrawler,
     target_url: str,
     run_cfg: CrawlerRunConfig,
     max_attempts: int = 3,
 ):
-    """Run crawl4ai with bounded retries and return html/status/final_url."""
+    """Run crawl4ai with bounded retries and return html/status/final_url/links."""
     last_error = None
     for attempt in range(1, max_attempts + 1):
         try:
             result = await asyncio.wait_for(crawler.arun(url=target_url, config=run_cfg), timeout=70)
             if getattr(result, "success", False):
+                final_url = getattr(result, "url", target_url) or target_url
+                result_links = _extract_links_from_result_links(getattr(result, "links", None), final_url)
                 return (
                     result.html or "",
                     getattr(result, "status_code", None),
-                    getattr(result, "url", target_url) or target_url,
+                    final_url,
+                    result_links,
                     attempt - 1,
                     None,
                 )
@@ -190,7 +249,7 @@ async def _crawl_html_with_retry(
             last_error = crawl_error
         if attempt < max_attempts:
             await asyncio.sleep(min(2 * attempt, 5))
-    return "", None, target_url, max_attempts - 1, last_error
+    return "", None, target_url, [], max_attempts - 1, last_error
 
 
 async def _discover_sitemap_urls(base_url: str, input_host: str, max_links: int, audit_logger=None):
@@ -330,98 +389,220 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
         if len(queue) >= max_links:
             break
 
-    browser_cfg = BrowserConfig(
-        browser_type="chromium",
-        headless=True,
-        verbose=False,
-        extra_args=[
-            "--no-sandbox",
-            "--disable-dev-shm-usage",
-            "--disable-gpu",
-            "--disable-extensions",
-        ],
-    )
-    run_cfg = CrawlerRunConfig(
-        cache_mode=CacheMode.BYPASS,
-        extraction_strategy=NoExtractionStrategy(),
-        page_timeout=60000,
-        wait_until="domcontentloaded",
-        scan_full_page=False,
-        simulate_user=False,
-        magic=False,
-    )
-
     try:
-        async with AsyncWebCrawler(config=browser_cfg) as crawler:
-            while queue and len(unique_urls) < max_links:
-                current_url = queue.popleft()
-                pages_crawled += 1
+        if CRAWL4AI_AVAILABLE:
+            browser_cfg = BrowserConfig(
+                browser_type="chromium",
+                headless=True,
+                verbose=False,
+                extra_args=[
+                    "--no-sandbox",
+                    "--disable-dev-shm-usage",
+                    "--disable-gpu",
+                    "--disable-extensions",
+                ],
+            )
+            run_cfg = CrawlerRunConfig(
+                cache_mode=CacheMode.BYPASS,
+                extraction_strategy=NoExtractionStrategy(),
+                page_timeout=60000,
+                wait_until="domcontentloaded",
+                scan_full_page=False,
+                simulate_user=False,
+                magic=False,
+            )
+            fallback_run_cfg = CrawlerRunConfig(
+                cache_mode=CacheMode.BYPASS,
+                extraction_strategy=NoExtractionStrategy(),
+                page_timeout=60000,
+                wait_until="networkidle",
+                scan_full_page=False,
+                simulate_user=False,
+                magic=False,
+            )
 
-                nav_start = time.time()
-                html, status_code, final_url, retry_count, crawl_error = await _crawl_html_with_retry(
-                    crawler, current_url, run_cfg, max_attempts=3
-                )
-                retry_attempts_used += retry_count
-                if crawl_error is not None:
-                    navigation_failures += 1
-                    logger.warning(
-                        "Crawler: page navigation failed crawl_url=%s target_url=%s error=%s",
-                        url,
-                        current_url,
-                        str(crawl_error),
+            async with AsyncWebCrawler(config=browser_cfg) as crawler:
+                while queue and len(unique_urls) < max_links:
+                    current_url = queue.popleft()
+                    pages_crawled += 1
+
+                    nav_start = time.time()
+                    html, status_code, final_url, result_links, retry_count, crawl_error = await _crawl_html_with_retry(
+                        crawler, current_url, run_cfg, max_attempts=3
                     )
-                    continue
+                    retry_attempts_used += retry_count
+                    if crawl_error is not None:
+                        navigation_failures += 1
+                        logger.warning(
+                            "Crawler: page navigation failed crawl_url=%s target_url=%s error=%s",
+                            url,
+                            current_url,
+                            str(crawl_error),
+                        )
+                        continue
 
-                nav_ms = int((time.time() - nav_start) * 1000)
-                if audit_logger:
-                    audit_logger.info(
-                        "Crawler: page loaded",
-                        {
-                            "event": "crawler_loaded",
-                            "crawl_url": current_url,
-                            "final_url": final_url,
-                            "status": status_code,
-                            "navigation_ms": nav_ms,
-                        },
-                    )
+                    nav_ms = int((time.time() - nav_start) * 1000)
+                    if audit_logger:
+                        audit_logger.info(
+                            "Crawler: page loaded",
+                            {
+                                "event": "crawler_loaded",
+                                "crawl_url": current_url,
+                                "final_url": final_url,
+                                "status": status_code,
+                                "navigation_ms": nav_ms,
+                            },
+                        )
 
-                links = _extract_links_from_html(html, final_url or current_url)
-                raw_candidate_count = len(links)
-                if len(links) > max_links:
-                    links = links[:max_links]
+                    html_links = _extract_links_from_html(html, final_url or current_url)
+                    links = list(dict.fromkeys(html_links + result_links))
+                    raw_candidate_count = len(links)
+
+                    if raw_candidate_count == 0:
+                        logger.info(
+                            "Crawler: no links from primary pass; retrying with networkidle crawl_url=%s target_url=%s",
+                            url,
+                            current_url,
+                        )
+                        fallback_html, _, fallback_final_url, fallback_result_links, fallback_retry_count, fallback_error = await _crawl_html_with_retry(
+                            crawler, current_url, fallback_run_cfg, max_attempts=1
+                        )
+                        retry_attempts_used += fallback_retry_count
+                        if fallback_error is None:
+                            fallback_html_links = _extract_links_from_html(fallback_html, fallback_final_url or current_url)
+                            links = list(dict.fromkeys(links + fallback_html_links + fallback_result_links))
+                            raw_candidate_count = len(links)
+                            logger.info(
+                                "Crawler: fallback pass recovered links crawl_url=%s target_url=%s candidate_count=%s",
+                                url,
+                                current_url,
+                                raw_candidate_count,
+                            )
+
+                    if len(links) > max_links:
+                        links = links[:max_links]
+                        logger.info(
+                            "Crawler: link list truncated crawl_url=%s target_url=%s raw_candidates=%s kept=%s max_links=%s",
+                            url,
+                            current_url,
+                            raw_candidate_count,
+                            len(links),
+                            max_links,
+                        )
+                        if audit_logger:
+                            audit_logger.warning(
+                                "Crawler: link list truncated for performance",
+                                {
+                                    "event": "crawler_links_truncated",
+                                    "crawl_url": current_url,
+                                    "max_links": max_links,
+                                    "original_count": raw_candidate_count,
+                                },
+                            )
                     logger.info(
-                        "Crawler: link list truncated crawl_url=%s target_url=%s raw_candidates=%s kept=%s max_links=%s",
+                        "Crawler: candidate links from DOM crawl_url=%s target_url=%s candidate_count=%s max_links=%s",
                         url,
                         current_url,
                         raw_candidate_count,
-                        len(links),
                         max_links,
                     )
                     if audit_logger:
-                        audit_logger.warning(
-                            "Crawler: link list truncated for performance",
+                        audit_logger.info(
+                            "Crawler: extracted candidate links",
                             {
-                                "event": "crawler_links_truncated",
+                                "event": "crawler_extracted_links",
                                 "crawl_url": current_url,
+                                "count": len(links),
                                 "max_links": max_links,
-                                "original_count": raw_candidate_count,
                             },
                         )
-                logger.info(
-                    "Crawler: candidate links from DOM crawl_url=%s target_url=%s candidate_count=%s max_links=%s",
-                    url,
-                    current_url,
-                    raw_candidate_count,
-                    max_links,
+
+                    for absolute_url in links:
+                        parsed_url = urlparse(absolute_url)
+                        link_scheme = parsed_url.scheme or input_scheme
+                        link_host = normalize_host(parsed_url.netloc)
+
+                        if not host_matches_scope(link_host, input_host):
+                            other_domain += 1
+                            continue
+                        if link_scheme not in ("http", "https"):
+                            non_http += 1
+                            continue
+                        if not is_analyzable_url(absolute_url):
+                            non_analyzable += 1
+                            continue
+
+                        clean_url = remove_tracking_params(absolute_url)
+                        if clean_url != absolute_url:
+                            tracking_stripped += 1
+                        normalized_url = normalize_url(clean_url)
+                        if normalized_url not in unique_urls:
+                            unique_urls.add(normalized_url)
+                        if normalized_url not in seen_pages and len(seen_pages) < max_links:
+                            seen_pages.add(normalized_url)
+                            queue.append(normalized_url)
+
+                    if pages_crawled % 25 == 0:
+                        logger.info(
+                            "Crawler: progress crawl_url=%s pages_crawled=%s queue_size=%s unique_urls=%s retries_used=%s nav_failures=%s",
+                            url,
+                            pages_crawled,
+                            len(queue),
+                            len(unique_urls),
+                            retry_attempts_used,
+                            navigation_failures,
+                        )
+                        if audit_logger:
+                            audit_logger.info(
+                                "Crawler: crawl progress",
+                                {
+                                    "event": "crawler_progress",
+                                    "crawl_url": url,
+                                    "pages_crawled": pages_crawled,
+                                    "queue_size": len(queue),
+                                    "unique_urls": len(unique_urls),
+                                    "retry_attempts_used": retry_attempts_used,
+                                    "navigation_failures": navigation_failures,
+                                },
+                            )
+        else:
+            logger.warning(
+                "Crawler: crawl4ai unavailable, using lightweight HTTP crawler. import_error=%s",
+                CRAWL4AI_IMPORT_ERROR,
+            )
+            if audit_logger:
+                audit_logger.warning(
+                    "Crawler: crawl4ai unavailable, using lightweight HTTP crawler",
+                    {
+                        "event": "crawler_fallback_http_mode",
+                        "import_error": CRAWL4AI_IMPORT_ERROR,
+                    },
                 )
+
+            while queue and len(unique_urls) < max_links:
+                current_url = queue.popleft()
+                pages_crawled += 1
+                nav_start = time.time()
+                html = await asyncio.to_thread(_read_text_url, current_url)
+                nav_ms = int((time.time() - nav_start) * 1000)
+
+                if not html:
+                    navigation_failures += 1
+                    continue
+
+                links = _extract_links_from_html(html, current_url)
+                raw_candidate_count = len(links)
+                if len(links) > max_links:
+                    links = links[:max_links]
+
                 if audit_logger:
                     audit_logger.info(
-                        "Crawler: extracted candidate links",
+                        "Crawler: page loaded (http fallback)",
                         {
-                            "event": "crawler_extracted_links",
+                            "event": "crawler_loaded_http_fallback",
                             "crawl_url": current_url,
-                            "count": len(links),
-                            "max_links": max_links,
+                            "navigation_ms": nav_ms,
+                            "candidates": raw_candidate_count,
                         },
                     )
 
@@ -450,29 +631,6 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                         seen_pages.add(normalized_url)
                         queue.append(normalized_url)
 
-                if pages_crawled % 25 == 0:
-                    logger.info(
-                        "Crawler: progress crawl_url=%s pages_crawled=%s queue_size=%s unique_urls=%s retries_used=%s nav_failures=%s",
-                        url,
-                        pages_crawled,
-                        len(queue),
-                        len(unique_urls),
-                        retry_attempts_used,
-                        navigation_failures,
-                    )
-                    if audit_logger:
-                        audit_logger.info(
-                            "Crawler: crawl progress",
-                            {
-                                "event": "crawler_progress",
-                                "crawl_url": url,
-                                "pages_crawled": pages_crawled,
-                                "queue_size": len(queue),
-                                "unique_urls": len(unique_urls),
-                                "retry_attempts_used": retry_attempts_used,
-                                "navigation_failures": navigation_failures,
-                            },
-                        )
     except Exception as e:
         logger.error(
             "Crawler: error crawling page crawl_url=%s error_type=%s error=%s",

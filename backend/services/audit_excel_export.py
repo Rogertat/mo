@@ -41,6 +41,11 @@ AEP_CTA_DUPLICATE_WARN_IMPACT = (
     "Multiple AEP link-click events fired for one interaction; click counts may inflate. "
     "Review Launch/rules so only one sendEvent fires per click."
 )
+STATUS_DISPLAY_LABELS: Dict[str, str] = {
+    "PASS": "Accurate",
+    "WARN": "Mistracked",
+    "FAIL": "Dark",
+}
 
 # Legacy audits may still have these rows; exclude from Excel Page Results and Issue List.
 EXCEL_EXCLUDED_AEP_SCENARIO_IDS = frozenset(
@@ -117,6 +122,14 @@ def _normalize_url(raw: Optional[str]) -> str:
         return urlunsplit(("https", host, path, parts.query, ""))
     except Exception:
         return raw or "/"
+
+
+def _status_display_label(raw_status: str) -> str:
+    """Convert backend status to UI-facing label used in exports."""
+    status = (raw_status or "").strip().upper()
+    if not status:
+        return "UNKNOWN"
+    return STATUS_DISPLAY_LABELS.get(status, status)
 
 
 def _get_pages_by_url(
@@ -321,6 +334,8 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
         ws_pages.cell(row=row_num, column=1, value=f"URL {url_index + 1}: {url}")
         row_num += 1
         for scenario, _ in scenarios_list:
+            if (scenario.status or "").strip().upper() == "INFO":
+                continue
             impact = _get_impact(
                 scenario.scenario_id or "",
                 scenario.status or "UNKNOWN",
@@ -330,7 +345,11 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             ws_pages.cell(row=row_num, column=1, value=url)
             ws_pages.cell(row=row_num, column=2, value=scenario.scenario_id or "N/A")
             ws_pages.cell(row=row_num, column=3, value=(scenario.scenario_title or "")[:255])
-            ws_pages.cell(row=row_num, column=4, value=scenario.status or "UNKNOWN")
+            ws_pages.cell(
+                row=row_num,
+                column=4,
+                value=_status_display_label(scenario.status or "UNKNOWN"),
+            )
             ws_pages.cell(row=row_num, column=5, value=(scenario.details or "")[:1000])
             ws_pages.cell(row=row_num, column=6, value=(scenario.recommendation or "")[:1000])
             ws_pages.cell(row=row_num, column=7, value=impact[:1000])
@@ -406,6 +425,8 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             if scenario_id in EXCEL_EXCLUDED_AEP_SCENARIO_IDS:
                 continue
             status = (it.get("status") or "").strip() or "Issue"
+            if status.upper() == "INFO":
+                continue
             category = (it.get("tag") or it.get("category") or "Other").strip()
             title = (it.get("issue") or it.get("title") or it.get("description") or "").strip()
             page = (it.get("page") or it.get("url") or "/").strip()
@@ -421,7 +442,7 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             ws_issues.cell(row=issue_row, column=1, value=category[:255])
             ws_issues.cell(row=issue_row, column=2, value=title[:255])
             ws_issues.cell(row=issue_row, column=3, value=impact[:1000])
-            ws_issues.cell(row=issue_row, column=4, value=status[:50])
+            ws_issues.cell(row=issue_row, column=4, value=_status_display_label(status)[:50])
             ws_issues.cell(row=issue_row, column=5, value=page[:500])
             ws_issues.cell(row=issue_row, column=6, value=evidence_text)
             ws_issues.cell(row=issue_row, column=7, value=recommendation[:1000])

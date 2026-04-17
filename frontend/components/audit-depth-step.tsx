@@ -60,6 +60,18 @@ export function AuditDepthStep({ projectName, onConfirm, onCancel, isLoading = f
             </div>
 
             <div className="flex items-start space-x-[5.4px] rounded-lg border border-gray-200 p-[8px] hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="25" id="depth-25" className="mt-0.5" />
+              <Label htmlFor="depth-25" className="flex-1 cursor-pointer">
+                <div className="font-medium text-xs leading-tight">Focused Audit (25 pages)</div>
+                <div className="text-[10px] text-gray-500 leading-tight mt-0.5">Balanced scan across important sections</div>
+                <div className="flex items-center gap-[3.6px] mt-[1.8px] text-[10px] text-blue-600">
+                  <Clock className="h-2.5 w-2.5" />
+                  <span>Estimated: 3-5 minutes</span>
+                </div>
+              </Label>
+            </div>
+
+            <div className="flex items-start space-x-[5.4px] rounded-lg border border-gray-200 p-[8px] hover:bg-gray-50 transition-colors">
               <RadioGroupItem value="50" id="depth-50" className="mt-0.5" />
               <Label htmlFor="depth-50" className="flex-1 cursor-pointer">
                 <div className="font-medium text-xs leading-tight">Standard Audit (50 pages)</div>
