@@ -96,11 +96,7 @@ function extractUrlStatsFromFormattedLogs(logs: string[]): {
       continue
     }
 
-    const any = /\/(\d+)\b/.exec(line)
-    if (any && totalUrls === undefined) {
-      const t = Number(any[1])
-      if (Number.isFinite(t) && t > 0) totalUrls = t
-    }
+    // Avoid parsing URL paths like "/404" as total URL count.
   }
 
   // Best-effort "current URL" extraction (e.g. "Processing URL 2/5", "Completed URL 2/5")
@@ -295,6 +291,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
+  const backendProgressStateRef = useRef<{ valid: boolean; ts: number }>({
+    valid: false,
+    ts: 0,
+  })
   const totalUrlsRef = useRef(1)
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
@@ -309,10 +309,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
     const remainingGap = targetProgress - current
     const maxStep =
-      current < 20 ? 6 :
-      current < 50 ? 8 :
-      current < 80 ? 10 :
-      5
+      current < 20 ? 3 :
+      current < 50 ? 4 :
+      current < 80 ? 5 :
+      3
 
     return Math.min(targetProgress, current + Math.min(maxStep, Math.max(2, remainingGap)))
   }
@@ -621,11 +621,17 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
         if (currentIdxNext !== undefined) setCurrentUrlIndex(currentIdxNext)
         setInProgressUrls(fromParallel.inProgressCount)
 
-        // Always recompute progress, even if no new log lines arrived.
-        const prevProgress = currentProgressRef.current
-        const newProgress = updateProgressFromLogs(allFormattedLogs)
-        if (newProgress > prevProgress) {
-          updateActivityFromProgress(newProgress)
+        // Backend status progress is the source of truth when fresh/available.
+        // Use log-derived progress only as fallback when status is stale/unavailable.
+        const backendFresh =
+          backendProgressStateRef.current.valid &&
+          Date.now() - backendProgressStateRef.current.ts < 7000
+        if (!backendFresh) {
+          const prevProgress = currentProgressRef.current
+          const newProgress = updateProgressFromLogs(allFormattedLogs)
+          if (newProgress > prevProgress) {
+            updateActivityFromProgress(newProgress)
+          }
         }
 
         if (serverLogs.length <= lastLogIndexRef.current) return
@@ -905,6 +911,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       if (!statusResponse.ok) return
 
       const statusData = await statusResponse.json()
+      const backendProgress = Number(statusData?.progress_percentage)
+      backendProgressStateRef.current = {
+        valid: Number.isFinite(backendProgress) && backendProgress >= 0,
+        ts: Date.now(),
+      }
 
       // Check for explicit completion status first
       if (statusData.status === 'COMPLETED') {
