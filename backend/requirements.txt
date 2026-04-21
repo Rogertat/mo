@@ -12,7 +12,7 @@ python-jose[cryptography]>=3.3.0
 passlib[bcrypt]>=1.7.4
 sqladmin>=0.17.0
 playwright>=1.35.0
-crawl4ai
+crawl4ai; python_version < "3.14"
 aiofiles>=23.0.0
 httpx>=0.24.0
 pydantic[email]>=2.10.0
@@ -31,7 +31,7 @@ websockets>=11.0.0
 # Additional utilities
 pytz>=2023.0
 beautifulsoup4>=4.12.0
-lxml>=4.9.0
+lxml>=4.9.0; python_version < "3.14"
 requests>=2.30.0
 pandas>=2.0.0
 numpy>=1.24.0

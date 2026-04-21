@@ -216,11 +216,17 @@ const NewLogin = () => {
 
       if (response.ok) {
         const userData = await response.json();
-        // SSO verify currently returns user info only; keep a placeholder token if backend doesn't issue JWT here yet.
-        // Prefer an actual access token if provided by backend in future.
         const accessToken = (userData as any)?.access_token as string | undefined;
-        const tokenToStore = accessToken || sessionStorage.getItem('authToken') || localStorage.getItem('authToken') || `auth-token-${Date.now()}`;
-        sessionStorage.setItem('authToken', tokenToStore);
+        if (!accessToken || typeof accessToken !== 'string') {
+          sessionStorage.removeItem('session_token');
+          setSubmitError('SSO login did not return an access token. The server must issue a JWT for API calls.');
+          setIsProcessingSSO(false);
+          const url = new URL(window.location.href);
+          url.searchParams.delete('session_token');
+          window.history.replaceState({}, '', url.pathname);
+          return;
+        }
+        sessionStorage.setItem('authToken', accessToken);
         sessionStorage.setItem('user', JSON.stringify({
           id: userData.id,
           name: userData.name,

@@ -438,6 +438,33 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return fallback || DEFAULT_IMPACT
   }
 
+  const getDarkSeverityForCategory = (
+    category: string | undefined,
+    status: string | undefined
+  ): "High" | "Medium" | "Low" | "—" => {
+    const normalizedStatus = String(status || "").toUpperCase()
+    if (normalizedStatus !== "FAIL") return "—"
+
+    const normalizedCategory = String(category || "").trim().toLowerCase()
+    if (
+      normalizedCategory === "tag presence audit" ||
+      normalizedCategory === "library validation" ||
+      normalizedCategory === "error detection"
+    ) {
+      return "High"
+    }
+
+    if (
+      normalizedCategory === "interaction tracking audit" ||
+      normalizedCategory === "form & engagement tracking audit" ||
+      normalizedCategory === "internal search audit"
+    ) {
+      return "Medium"
+    }
+
+    return "Low"
+  }
+
   // Helper: Get default benefits when no matches found
   const getDefaultBenefits = (recommendations: string[]): string[] => {
     const benefits: string[] = [];
@@ -891,12 +918,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return null;
     };
 
-    // Priority: explicit scenario.source_url -> evidence marker -> mapping by scenario_id -> mapping by position -> audit root URL
+    // Priority: explicit scenario.source_url -> evidence marker -> mapping by position -> mapping by scenario_id -> audit root URL
     return (
       (scenario as any).source_url ||
       extractSourceUrlFromEvidence() ||
-      mappingByScenarioId.get(scenario.scenario_id || '') ||
       mappingByPosition.get(index) ||
+      mappingByScenarioId.get(scenario.scenario_id || '') ||
       auditData?.url ||
       '/'
     );
@@ -2164,6 +2191,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[140px]">Scenario ID</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[260px]">Scenario Title</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">Status</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[90px]">Severity</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Details</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[240px]">Recommendation</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Impact</th>
@@ -2222,6 +2250,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     : status === 'PASS'
                                       ? 'text-green-600'
                                       : 'text-gray-600'
+                              const severity = getDarkSeverityForCategory(row.category, row.status)
+                              const severityClass =
+                                severity === "High"
+                                  ? "text-red-600"
+                                  : severity === "Medium"
+                                    ? "text-yellow-600"
+                                    : severity === "Low"
+                                      ? "text-blue-600"
+                                      : "text-gray-400"
                               return (
                                 <tr
                                   key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
@@ -2243,6 +2280,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                   <td className="px-4 py-3 align-top">
                                     <span className={`${statusClass} text-sm font-semibold whitespace-nowrap`}>
                                       {scenarioStatusDisplayLabel(row.status)}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <span className={`${severityClass} text-sm font-semibold whitespace-nowrap`}>
+                                      {severity}
                                     </span>
                                   </td>
                                   <td className="px-4 py-3 align-top">
@@ -2292,7 +2334,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={7} className="px-4 py-3">
+                                    <td colSpan={8} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios

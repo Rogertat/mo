@@ -7,6 +7,7 @@ using Playwright (network requests + page JS checks).
 import asyncio
 import logging
 import re
+from urllib.parse import urlparse
 from typing import Dict, Any
 
 from playwright.async_api import async_playwright
@@ -29,6 +30,38 @@ GTM_PATTERNS = [
     re.compile(r"/gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
     re.compile(r"metrics\.unionbankph\.com/gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
 ]
+
+CONSENT_COOKIE_CANDIDATES = [
+    ("cookie_consent_level", "functional,marketing"),
+    ("cookie_consent_level", "functional|marketing"),
+]
+
+
+async def _apply_tracking_consent_cookies(context, page_url: str) -> None:
+    """Preseed common consent cookie values so consent-gated tags can execute."""
+    try:
+        parsed = urlparse(page_url or "")
+        host = (parsed.hostname or "").strip().lower()
+        if not host:
+            return
+        domain_values = {host}
+        if host.startswith("www.") and len(host) > 4:
+            domain_values.add(host[4:])
+
+        cookies = []
+        for domain in domain_values:
+            for cookie_name, cookie_value in CONSENT_COOKIE_CANDIDATES:
+                cookies.append(
+                    {
+                        "name": cookie_name,
+                        "value": cookie_value,
+                        "domain": domain,
+                        "path": "/",
+                    }
+                )
+        await context.add_cookies(cookies)
+    except Exception as e:
+        logger.debug("Consent cookie preseed skipped: %s", e)
 
 
 async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
@@ -68,6 +101,7 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
             user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             viewport={"width": 1920, "height": 1080},
         )
+        await _apply_tracking_consent_cookies(context, url)
         page = await context.new_page()
         page.on("request", handle_request)
 
