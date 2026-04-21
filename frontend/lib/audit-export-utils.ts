@@ -8,6 +8,8 @@ import { saveAs } from 'file-saver';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import type { AnalyticsPresenceAudit, AnalyticsPresenceScenario } from '@/lib/audit-api';
+import { getDarkSeverityForCategory } from '@/lib/audit-severity-utils';
+import { mapScenarioToCategory } from '@/lib/audit-scenario-category-utils';
 
 /** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
@@ -82,6 +84,10 @@ const EXPORT_STATUS_LABELS: Record<string, string> = {
   FAIL: 'Dark',
 };
 
+/** Summary sheet row labels (aligned with scenario status display names). */
+const summaryScenarioCountLabel = (key: 'PASS' | 'WARN' | 'FAIL') =>
+  `${EXPORT_STATUS_LABELS[key]} Scenarios`;
+
 // Extend jsPDF type to include autoTable
 // NOSONAR: Interface name must match the external library's class name (jsPDF)
 declare module 'jspdf' {
@@ -121,6 +127,7 @@ export interface AuditExportData {
     scenarioId: string;
     scenarioTitle: string;
     status: string;
+    severity: string;
     details: string;
     recommendation: string;
     impact: string;
@@ -262,6 +269,10 @@ export function transformAuditData(
     scenarioId: scenario.scenario_id || 'N/A',
     scenarioTitle: scenario.scenario_title || '',
     status: scenario.status || 'UNKNOWN',
+    severity: getDarkSeverityForCategory(
+      mapScenarioToCategory(scenario.scenario_title || '', scenario.scenario_id || ''),
+      scenario.status,
+    ),
     details: scenario.details || '',
     recommendation: scenario.recommendation || '',
     impact: getImpact(
@@ -290,6 +301,7 @@ export function transformAuditData(
         scenarioId: `url_audit_status_${idx + 1}`,
         scenarioTitle: 'URL Audit Status',
         status: 'FAIL',
+        severity: getDarkSeverityForCategory(undefined, 'FAIL'),
         details: 'URL was discovered but audit did not complete for this page.',
         recommendation: 'Retry audit for this URL or run at lower concurrency.',
         impact: 'Page-level analytics status unavailable for this URL due to failed scan.',
@@ -609,13 +621,13 @@ export function generateCSVReport(data: AuditExportData): Blob {
     csvData.push(`Total Scenarios,${data.summary.totalScenarios}`);
   }
   if (data.summary.passedScenarios !== undefined) {
-    csvData.push(`Passed Scenarios,${data.summary.passedScenarios}`);
+    csvData.push(`${summaryScenarioCountLabel('PASS')},${data.summary.passedScenarios}`);
   }
   if (data.summary.failedScenarios !== undefined) {
-    csvData.push(`Failed Scenarios,${data.summary.failedScenarios}`);
+    csvData.push(`${summaryScenarioCountLabel('FAIL')},${data.summary.failedScenarios}`);
   }
   if (data.summary.warningScenarios !== undefined) {
-    csvData.push(`Warning Scenarios,${data.summary.warningScenarios}`);
+    csvData.push(`${summaryScenarioCountLabel('WARN')},${data.summary.warningScenarios}`);
   }
   csvData.push('');
 
@@ -630,10 +642,10 @@ export function generateCSVReport(data: AuditExportData): Blob {
     );
     if (exportPages.length > 0) {
       csvData.push(`--- URL ${urlIndex + 1}: ${q(urlGroup.url)} ---`);
-      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Impact');
+      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Severity,Details,Recommendation,Impact');
       exportPages.forEach((page) => {
         csvData.push(
-          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(getExportStatusLabel(page.status))},${q(page.details)},${q(page.recommendation)},${q(page.impact)}`
+          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(getExportStatusLabel(page.status))},${q(page.severity)},${q(page.details)},${q(page.recommendation)},${q(page.impact)}`
         );
       });
       csvData.push('');
@@ -672,13 +684,13 @@ export function generateXLSXReport(data: AuditExportData): Blob {
     summaryData.push(['Total Scenarios', data.summary.totalScenarios]);
   }
   if (data.summary.passedScenarios !== undefined) {
-    summaryData.push(['Passed Scenarios', data.summary.passedScenarios]);
+    summaryData.push([summaryScenarioCountLabel('PASS'), data.summary.passedScenarios]);
   }
   if (data.summary.failedScenarios !== undefined) {
-    summaryData.push(['Failed Scenarios', data.summary.failedScenarios]);
+    summaryData.push([summaryScenarioCountLabel('FAIL'), data.summary.failedScenarios]);
   }
   if (data.summary.warningScenarios !== undefined) {
-    summaryData.push(['Warning Scenarios', data.summary.warningScenarios]);
+    summaryData.push([summaryScenarioCountLabel('WARN'), data.summary.warningScenarios]);
   }
 
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);
@@ -688,19 +700,20 @@ export function generateXLSXReport(data: AuditExportData): Blob {
   const urlGroups = groupDataByUrl(data);
 
   // Sheet 2: Page-Based Results - All URLs grouped
-  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation', 'Impact']];
+  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Recommendation', 'Impact']];
   urlGroups.forEach((urlGroup, urlIndex) => {
     const excelPages = urlGroup.pages.filter(
       (page) => String(page.status || '').toUpperCase() !== 'INFO'
     );
     if (excelPages.length > 0) {
-      pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '', '']);
+      pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '', '', '']);
       excelPages.forEach((page) => {
         pageData.push([
           page.url,
           page.scenarioId,
           page.scenarioTitle,
           getExportStatusLabel(page.status),
+          page.severity,
           page.details,
           page.recommendation,
           page.impact,
@@ -777,13 +790,13 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
     summaryTableData.push(['Total Scenarios', String(data.summary.totalScenarios)]);
   }
   if (data.summary.passedScenarios !== undefined) {
-    summaryTableData.push(['Passed Scenarios', String(data.summary.passedScenarios)]);
+    summaryTableData.push([summaryScenarioCountLabel('PASS'), String(data.summary.passedScenarios)]);
   }
   if (data.summary.failedScenarios !== undefined) {
-    summaryTableData.push(['Failed Scenarios', String(data.summary.failedScenarios)]);
+    summaryTableData.push([summaryScenarioCountLabel('FAIL'), String(data.summary.failedScenarios)]);
   }
   if (data.summary.warningScenarios !== undefined) {
-    summaryTableData.push(['Warning Scenarios', String(data.summary.warningScenarios)]);
+    summaryTableData.push([summaryScenarioCountLabel('WARN'), String(data.summary.warningScenarios)]);
   }
 
   pdf.autoTable({
@@ -820,15 +833,17 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
       checkNewPage(20);
       addSubsectionHeader(`URL ${urlIndex + 1}: ${urlGroup.url}`);
       const pageTableData = [
-        ['Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation', 'Impact'],
+        ['Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Recommendation', 'Impact'],
       ];
       exportPages.forEach((page) => {
         const recommendation = page.recommendation || '';
         const impact = page.impact || '';
+        const sev = page.severity || '';
         pageTableData.push([
           page.scenarioId,
           page.scenarioTitle.substring(0, 25) + (page.scenarioTitle.length > 25 ? '...' : ''),
           getExportStatusLabel(page.status),
+          sev,
           page.details.substring(0, 30) + (page.details.length > 30 ? '...' : ''),
           recommendation.substring(0, 40) + (recommendation.length > 40 ? '...' : ''),
           impact.substring(0, 35) + (impact.length > 35 ? '...' : ''),
@@ -843,12 +858,13 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
         styles: { fontSize: 8 },
         headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
         columnStyles: {
-          0: { cellWidth: 28 },
-          1: { cellWidth: 32 },
-          2: { cellWidth: 18 },
-          3: { cellWidth: 35 },
-          4: { cellWidth: 35 },
-          5: { cellWidth: 37 },
+          0: { cellWidth: 26 },
+          1: { cellWidth: 28 },
+          2: { cellWidth: 16 },
+          3: { cellWidth: 14 },
+          4: { cellWidth: 30 },
+          5: { cellWidth: 30 },
+          6: { cellWidth: 32 },
         },
       });
       yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;
