@@ -283,6 +283,32 @@ class ComprehensiveAuditService:
         normalized = urlunsplit((scheme, netloc, path, '', ''))
         
         return normalized
+
+    def _get_effective_parallel_settings(self, total_urls: int) -> Dict[str, int]:
+        """
+        Return adaptive parallel settings for large site scans.
+
+        Rationale:
+        - Deep audits (25/100/all) are more prone to transient browser/network issues.
+        - Reducing parallel pressure and increasing batch timeout improves stability.
+        """
+        if total_urls >= 100:
+            return {
+                "max_concurrent_audits": 2,
+                "max_concurrent_pages": 2,
+                "batch_timeout_seconds": 2400,
+            }
+        if total_urls >= 25:
+            return {
+                "max_concurrent_audits": 3,
+                "max_concurrent_pages": 3,
+                "batch_timeout_seconds": 1800,
+            }
+        return {
+            "max_concurrent_audits": self.MAX_CONCURRENT_AUDITS,
+            "max_concurrent_pages": self.MAX_CONCURRENT_PAGES,
+            "batch_timeout_seconds": self.BATCH_TIMEOUT_SECONDS,
+        }
     
     def _execute_with_retry(self, operation_func, max_retries: int = 3, retry_delay: float = 1.0):
         """
@@ -505,6 +531,18 @@ class ComprehensiveAuditService:
                 all_technical_details = []
                 failed_urls = []
                 
+                parallel_settings = self._get_effective_parallel_settings(total_urls)
+                max_concurrent_audits = int(parallel_settings["max_concurrent_audits"])
+                max_concurrent_pages = int(parallel_settings["max_concurrent_pages"])
+                batch_timeout_seconds = int(parallel_settings["batch_timeout_seconds"])
+                audit_logger.info(
+                    "Adaptive parallel settings: urls=%s, max_concurrent_audits=%s, max_concurrent_pages=%s, batch_timeout_seconds=%s",
+                    total_urls,
+                    max_concurrent_audits,
+                    max_concurrent_pages,
+                    batch_timeout_seconds,
+                )
+
                 # OPTIMIZATION: Launch ONE shared browser for all URLs
                 audit_logger.info("Launching single shared browser for all URLs...")
                 shared_browser = None
@@ -529,9 +567,9 @@ class ComprehensiveAuditService:
                     )
                     audit_logger.info("Shared browser launched successfully")
                     
-                    # Create semaphore to limit concurrent pages (3-5 max)
-                    semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
-                    audit_logger.info(f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages")
+                    # Create semaphore to limit concurrent pages
+                    semaphore = asyncio.Semaphore(max_concurrent_pages)
+                    audit_logger.info(f"Using semaphore limit of {max_concurrent_pages} concurrent pages")
                 
                 except Exception as browser_error:
                     audit_logger.error(f"Failed to launch shared browser: {browser_error}")
@@ -544,10 +582,10 @@ class ComprehensiveAuditService:
                 completed_count = 0
                 completed_urls = set()  # Track which specific URLs have been completed
                 
-                for batch_start in range(0, total_urls, self.MAX_CONCURRENT_AUDITS):
+                for batch_start in range(0, total_urls, max_concurrent_audits):
                     # Check for cancellation before processing each batch
                     if self.is_audit_cancelled(audit_session_id):
-                        audit_logger.info(f"Audit cancelled by user. Stopping at batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}")
+                        audit_logger.info(f"Audit cancelled by user. Stopping at batch {batch_start//max_concurrent_audits + 1}")
                         # Validate progress calculation for cancellation
                         if total_urls > 0 and len(completed_urls) >= 0 and len(completed_urls) <= total_urls:
                             progress = int((len(completed_urls) / total_urls) * 100)
@@ -571,10 +609,10 @@ class ComprehensiveAuditService:
                             "total_urls": total_urls
                         }
                     
-                    batch_end = min(batch_start + self.MAX_CONCURRENT_AUDITS, total_urls)
+                    batch_end = min(batch_start + max_concurrent_audits, total_urls)
                     batch_urls = urls_to_process[batch_start:batch_end]
                     
-                    audit_logger.info(f"Starting batch {batch_start//self.MAX_CONCURRENT_AUDITS + 1}: processing {len(batch_urls)} URLs")
+                    audit_logger.info(f"Starting batch {batch_start//max_concurrent_audits + 1}: processing {len(batch_urls)} URLs")
                     
                     # Create tasks for this batch - pass shared browser, semaphore, and audit_type
                     tasks = [
@@ -601,13 +639,13 @@ class ComprehensiveAuditService:
                     # Run batch in parallel
                     done_tasks, pending_tasks = await asyncio.wait(
                         tasks,
-                        timeout=self.BATCH_TIMEOUT_SECONDS,
+                        timeout=batch_timeout_seconds,
                     )
                     if pending_tasks:
                         audit_logger.error(
                             "Batch %s timed out after %s seconds; cancelling %s pending URL tasks",
-                            batch_start // self.MAX_CONCURRENT_AUDITS + 1,
-                            self.BATCH_TIMEOUT_SECONDS,
+                            batch_start // max_concurrent_audits + 1,
+                            batch_timeout_seconds,
                             len(pending_tasks),
                         )
                         for pending_task in pending_tasks:
@@ -628,7 +666,7 @@ class ComprehensiveAuditService:
                         else:
                             batch_results.append({
                                 "success": False,
-                                "error": f"Batch timeout after {self.BATCH_TIMEOUT_SECONDS} seconds",
+                                "error": f"Batch timeout after {batch_timeout_seconds} seconds",
                                 "error_type": "BatchTimeoutError",
                             })
                     
@@ -1338,10 +1376,17 @@ class ComprehensiveAuditService:
                 return first_result
 
             err = str(first_result.get("error", "") or "")
+            err_l = err.lower()
             is_transient_closed = (
                 "Target page, context or browser has been closed" in err
                 or "Target closed" in err
                 or "Page closed" in err
+                or "timeout" in err_l
+                or "net::err" in err_l
+                or "execution context was destroyed" in err_l
+                or "navigation" in err_l and "interrupted" in err_l
+                or "challenge" in err_l
+                or "captcha" in err_l
             )
             if not is_transient_closed:
                 return first_result
