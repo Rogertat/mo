@@ -848,7 +848,10 @@ export default function Dashboard() {
   const getStepHeading = (step: typeof containerStep) => {
     switch (step) {
       case 1:
-        return { title: "Project Setup", description: "Enter your website details to begin." };
+        return {
+          title: "website onboarding",
+          description: "Enter your website details to begin-add yout website url to begin analytical detection",
+        };
       case 2:
         return { title: "Scan Result", description: "Review your scan results and choose how to proceed." };
       default:
@@ -1196,12 +1199,6 @@ export default function Dashboard() {
                         {getStepHeading(1).description}
                       </p>
                     </div>
-                    <div className="mb-4">
-                      <Label className="text-sm font-medium mb-2 block">Analytics Implementation</Label>
-                      <p className="text-sm text-muted-foreground">
-                        We’ll auto-detect Launch / Tealium / AEP / GTM after you enter a URL and start the scan.
-                      </p>
-                    </div>
                     <div className="flex items-end gap-4">
                       <div className="flex-1">
                         <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
@@ -1232,7 +1229,7 @@ export default function Dashboard() {
                           className="px-6 py-2.5 h-10 rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           <Plus className="mr-1 h-4 w-4" />
-                          {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Create Project"}
+                          {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Get Started"}
                         </Button>
                       </div>
                     </div>

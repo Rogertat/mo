@@ -7,11 +7,13 @@ Adobe Analytics presence detection and validation using Playwright
 import asyncio
 import json
 import logging
+import os
 import re
 import random
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional, Tuple
 from urllib.parse import parse_qs, urlparse, unquote, urljoin
+from uuid import uuid4
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
@@ -37,6 +39,7 @@ def _has_running_event_loop() -> bool:
 
 class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection"""
+    CTA_ANALYSIS_TIMEOUT_SECONDS = 360
     
     def __init__(self, db: Session, shared_browser=None, shared_context=None, audit_type: str = "launch"):
         self.db = db
@@ -62,6 +65,42 @@ class AdvancedAnalyticsAuditEngine:
             return f"{host}{path}"
         except Exception:
             return str(url or "/")
+
+    async def _apply_tracking_consent_cookies(self, page_url: str) -> None:
+        """Preseed common consent cookie values so consent-gated tags can execute."""
+        if not self.context:
+            return
+        try:
+            parsed = urlparse(page_url or "")
+            host = (parsed.hostname or "").strip().lower()
+            if not host:
+                return
+
+            domain_values = {host}
+            if host.startswith("www.") and len(host) > 4:
+                domain_values.add(host[4:])
+
+            cookie_variants = [
+                ("cookie_consent_level", "functional,marketing"),
+                ("cookie_consent_level", "functional|marketing"),
+            ]
+            cookies = []
+            for domain in domain_values:
+                for cookie_name, cookie_value in cookie_variants:
+                    cookies.append(
+                        {
+                            "name": cookie_name,
+                            "value": cookie_value,
+                            "domain": domain,
+                            "path": "/",
+                        }
+                    )
+
+            await self.context.add_cookies(cookies)
+            if self.audit_logger:
+                self.audit_logger.info("Applied tracking-consent cookies before navigation")
+        except Exception as e:
+            logger.debug(f"Consent cookie preseed skipped: {e}")
 
     def _is_ga4_collect(self, host: str, path: str) -> bool:
         """Return True if the request host/path looks like a GA4 collect endpoint."""
@@ -536,6 +575,35 @@ class AdvancedAnalyticsAuditEngine:
             # Run Adobe Analytics detection
             detection_results = await self._detect_adobe_analytics(url)
 
+            # Retry once if we likely hit anti-bot/interstitial content.
+            # This reduces false FAIL classifications when the first pass is challenged.
+            if detection_results.get("challenge_detected", False):
+                self.audit_logger.warning(
+                    "Challenge/interstitial detected in first pass; retrying Adobe detection once with fresh page context."
+                )
+                await asyncio.sleep(3)
+                try:
+                    if self.page:
+                        await self.page.close()
+                except Exception as close_error:
+                    logger.debug(f"Failed to close page before retry: {close_error}")
+                self.page = await self.context.new_page()
+                retry_detection_results = await self._detect_adobe_analytics(url)
+                retry_detection_results["challenge_retry_attempted"] = True
+                retry_detection_results["challenge_retry_initial_detected"] = True
+                # Prefer retry result if it recovered tracking/container signals
+                # or if challenge markers are gone.
+                if (
+                    retry_detection_results.get("adobe_analytics_beacons", False)
+                    or retry_detection_results.get("adobe_launch", False)
+                    or not retry_detection_results.get("challenge_detected", False)
+                ):
+                    detection_results = retry_detection_results
+                else:
+                    detection_results["challenge_retry_attempted"] = True
+                    detection_results["challenge_retry_initial_detected"] = True
+                    detection_results["challenge_retry_final_detected"] = True
+
             # Check for cancellation after Adobe Analytics detection
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
                 audit_logger.info("Audit cancelled after Adobe Analytics detection")
@@ -543,7 +611,16 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Run CTA tracking analysis
-            cta_results = await self._run_cta_tracking_analysis(url)
+            try:
+                cta_results = await asyncio.wait_for(
+                    self._run_cta_tracking_analysis(url),
+                    timeout=self.CTA_ANALYSIS_TIMEOUT_SECONDS,
+                )
+            except asyncio.TimeoutError:
+                self.audit_logger.error(
+                    f"CTA tracking analysis timed out after {self.CTA_ANALYSIS_TIMEOUT_SECONDS} seconds for {url}"
+                )
+                cta_results = None
             
             # Check for cancellation after CTA analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -588,6 +665,9 @@ class AdvancedAnalyticsAuditEngine:
                     audit_logger.info("Audit cancelled after 404 tracking analysis")
                     await self._cleanup_browser()
                     return self._create_cancelled_result(url)
+
+            # Merge late runtime evidence (captured during CTA/form/scroll) before scoring.
+            detection_results = await self._reconcile_late_detection_signals(detection_results)
             
             # Generate scenario results based on detection and CTA results
             scenario_results = self._generate_scenario_results(detection_results, cta_results, scroll_results)
@@ -2654,6 +2734,8 @@ class AdvancedAnalyticsAuditEngine:
         if not url.startswith(('http://', 'https://')):
             url = f"https://{url}"
             self.audit_logger.info(f"Added protocol to URL: {url}")
+
+        await self._apply_tracking_consent_cookies(url)
         
         # Track page load start time
         page_load_start = datetime.now()
@@ -2696,6 +2778,79 @@ class AdvancedAnalyticsAuditEngine:
                     f"No beacon detected within {timeout_seconds:.1f}s during phase '{phase}'"
                 )
                 return False
+
+        def _detect_challenge_signals(
+            *,
+            final_url: str,
+            page_title: str,
+            request_urls: List[str],
+            total_requests: int,
+            has_tracking: bool,
+            has_container: bool,
+        ) -> Dict[str, Any]:
+            """
+            Best-effort anti-bot/interstitial detection.
+            When challenge pages are loaded, analytics tags are often absent and should be WARN, not hard FAIL.
+            """
+            lower_url = (final_url or "").lower()
+            lower_title = (page_title or "").lower()
+            req_urls = request_urls or []
+            lower_req_urls = [u.lower() for u in req_urls]
+
+            challenge_signals: List[str] = []
+
+            title_markers = (
+                "just a moment",
+                "attention required",
+                "checking your browser",
+                "access denied",
+                "bot verification",
+                "challenge",
+            )
+            for marker in title_markers:
+                if marker in lower_title:
+                    challenge_signals.append(f"title:{marker}")
+
+            url_markers = (
+                "/cdn-cgi/challenge",
+                "cf-chl",
+                "cloudflare",
+                "/captcha",
+                "/challenge",
+            )
+            for marker in url_markers:
+                if marker in lower_url:
+                    challenge_signals.append(f"url:{marker}")
+
+            # Request-level hints commonly seen on interstitial pages.
+            request_markers = (
+                "/cdn-cgi/",
+                "cloudflareinsights.com",
+                "radar.cloudflare.com",
+                "cdn-cgi/rum",
+            )
+            marker_hits = 0
+            for req_url in lower_req_urls[:40]:
+                if any(marker in req_url for marker in request_markers):
+                    marker_hits += 1
+            if marker_hits >= 3:
+                challenge_signals.append(f"requests:cloudflare_like={marker_hits}")
+
+            suspiciously_low_requests = total_requests > 0 and total_requests <= 35
+            if suspiciously_low_requests and not has_tracking and not has_container and marker_hits > 0:
+                challenge_signals.append("requests:low_volume_without_tracking")
+
+            challenge_detected = len(challenge_signals) > 0 and not has_tracking
+            reason = (
+                "Likely anti-bot/interstitial response captured instead of full destination page"
+                if challenge_detected
+                else None
+            )
+            return {
+                "challenge_detected": challenge_detected,
+                "challenge_reason": reason,
+                "challenge_signals": challenge_signals,
+            }
         
         # Capture ALL network requests and responses
         async def handle_request(request):
@@ -2916,7 +3071,7 @@ class AdvancedAnalyticsAuditEngine:
                 await self.page.wait_for_load_state("networkidle", timeout=15000)
             except Exception as e:
                 # Network may not settle within timeout, continue anyway
-                self.audit_logger.debug(f"Network did not settle within timeout: {e}")
+                logger.debug(f"Network did not settle within timeout: {e}")
                 pass
 
             # Wait a bit for early beacons (some sites fire on initial load)
@@ -2962,7 +3117,7 @@ class AdvancedAnalyticsAuditEngine:
                         continue
             except Exception as e:
                 # Silently continue if cookie consent handling fails
-                self.audit_logger.debug(f"Error handling cookie consent: {e}")
+                logger.debug(f"Error handling cookie consent: {e}")
                 pass
             
             # Simulate user interactions
@@ -2996,7 +3151,7 @@ class AdvancedAnalyticsAuditEngine:
                 await self.page.mouse.move(500, 500)
             except Exception as e:
                 # Mouse movement is optional, continue if it fails
-                self.audit_logger.debug(f"Error moving mouse: {e}")
+                logger.debug(f"Error moving mouse: {e}")
                 pass
             
             # Wait for beacons after interactions (click/scroll-triggered beacons)
@@ -3032,6 +3187,40 @@ class AdvancedAnalyticsAuditEngine:
             )
             has_container = len(launch_scripts) > 0 or js_check['hasSatellite']
             has_dtm = len(dtm_scripts) > 0
+
+            page_title = ""
+            try:
+                page_title = await self.page.title()
+            except Exception:
+                page_title = ""
+            final_url = self.page.url if self.page else url
+            challenge_meta = _detect_challenge_signals(
+                final_url=final_url,
+                page_title=page_title,
+                request_urls=[req.get("url", "") for req in all_requests[:40]],
+                total_requests=len(all_requests),
+                has_tracking=(len(ss_calls) > 0) or (len(websdk_calls) > 0),
+                has_container=has_container,
+            )
+
+            challenge_screenshot_path = None
+            if challenge_meta.get("challenge_detected"):
+                try:
+                    screenshot_dir = os.path.join(
+                        os.path.dirname(__file__),
+                        "..",
+                        "logs",
+                        "system",
+                        "challenge_screenshots",
+                    )
+                    screenshot_dir = os.path.abspath(screenshot_dir)
+                    os.makedirs(screenshot_dir, exist_ok=True)
+                    screenshot_name = f"challenge_{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid4().hex[:8]}.png"
+                    challenge_screenshot_path = os.path.join(screenshot_dir, screenshot_name)
+                    await self.page.screenshot(path=challenge_screenshot_path, full_page=True)
+                except Exception as screenshot_error:
+                    logger.debug(f"Failed to capture challenge screenshot: {screenshot_error}")
+                    challenge_screenshot_path = None
             
             # Analyze multiple server calls
             server_call_analysis = self._analyze_multiple_server_calls(ss_call_timestamps, page_load_start)
@@ -3050,6 +3239,10 @@ class AdvancedAnalyticsAuditEngine:
             else:
                 self.audit_logger.info(f"  - PageNames found: {len(pagenames_found)} - {pagenames_found}")
             self.audit_logger.info(f"  - Total network requests: {len(all_requests)}")
+            if challenge_meta.get("challenge_detected"):
+                self.audit_logger.warning(
+                    f"  - Challenge/interstitial detected: {challenge_meta.get('challenge_signals', [])}"
+                )
             
             # Log sample of network requests for debugging
             if all_requests:
@@ -3075,7 +3268,19 @@ class AdvancedAnalyticsAuditEngine:
                 "aep_org_id": js_check.get("aep_org_id") if isinstance(js_check, dict) else None,
                 "alloy_versions": ",".join(list(dict.fromkeys(alloy_versions_found))) if alloy_versions_found else None,
                 "multiple_server_call_analysis": server_call_analysis,
-                "total_requests": len(all_requests)
+                "total_requests": len(all_requests),
+                "final_url": final_url,
+                "page_title": page_title,
+                "challenge_detected": challenge_meta.get("challenge_detected", False),
+                "challenge_reason": challenge_meta.get("challenge_reason"),
+                "challenge_signals": challenge_meta.get("challenge_signals", []),
+                "challenge_debug": {
+                    "final_url": final_url,
+                    "page_title": page_title,
+                    "request_count": len(all_requests),
+                    "sample_requests": all_requests[:20],
+                    "screenshot_path": challenge_screenshot_path,
+                },
             }
             
         except Exception as e:
@@ -3096,7 +3301,19 @@ class AdvancedAnalyticsAuditEngine:
                 "aep_org_id": None,
                 "alloy_versions": None,
                 "multiple_server_call_analysis": None,
-                "total_requests": 0
+                "total_requests": 0,
+                "final_url": url,
+                "page_title": None,
+                "challenge_detected": False,
+                "challenge_reason": None,
+                "challenge_signals": [],
+                "challenge_debug": {
+                    "final_url": url,
+                    "page_title": None,
+                    "request_count": 0,
+                    "sample_requests": [],
+                    "screenshot_path": None,
+                },
             }
     
     def _analyze_multiple_server_calls(self, ss_call_timestamps: List[Tuple[str, datetime]], page_load_start: datetime) -> Dict[str, Any]:
@@ -3449,36 +3666,113 @@ class AdvancedAnalyticsAuditEngine:
     def _generate_scenario_results(self, detection_results: Dict[str, Any], cta_results: Optional[Dict[str, Any]] = None, scroll_results: Optional[Dict[str, Any]] = None) -> List[Dict[str, Any]]:
         """Generate scenario results based on detection results"""
         scenarios = []
+        challenge_detected = bool(detection_results.get("challenge_detected", False))
+        challenge_reason = detection_results.get("challenge_reason") or "Automated session likely hit anti-bot/interstitial content."
         
         # Adobe Analytics Beacons
         scenarios.append({
             "scenario_id": "adobe_analytics_beacons",
             "scenario_title": "Adobe Analytics Beacons Detection",
-            "status": "PASS" if detection_results['adobe_analytics_beacons'] else "FAIL",
+            "status": (
+                "PASS"
+                if detection_results['adobe_analytics_beacons']
+                else ("WARN" if challenge_detected else "FAIL")
+            ),
             # Strictly use /b/ss/ calls for Adobe Analytics beacons (Launch/AppMeasurement).
-            "evidence": detection_results.get('ss_beacon_urls', []) if detection_results['adobe_analytics_beacons'] else [],
-            "details": f"Found {len(detection_results.get('ss_beacon_urls', []))} Adobe Analytics beacons" if detection_results['adobe_analytics_beacons'] else "No Adobe Analytics beacons found",
-            "recommendation": "Adobe Analytics beacons are properly configured" if detection_results['adobe_analytics_beacons'] else "Implement Adobe Analytics beacon tracking"
+            "evidence": (
+                detection_results.get('ss_beacon_urls', [])
+                if detection_results['adobe_analytics_beacons']
+                else (detection_results.get("challenge_signals", []) if challenge_detected else [])
+            ),
+            "details": (
+                f"Found {len(detection_results.get('ss_beacon_urls', []))} Adobe Analytics beacons"
+                if detection_results['adobe_analytics_beacons']
+                else (
+                    f"Beacon detection inconclusive due to challenge/interstitial response. {challenge_reason}"
+                    if challenge_detected
+                    else "No Adobe Analytics beacons found"
+                )
+            ),
+            "recommendation": (
+                "Adobe Analytics beacons are properly configured"
+                if detection_results['adobe_analytics_beacons']
+                else (
+                    "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
+                    if challenge_detected
+                    else "Implement Adobe Analytics beacon tracking"
+                )
+            )
         })
         
         # Adobe Analytics JavaScript
         scenarios.append({
             "scenario_id": "adobe_analytics_js",
             "scenario_title": "Adobe Analytics JavaScript Objects",
-            "status": "PASS" if detection_results['adobe_analytics_js'] else "FAIL",
-            "evidence": [f"window.s: {detection_results['js_objects'].get('hasS', False)}", f"AppMeasurement: {detection_results['js_objects'].get('hasAppMeasurement', False)}"] if detection_results['adobe_analytics_js'] else [],
-            "details": f"JavaScript objects detected: s={detection_results['js_objects'].get('hasS', False)}, AppMeasurement={detection_results['js_objects'].get('hasAppMeasurement', False)}" if detection_results['adobe_analytics_js'] else "No Adobe Analytics JavaScript objects found",
-            "recommendation": "Adobe Analytics JavaScript is properly loaded" if detection_results['adobe_analytics_js'] else "Load Adobe Analytics JavaScript library"
+            "status": (
+                "PASS"
+                if detection_results['adobe_analytics_js']
+                else ("WARN" if challenge_detected else "FAIL")
+            ),
+            "evidence": (
+                [
+                    f"window.s: {detection_results['js_objects'].get('hasS', False)}",
+                    f"AppMeasurement: {detection_results['js_objects'].get('hasAppMeasurement', False)}",
+                ]
+                if detection_results['adobe_analytics_js']
+                else (detection_results.get("challenge_signals", []) if challenge_detected else [])
+            ),
+            "details": (
+                f"JavaScript objects detected: s={detection_results['js_objects'].get('hasS', False)}, AppMeasurement={detection_results['js_objects'].get('hasAppMeasurement', False)}"
+                if detection_results['adobe_analytics_js']
+                else (
+                    f"JavaScript object detection inconclusive due to challenge/interstitial response. {challenge_reason}"
+                    if challenge_detected
+                    else "No Adobe Analytics JavaScript objects found"
+                )
+            ),
+            "recommendation": (
+                "Adobe Analytics JavaScript is properly loaded"
+                if detection_results['adobe_analytics_js']
+                else (
+                    "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
+                    if challenge_detected
+                    else "Load Adobe Analytics JavaScript library"
+                )
+            )
         })
         
         # Adobe Launch Container
         scenarios.append({
             "scenario_id": "adobe_launch",
             "scenario_title": "Adobe Launch Container",
-            "status": "PASS" if detection_results['adobe_launch'] else "FAIL",
-            "evidence": detection_results['launch_scripts'] if detection_results['adobe_launch'] else [],
-            "details": f"Found {len(detection_results['launch_scripts'])} Launch scripts" if detection_results['adobe_launch'] else "No Adobe Launch container found",
-            "recommendation": "Adobe Launch container is properly configured" if detection_results['adobe_launch'] else "Implement Adobe Launch container"
+            "status": (
+                "PASS"
+                if detection_results['adobe_launch']
+                else ("WARN" if challenge_detected else "FAIL")
+            ),
+            "evidence": (
+                detection_results['launch_scripts']
+                if detection_results['adobe_launch']
+                else (detection_results.get("challenge_signals", []) if challenge_detected else [])
+            ),
+            "details": (
+                f"Found {len(detection_results['launch_scripts'])} Launch scripts"
+                if detection_results['adobe_launch']
+                else (
+                    f"Launch container detection inconclusive due to challenge/interstitial response. {challenge_reason}"
+                    if challenge_detected
+                    else "No Adobe Launch container found"
+                )
+            ),
+            "recommendation": (
+                "Adobe Launch container is properly configured"
+                if detection_results['adobe_launch']
+                else (
+                    "Re-run this page with lower concurrency or retry manually; likely anti-bot/interstitial response."
+                    if challenge_detected
+                    else "Implement Adobe Launch container"
+                )
+            )
         })
         
         # Adobe DTM (Legacy)
@@ -3593,33 +3887,6 @@ class AdvancedAnalyticsAuditEngine:
             "details": details_text,  # Display only unique pagenames
             "recommendation": "PageName is properly configured" if unique_count > 0 else "Add PageName to Adobe Analytics configuration"
         })
-        
-        # Button Click Tracking (CTA Analysis)
-        if cta_results:
-            # Create a summary scenario for Button Click Tracking
-            success_rate = (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
-            scenarios.append({
-                "scenario_id": "button_click_tracking",
-                "scenario_title": "Button Click Tracking",
-                "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
-                "evidence": [
-                    f"Total interactions: {cta_results['total_interactions']}",
-                    f"Successful interactions: {cta_results['successful_interactions']}",
-                    f"Success rate: {success_rate:.1f}%",
-                    f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}"
-                ],
-                "details": f"Button click tracking analysis completed with {success_rate:.1f}% success rate",
-                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
-            })
-        else:
-            scenarios.append({
-                "scenario_id": "button_click_tracking",
-                "scenario_title": "Button Click Tracking",
-                "status": "WARN",
-                "evidence": ["CTA tracking analysis returned no results (engine did not run or failed silently)"],
-                "details": "CTA tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
-                "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate link/click tracking manually for this page."
-            })
         
         # Scroll Depth Tracking
         scenarios.append(self._build_scroll_depth_scenario(scroll_results))
@@ -3757,14 +4024,20 @@ class AdvancedAnalyticsAuditEngine:
     def _generate_recommendations(self, detection_results: Dict[str, Any], health_score: int) -> List[str]:
         """Generate recommendations based on detection results"""
         recommendations = []
+        challenge_detected = bool(detection_results.get("challenge_detected", False))
         
-        if not detection_results['adobe_analytics_beacons']:
+        if challenge_detected:
+            recommendations.append(
+                "Some pages likely returned anti-bot/interstitial content. Re-run with lower concurrency and verify those pages manually before treating as implementation failures."
+            )
+
+        if not detection_results['adobe_analytics_beacons'] and not challenge_detected:
             recommendations.append("Implement Adobe Analytics beacon tracking")
         
-        if not detection_results['adobe_analytics_js']:
+        if not detection_results['adobe_analytics_js'] and not challenge_detected:
             recommendations.append("Load Adobe Analytics JavaScript library")
         
-        if not detection_results['adobe_launch'] and not detection_results['adobe_dtm']:
+        if not detection_results['adobe_launch'] and not detection_results['adobe_dtm'] and not challenge_detected:
             recommendations.append("Consider implementing Adobe Launch for better tag management")
         
         if detection_results['adobe_dtm']:
@@ -3773,10 +4046,10 @@ class AdvancedAnalyticsAuditEngine:
         if detection_results['multiple_server_call_analysis'] and detection_results['multiple_server_call_analysis']['has_issue']:
             recommendations.extend(detection_results['multiple_server_call_analysis']['recommendations'][:3])
         
-        if not detection_results['rsids_found']:
+        if not detection_results['rsids_found'] and not challenge_detected:
             recommendations.append("Add RSID to Adobe Analytics configuration")
         
-        if not detection_results['pagenames_found']:
+        if not detection_results['pagenames_found'] and not challenge_detected:
             recommendations.append("Add PageName to Adobe Analytics configuration")
         
         if health_score < 80:
@@ -3806,6 +4079,11 @@ class AdvancedAnalyticsAuditEngine:
             "audit_type": "launch",
             "aep_org_id": detection_results.get("aep_org_id"),
             "alloy_versions": detection_results.get("alloy_versions"),
+            "challenge_detected": detection_results.get("challenge_detected", False),
+            "challenge_reason": detection_results.get("challenge_reason"),
+            "challenge_signals": detection_results.get("challenge_signals", []),
+            "challenge_retry_attempted": detection_results.get("challenge_retry_attempted", False),
+            "challenge_debug": detection_results.get("challenge_debug", {}),
             "adobe_analytics_detection": {
                 "beacons_found": len(detection_results['beacon_urls']),
                 "js_objects_detected": detection_results['js_objects'],
@@ -3867,7 +4145,7 @@ class AdvancedAnalyticsAuditEngine:
                     await self.page.wait_for_load_state("networkidle", timeout=10000)
                 except Exception as e:
                     # Network may not settle within timeout, continue anyway
-                    self.audit_logger.debug(f"Network did not settle within timeout: {e}")
+                    logger.debug(f"Network did not settle within timeout: {e}")
                     pass
                 await asyncio.sleep(2)
             else:
@@ -3939,6 +4217,82 @@ class AdvancedAnalyticsAuditEngine:
             self.audit_logger.error(f"Scroll depth analysis failed: {str(e)}")
             logger.error(f"Scroll depth analysis failed: {str(e)}")
             return None
+
+    async def _reconcile_late_detection_signals(self, detection_results: Dict[str, Any]) -> Dict[str, Any]:
+        """Merge late runtime signals (post-detection) into detection results."""
+        if not isinstance(detection_results, dict):
+            return detection_results
+        if not self.page:
+            return detection_results
+
+        ss_beacons = detection_results.get("ss_beacon_urls") or []
+        launch_scripts = detection_results.get("launch_scripts") or []
+        rsids_found = set(detection_results.get("rsids_found") or [])
+        js_objects = detection_results.get("js_objects") or {}
+
+        try:
+            late_runtime = await self.page.evaluate("""
+                () => {
+                    const resources = performance.getEntriesByType('resource')
+                        .map((r) => (r && r.name) ? String(r.name) : '')
+                        .filter(Boolean);
+                    const scripts = Array.from(document.querySelectorAll('script[src]'))
+                        .map((s) => s.getAttribute('src') || '')
+                        .filter(Boolean);
+                    return {
+                        resources,
+                        scripts,
+                        hasS: typeof window.s !== 'undefined',
+                        hasSatellite: typeof window._satellite !== 'undefined',
+                        hasAppMeasurement: typeof window.AppMeasurement !== 'undefined'
+                    };
+                }
+            """)
+        except Exception as reconcile_error:
+            logger.debug("Late signal reconciliation skipped: %s", reconcile_error)
+            return detection_results
+
+        candidate_urls = []
+        candidate_urls.extend(late_runtime.get("resources") or [])
+        candidate_urls.extend(late_runtime.get("scripts") or [])
+
+        for req_url in candidate_urls:
+            if not isinstance(req_url, str):
+                continue
+            if "/b/ss/" in req_url and req_url not in ss_beacons:
+                ss_beacons.append(req_url)
+                try:
+                    match = re.search(r'/b/ss/([^/]+)/', req_url)
+                    if match:
+                        rsid = match.group(1)
+                        rsid_list = [r.strip() for r in rsid.split(',')]
+                        rsids_found.update(rsid_list)
+                except Exception:
+                    pass
+            if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', req_url) and req_url not in launch_scripts:
+                launch_scripts.append(req_url)
+
+        detection_results["ss_beacon_urls"] = ss_beacons
+        detection_results["beacon_urls"] = ss_beacons + (detection_results.get("websdk_urls") or [])
+        detection_results["launch_scripts"] = launch_scripts
+        detection_results["rsids_found"] = list(rsids_found)
+        detection_results["adobe_analytics_beacons"] = bool(ss_beacons) or bool(detection_results.get("websdk_urls"))
+        detection_results["adobe_launch"] = bool(launch_scripts) or bool(late_runtime.get("hasSatellite")) or bool(js_objects.get("hasSatellite"))
+        detection_results["adobe_analytics_js"] = (
+            bool(late_runtime.get("hasS"))
+            or bool(late_runtime.get("hasAppMeasurement"))
+            or bool(js_objects.get("hasS"))
+            or bool(js_objects.get("hasAppMeasurement"))
+        )
+        detection_results["total_requests"] = max(int(detection_results.get("total_requests") or 0), len(late_runtime.get("resources") or []))
+
+        self.audit_logger.info(
+            f"Late signal reconciliation: "
+            f"beacons={len(detection_results.get('ss_beacon_urls') or [])} "
+            f"launch_scripts={len(detection_results.get('launch_scripts') or [])} "
+            f"rsids={len(detection_results.get('rsids_found') or [])}"
+        )
+        return detection_results
     
     async def _run_404_tracking_analysis(self, base_url: str) -> Optional[Dict[str, Any]]:
         """Run 404 tracking analysis using the 404 tracking engine"""

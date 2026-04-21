@@ -20,20 +20,56 @@ from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
 
 # Scenario ID -> business impact (non-technical, for stakeholders)
 SCENARIO_BUSINESS_IMPACT: Dict[str, str] = {
-    "adobe_analytics_beacons": "Unable to measure page visits; undermines web traffic reporting.",
-    "adobe_analytics_js": "No analytics data collection; marketing ROI cannot be measured.",
-    "adobe_launch": "Tag updates require code changes; slower campaigns and higher maintenance cost.",
-    "adobe_dtm": "Legacy implementation; higher risk of tracking gaps and inconsistent data.",
-    "button_click_tracking": "Cannot measure CTAs; conversion funnel and campaign effectiveness invisible.",
-    "cta_interaction_2": "Critical conversion actions not tracked; difficult to optimize conversions.",
-    "form_tracking_analysis": "Form engagement and drop-off not measured; poor lead quality insights.",
-    "page404_error_tagging": "Error page visits not captured; broken UX and lost opportunities invisible.",
-    "pagename_detection": "Page-level reporting unclear; harder to analyze content and user journeys.",
-    "rsid_detection": "Data may route to wrong report suite; reporting and segments could be wrong.",
-    "scroll_depth_tracking": "Content engagement unknown; cannot optimize layout or prioritize content.",
-    "multiple_server_calls": "Duplicate or excessive tracking; potential data inflation and cost.",
-    "form_tracking": "Form start or completion not tracked; incomplete funnel and attribution.",
-    "default_analytics_code": "Core analytics missing; entire digital measurement unreliable.",
+    "adobe_analytics_beacons": "Total Insight Blackout: high-value pages are invisible, so marketing spend cannot be justified.",
+    "adobe_analytics_js": "Total Insight Blackout: core tracking script is missing, so campaign performance cannot be trusted.",
+    "adobe_launch": "Operational Paralysis: teams cannot deploy tracking fixes or experiments without IT dependency.",
+    "adobe_dtm": "Operational Risk: deprecated DTM increases likelihood of sudden tracking failure and long outages.",
+    "button_click_tracking": "Conversion Blindness: you cannot prove which CTAs drive revenue or where intent is lost.",
+    "cta_interaction_2": "Missing Attribution: key user actions occur without credit to the right campaign or channel.",
+    "form_tracking_analysis": "Lead Gen Mystery: form engagement and abandonment are not measurable across the funnel.",
+    "form_tracking_1_start": "Lead Gen Mystery: form starts are not tracked, so top-of-funnel friction stays hidden.",
+    "form_tracking_2_complete": "Success Blindness: final form submissions happen off the books, hiding true conversion.",
+    "page404_error_tagging": "Revenue Leakage: broken journeys remain undetected, causing avoidable abandonment.",
+    "pagename_detection": "Reporting Chaos: data collapses into generic buckets, hiding page-level performance.",
+    "rsid_detection": "Decision-Making Risk: data can land in wrong suites, leading to false strategic conclusions.",
+    "scroll_depth_tracking": "Completion Rate Blindness: missing depth milestones hides whether users consume key content sections.",
+    "multiple_server_calls": "Metric Inflation: duplicate calls overstate traffic and conversion, corrupting KPIs.",
+    "form_tracking": "Lead Gen Mystery: form funnel stages are under-measured, obscuring true conversion health.",
+    "default_analytics_code": "Total Insight Blackout: core measurement is missing, leaving business performance unobservable.",
+    "gtm_tag_presence": "Total Governance Failure: without GTM script, no marketing or analytics tags can load, causing complete page-level data blackout.",
+    "gtm_library_validation": "Initialization Failure: broken dataLayer or GTM runtime causes business events to be missed or delayed.",
+    "ga4_page_view_coverage": "Traffic Blindness: baseline visit measurement breaks, so traffic and source reporting cannot be trusted.",
+    "gtm_error_detection": "Data Quality Risk: console errors can silently break tracking and corrupt decision-making data.",
+    "gtm_form_start": "Lead Attrition Mystery: without form_start tracking, you cannot measure starts versus drop-offs.",
+    "gtm_cta_tracking": "Conversion Blindness: critical CTA actions happen off the books, so true ROI cannot be calculated.",
+    "gtm_cta_tracking_missing": "Funnel Invisibility: missing CTA trigger setup hides which specific buttons drive business value.",
+    "gtm_cta_tracking_unknown_event": "Reporting Devaluation: CTA event fired with weak naming, reducing actionability in reporting.",
+    "gtm_cta_tracking_delayed_collect": "Conversion Blindness: click intent is detected but delayed/blocked collection breaks attribution.",
+    "gtm_cta_scroll_event_name_mismatch": "Metric Pollution: CTA intent is mislabeled as scroll, distorting interaction metrics.",
+    "ga4_business_events_presence": "Bottom-Line Mystery: missing business events prevent reliable measurement of revenue outcomes.",
+    "ga4_duplicate_events": "Metric Inflation: duplicate event firing overstates performance and leads to over-investment.",
+    "ga4_events_without_parameters": "Reporting Devaluation: events fire without context parameters, limiting insight quality.",
+    "ga4_multiple_properties": "Data Fragmentation: multiple GA4 properties split journey data and weaken source-of-truth reporting.",
+    "aep_alloy_launch": "SDK Initialization Risk: if Launch and Alloy are not both active, AEP tracking is structurally unstable.",
+    "aep_interact_ee": "Interaction Blackout: when /interact or /ee traffic is missing, core AEP behavior tracking disappears.",
+    "aep_ee_interact_active": "Interaction Blackout: /ee is visible but active interact traffic is missing, so live behavior cannot be trusted.",
+    "aep_ee_events_present": "Payload Blindness: /ee requests without events[].xdm break reliable event-level analytics.",
+    "aep_config_id": "Datastream Governance Risk: missing or inconsistent config ID can route events to the wrong destination.",
+    "aep_page_view": "Journey Blindness: missing AEP page-view signals undercounts visits and distorts channel performance.",
+    "aep_click_tracking_classified": "Conversion Blindness: click intent is not consistently classified in AEP, weakening attribution.",
+    "aep_internal_search_classified": "Intent Ignorance: missing internal search classification hides direct customer demand signals.",
+    "aep_form_submit_classified": "Lead Outcome Blindness: form submissions are not reliably classified, obscuring funnel completion.",
+    "aep_commerce_events_classified": "Revenue Attribution Risk: missing commerce classifications weaken product and purchase insight.",
+    "aep_scroll_depth": "Engagement Blindness: missing scroll depth classification hides true content-consumption behavior.",
+    "aep_duplicate_events": "Metric Inflation: duplicate AEP events overstate performance and degrade trust in reporting.",
+    "aep_multiple_datastreams": "Data Fragmentation: multiple datastream IDs split profiles and create inconsistent journey views.",
+    "aep_excessive_firing": "Signal Noise Risk: excessive event firing increases cost and reduces reporting clarity.",
+    "aep_form_start_tracking": "Funnel Blindness: form-start visibility is incomplete, so early-stage drop-off cannot be quantified.",
+    "aep_websdk_ee_detected": "Tracking Availability Risk: if /ee is not detected, AEP collection may be effectively offline.",
+    "aep_websdk_loaded": "SDK Initialization Risk: if Launch and Alloy are not both active, AEP tracking is structurally unstable.",
+    "aep_tracking_stability": "Stability Risk: failed requests or SDK errors can silently corrupt downstream reporting.",
+    "aep_ee_event_fields_valid": "Schema Integrity Risk: missing eventType or incomplete XDM fields reduce trust in event analytics.",
+    "aep_scroll_tracking_classified": "Engagement Blindness: unclassified scroll behavior hides depth-of-content consumption signals.",
 }
 DEFAULT_IMPACT = "Incomplete analytics leads to unreliable reporting and weaker business decisions."
 PASS_IMPACT = "No business impact; tracking is in place."
@@ -41,6 +77,11 @@ AEP_CTA_DUPLICATE_WARN_IMPACT = (
     "Multiple AEP link-click events fired for one interaction; click counts may inflate. "
     "Review Launch/rules so only one sendEvent fires per click."
 )
+STATUS_DISPLAY_LABELS: Dict[str, str] = {
+    "PASS": "Accurate",
+    "WARN": "Mistracked",
+    "FAIL": "Dark",
+}
 
 # Legacy audits may still have these rows; exclude from Excel Page Results and Issue List.
 EXCEL_EXCLUDED_AEP_SCENARIO_IDS = frozenset(
@@ -117,6 +158,14 @@ def _normalize_url(raw: Optional[str]) -> str:
         return urlunsplit(("https", host, path, parts.query, ""))
     except Exception:
         return raw or "/"
+
+
+def _status_display_label(raw_status: str) -> str:
+    """Convert backend status to UI-facing label used in exports."""
+    status = (raw_status or "").strip().upper()
+    if not status:
+        return "UNKNOWN"
+    return STATUS_DISPLAY_LABELS.get(status, status)
 
 
 def _get_pages_by_url(
@@ -321,6 +370,8 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
         ws_pages.cell(row=row_num, column=1, value=f"URL {url_index + 1}: {url}")
         row_num += 1
         for scenario, _ in scenarios_list:
+            if (scenario.status or "").strip().upper() == "INFO":
+                continue
             impact = _get_impact(
                 scenario.scenario_id or "",
                 scenario.status or "UNKNOWN",
@@ -330,7 +381,11 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             ws_pages.cell(row=row_num, column=1, value=url)
             ws_pages.cell(row=row_num, column=2, value=scenario.scenario_id or "N/A")
             ws_pages.cell(row=row_num, column=3, value=(scenario.scenario_title or "")[:255])
-            ws_pages.cell(row=row_num, column=4, value=scenario.status or "UNKNOWN")
+            ws_pages.cell(
+                row=row_num,
+                column=4,
+                value=_status_display_label(scenario.status or "UNKNOWN"),
+            )
             ws_pages.cell(row=row_num, column=5, value=(scenario.details or "")[:1000])
             ws_pages.cell(row=row_num, column=6, value=(scenario.recommendation or "")[:1000])
             ws_pages.cell(row=row_num, column=7, value=impact[:1000])
@@ -406,6 +461,8 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             if scenario_id in EXCEL_EXCLUDED_AEP_SCENARIO_IDS:
                 continue
             status = (it.get("status") or "").strip() or "Issue"
+            if status.upper() == "INFO":
+                continue
             category = (it.get("tag") or it.get("category") or "Other").strip()
             title = (it.get("issue") or it.get("title") or it.get("description") or "").strip()
             page = (it.get("page") or it.get("url") or "/").strip()
@@ -421,7 +478,7 @@ def write_xlsx_to_buffer(export_data: Dict[str, Any]) -> io.BytesIO:
             ws_issues.cell(row=issue_row, column=1, value=category[:255])
             ws_issues.cell(row=issue_row, column=2, value=title[:255])
             ws_issues.cell(row=issue_row, column=3, value=impact[:1000])
-            ws_issues.cell(row=issue_row, column=4, value=status[:50])
+            ws_issues.cell(row=issue_row, column=4, value=_status_display_label(status)[:50])
             ws_issues.cell(row=issue_row, column=5, value=page[:500])
             ws_issues.cell(row=issue_row, column=6, value=evidence_text)
             ws_issues.cell(row=issue_row, column=7, value=recommendation[:1000])

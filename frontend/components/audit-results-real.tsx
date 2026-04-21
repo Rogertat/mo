@@ -58,6 +58,8 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
+import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
+import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -155,51 +157,77 @@ const issueCategories = [
 
 // Scenario ID to business impact mapping (same as in audit-export-utils.ts)
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
-  adobe_analytics_beacons: 'Unable to measure page visits; undermines web traffic reporting.',
-  adobe_analytics_js: 'No analytics data collection; marketing ROI and campaign performance cannot be measured.',
-  adobe_launch: 'Tag updates require code changes; slower campaigns and higher maintenance cost.',
-  adobe_dtm: 'Legacy implementation; higher risk of tracking gaps and inconsistent data.',
-  button_click_tracking: 'Cannot measure CTAs; conversion funnel and campaign effectiveness are invisible.',
-  cta_interaction_2: 'Critical conversion actions not tracked; difficult to optimize conversions.',
-  form_tracking_analysis: 'Form engagement and drop-off not measured; poor lead quality insights.',
-  form_tracking_1_start: 'Form start events missing; incomplete funnel and attribution.',
-  form_tracking_2_complete: 'Form completion not tracked; no reliable conversion metrics.',
-  page404_error_tagging: 'Error page visits not captured; broken UX and lost opportunities not visible.',
-  pagename_detection: 'Page-level reporting unclear; harder to analyze content and user journeys.',
-  rsid_detection: 'Data may route to wrong report suite; reporting and segments could be wrong.',
-  scroll_depth_tracking: 'Content engagement unknown; cannot optimize layout or prioritize content.',
-  multiple_server_calls: 'Duplicate or excessive tracking; potential data inflation and cost.',
-  default_analytics_code: 'Core analytics missing; entire digital measurement unreliable.',
-  implementation_type: 'Implementation type unknown; may impact data governance.',
-  page_name_reporting: 'Inconsistent page names; unreliable content and section reporting.',
-  environment_detection: 'Prod vs non-prod mixing risk; invalid production reporting.',
-  error_page_tagging: 'Error pages not tagged; error flows and user pain points invisible.',
-  hierarchy_language_props: 'Content hierarchy missing; limited segmentation and path analysis.',
-  multiple_report_suites: 'Data split across suites; harder to get single view of performance.',
-  performance_metrics: 'Cannot measure analytics performance; page speed and reliability unclear.',
-  aep_alloy_launch: 'AEP and Launch integration missing; unified data collection incomplete.',
-  aep_interact_ee: 'AEP interact/ee requests missing; behavioral data not sent to AEP.',
-  aep_config_id: 'AEP config ID missing; datastream routing incorrect.',
-  aep_page_view: 'Page view events not in AEP; journey and attribution incomplete.',
-  aep_scroll_depth: 'Scroll engagement not in AEP; content optimization data missing.',
-  aep_duplicate_events: 'Duplicate events inflate metrics; reporting accuracy compromised.',
-  aep_multiple_datastreams: 'Multiple datastreams may cause data duplication and inconsistency.',
-  aep_excessive_firing: 'Excessive events increase cost and noise; data quality degraded.',
-  aep_button_click_tracking: 'AEP button clicks not tracked; CTA performance invisible in AEP.',
-  aep_form_interaction_tracking: 'Form interactions not in AEP; lead and conversion data incomplete.',
-  button_tracking_summary: 'Button tracking summary missing; CTA effectiveness not measurable.',
+  adobe_analytics_beacons: 'Total Insight Blackout: high-value pages are invisible, so marketing spend cannot be justified.',
+  adobe_analytics_js: 'Total Insight Blackout: core tracking script is missing, so campaign performance cannot be trusted.',
+  adobe_launch: 'Operational Paralysis: teams cannot deploy tracking fixes or experiments without IT dependency.',
+  adobe_dtm: 'Operational Risk: deprecated DTM increases likelihood of sudden tracking failure and long outages.',
+  button_click_tracking: 'Conversion Blindness: you cannot prove which CTAs drive revenue or where intent is lost.',
+  cta_interaction_2: 'Missing Attribution: key user actions occur without credit to the right campaign or channel.',
+  form_tracking_analysis: 'Lead Gen Mystery: form engagement and abandonment are not measurable across the funnel.',
+  form_tracking_1_start: 'Lead Gen Mystery: form starts are not tracked, so top-of-funnel friction stays hidden.',
+  form_tracking_2_complete: 'Success Blindness: final form submissions happen off the books, hiding true conversion.',
+  page404_error_tagging: 'Revenue Leakage: broken journeys remain undetected, causing avoidable abandonment.',
+  pagename_detection: 'Reporting Chaos: data collapses into generic buckets, hiding page-level performance.',
+  rsid_detection: 'Decision-Making Risk: data can land in wrong suites, leading to false strategic conclusions.',
+  scroll_depth_tracking: 'Completion Rate Blindness: missing depth milestones hides whether users consume key content sections.',
+  multiple_server_calls: 'Metric Inflation: duplicate calls overstate traffic and conversion, corrupting KPIs.',
+  default_analytics_code: 'Total Insight Blackout: core measurement is missing, leaving business performance unobservable.',
+  implementation_type: 'Operational Fragility: unknown implementation increases maintenance risk and governance gaps.',
+  page_name_reporting: 'Reporting Chaos: inconsistent page naming breaks trustworthy content performance analysis.',
+  environment_detection: 'Decision-Making Risk: test and production traffic may mix, polluting executive dashboards.',
+  error_page_tagging: 'Revenue Leakage: user dead-ends are not tracked, so high-impact fixes are delayed.',
+  hierarchy_language_props: 'Attribute Misalignment: content context is incomplete, weakening segmentation and path analysis.',
+  multiple_report_suites: 'Data Fragmentation: performance is split across suites, preventing a single source of truth.',
+  performance_metrics: 'Reporting Inconsistency: unstable measurement quality weakens week-over-week comparability.',
+  aep_alloy_launch: 'Data Fragmentation: mixed Launch and AEP patterns can split profiles and double-count behavior.',
+  aep_interact_ee: 'Partial Blindness: AEP behavioral signals are missing, leaving major journey steps untracked.',
+  aep_config_id: 'Decision-Making Risk: wrong datastream routing can send valid traffic to the wrong destination.',
+  aep_page_view: 'Performance Underreporting: real user journeys are active but missing from reporting.',
+  aep_scroll_depth: 'False Engagement: content consumption cannot be validated in AEP, weakening engagement strategy.',
+  aep_duplicate_events: 'Metric Inflation: duplicate AEP events exaggerate success metrics and erode trust.',
+  aep_multiple_datastreams: 'Data Fragmentation: multiple datastreams introduce duplication and inconsistent audience state.',
+  aep_excessive_firing: 'Reporting Inconsistency: excessive events add noise, cost, and unreliable trend lines.',
+  aep_button_click_tracking: 'Conversion Blindness: CTA intent is not captured in AEP, obscuring what drives revenue.',
+  aep_form_interaction_tracking: 'Lead Gen Mystery: form interaction signals are incomplete, reducing funnel clarity.',
+  aep_ee_interact_active: 'Interaction Blackout: /ee is visible but active interact traffic is missing, so live behavior cannot be trusted.',
+  aep_ee_events_present: 'Payload Blindness: /ee requests without events[].xdm break reliable event-level analytics.',
+  aep_click_tracking_classified: 'Conversion Blindness: click intent is not consistently classified in AEP, weakening attribution.',
+  aep_internal_search_classified: 'Intent Ignorance: missing internal search classification hides direct customer demand signals.',
+  aep_form_submit_classified: 'Lead Outcome Blindness: form submissions are not reliably classified, obscuring funnel completion.',
+  aep_commerce_events_classified: 'Revenue Attribution Risk: missing commerce classifications weaken product and purchase insight.',
+  aep_form_start_tracking: 'Funnel Blindness: form-start visibility is incomplete, so early-stage drop-off cannot be quantified.',
+  aep_websdk_ee_detected: 'Tracking Availability Risk: if /ee is not detected, AEP collection may be effectively offline.',
+  aep_websdk_loaded: 'SDK Initialization Risk: if Launch and Alloy are not both active, AEP tracking is structurally unstable.',
+  aep_tracking_stability: 'Stability Risk: failed requests or SDK errors can silently corrupt downstream reporting.',
+  aep_ee_event_fields_valid: 'Schema Integrity Risk: missing eventType or incomplete XDM fields reduce trust in event analytics.',
+  aep_scroll_tracking_classified: 'Engagement Blindness: unclassified scroll behavior hides depth-of-content consumption signals.',
+  button_tracking_summary: 'Attribute Misalignment: click totals exist without enough detail to optimize offers or products.',
+  gtm_tag_presence: 'Total Governance Failure: without GTM script, no marketing or analytics tags can load, causing complete page-level data blackout.',
+  gtm_library_validation: 'Initialization Failure: broken dataLayer or GTM runtime causes business events to be missed or delayed.',
+  ga4_page_view_coverage: 'Traffic Blindness: baseline visit measurement breaks, so traffic and source reporting cannot be trusted.',
+  gtm_error_detection: 'Data Quality Risk: console errors can silently break tracking and corrupt decision-making data.',
+  gtm_form_start: 'Lead Attrition Mystery: without form_start tracking, you cannot measure starts versus drop-offs.',
+  gtm_cta_tracking: 'Conversion Blindness: critical CTA actions happen off the books, so true ROI cannot be calculated.',
+  gtm_cta_tracking_missing: 'Funnel Invisibility: missing CTA trigger setup hides which specific buttons drive business value.',
+  gtm_cta_tracking_unknown_event: 'Reporting Devaluation: CTA event fired with weak naming, reducing actionability in reporting.',
+  gtm_cta_tracking_delayed_collect: 'Conversion Blindness: click intent is detected but delayed/blocked collection breaks attribution.',
+  gtm_cta_scroll_event_name_mismatch: 'Metric Pollution: CTA intent is mislabeled as scroll, distorting interaction metrics.',
+  ga4_business_events_presence: 'Bottom-Line Mystery: missing business events prevent reliable measurement of revenue outcomes.',
+  ga4_duplicate_events: 'Metric Inflation: duplicate event firing overstates performance and leads to over-investment.',
+  ga4_events_without_parameters: 'Reporting Devaluation: events fire without context parameters, limiting insight quality.',
+  ga4_multiple_properties: 'Data Fragmentation: multiple GA4 properties split journey data and weaken source-of-truth reporting.',
 };
 
 // Category to impact mapping (fallback when scenario IDs don't match)
 const CATEGORY_IMPACT: Record<string, string> = {
-  'Tag Presence Audit': 'Core analytics missing; entire digital measurement unreliable.',
-  'Library Validation': 'Implementation issues may cause data routing problems and inconsistent reporting.',
-  'Interaction Tracking Audit': 'Cannot measure CTAs; conversion funnel and campaign effectiveness are invisible.',
-  'Form & Engagement Tracking Audit': 'Form engagement and content interaction not measured; poor user behavior insights.',
-  'Internal Search Audit': 'Internal search behavior is not measurable; content discoverability and search optimization remain unclear.',
-  'Error Detection': 'Error page visits not captured; broken UX and lost opportunities not visible.',
-  'Tracking Stability Audit': 'Unstable tracking; data gaps and unreliable personalization.',
-  'Tag Firing Behavior': 'Duplicate or excessive tracking; potential data inflation and cost.',
+  'Tag Presence Audit': 'Total Governance Failure: core container gaps can blackout measurement on critical pages.',
+  'Library Validation': 'Initialization Failure: weak dataLayer or runtime setup causes event loss and delayed reporting.',
+  'Interaction Tracking Audit': 'Conversion Blindness: key interaction intent cannot be tied to real business outcomes.',
+  'Form & Engagement Tracking Audit': 'Funnel Blindness: form and engagement steps are incomplete, obscuring drop-offs.',
+  'Internal Search Audit': 'Intent Ignorance: direct user demand signals are missing from optimization decisions.',
+  'Error Detection': 'Data Quality Risk: unhandled tracking errors silently corrupt analytics reliability.',
+  'Tracking Stability Audit': 'Reporting Devaluation: missing parameters and unstable firing reduce data actionability.',
+  'Tag Firing Behavior': 'Metric Inflation: duplicate firing distorts KPI trends and investment priorities.',
 };
 
 const DEFAULT_IMPACT = 'Incomplete analytics leads to unreliable reporting and weaker business decisions.';
@@ -865,12 +893,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return null;
     };
 
-    // Priority: explicit scenario.source_url -> evidence marker -> mapping by scenario_id -> mapping by position -> audit root URL
+    // Priority: explicit scenario.source_url -> evidence marker -> mapping by position -> mapping by scenario_id -> audit root URL
     return (
       (scenario as any).source_url ||
       extractSourceUrlFromEvidence() ||
-      mappingByScenarioId.get(scenario.scenario_id || '') ||
       mappingByPosition.get(index) ||
+      mappingByScenarioId.get(scenario.scenario_id || '') ||
       auditData?.url ||
       '/'
     );
@@ -1044,102 +1072,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   }
 
   const scoreAngle = overallScore !== null ? (overallScore / 100) * 180 : 0
-
-  // Comprehensive category mapping function
-  const mapScenarioToCategory = (scenarioTitle: string, scenarioId: string): string => {
-    const title = scenarioTitle.toLowerCase();
-    const id = (scenarioId || '').toLowerCase();
-    
-    // Interaction Tracking Audit - Check FIRST to catch CTA tracking scenarios
-    if (
-      title.includes('search keyword') ||
-      title.includes('search result') ||
-      title.includes('searches with result') ||
-      title.includes('searches without result') ||
-      title.includes('internal search') ||
-      (title.includes('search') && title.includes('tracking')) ||
-      id.includes('search')
-    ) {
-      return 'Internal Search Audit';
-    }
-
-    if (
-      title.includes('button click') || 
-      title.includes('click tracking') ||
-      title.includes('link tracking parameters') ||
-      title.includes('interaction') ||
-      id.includes('cta_') ||
-      id.includes('aep_cta') ||
-      id.includes('button_') ||
-      id.includes('click_') ||
-      (title.includes('button') && (title.includes('success') || title.includes('failure') || title.includes('tracking'))) ||
-      (title.includes('link') && title.includes('tracking'))
-    ) {
-      return 'Interaction Tracking Audit';
-    }
-
-    // Error Detection
-    if (title.includes('404') || title.includes('error page') || id.includes('404') || title.includes('error page tagging')) {
-      return 'Error Detection';
-    }
-
-    // Form & Engagement Tracking Audit
-    if (
-      title.includes('form') || id.includes('form') ||
-      title.includes('form load') || id.includes('form_load') ||
-      title.includes('form error') || id.includes('form_error') ||
-      title.includes('form drop') || title.includes('abandon') || id.includes('form_drop') ||
-      title.includes('form complete') || id.includes('form_complete') ||
-      title.includes('form interaction') || id.includes('form_interaction') ||
-      title.includes('scroll') || id.includes('scroll') || title.includes('scroll depth')
-    ) {
-      return 'Form & Engagement Tracking Audit';
-    }
-
-    // Tag Firing Behavior
-    if (
-      title.includes('multiple server') || id.includes('multiple_server') ||
-      title.includes('multiple report suite') || id.includes('multiple_report_suite') ||
-      (title.includes('report suite') && title.includes('multiple')) ||
-      id.includes('duplicate_events') || title.includes('duplicate event') ||
-      id.includes('multiple_datastream') || title.includes('multiple datastream') ||
-      id.includes('excessive_firing') || title.includes('excessive firing')
-    ) {
-      return 'Tag Firing Behavior';
-    }
-
-    // Library Validation
-    if (
-      title.includes('dtm') || id.includes('dtm') ||
-      title.includes('rsid') || id.includes('rsid') ||
-      title.includes('pagename') || title.includes('page name') || id.includes('pagename')
-    ) {
-      return 'Library Validation';
-    }
-
-    // Tag Presence Audit
-    if (
-      title.includes('analytics code') ||
-      title.includes('appmeasurement') ||
-      title.includes('launch') ||
-      title.includes('beacon') ||
-      title.includes('javascript') ||
-      id.includes('analytics')
-    ) {
-      return 'Tag Presence Audit';
-    }
-
-    // Tracking Stability Audit
-    if (
-      id.includes('tracking_stability') || title.includes('tracking stability') ||
-      id.includes('stability') || title.includes('stability')
-    ) {
-      return 'Tracking Stability Audit';
-    }
-
-    // Default bucket
-    return 'Tag Presence Audit';
-  };
 
   const AEP_UI_EXCLUDED_SCENARIO_IDS = new Set([
     'aep_websdk_ee_detected',
@@ -2009,9 +1941,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <div className="grid gap-3 md:grid-cols-4">
               {([
                 { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
-                { key: "open", title: "Well Done", icon: ThumbsUp, desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
-                { key: "blind", title: "Confusion", icon: AlertTriangle, desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-                { key: "hiddenUnknown", title: "DARK", icon: EyeOff, desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+                { key: "open", title: "Accurate", icon: ThumbsUp, desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
+                { key: "blind", title: "Mistracked", icon: AlertTriangle, desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+                { key: "hiddenUnknown", title: "Dark", icon: EyeOff, desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
               ] as const satisfies ReadonlyArray<{
                 key: JohariFilter
                 title: string
@@ -2138,6 +2070,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[140px]">Scenario ID</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[260px]">Scenario Title</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">Status</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[90px]">Severity</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Details</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[240px]">Recommendation</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Impact</th>
@@ -2196,6 +2129,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     : status === 'PASS'
                                       ? 'text-green-600'
                                       : 'text-gray-600'
+                              const severity = getDarkSeverityForCategory(row.category, row.status)
+                              const severityClass =
+                                severity === "High"
+                                  ? "text-red-600"
+                                  : severity === "Medium"
+                                    ? "text-yellow-600"
+                                    : severity === "Low"
+                                      ? "text-blue-600"
+                                      : "text-gray-400"
                               return (
                                 <tr
                                   key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
@@ -2217,6 +2159,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                   <td className="px-4 py-3 align-top">
                                     <span className={`${statusClass} text-sm font-semibold whitespace-nowrap`}>
                                       {scenarioStatusDisplayLabel(row.status)}
+                                    </span>
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
+                                    <span className={`${severityClass} text-sm font-semibold whitespace-nowrap`}>
+                                      {severity}
                                     </span>
                                   </td>
                                   <td className="px-4 py-3 align-top">
@@ -2266,7 +2213,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={7} className="px-4 py-3">
+                                    <td colSpan={8} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios

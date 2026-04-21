@@ -228,13 +228,13 @@ class QuickAnalyticsScanService:
     
     def _normalize_url(self, url: str) -> str:
         """
-        Normalize URL to handle missing protocol, www, and other common issues
+        Normalize URL to handle missing protocol and formatting issues.
         
         Args:
-            url: Raw URL string that may be missing protocol or www
+            url: Raw URL string that may be missing protocol
             
         Returns:
-            Normalized URL with protocol and www if needed
+            Normalized URL with protocol preserved host
         """
         if not url:
             raise ValueError("URL cannot be empty")
@@ -259,20 +259,6 @@ class QuickAnalyticsScanService:
                 url_without_protocol = url[7:]  # Remove 'http://'
         else:
             url_without_protocol = url
-        
-        # Extract domain part to check for www (before any path)
-        domain_part = url_without_protocol.split('/')[0]  # Get domain before any path
-        original_domain = domain_part  # Store original for replacement
-        
-        # Check if www. is missing from domain (only for top-level domains)
-        if '.' in domain_part and not domain_part.startswith('www.') and 'www.' not in domain_part:
-            # Check if it looks like a top-level domain (has TLD like .com, .org, etc.)
-            parts = domain_part.split('.')
-            if len(parts) == 2:  # example.com format (not subdomain.example.com)
-                # Add www. prefix to domain
-                domain_part = f'www.{domain_part}'
-                # Replace original domain with www version in the URL
-                url_without_protocol = url_without_protocol.replace(original_domain, domain_part, 1)
         
         # Add protocol if missing (prefer https://)
         if not has_protocol:
@@ -475,6 +461,31 @@ class QuickAnalyticsScanService:
         
         # Wait for scripts to load after cookie consent
         await asyncio.sleep(3)
+
+        # Fallback DOM script inspection:
+        # Some sites may serve script tags from cache/CDN without firing request events
+        # consistently in headless mode. Parse DOM script srcs to avoid false negatives.
+        try:
+            dom_script_sources = await self.page.evaluate("""
+                () => Array.from(document.querySelectorAll('script[src]'))
+                    .map((s) => s.getAttribute('src') || '')
+                    .filter(Boolean)
+            """)
+            for src in dom_script_sources:
+                if not isinstance(src, str):
+                    continue
+                src_lower = src.lower()
+                if (
+                    re.search(r'launch-[a-zA-Z0-9]+\.min\.js', src)
+                    or 'assets.adobedtm.com' in src_lower and 'launch-' in src_lower and '.js' in src_lower
+                ):
+                    if src not in launch_scripts:
+                        launch_scripts.append(src)
+                if re.search(r'satelliteLib-[a-zA-Z0-9]+(?:\.min)?\.js', src):
+                    if src not in dtm_scripts:
+                        dtm_scripts.append(src)
+        except Exception as dom_scan_error:
+            logger.debug("DOM script fallback check failed: %s", dom_scan_error)
         
         if scan_session_id:
             scan_status_manager.update_progress(

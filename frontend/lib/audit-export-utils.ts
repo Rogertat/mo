@@ -8,48 +8,85 @@ import { saveAs } from 'file-saver';
 import jsPDF from 'jspdf';
 import 'jspdf-autotable';
 import type { AnalyticsPresenceAudit, AnalyticsPresenceScenario } from '@/lib/audit-api';
+import { getDarkSeverityForCategory } from '@/lib/audit-severity-utils';
+import { mapScenarioToCategory } from '@/lib/audit-scenario-category-utils';
 
 /** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
-  adobe_analytics_beacons: 'Unable to measure page visits; undermines web traffic reporting.',
-  adobe_analytics_js: 'No analytics data collection; marketing ROI and campaign performance cannot be measured.',
-  adobe_launch: 'Tag updates require code changes; slower campaigns and higher maintenance cost.',
-  adobe_dtm: 'Legacy implementation; higher risk of tracking gaps and inconsistent data.',
-  button_click_tracking: 'Cannot measure CTAs; conversion funnel and campaign effectiveness are invisible.',
-  cta_interaction_2: 'Critical conversion actions not tracked; difficult to optimize conversions.',
-  form_tracking_analysis: 'Form engagement and drop-off not measured; poor lead quality insights.',
-  form_tracking_1_start: 'Form start events missing; incomplete funnel and attribution.',
-  form_tracking_2_complete: 'Form completion not tracked; no reliable conversion metrics.',
-  page404_error_tagging: 'Error page visits not captured; broken UX and lost opportunities not visible.',
-  pagename_detection: 'Page-level reporting unclear; harder to analyze content and user journeys.',
-  rsid_detection: 'Data may route to wrong report suite; reporting and segments could be wrong.',
-  scroll_depth_tracking: 'Content engagement unknown; cannot optimize layout or prioritize content.',
-  multiple_server_calls: 'Duplicate or excessive tracking; potential data inflation and cost.',
-  default_analytics_code: 'Core analytics missing; entire digital measurement unreliable.',
-  implementation_type: 'Implementation type unknown; may impact data governance.',
-  page_name_reporting: 'Inconsistent page names; unreliable content and section reporting.',
-  environment_detection: 'Prod vs non-prod mixing risk; invalid production reporting.',
-  error_page_tagging: 'Error pages not tagged; error flows and user pain points invisible.',
-  hierarchy_language_props: 'Content hierarchy missing; limited segmentation and path analysis.',
-  multiple_report_suites: 'Data split across suites; harder to get single view of performance.',
-  performance_metrics: 'Cannot measure analytics performance; page speed and reliability unclear.',
-  aep_alloy_launch: 'AEP and Launch integration missing; unified data collection incomplete.',
-  aep_interact_ee: 'AEP interact/ee requests missing; behavioral data not sent to AEP.',
-  aep_config_id: 'AEP config ID missing; datastream routing incorrect.',
-  aep_page_view: 'Page view events not in AEP; journey and attribution incomplete.',
-  aep_scroll_depth: 'Scroll engagement not in AEP; content optimization data missing.',
-  aep_duplicate_events: 'Duplicate events inflate metrics; reporting accuracy compromised.',
-  aep_multiple_datastreams: 'Multiple datastreams may cause data duplication and inconsistency.',
-  aep_excessive_firing: 'Excessive events increase cost and noise; data quality degraded.',
-  aep_button_click_tracking: 'AEP button clicks not tracked; CTA performance invisible in AEP.',
-  aep_form_interaction_tracking: 'Form interactions not in AEP; lead and conversion data incomplete.',
-  button_tracking_summary: 'Button tracking summary missing; CTA effectiveness not measurable.',
+  adobe_analytics_beacons: 'Total Insight Blackout: high-value pages are invisible, so marketing spend cannot be justified.',
+  adobe_analytics_js: 'Total Insight Blackout: core tracking script is missing, so campaign performance cannot be trusted.',
+  adobe_launch: 'Operational Paralysis: teams cannot deploy tracking fixes or experiments without IT dependency.',
+  adobe_dtm: 'Operational Risk: deprecated DTM increases likelihood of sudden tracking failure and long outages.',
+  button_click_tracking: 'Conversion Blindness: you cannot prove which CTAs drive revenue or where intent is lost.',
+  cta_interaction_2: 'Missing Attribution: key user actions occur without credit to the right campaign or channel.',
+  form_tracking_analysis: 'Lead Gen Mystery: form engagement and abandonment are not measurable across the funnel.',
+  form_tracking_1_start: 'Lead Gen Mystery: form starts are not tracked, so top-of-funnel friction stays hidden.',
+  form_tracking_2_complete: 'Success Blindness: final form submissions happen off the books, hiding true conversion.',
+  page404_error_tagging: 'Revenue Leakage: broken journeys remain undetected, causing avoidable abandonment.',
+  pagename_detection: 'Reporting Chaos: data collapses into generic buckets, hiding page-level performance.',
+  rsid_detection: 'Decision-Making Risk: data can land in wrong suites, leading to false strategic conclusions.',
+  scroll_depth_tracking: 'Completion Rate Blindness: missing depth milestones hides whether users consume key content sections.',
+  multiple_server_calls: 'Metric Inflation: duplicate calls overstate traffic and conversion, corrupting KPIs.',
+  default_analytics_code: 'Total Insight Blackout: core measurement is missing, leaving business performance unobservable.',
+  implementation_type: 'Operational Fragility: unknown implementation increases maintenance risk and governance gaps.',
+  page_name_reporting: 'Reporting Chaos: inconsistent page naming breaks trustworthy content performance analysis.',
+  environment_detection: 'Decision-Making Risk: test and production traffic may mix, polluting executive dashboards.',
+  error_page_tagging: 'Revenue Leakage: user dead-ends are not tracked, so high-impact fixes are delayed.',
+  hierarchy_language_props: 'Attribute Misalignment: content context is incomplete, weakening segmentation and path analysis.',
+  multiple_report_suites: 'Data Fragmentation: performance is split across suites, preventing a single source of truth.',
+  performance_metrics: 'Reporting Inconsistency: unstable measurement quality weakens week-over-week comparability.',
+  aep_alloy_launch: 'Data Fragmentation: mixed Launch and AEP patterns can split profiles and double-count behavior.',
+  aep_interact_ee: 'Partial Blindness: AEP behavioral signals are missing, leaving major journey steps untracked.',
+  aep_config_id: 'Decision-Making Risk: wrong datastream routing can send valid traffic to the wrong destination.',
+  aep_page_view: 'Performance Underreporting: real user journeys are active but missing from reporting.',
+  aep_scroll_depth: 'False Engagement: content consumption cannot be validated in AEP, weakening engagement strategy.',
+  aep_duplicate_events: 'Metric Inflation: duplicate AEP events exaggerate success metrics and erode trust.',
+  aep_multiple_datastreams: 'Data Fragmentation: multiple datastreams introduce duplication and inconsistent audience state.',
+  aep_excessive_firing: 'Reporting Inconsistency: excessive events add noise, cost, and unreliable trend lines.',
+  aep_button_click_tracking: 'Conversion Blindness: CTA intent is not captured in AEP, obscuring what drives revenue.',
+  aep_form_interaction_tracking: 'Lead Gen Mystery: form interaction signals are incomplete, reducing funnel clarity.',
+  aep_ee_interact_active: 'Interaction Blackout: /ee is visible but active interact traffic is missing, so live behavior cannot be trusted.',
+  aep_ee_events_present: 'Payload Blindness: /ee requests without events[].xdm break reliable event-level analytics.',
+  aep_click_tracking_classified: 'Conversion Blindness: click intent is not consistently classified in AEP, weakening attribution.',
+  aep_internal_search_classified: 'Intent Ignorance: missing internal search classification hides direct customer demand signals.',
+  aep_form_submit_classified: 'Lead Outcome Blindness: form submissions are not reliably classified, obscuring funnel completion.',
+  aep_commerce_events_classified: 'Revenue Attribution Risk: missing commerce classifications weaken product and purchase insight.',
+  aep_form_start_tracking: 'Funnel Blindness: form-start visibility is incomplete, so early-stage drop-off cannot be quantified.',
+  aep_websdk_ee_detected: 'Tracking Availability Risk: if /ee is not detected, AEP collection may be effectively offline.',
+  aep_websdk_loaded: 'SDK Initialization Risk: if Launch and Alloy are not both active, AEP tracking is structurally unstable.',
+  aep_tracking_stability: 'Stability Risk: failed requests or SDK errors can silently corrupt downstream reporting.',
+  aep_ee_event_fields_valid: 'Schema Integrity Risk: missing eventType or incomplete XDM fields reduce trust in event analytics.',
+  aep_scroll_tracking_classified: 'Engagement Blindness: unclassified scroll behavior hides depth-of-content consumption signals.',
+  button_tracking_summary: 'Attribute Misalignment: click totals exist without enough detail to optimize offers or products.',
+  gtm_tag_presence: 'Total Governance Failure: without GTM script, no marketing or analytics tags can load, causing complete page-level data blackout.',
+  gtm_library_validation: 'Initialization Failure: broken dataLayer or GTM runtime causes business events to be missed or delayed.',
+  ga4_page_view_coverage: 'Traffic Blindness: baseline visit measurement breaks, so traffic and source reporting cannot be trusted.',
+  gtm_error_detection: 'Data Quality Risk: console errors can silently break tracking and corrupt decision-making data.',
+  gtm_form_start: 'Lead Attrition Mystery: without form_start tracking, you cannot measure starts versus drop-offs.',
+  gtm_cta_tracking: 'Conversion Blindness: critical CTA actions happen off the books, so true ROI cannot be calculated.',
+  gtm_cta_tracking_missing: 'Funnel Invisibility: missing CTA trigger setup hides which specific buttons drive business value.',
+  gtm_cta_tracking_unknown_event: 'Reporting Devaluation: CTA event fired with weak naming, reducing actionability in reporting.',
+  gtm_cta_tracking_delayed_collect: 'Conversion Blindness: click intent is detected but delayed/blocked collection breaks attribution.',
+  gtm_cta_scroll_event_name_mismatch: 'Metric Pollution: CTA intent is mislabeled as scroll, distorting interaction metrics.',
+  ga4_business_events_presence: 'Bottom-Line Mystery: missing business events prevent reliable measurement of revenue outcomes.',
+  ga4_duplicate_events: 'Metric Inflation: duplicate event firing overstates performance and leads to over-investment.',
+  ga4_events_without_parameters: 'Reporting Devaluation: events fire without context parameters, limiting insight quality.',
+  ga4_multiple_properties: 'Data Fragmentation: multiple GA4 properties split journey data and weaken source-of-truth reporting.',
 };
 
 const DEFAULT_IMPACT = 'Incomplete analytics leads to unreliable reporting and weaker business decisions.';
 const PASS_IMPACT = 'No business impact; tracking is in place.';
 const AEP_CTA_DUPLICATE_WARN_IMPACT =
   'Multiple AEP link-click events fired for one interaction; click counts may inflate. Review Launch/rules so only one sendEvent fires per click.';
+const EXPORT_STATUS_LABELS: Record<string, string> = {
+  PASS: 'Accurate',
+  WARN: 'Mistracked',
+  FAIL: 'Dark',
+};
+
+/** Summary sheet row labels (aligned with scenario status display names). */
+const summaryScenarioCountLabel = (key: 'PASS' | 'WARN' | 'FAIL') =>
+  `${EXPORT_STATUS_LABELS[key]} Scenarios`;
 
 // Extend jsPDF type to include autoTable
 // NOSONAR: Interface name must match the external library's class name (jsPDF)
@@ -90,6 +127,7 @@ export interface AuditExportData {
     scenarioId: string;
     scenarioTitle: string;
     status: string;
+    severity: string;
     details: string;
     recommendation: string;
     impact: string;
@@ -231,6 +269,10 @@ export function transformAuditData(
     scenarioId: scenario.scenario_id || 'N/A',
     scenarioTitle: scenario.scenario_title || '',
     status: scenario.status || 'UNKNOWN',
+    severity: getDarkSeverityForCategory(
+      mapScenarioToCategory(scenario.scenario_title || '', scenario.scenario_id || ''),
+      scenario.status,
+    ),
     details: scenario.details || '',
     recommendation: scenario.recommendation || '',
     impact: getImpact(
@@ -259,6 +301,7 @@ export function transformAuditData(
         scenarioId: `url_audit_status_${idx + 1}`,
         scenarioTitle: 'URL Audit Status',
         status: 'FAIL',
+        severity: getDarkSeverityForCategory(undefined, 'FAIL'),
         details: 'URL was discovered but audit did not complete for this page.',
         recommendation: 'Retry audit for this URL or run at lower concurrency.',
         impact: 'Page-level analytics status unavailable for this URL due to failed scan.',
@@ -396,6 +439,12 @@ function normalizeUrl(raw?: string): string {
   } catch {
     return raw ?? '/';
   }
+}
+
+function getExportStatusLabel(status: string | undefined | null): string {
+  const normalized = String(status ?? '').trim().toUpperCase();
+  if (!normalized) return 'UNKNOWN';
+  return EXPORT_STATUS_LABELS[normalized] ?? normalized;
 }
 
 /**
@@ -572,13 +621,13 @@ export function generateCSVReport(data: AuditExportData): Blob {
     csvData.push(`Total Scenarios,${data.summary.totalScenarios}`);
   }
   if (data.summary.passedScenarios !== undefined) {
-    csvData.push(`Passed Scenarios,${data.summary.passedScenarios}`);
+    csvData.push(`${summaryScenarioCountLabel('PASS')},${data.summary.passedScenarios}`);
   }
   if (data.summary.failedScenarios !== undefined) {
-    csvData.push(`Failed Scenarios,${data.summary.failedScenarios}`);
+    csvData.push(`${summaryScenarioCountLabel('FAIL')},${data.summary.failedScenarios}`);
   }
   if (data.summary.warningScenarios !== undefined) {
-    csvData.push(`Warning Scenarios,${data.summary.warningScenarios}`);
+    csvData.push(`${summaryScenarioCountLabel('WARN')},${data.summary.warningScenarios}`);
   }
   csvData.push('');
 
@@ -588,12 +637,15 @@ export function generateCSVReport(data: AuditExportData): Blob {
   // Page-Based Results Section - All URLs grouped
   csvData.push('=== PAGE-BASED AUDIT RESULTS ===');
   urlGroups.forEach((urlGroup, urlIndex) => {
-    if (urlGroup.pages.length > 0) {
+    const exportPages = urlGroup.pages.filter(
+      (page) => String(page.status || '').toUpperCase() !== 'INFO'
+    );
+    if (exportPages.length > 0) {
       csvData.push(`--- URL ${urlIndex + 1}: ${q(urlGroup.url)} ---`);
-      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Details,Recommendation,Impact');
-      urlGroup.pages.forEach((page) => {
+      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Severity,Details,Recommendation,Impact');
+      exportPages.forEach((page) => {
         csvData.push(
-          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(page.status)},${q(page.details)},${q(page.recommendation)},${q(page.impact)}`
+          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(getExportStatusLabel(page.status))},${q(page.severity)},${q(page.details)},${q(page.recommendation)},${q(page.impact)}`
         );
       });
       csvData.push('');
@@ -632,13 +684,13 @@ export function generateXLSXReport(data: AuditExportData): Blob {
     summaryData.push(['Total Scenarios', data.summary.totalScenarios]);
   }
   if (data.summary.passedScenarios !== undefined) {
-    summaryData.push(['Passed Scenarios', data.summary.passedScenarios]);
+    summaryData.push([summaryScenarioCountLabel('PASS'), data.summary.passedScenarios]);
   }
   if (data.summary.failedScenarios !== undefined) {
-    summaryData.push(['Failed Scenarios', data.summary.failedScenarios]);
+    summaryData.push([summaryScenarioCountLabel('FAIL'), data.summary.failedScenarios]);
   }
   if (data.summary.warningScenarios !== undefined) {
-    summaryData.push(['Warning Scenarios', data.summary.warningScenarios]);
+    summaryData.push([summaryScenarioCountLabel('WARN'), data.summary.warningScenarios]);
   }
 
   const summarySheet = XLSX.utils.aoa_to_sheet(summaryData);
@@ -648,16 +700,20 @@ export function generateXLSXReport(data: AuditExportData): Blob {
   const urlGroups = groupDataByUrl(data);
 
   // Sheet 2: Page-Based Results - All URLs grouped
-  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation', 'Impact']];
+  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Recommendation', 'Impact']];
   urlGroups.forEach((urlGroup, urlIndex) => {
-    if (urlGroup.pages.length > 0) {
-      pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '', '']);
-      urlGroup.pages.forEach((page) => {
+    const excelPages = urlGroup.pages.filter(
+      (page) => String(page.status || '').toUpperCase() !== 'INFO'
+    );
+    if (excelPages.length > 0) {
+      pageData.push([`URL ${urlIndex + 1}: ${urlGroup.url}`, '', '', '', '', '', '', '']);
+      excelPages.forEach((page) => {
         pageData.push([
           page.url,
           page.scenarioId,
           page.scenarioTitle,
-          page.status,
+          getExportStatusLabel(page.status),
+          page.severity,
           page.details,
           page.recommendation,
           page.impact,
@@ -734,13 +790,13 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
     summaryTableData.push(['Total Scenarios', String(data.summary.totalScenarios)]);
   }
   if (data.summary.passedScenarios !== undefined) {
-    summaryTableData.push(['Passed Scenarios', String(data.summary.passedScenarios)]);
+    summaryTableData.push([summaryScenarioCountLabel('PASS'), String(data.summary.passedScenarios)]);
   }
   if (data.summary.failedScenarios !== undefined) {
-    summaryTableData.push(['Failed Scenarios', String(data.summary.failedScenarios)]);
+    summaryTableData.push([summaryScenarioCountLabel('FAIL'), String(data.summary.failedScenarios)]);
   }
   if (data.summary.warningScenarios !== undefined) {
-    summaryTableData.push(['Warning Scenarios', String(data.summary.warningScenarios)]);
+    summaryTableData.push([summaryScenarioCountLabel('WARN'), String(data.summary.warningScenarios)]);
   }
 
   pdf.autoTable({
@@ -770,19 +826,24 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
   checkNewPage(40);
   addSectionHeader('PAGE-BASED AUDIT RESULTS');
   urlGroups.forEach((urlGroup, urlIndex) => {
-    if (urlGroup.pages.length > 0) {
+    const exportPages = urlGroup.pages.filter(
+      (page) => String(page.status || '').toUpperCase() !== 'INFO'
+    );
+    if (exportPages.length > 0) {
       checkNewPage(20);
       addSubsectionHeader(`URL ${urlIndex + 1}: ${urlGroup.url}`);
       const pageTableData = [
-        ['Scenario ID', 'Scenario Title', 'Status', 'Details', 'Recommendation', 'Impact'],
+        ['Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Recommendation', 'Impact'],
       ];
-      urlGroup.pages.forEach((page) => {
+      exportPages.forEach((page) => {
         const recommendation = page.recommendation || '';
         const impact = page.impact || '';
+        const sev = page.severity || '';
         pageTableData.push([
           page.scenarioId,
           page.scenarioTitle.substring(0, 25) + (page.scenarioTitle.length > 25 ? '...' : ''),
-          page.status,
+          getExportStatusLabel(page.status),
+          sev,
           page.details.substring(0, 30) + (page.details.length > 30 ? '...' : ''),
           recommendation.substring(0, 40) + (recommendation.length > 40 ? '...' : ''),
           impact.substring(0, 35) + (impact.length > 35 ? '...' : ''),
@@ -797,12 +858,13 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
         styles: { fontSize: 8 },
         headStyles: { fillColor: [54, 96, 146], textColor: 255, fontStyle: 'bold' },
         columnStyles: {
-          0: { cellWidth: 28 },
-          1: { cellWidth: 32 },
-          2: { cellWidth: 18 },
-          3: { cellWidth: 35 },
-          4: { cellWidth: 35 },
-          5: { cellWidth: 37 },
+          0: { cellWidth: 26 },
+          1: { cellWidth: 28 },
+          2: { cellWidth: 16 },
+          3: { cellWidth: 14 },
+          4: { cellWidth: 30 },
+          5: { cellWidth: 30 },
+          6: { cellWidth: 32 },
         },
       });
       yPosition = pdf.lastAutoTable?.finalY || yPosition + 10;

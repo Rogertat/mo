@@ -96,11 +96,7 @@ function extractUrlStatsFromFormattedLogs(logs: string[]): {
       continue
     }
 
-    const any = /\/(\d+)\b/.exec(line)
-    if (any && totalUrls === undefined) {
-      const t = Number(any[1])
-      if (Number.isFinite(t) && t > 0) totalUrls = t
-    }
+    // Avoid parsing URL paths like "/404" as total URL count.
   }
 
   // Best-effort "current URL" extraction (e.g. "Processing URL 2/5", "Completed URL 2/5")
@@ -295,7 +291,13 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
+  const backendProgressStateRef = useRef<{ valid: boolean; ts: number }>({
+    valid: false,
+    ts: 0,
+  })
   const totalUrlsRef = useRef(1)
+  const completedUrlsRef = useRef(0)
+  const logsRef = useRef<string[]>([])
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   const progressStorageKey = auditSessionId
@@ -309,10 +311,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
 
     const remainingGap = targetProgress - current
     const maxStep =
-      current < 20 ? 6 :
-      current < 50 ? 8 :
-      current < 80 ? 10 :
-      5
+      current < 20 ? 3 :
+      current < 50 ? 4 :
+      current < 80 ? 5 :
+      3
 
     return Math.min(targetProgress, current + Math.min(maxStep, Math.max(2, remainingGap)))
   }
@@ -508,6 +510,14 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     totalUrlsRef.current = totalUrls
   }, [totalUrls])
 
+  useEffect(() => {
+    completedUrlsRef.current = completedUrls
+  }, [completedUrls])
+
+  useEffect(() => {
+    logsRef.current = logs
+  }, [logs])
+
   // Helper function to create delayed log update
     const createDelayedLogUpdate = (logLine: string, delay: number) => {
       const timerId = setTimeout(() => {
@@ -621,11 +631,17 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
         if (currentIdxNext !== undefined) setCurrentUrlIndex(currentIdxNext)
         setInProgressUrls(fromParallel.inProgressCount)
 
-        // Always recompute progress, even if no new log lines arrived.
-        const prevProgress = currentProgressRef.current
-        const newProgress = updateProgressFromLogs(allFormattedLogs)
-        if (newProgress > prevProgress) {
-          updateActivityFromProgress(newProgress)
+        // Backend status progress is the source of truth when fresh/available.
+        // Use log-derived progress only as fallback when status is stale/unavailable.
+        const backendFresh =
+          backendProgressStateRef.current.valid &&
+          Date.now() - backendProgressStateRef.current.ts < 7000
+        if (!backendFresh) {
+          const prevProgress = currentProgressRef.current
+          const newProgress = updateProgressFromLogs(allFormattedLogs)
+          if (newProgress > prevProgress) {
+            updateActivityFromProgress(newProgress)
+          }
         }
 
         if (serverLogs.length <= lastLogIndexRef.current) return
@@ -774,6 +790,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       /scroll(\s+)?(tracking|listeners?|depth)(\s+)?(analysis)?/i,
       // 404 error page tagging phases
       /404(\s+)?(tracking|tagging|error)(\s+)?(analysis)?/i,
+      // GTM tag presence scenario phases
+      /(gtm|tag)(\s+)?(presence|snippet)(\s+)?(audit|analysis|check|validation)?/i,
+      // GTM/analytics library validation scenario phases
+      /(library|datalayer|ga4|gtm)(\s+)?(validation|validate|health|integrity|check)/i,
+      // Error detection scenario phases
+      /(error)(\s+)?(detection|console|javascript|tagging|analysis)/i,
     ]
 
     // Extract URL counts from various patterns
@@ -827,15 +849,60 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   // Helper: Calculate progress from backend status data
   const calculateProgressFromStatus = (statusData: any): number => {
     const backendProgress = Number(statusData?.progress_percentage)
-    if (Number.isFinite(backendProgress) && backendProgress >= 0) {
-      if (backendProgress >= 100) return 100
-      return Math.max(5, Math.min(99, Math.round(backendProgress)))
-    }
+    const statusTotalUrls = Number(statusData?.total_urls)
+    const statusCompletedUrls = Number(statusData?.completed_urls)
+    const tUrls = Number.isFinite(statusTotalUrls) && statusTotalUrls > 0
+      ? statusTotalUrls
+      : totalUrlsRef.current
+    const cUrls = Number.isFinite(statusCompletedUrls) && statusCompletedUrls >= 0
+      ? statusCompletedUrls
+      : completedUrlsRef.current
+    const hasUrlCounters =
+      Number.isFinite(tUrls) &&
+      tUrls > 0 &&
+      Number.isFinite(cUrls) &&
+      cUrls >= 0
 
-    const tUrls = Number(statusData?.total_urls)
-    const cUrls = Number(statusData?.completed_urls)
+    const normalizedBackend = Number.isFinite(backendProgress) && backendProgress >= 0
+      ? (backendProgress >= 100 ? 100 : Math.max(5, Math.min(99, Math.round(backendProgress))))
+      : null
+
+    // Single-page audits should follow audit-step tracking, not completed URL ratio.
+    const isSinglePageAudit = hasUrlCounters && tUrls === 1
     const stepsPerUrl = Number(statusData?.steps_per_url)
     const completedStepsCurrentUrl = Number(statusData?.completed_steps_current_url)
+    if (isSinglePageAudit) {
+      const hasStepTracking =
+        Number.isFinite(stepsPerUrl) && stepsPerUrl > 0 &&
+        Number.isFinite(completedStepsCurrentUrl) && completedStepsCurrentUrl >= 0
+      const stepProgress = hasStepTracking
+        ? clampToWorkRange(
+            Math.round(
+              (Math.min(completedStepsCurrentUrl, stepsPerUrl) / stepsPerUrl) * 100
+            )
+          )
+        : null
+      const logProgress = calculateProgressFromLogs(logsRef.current)
+      const candidates = [normalizedBackend, stepProgress, logProgress]
+        .filter((value): value is number => value != null)
+      return candidates.length > 0 ? Math.max(...candidates) : 5
+    }
+
+    // Keep progress in sync with completed/total URL counters when backend percentage lags.
+    const counterProgress = hasUrlCounters
+      ? (() => {
+          const ratio = Math.round((Math.min(cUrls, tUrls) / tUrls) * 100)
+          if (ratio >= 100) return 100
+          return Math.max(5, Math.min(99, ratio))
+        })()
+      : null
+
+    if (normalizedBackend != null) {
+      if (counterProgress != null) return Math.max(normalizedBackend, counterProgress)
+      return normalizedBackend
+    }
+
+    if (counterProgress != null) return counterProgress
 
     const isValid = (
       Number.isFinite(tUrls) && tUrls > 0 &&
@@ -845,7 +912,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     )
 
     if (!isValid) {
-      return calculateProgressFromLogs(logs)
+      return calculateProgressFromLogs(logsRef.current)
     }
 
     const perUrlShare = 100 / tUrls
@@ -905,6 +972,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       if (!statusResponse.ok) return
 
       const statusData = await statusResponse.json()
+      const backendProgress = Number(statusData?.progress_percentage)
+      backendProgressStateRef.current = {
+        valid: Number.isFinite(backendProgress) && backendProgress >= 0,
+        ts: Date.now(),
+      }
 
       // Check for explicit completion status first
       if (statusData.status === 'COMPLETED') {

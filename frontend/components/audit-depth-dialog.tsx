@@ -120,6 +120,18 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
             </div>
 
             <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+              <RadioGroupItem value="25" id="depth-25" className="mt-0.5" />
+              <Label htmlFor="depth-25" className="flex-1 cursor-pointer">
+                <div className="font-medium">Focused Audit (25 pages)</div>
+                <div className="text-sm text-gray-500">Balanced scan across important sections</div>
+                <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
+                  <Clock className="h-3 w-3" />
+                  <span>Estimated: 3-5 minutes</span>
+                </div>
+              </Label>
+            </div>
+
+            <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
               <RadioGroupItem value="50" id="depth-50" className="mt-0.5" />
               <Label htmlFor="depth-50" className="flex-1 cursor-pointer">
                 <div className="font-medium">Standard Audit (50 pages)</div>

@@ -992,7 +992,7 @@ class AnalyticsPresenceAuditRequest(BaseModel):
     )
     enable_proxy_rotation: bool = Field(True, description="Whether to use proxy rotation")
     max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
-    audit_depth: str = Field("single", description="Audit depth (single, 10, 50, 100, all)")
+    audit_depth: str = Field("single", description="Audit depth (single, 10, 25, 50, 100, all)")
     audit_type: str = Field("launch", description="Audit type: launch (Adobe Launch/Analytics) or aep_websdk (AEP Web SDK)")
 
 class AnalyticsPresenceAuditResponse(BaseModel):
