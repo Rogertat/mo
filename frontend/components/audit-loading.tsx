@@ -297,6 +297,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   })
   const totalUrlsRef = useRef(1)
   const completedUrlsRef = useRef(0)
+  const logsRef = useRef<string[]>([])
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
   const progressStorageKey = auditSessionId
@@ -512,6 +513,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   useEffect(() => {
     completedUrlsRef.current = completedUrls
   }, [completedUrls])
+
+  useEffect(() => {
+    logsRef.current = logs
+  }, [logs])
 
   // Helper function to create delayed log update
     const createDelayedLogUpdate = (logLine: string, delay: number) => {
@@ -785,6 +790,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       /scroll(\s+)?(tracking|listeners?|depth)(\s+)?(analysis)?/i,
       // 404 error page tagging phases
       /404(\s+)?(tracking|tagging|error)(\s+)?(analysis)?/i,
+      // GTM tag presence scenario phases
+      /(gtm|tag)(\s+)?(presence|snippet)(\s+)?(audit|analysis|check|validation)?/i,
+      // GTM/analytics library validation scenario phases
+      /(library|datalayer|ga4|gtm)(\s+)?(validation|validate|health|integrity|check)/i,
+      // Error detection scenario phases
+      /(error)(\s+)?(detection|console|javascript|tagging|analysis)/i,
     ]
 
     // Extract URL counts from various patterns
@@ -852,6 +863,31 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       Number.isFinite(cUrls) &&
       cUrls >= 0
 
+    const normalizedBackend = Number.isFinite(backendProgress) && backendProgress >= 0
+      ? (backendProgress >= 100 ? 100 : Math.max(5, Math.min(99, Math.round(backendProgress))))
+      : null
+
+    // Single-page audits should follow audit-step tracking, not completed URL ratio.
+    const isSinglePageAudit = hasUrlCounters && tUrls === 1
+    const stepsPerUrl = Number(statusData?.steps_per_url)
+    const completedStepsCurrentUrl = Number(statusData?.completed_steps_current_url)
+    if (isSinglePageAudit) {
+      const hasStepTracking =
+        Number.isFinite(stepsPerUrl) && stepsPerUrl > 0 &&
+        Number.isFinite(completedStepsCurrentUrl) && completedStepsCurrentUrl >= 0
+      const stepProgress = hasStepTracking
+        ? clampToWorkRange(
+            Math.round(
+              (Math.min(completedStepsCurrentUrl, stepsPerUrl) / stepsPerUrl) * 100
+            )
+          )
+        : null
+      const logProgress = calculateProgressFromLogs(logsRef.current)
+      const candidates = [normalizedBackend, stepProgress, logProgress]
+        .filter((value): value is number => value != null)
+      return candidates.length > 0 ? Math.max(...candidates) : 5
+    }
+
     // Keep progress in sync with completed/total URL counters when backend percentage lags.
     const counterProgress = hasUrlCounters
       ? (() => {
@@ -861,18 +897,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
         })()
       : null
 
-    if (Number.isFinite(backendProgress) && backendProgress >= 0) {
-      const normalizedBackend = backendProgress >= 100
-        ? 100
-        : Math.max(5, Math.min(99, Math.round(backendProgress)))
+    if (normalizedBackend != null) {
       if (counterProgress != null) return Math.max(normalizedBackend, counterProgress)
       return normalizedBackend
     }
 
     if (counterProgress != null) return counterProgress
-
-    const stepsPerUrl = Number(statusData?.steps_per_url)
-    const completedStepsCurrentUrl = Number(statusData?.completed_steps_current_url)
 
     const isValid = (
       Number.isFinite(tUrls) && tUrls > 0 &&
@@ -882,7 +912,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     )
 
     if (!isValid) {
-      return calculateProgressFromLogs(logs)
+      return calculateProgressFromLogs(logsRef.current)
     }
 
     const perUrlShare = 100 / tUrls
