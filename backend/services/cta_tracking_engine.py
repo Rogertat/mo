@@ -702,11 +702,16 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                         if 'timeout' in error_msg.lower():
                             timeout_occurred = True
 
-                    # Check for link tracking
+                    # Check for link tracking across all captured calls in this click window.
+                    # Some implementations emit multiple /b/ss calls where the first one is not the link hit.
                     has_link_tracking = False
                     link_type = None
-                    if len(interaction_calls) > 0:
-                        has_link_tracking, link_type = check_link_tracking_in_payload(interaction_calls[0])
+                    for tracked_url in interaction_calls:
+                        call_has_link, call_link_type = check_link_tracking_in_payload(tracked_url)
+                        if call_has_link:
+                            has_link_tracking = True
+                            link_type = call_link_type
+                            break
 
                     # Create result
                     result = WorkerResult(
