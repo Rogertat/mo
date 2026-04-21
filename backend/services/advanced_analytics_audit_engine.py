@@ -3888,33 +3888,6 @@ class AdvancedAnalyticsAuditEngine:
             "recommendation": "PageName is properly configured" if unique_count > 0 else "Add PageName to Adobe Analytics configuration"
         })
         
-        # Button Click Tracking (CTA Analysis)
-        if cta_results:
-            # Create a summary scenario for Button Click Tracking
-            success_rate = (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
-            scenarios.append({
-                "scenario_id": "button_click_tracking",
-                "scenario_title": "Button Click Tracking",
-                "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
-                "evidence": [
-                    f"Total interactions: {cta_results['total_interactions']}",
-                    f"Successful interactions: {cta_results['successful_interactions']}",
-                    f"Success rate: {success_rate:.1f}%",
-                    f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}"
-                ],
-                "details": f"Button click tracking analysis completed with {success_rate:.1f}% success rate",
-                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
-            })
-        else:
-            scenarios.append({
-                "scenario_id": "button_click_tracking",
-                "scenario_title": "Button Click Tracking",
-                "status": "WARN",
-                "evidence": ["CTA tracking analysis returned no results (engine did not run or failed silently)"],
-                "details": "CTA tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
-                "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate link/click tracking manually for this page."
-            })
-        
         # Scroll Depth Tracking
         scenarios.append(self._build_scroll_depth_scenario(scroll_results))
         
