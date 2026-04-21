@@ -1,12 +1,14 @@
 import asyncio
 from collections import deque
+import gzip
 import json
 import logging
 import re
 import sys
 import time
+from typing import Optional, Tuple
 from urllib.error import URLError
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from urllib.parse import urljoin, urlparse
 from xml.etree import ElementTree as ET
 try:
@@ -114,6 +116,8 @@ def is_analyzable_url(url):
     """
     # File extensions to exclude
     excluded_extensions = {
+        '.css', '.scss', '.sass', '.less',
+        '.js', '.mjs', '.map',
         '.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx',
         '.zip', '.rar', '.tar', '.gz', '.7z',
         '.jpg', '.jpeg', '.png', '.gif', '.svg', '.ico', '.webp',
@@ -145,24 +149,63 @@ def _extract_local_name(tag: str) -> str:
     return tag.rsplit("}", 1)[-1] if "}" in tag else tag
 
 
-def _read_text_url(url: str, timeout_sec: int = 12):
-    """Fetch URL content as text (best effort)."""
+def _read_text_url(url: str, timeout_sec: int = 12, accept: Optional[str] = None) -> Optional[str]:
+    """Fetch URL content as text (best effort). Uses a browser-like User-Agent so fewer sites block discovery."""
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept": accept or "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    req = Request(url, headers=headers)  # nosec B310
     try:
-        with urlopen(url, timeout=timeout_sec) as response:  # nosec B310
+        with urlopen(req, timeout=timeout_sec) as response:  # nosec B310
             content_type = (response.headers.get("Content-Type") or "").lower()
             body = response.read()
+            if len(body) >= 2 and body[0] == 0x1F and body[1] == 0x8B:
+                try:
+                    body = gzip.decompress(body)
+                except OSError:
+                    logger.warning("Crawler: gzip decompress failed for url=%s", url)
+                    return None
             charset = "utf-8"
             if "charset=" in content_type:
                 charset = content_type.split("charset=", 1)[1].split(";", 1)[0].strip() or "utf-8"
             return body.decode(charset, errors="replace")
-    except (URLError, TimeoutError, OSError):
+    except (URLError, TimeoutError, OSError) as ex:
+        logger.debug("Crawler: HTTP fetch failed url=%s error=%s", url, ex)
         return None
 
 
+async def _playwright_fetch_html(context, target_url: str, timeout_ms: int = 60000) -> Tuple[Optional[str], Optional[str]]:
+    """Load page in Playwright; return HTML and final URL for link resolution. Matches audit engine behavior for JS-heavy sites."""
+    page = await context.new_page()
+    try:
+        resp = await page.goto(target_url, wait_until="domcontentloaded", timeout=timeout_ms)
+        final_url = page.url
+        if resp is not None and resp.status >= 400:
+            logger.warning(
+                "Crawler: playwright response status crawl_url=%s status=%s",
+                target_url,
+                resp.status,
+            )
+        html = await page.content()
+        if not html or len(html) < 40:
+            return None, None
+        return html, final_url
+    except Exception as ex:
+        logger.warning("Crawler: playwright navigation failed crawl_url=%s error=%s", target_url, ex)
+        return None, None
+    finally:
+        await page.close()
+
+
 def _extract_links_from_html(html: str, base_url: str):
-    """Extract absolute links from HTML href attributes."""
+    """Extract absolute links from navigation anchors only."""
     links = []
-    for match in re.finditer(r'href=["\']([^"\']+)["\']', html or "", re.I):
+    for match in re.finditer(r'<a\b[^>]*\bhref=["\']([^"\']+)["\']', html or "", re.I):
         raw = (match.group(1) or "").strip()
         if not raw:
             continue
@@ -203,7 +246,6 @@ def _extract_links_from_result_links(result_links, base_url: str):
                 candidate.get("href")
                 or candidate.get("url")
                 or candidate.get("link")
-                or candidate.get("src")
             )
             raw = str(raw).strip() if raw is not None else None
         if not raw:
@@ -283,9 +325,16 @@ async def _discover_sitemap_urls(base_url: str, input_host: str, max_links: int,
             continue
         visited_sitemaps.add(sitemap_url)
 
-        sitemap_text = await asyncio.to_thread(_read_text_url, sitemap_url)
+        sitemap_text = await asyncio.to_thread(
+            _read_text_url,
+            sitemap_url,
+            12,
+            "application/xml,text/xml,text/plain,*/*;q=0.8",
+        )
         if not sitemap_text:
             continue
+        if sitemap_text.startswith("\ufeff"):
+            sitemap_text = sitemap_text.lstrip("\ufeff")
 
         try:
             root = ET.fromstring(sitemap_text)
@@ -567,69 +616,160 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                             )
         else:
             logger.warning(
-                "Crawler: crawl4ai unavailable, using lightweight HTTP crawler. import_error=%s",
+                "Crawler: crawl4ai unavailable, using HTTP fetch plus Playwright fallback. import_error=%s",
                 CRAWL4AI_IMPORT_ERROR,
             )
             if audit_logger:
                 audit_logger.warning(
-                    "Crawler: crawl4ai unavailable, using lightweight HTTP crawler",
+                    "Crawler: crawl4ai unavailable; using HTTP plus optional Playwright for discovery",
                     {
                         "event": "crawler_fallback_http_mode",
                         "import_error": CRAWL4AI_IMPORT_ERROR,
                     },
                 )
 
-            while queue and len(unique_urls) < max_links:
-                current_url = queue.popleft()
-                pages_crawled += 1
-                nav_start = time.time()
-                html = await asyncio.to_thread(_read_text_url, current_url)
-                nav_ms = int((time.time() - nav_start) * 1000)
+            pw = None
+            browser = None
+            context = None
+            try:
+                from playwright.async_api import async_playwright
 
-                if not html:
-                    navigation_failures += 1
-                    continue
-
-                links = _extract_links_from_html(html, current_url)
-                raw_candidate_count = len(links)
-                if len(links) > max_links:
-                    links = links[:max_links]
-
+                pw = await async_playwright().start()
+                browser = await pw.chromium.launch(
+                    headless=True,
+                    args=[
+                        "--no-sandbox",
+                        "--disable-dev-shm-usage",
+                        "--disable-gpu",
+                        "--disable-extensions",
+                        "--ignore-certificate-errors",
+                    ],
+                )
+                context = await browser.new_context(
+                    ignore_https_errors=True,
+                    user_agent=(
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                    ),
+                    viewport={"width": 1280, "height": 720},
+                )
+                logger.info("Crawler: Playwright discovery pool ready crawl_url=%s", url)
                 if audit_logger:
                     audit_logger.info(
-                        "Crawler: page loaded (http fallback)",
-                        {
-                            "event": "crawler_loaded_http_fallback",
-                            "crawl_url": current_url,
-                            "navigation_ms": nav_ms,
-                            "candidates": raw_candidate_count,
-                        },
+                        "Crawler: Playwright discovery pool started",
+                        {"event": "crawler_playwright_pool_started", "crawl_url": url},
                     )
+            except Exception as pw_err:
+                logger.warning(
+                    "Crawler: Playwright discovery pool not started; HTTP-only. error=%s",
+                    pw_err,
+                )
+                if audit_logger:
+                    audit_logger.warning(
+                        "Crawler: Playwright discovery unavailable",
+                        {"event": "crawler_playwright_pool_failed", "crawl_url": url, "error": str(pw_err)},
+                    )
+                if browser is not None:
+                    try:
+                        await browser.close()
+                    except Exception:
+                        pass
+                if pw is not None:
+                    try:
+                        await pw.stop()
+                    except Exception:
+                        pass
+                pw = None
+                browser = None
+                context = None
 
-                for absolute_url in links:
-                    parsed_url = urlparse(absolute_url)
-                    link_scheme = parsed_url.scheme or input_scheme
-                    link_host = normalize_host(parsed_url.netloc)
+            try:
+                while queue and len(unique_urls) < max_links:
+                    current_url = queue.popleft()
+                    pages_crawled += 1
+                    nav_start = time.time()
+                    html = await asyncio.to_thread(_read_text_url, current_url)
+                    link_base = current_url
+                    used_playwright = False
+                    if not html and context is not None:
+                        html, final_u = await _playwright_fetch_html(context, current_url)
+                        if html:
+                            used_playwright = True
+                            link_base = final_u or current_url
+                            logger.info(
+                                "Crawler: Playwright loaded page for link extraction target_url=%s",
+                                current_url,
+                            )
+                    nav_ms = int((time.time() - nav_start) * 1000)
 
-                    if not host_matches_scope(link_host, input_host):
-                        other_domain += 1
-                        continue
-                    if link_scheme not in ("http", "https"):
-                        non_http += 1
-                        continue
-                    if not is_analyzable_url(absolute_url):
-                        non_analyzable += 1
+                    if not html:
+                        navigation_failures += 1
                         continue
 
-                    clean_url = remove_tracking_params(absolute_url)
-                    if clean_url != absolute_url:
-                        tracking_stripped += 1
-                    normalized_url = normalize_url(clean_url)
-                    if normalized_url not in unique_urls:
-                        unique_urls.add(normalized_url)
-                    if normalized_url not in seen_pages and len(seen_pages) < max_links:
-                        seen_pages.add(normalized_url)
-                        queue.append(normalized_url)
+                    try:
+                        parsed_link_base = urlparse(link_base)
+                        if host_matches_scope(normalize_host(parsed_link_base.netloc), input_host):
+                            unique_urls.add(normalize_url(remove_tracking_params(link_base)))
+                    except Exception:
+                        pass
+
+                    links = _extract_links_from_html(html, link_base)
+                    raw_candidate_count = len(links)
+                    if len(links) > max_links:
+                        links = links[:max_links]
+
+                    if audit_logger:
+                        audit_logger.info(
+                            "Crawler: page loaded (http fallback)",
+                            {
+                                "event": "crawler_loaded_http_fallback",
+                                "crawl_url": current_url,
+                                "navigation_ms": nav_ms,
+                                "candidates": raw_candidate_count,
+                                "playwright": used_playwright,
+                            },
+                        )
+
+                    for absolute_url in links:
+                        parsed_url = urlparse(absolute_url)
+                        link_scheme = parsed_url.scheme or input_scheme
+                        link_host = normalize_host(parsed_url.netloc)
+
+                        if not host_matches_scope(link_host, input_host):
+                            other_domain += 1
+                            continue
+                        if link_scheme not in ("http", "https"):
+                            non_http += 1
+                            continue
+                        if not is_analyzable_url(absolute_url):
+                            non_analyzable += 1
+                            continue
+
+                        clean_url = remove_tracking_params(absolute_url)
+                        if clean_url != absolute_url:
+                            tracking_stripped += 1
+                        normalized_url = normalize_url(clean_url)
+                        if normalized_url not in unique_urls:
+                            unique_urls.add(normalized_url)
+                        if normalized_url not in seen_pages and len(seen_pages) < max_links:
+                            seen_pages.add(normalized_url)
+                            queue.append(normalized_url)
+            finally:
+                if context is not None:
+                    try:
+                        await context.close()
+                    except Exception:
+                        pass
+                if browser is not None:
+                    try:
+                        await browser.close()
+                    except Exception:
+                        pass
+                if pw is not None:
+                    try:
+                        await pw.stop()
+                    except Exception:
+                        pass
 
     except Exception as e:
         logger.error(

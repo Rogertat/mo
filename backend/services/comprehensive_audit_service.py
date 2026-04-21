@@ -7,7 +7,9 @@ import asyncio
 import logging
 from collections import OrderedDict
 from datetime import datetime
-from typing import Dict, List, Any, Optional
+from typing import Dict, List, Any, Optional, Tuple
+
+import httpx
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import OperationalError, DisconnectionError
 from sqlalchemy import text
@@ -26,6 +28,132 @@ from services.audit_issue_counting import count_ui_aligned_total_issues
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 
 logger = logging.getLogger(__name__)
+
+DISCOVERY_REACHABILITY_CONCURRENCY = 12
+DISCOVERY_REACHABILITY_TIMEOUT_SEC = 8.0
+
+
+def _discovery_path_soft_excluded(url: str) -> bool:
+    """Skip sitemap/crawl noise: app hosts, SSO paths, and placeholder pages not suited for marketing audits."""
+    try:
+        from urllib.parse import urlparse
+
+        parsed = urlparse(url)
+        host = (parsed.netloc or "").lower()
+        path = (parsed.path or "").lower()
+
+        if host.startswith("mobile.") or host.startswith("m."):
+            return True
+
+        if "maintenanceerror" in path:
+            return True
+        if "/sggcb/" in path:
+            return True
+        if path.endswith(".action") or path.endswith(".do"):
+            return True
+        if "/acquisition/" in path and path.endswith("assetindex.html"):
+            return True
+        if "/caf/" in path:
+            return True
+        if "/citi-gold/" in path:
+            return True
+        if "/citigold/wealth-solutions/" in path:
+            return True
+        return False
+    except Exception:
+        return False
+
+
+async def _discovery_url_reachable(client: httpx.AsyncClient, url: str) -> bool:
+    """Return True when URL responds with a client-success HTTP status (after redirects)."""
+    try:
+        response = await client.head(url)
+        if response.status_code == 405:
+            response = await client.get(url)
+        if 200 <= response.status_code < 400:
+            return True
+        if response.status_code in (401, 403):
+            response = await client.get(url)
+            return 200 <= response.status_code < 400
+        return False
+    except httpx.HTTPError as http_err:
+        logger.debug("Discovery reachability: HTTP error url=%s error=%s", url, http_err)
+        return False
+    except Exception as exc:
+        logger.debug("Discovery reachability: request failed url=%s error=%s", url, exc)
+        return False
+
+
+async def _filter_deduped_urls_by_reachability(
+    deduped_urls: List[str],
+    url_limit: int,
+    audit_logger: AuditLogger,
+) -> List[str]:
+    """Keep base URL first; drop discovery URLs that fail a quick HTTP reachability check."""
+    if not deduped_urls:
+        return []
+    base_url = deduped_urls[0]
+    if url_limit <= 1:
+        return [base_url]
+    rest = deduped_urls[1:]
+    if not rest:
+        return [base_url]
+
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept": "*/*",
+    }
+    timeout = httpx.Timeout(DISCOVERY_REACHABILITY_TIMEOUT_SEC, connect=5.0)
+    semaphore = asyncio.Semaphore(DISCOVERY_REACHABILITY_CONCURRENCY)
+
+    async with httpx.AsyncClient(
+        headers=headers,
+        timeout=timeout,
+        follow_redirects=True,
+    ) as client:
+
+        async def _check_one(target: str) -> Tuple[str, bool]:
+            async with semaphore:
+                ok = await _discovery_url_reachable(client, target)
+                return target, ok
+
+        raw = await asyncio.gather(*(_check_one(u) for u in rest), return_exceptions=True)
+
+    reachable_map: Dict[str, bool] = {}
+    for item in raw:
+        if isinstance(item, Exception):
+            logger.warning("Discovery reachability: check task failed error=%s", item)
+            continue
+        url_key, is_ok = item
+        reachable_map[url_key] = is_ok
+
+    selected: List[str] = [base_url]
+    skipped_unreachable = 0
+    skipped_soft_path = 0
+    for candidate in rest:
+        if len(selected) >= url_limit:
+            break
+        if _discovery_path_soft_excluded(candidate):
+            skipped_soft_path += 1
+            continue
+        if reachable_map.get(candidate):
+            selected.append(candidate)
+        else:
+            skipped_unreachable += 1
+
+    audit_logger.info(
+        f"Discovery reachability filter: kept {len(selected)} URLs for audit cap "
+        f"(skipped {skipped_unreachable} unreachable, {skipped_soft_path} soft-excluded paths)"
+    )
+    if len(selected) < url_limit:
+        audit_logger.info(
+            f"Discovery reachability: fewer than cap ({len(selected)}/{url_limit}) passed HTTP checks"
+        )
+    return selected
+
 
 def _has_running_event_loop() -> bool:
     """Check if there is a running event loop in the current context"""
@@ -58,6 +186,7 @@ class ComprehensiveAuditService:
     # Configuration for parallel processing
     MAX_CONCURRENT_AUDITS = 4  # Max parallel URL audits
     MAX_CONCURRENT_PAGES = 4  # Max pages per browser instance (semaphore limit)
+    BATCH_TIMEOUT_SECONDS = 900  # Max time per URL batch
     
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
@@ -268,11 +397,21 @@ class ComprehensiveAuditService:
 
                     # Ensure URL has protocol for crawling
                     crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
+                    # Discover broadly first, then dedupe, then apply depth cap.
+                    # This avoids missing valid pages due to early cutoff before deduplication.
+                    discovery_limit = (
+                        5000
+                        if audit_depth_normalized == "all"
+                        else max(url_limit * 10, 200)
+                    )
+                    audit_logger.info(
+                        f"Discovery window set to {discovery_limit} raw URLs for target {url_limit}"
+                    )
                     audit_logger.info(f"Crawling {crawl_url} to discover URLs...")
                     discovered_urls = await crawl_page(
                         crawl_url,
                         audit_logger=audit_logger,
-                        max_links=url_limit,
+                        max_links=discovery_limit,
                     )
                     audit_logger.info(f"Discovered {len(discovered_urls)} URLs")
                     logger.info(
@@ -289,17 +428,40 @@ class ComprehensiveAuditService:
                     # Start with normalized base URL, then add discovered URLs
                     candidate_list = [normalized_base_url] + normalized_discovered
                     # Deduplicate by converting to OrderedDict (preserves insertion order)
-                    urls_to_process = list(OrderedDict.fromkeys(candidate_list))
-                    
-                    # Limit to the requested depth
-                    if len(urls_to_process) > url_limit:
-                        urls_to_process = urls_to_process[:url_limit]
-                        audit_logger.info(f"Limited to {url_limit} URLs as per audit depth")
-                    
-                    # Log deduplication results
-                    duplicates_removed = len(candidate_list) - len(urls_to_process)
-                    if duplicates_removed > 0:
-                        audit_logger.info(f"Deduplication: Removed {duplicates_removed} duplicate URL(s)")
+                    deduped_urls = list(OrderedDict.fromkeys(candidate_list))
+                    deduped_unique = len(deduped_urls)
+                    duplicates_removed = len(candidate_list) - deduped_unique
+                    audit_logger.info(
+                        f"Discovery summary: candidates={len(candidate_list)}, "
+                        f"duplicates_removed={duplicates_removed}, deduped_unique={deduped_unique}"
+                    )
+
+                    try:
+                        urls_after_reachability = await _filter_deduped_urls_by_reachability(
+                            deduped_urls,
+                            url_limit,
+                            audit_logger,
+                        )
+                    except Exception as reachability_error:
+                        audit_logger.error(
+                            "Discovery reachability filter failed; using deduped list without filter. error=%s",
+                            reachability_error,
+                        )
+                        urls_after_reachability = deduped_urls
+
+                    # Limit to the requested depth after deduplication and reachability filter
+                    if deduped_unique > url_limit:
+                        urls_to_process = urls_after_reachability[:url_limit]
+                        audit_logger.info(
+                            f"Depth cap applied: up to {url_limit} URLs from {deduped_unique} deduped "
+                            f"({len(urls_to_process)} selected after reachability filter)"
+                        )
+                    else:
+                        urls_to_process = urls_after_reachability
+                        audit_logger.info(
+                            f"Only {len(urls_to_process)} unique URLs to audit "
+                            f"(deduped_candidates={deduped_unique}; requested_cap={url_limit})"
+                        )
                     
                     audit_logger.info(f"Will process {len(urls_to_process)} unique URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     logger.info(
@@ -416,7 +578,8 @@ class ComprehensiveAuditService:
                     
                     # Create tasks for this batch - pass shared browser, semaphore, and audit_type
                     tasks = [
-                        self._process_url_batch(
+                        asyncio.create_task(
+                            self._process_url_batch(
                             url=target_url,
                             url_index=batch_start + i + 1,
                             total_urls=total_urls,
@@ -430,12 +593,44 @@ class ComprehensiveAuditService:
                             semaphore=semaphore if shared_browser else None,
                             base_url=normalized_base_url,
                             audit_type=audit_type_normalized,
+                            )
                         )
                         for i, target_url in enumerate(batch_urls)
                     ]
                     
                     # Run batch in parallel
-                    batch_results = await asyncio.gather(*tasks, return_exceptions=True)
+                    done_tasks, pending_tasks = await asyncio.wait(
+                        tasks,
+                        timeout=self.BATCH_TIMEOUT_SECONDS,
+                    )
+                    if pending_tasks:
+                        audit_logger.error(
+                            "Batch %s timed out after %s seconds; cancelling %s pending URL tasks",
+                            batch_start // self.MAX_CONCURRENT_AUDITS + 1,
+                            self.BATCH_TIMEOUT_SECONDS,
+                            len(pending_tasks),
+                        )
+                        for pending_task in pending_tasks:
+                            pending_task.cancel()
+                        await asyncio.gather(*pending_tasks, return_exceptions=True)
+
+                    task_results = {}
+                    for task in done_tasks:
+                        try:
+                            task_results[task] = task.result()
+                        except Exception as task_error:
+                            task_results[task] = task_error
+
+                    batch_results = []
+                    for task in tasks:
+                        if task in task_results:
+                            batch_results.append(task_results[task])
+                        else:
+                            batch_results.append({
+                                "success": False,
+                                "error": f"Batch timeout after {self.BATCH_TIMEOUT_SECONDS} seconds",
+                                "error_type": "BatchTimeoutError",
+                            })
                     
                     # Process results and update progress
                     for i, result in enumerate(batch_results):

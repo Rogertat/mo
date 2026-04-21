@@ -225,6 +225,54 @@ export class ApiError extends Error {
 
 type RequestOptions = RequestInit & { timeoutMs?: number };
 
+// Turn FastAPI detail (string or validation array) into a single message string.
+function httpErrorDetailToString(detail: unknown): string {
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail) && detail.length > 0) {
+    const first = detail[0] as { msg?: string };
+    if (first && typeof first === 'object' && typeof first.msg === 'string') return first.msg;
+  }
+  return '';
+}
+
+let authSessionRedirectScheduled = false;
+
+// Same messages as backend jwt_auth.py for 401s that mean the stored JWT must be dropped.
+function isSessionAuthFailureDetail(detail: string): boolean {
+  const d = detail.trim();
+  return (
+    d === 'Invalid token' ||
+    d === 'Invalid token subject' ||
+    d === 'Missing bearer token' ||
+    d === 'User not found' ||
+    d === 'User is inactive'
+  );
+}
+
+function tryClearAuthSessionAfter401(detail: string): boolean {
+  if (!isSessionAuthFailureDetail(detail)) return false;
+  if (typeof window === 'undefined') return false;
+  try {
+    localStorage.removeItem('authToken');
+    localStorage.removeItem('user');
+    sessionStorage.removeItem('authToken');
+    sessionStorage.removeItem('user');
+    sessionStorage.removeItem('sessionExpiry');
+    sessionStorage.removeItem('loginTime');
+    console.warn('[api] Cleared auth storage after session/auth failure. Detail:', detail);
+    if (!authSessionRedirectScheduled) {
+      const path = window.location.pathname;
+      if (path !== '/login') {
+        authSessionRedirectScheduled = true;
+        window.location.assign('/login');
+      }
+    }
+  } catch (e) {
+    console.error('[api] Failed to clear auth storage after 401', e);
+  }
+  return true;
+}
+
 // Base API client
 export class ApiClient {
   private static async request<T>(
@@ -258,10 +306,11 @@ export class ApiClient {
 
     // Attach auth token automatically when available.
     try {
-      const token =
+      const raw =
         sessionStorage.getItem("authToken") ||
         localStorage.getItem("authToken") ||
-        undefined
+        ""
+      const token = raw.replace(/^Bearer\s+/i, "").trim() || undefined
       if (token) {
         ;(requestConfig.headers as Record<string, string>)["Authorization"] = `Bearer ${token}`
       }
@@ -278,7 +327,17 @@ export class ApiClient {
       
       if (!response.ok) {
         const errorData = await response.json().catch(() => ({}));
-        const errorMessage = errorData.detail || errorData.message || `HTTP error! status: ${response.status}`;
+        const detailStr =
+          httpErrorDetailToString(errorData.detail) ||
+          httpErrorDetailToString(errorData.message) ||
+          '';
+        let sessionCleared = false;
+        if (response.status === 401 && detailStr) {
+          sessionCleared = tryClearAuthSessionAfter401(detailStr);
+        }
+        const errorMessage = sessionCleared
+          ? 'Your session expired or is invalid. Please sign in again.'
+          : detailStr || `HTTP error! status: ${response.status}`;
         
         // Don't log expected 404 errors (like scan session not found, complete details not found, autotag config not found, etc.)
         const errorMessageLower = errorMessage.toLowerCase();
@@ -302,6 +361,7 @@ export class ApiClient {
         );
       }
 
+      authSessionRedirectScheduled = false;
       return await response.json();
     } catch (error) {
       // Only log non-ApiError exceptions (network errors, etc.)
