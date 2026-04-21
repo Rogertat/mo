@@ -58,6 +58,8 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
+import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
+import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -436,33 +438,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     if (id && SCENARIO_BUSINESS_IMPACT[id]) return SCENARIO_BUSINESS_IMPACT[id]
     const fallback = CATEGORY_IMPACT[category]
     return fallback || DEFAULT_IMPACT
-  }
-
-  const getDarkSeverityForCategory = (
-    category: string | undefined,
-    status: string | undefined
-  ): "High" | "Medium" | "Low" | "—" => {
-    const normalizedStatus = String(status || "").toUpperCase()
-    if (normalizedStatus !== "FAIL") return "—"
-
-    const normalizedCategory = String(category || "").trim().toLowerCase()
-    if (
-      normalizedCategory === "tag presence audit" ||
-      normalizedCategory === "library validation" ||
-      normalizedCategory === "error detection"
-    ) {
-      return "High"
-    }
-
-    if (
-      normalizedCategory === "interaction tracking audit" ||
-      normalizedCategory === "form & engagement tracking audit" ||
-      normalizedCategory === "internal search audit"
-    ) {
-      return "Medium"
-    }
-
-    return "Low"
   }
 
   // Helper: Get default benefits when no matches found
@@ -1097,102 +1072,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   }
 
   const scoreAngle = overallScore !== null ? (overallScore / 100) * 180 : 0
-
-  // Comprehensive category mapping function
-  const mapScenarioToCategory = (scenarioTitle: string, scenarioId: string): string => {
-    const title = scenarioTitle.toLowerCase();
-    const id = (scenarioId || '').toLowerCase();
-    
-    // Interaction Tracking Audit - Check FIRST to catch CTA tracking scenarios
-    if (
-      title.includes('search keyword') ||
-      title.includes('search result') ||
-      title.includes('searches with result') ||
-      title.includes('searches without result') ||
-      title.includes('internal search') ||
-      (title.includes('search') && title.includes('tracking')) ||
-      id.includes('search')
-    ) {
-      return 'Internal Search Audit';
-    }
-
-    if (
-      title.includes('button click') || 
-      title.includes('click tracking') ||
-      title.includes('link tracking parameters') ||
-      title.includes('interaction') ||
-      id.includes('cta_') ||
-      id.includes('aep_cta') ||
-      id.includes('button_') ||
-      id.includes('click_') ||
-      (title.includes('button') && (title.includes('success') || title.includes('failure') || title.includes('tracking'))) ||
-      (title.includes('link') && title.includes('tracking'))
-    ) {
-      return 'Interaction Tracking Audit';
-    }
-
-    // Error Detection
-    if (title.includes('404') || title.includes('error page') || id.includes('404') || title.includes('error page tagging')) {
-      return 'Error Detection';
-    }
-
-    // Form & Engagement Tracking Audit
-    if (
-      title.includes('form') || id.includes('form') ||
-      title.includes('form load') || id.includes('form_load') ||
-      title.includes('form error') || id.includes('form_error') ||
-      title.includes('form drop') || title.includes('abandon') || id.includes('form_drop') ||
-      title.includes('form complete') || id.includes('form_complete') ||
-      title.includes('form interaction') || id.includes('form_interaction') ||
-      title.includes('scroll') || id.includes('scroll') || title.includes('scroll depth')
-    ) {
-      return 'Form & Engagement Tracking Audit';
-    }
-
-    // Tag Firing Behavior
-    if (
-      title.includes('multiple server') || id.includes('multiple_server') ||
-      title.includes('multiple report suite') || id.includes('multiple_report_suite') ||
-      (title.includes('report suite') && title.includes('multiple')) ||
-      id.includes('duplicate_events') || title.includes('duplicate event') ||
-      id.includes('multiple_datastream') || title.includes('multiple datastream') ||
-      id.includes('excessive_firing') || title.includes('excessive firing')
-    ) {
-      return 'Tag Firing Behavior';
-    }
-
-    // Library Validation
-    if (
-      title.includes('dtm') || id.includes('dtm') ||
-      title.includes('rsid') || id.includes('rsid') ||
-      title.includes('pagename') || title.includes('page name') || id.includes('pagename')
-    ) {
-      return 'Library Validation';
-    }
-
-    // Tag Presence Audit
-    if (
-      title.includes('analytics code') ||
-      title.includes('appmeasurement') ||
-      title.includes('launch') ||
-      title.includes('beacon') ||
-      title.includes('javascript') ||
-      id.includes('analytics')
-    ) {
-      return 'Tag Presence Audit';
-    }
-
-    // Tracking Stability Audit
-    if (
-      id.includes('tracking_stability') || title.includes('tracking stability') ||
-      id.includes('stability') || title.includes('stability')
-    ) {
-      return 'Tracking Stability Audit';
-    }
-
-    // Default bucket
-    return 'Tag Presence Audit';
-  };
 
   const AEP_UI_EXCLUDED_SCENARIO_IDS = new Set([
     'aep_websdk_ee_detected',
