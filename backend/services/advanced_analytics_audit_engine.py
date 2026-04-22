@@ -3685,7 +3685,7 @@ class AdvancedAnalyticsAuditEngine:
                 else (detection_results.get("challenge_signals", []) if challenge_detected else [])
             ),
             "details": (
-                f"Found {len(detection_results.get('ss_beacon_urls', []))} Adobe Analytics beacons"
+                "Adobe Analytics beacons found."
                 if detection_results['adobe_analytics_beacons']
                 else (
                     f"Beacon detection inconclusive due to challenge/interstitial response. {challenge_reason}"
@@ -3791,7 +3791,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_id": "multiple_server_calls",
                 "scenario_title": "Multiple Server Call Analysis",
                 "status": "FAIL" if detection_results['multiple_server_call_analysis']['severity'] == 'CRITICAL' else "WARN",
-                "evidence": [f"Total beacons: {detection_results['multiple_server_call_analysis']['total_beacons']}"],
+                "evidence": ["Multiple Adobe Analytics beacons observed in the audit window."],
                 "details": f"Root cause: {detection_results['multiple_server_call_analysis']['root_cause']}",
                 "recommendation": "; ".join(detection_results['multiple_server_call_analysis']['recommendations'][:2])
             })
@@ -3800,7 +3800,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_id": "multiple_server_calls",
                 "scenario_title": "Multiple Server Call Analysis",
                 "status": "PASS",
-                "evidence": ["Single beacon detected - optimal configuration"],
+                "evidence": ["Adobe Analytics beacons found."],
                 "details": "No multiple server call issues detected",
                 "recommendation": "Adobe Analytics beacon configuration is optimal"
             })
@@ -3866,15 +3866,11 @@ class AdvancedAnalyticsAuditEngine:
                 unique_pagenames.append(normalized)
                 seen_pagenames.add(normalized)
         
-        # Calculate counts
         unique_count = len(unique_pagenames)
-        total_count = len(all_pagenames)
         
         # Build details string showing unique count and names
         if unique_pagenames:
             details_text = f"Found {unique_count} unique PageName(s)"
-            if total_count > unique_count:
-                details_text += f" (from {total_count} total beacon(s))"
             details_text += f": {', '.join(unique_pagenames)}"
         else:
             details_text = "No PageName found in beacons"
@@ -3926,60 +3922,66 @@ class AdvancedAnalyticsAuditEngine:
         else:
             status = "FAIL"
 
+        # Unified 25/50/75/100 milestone display (yes = depth observed at or above that threshold).
+        milestone_keys = ("25", "50", "75", "100")
+        raw_ms: Dict[str, Any] = {}
+        if audit_mode == "gtm":
+            raw_ms = dict(scroll_results.get("ga4_scroll_milestones") or {})
+        elif aa_pev2_scroll > 0:
+            raw_ms = dict(scroll_results.get("adobe_aa_scroll_milestones") or {})
+        elif websdk_scroll > 0:
+            raw_ms = dict(scroll_results.get("websdk_scroll_milestones") or {})
+        milestone_bools = {k: bool(raw_ms.get(k)) for k in milestone_keys}
+        milestone_line = "Milestones — " + ", ".join(
+            f"{k}%: {'yes' if milestone_bools[k] else 'no'}" for k in milestone_keys
+        )
+        accuracy_head = "Scroll depth: Accurate." if status == "PASS" else "Scroll depth: Mistracked."
+
         if status == "PASS":
-            details = "Scroll depth analysis completed"
+            details = f"{accuracy_head} {milestone_line}"
             if audit_mode == "gtm" and ga4_ms_summary:
-                details = f"{details}. {ga4_ms_summary}"
+                details = f"{details} ({ga4_ms_summary})"
             elif aa_pev2_scroll > 0 and aa_ms_summary:
-                details = f"{details}. {aa_ms_summary}"
+                details = f"{details} ({aa_ms_summary})"
             elif websdk_scroll > 0 and ws_ms_summary:
-                details = f"{details}. {ws_ms_summary}"
+                details = f"{details} ({ws_ms_summary})"
         elif status == "WARN":
-            details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
+            details = (
+                f"{accuracy_head} {milestone_line} "
+                "Partial scroll-depth coverage or scroll hits without full 25/50/75/100% milestone confirmation."
+            )
             if audit_mode == "gtm" and ga4_ms_summary:
-                details = f"{details} {ga4_ms_summary}"
+                details = f"{details} ({ga4_ms_summary})"
             elif aa_pev2_scroll > 0 and aa_ms_summary:
-                details = f"{details} {aa_ms_summary}"
+                details = f"{details} ({aa_ms_summary})"
             elif websdk_scroll > 0 and ws_ms_summary:
-                details = f"{details} {ws_ms_summary}"
+                details = f"{details} ({ws_ms_summary})"
         else:
             if audit_mode == "gtm" and ga4_scroll > 0:
                 details = (
-                    "Scroll-classified GA4 hits were seen but no 25/50/75/100% depth milestones were confirmed. "
-                    + (ga4_ms_summary or "Milestone summary unavailable.")
+                    f"{accuracy_head} {milestone_line} "
+                    "Scroll-classified GA4 hits were seen but depth milestones were not confirmed as expected."
                 )
             elif audit_mode == "adobe_launch" and aa_scroll > 0 and aa_pev2_scroll == 0:
                 details = (
-                    "Scroll depth analysis: Adobe /b/ss/ calls were seen while scrolling, "
-                    "but no beacon had pev2 indicating a scroll hit (e.g. pev2=scroll 75). "
-                    f"AA /b/ss/ calls={aa_scroll}, pev2 scroll hits={aa_pev2_scroll}."
+                    f"{accuracy_head} {milestone_line} "
+                    "Adobe /b/ss/ calls were seen while scrolling, but no beacon had pev2 indicating a scroll depth hit."
                 )
             else:
                 details = (
-                    "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
-                    "after automated scrolling. "
-                    f"Scroll events captured={scroll_events}, "
-                    f"Adobe Analytics scroll calls={aa_scroll}, "
-                    f"Web SDK scroll calls={websdk_scroll}."
-                    f" GA4 scroll calls={ga4_scroll}."
+                    f"{accuracy_head} {milestone_line} "
+                    "No scroll-depth tracking signals matched the audit criteria after automated scrolling."
                 )
 
-        evidence = [
-            f"Scroll events: {scroll_events}",
-            f"Adobe Analytics: {aa_scroll}",
-            f"Adobe Analytics pev2 scroll: {aa_pev2_scroll}",
-            f"WebSDK: {websdk_scroll}",
-            f"GA4: {ga4_scroll}",
-            f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
-        ]
+        evidence = [accuracy_head, milestone_line]
         if audit_mode == "gtm":
             if ga4_ms_summary:
-                evidence.append(f"GA4 depth milestones: {ga4_ms_summary}")
+                evidence.append(ga4_ms_summary)
         else:
             if aa_pev2_scroll > 0 and aa_ms_summary:
-                evidence.append(f"Adobe AA pev2 depth milestones: {aa_ms_summary}")
+                evidence.append(aa_ms_summary)
             elif websdk_scroll > 0 and ws_ms_summary:
-                evidence.append(f"WebSDK depth milestones: {ws_ms_summary}")
+                evidence.append(ws_ms_summary)
 
         rec_pass = "Scroll tracking is working properly"
         rec_warn = (
