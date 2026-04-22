@@ -49,8 +49,8 @@ export default function RootLayout({ children }: RootLayoutProps) {
 }
 
 export const metadata: Metadata = {
-  title: "AutoAnalytics - Analytics Tag Manager",
-  description: "AutoAnalytics - Web analytics and tag management platform",
+  title: "true measure - Analytics Tag Manager",
+  description: "true measure - Web analytics and tag management platform",
   generator: 'v0.dev',
   icons: {
     icon: '/xerago-fav-icon.png',

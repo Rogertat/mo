@@ -120,9 +120,9 @@ export function AppSidebar() {
           // Collapsed state - centered logo as toggle button
           <div className="flex items-center justify-center py-3 border-b border-border/40">
             <Button variant="ghost" size="icon" onClick={toggleSidebar} className="h-8 w-8 hover:bg-accent p-1">
-              <img 
-                src="/tagkpi_logo_mini.png" 
-                alt="TagKPI Logo" 
+              <img
+                src="/truemeasure-logo-v1.svg"
+                alt="true measure logo"
                 className="h-6 w-6 rounded object-contain"
               />
               <span className="sr-only">Toggle Sidebar</span>
@@ -136,9 +136,9 @@ export function AppSidebar() {
               <span className="sr-only">Toggle Sidebar</span>
             </Button>
             <Link to="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity cursor-pointer">
-              <img 
-                src="/tagkpi_logo.png" 
-                alt="TagKPI Logo" 
+              <img
+                src="/truemeasure-logo-v1.svg"
+                alt="true measure logo"
                 className="rounded-lg object-contain"
               />
             </Link>

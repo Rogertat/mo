@@ -490,11 +490,11 @@ const NewLogin = () => {
 
         <div className="text-center relative z-10">
           <div className="relative z-20">
-            {/* Auto Analytics Logo */}
+            {/* true measure logo */}
             <div className="h-16 w-auto mb-4 mx-auto flex items-center justify-center">
               <img
-                src="/tagkpi_logo.png"
-                alt="Auto Analytics"
+                src="/truemeasure-logo-v1.svg"
+                alt="true measure logo"
                 className="h-16 w-auto"
                 width="64"
                 height="64"
@@ -575,7 +575,7 @@ const NewLogin = () => {
                 margin: '0px 0px 4px'
               }}
             >
-              {isProcessingSSO ? 'Processing SSO authentication...' : 'Sign in to Auto Analytics'}
+              {isProcessingSSO ? 'Processing SSO authentication...' : 'Sign in to true measure'}
             </h1>
           </div>
 
