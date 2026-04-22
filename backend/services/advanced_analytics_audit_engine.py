@@ -3685,7 +3685,7 @@ class AdvancedAnalyticsAuditEngine:
                 else (detection_results.get("challenge_signals", []) if challenge_detected else [])
             ),
             "details": (
-                "Adobe Analytics beacons found."
+                "Adobe Analytics beacons found"
                 if detection_results['adobe_analytics_beacons']
                 else (
                     f"Beacon detection inconclusive due to challenge/interstitial response. {challenge_reason}"
