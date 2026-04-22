@@ -2,8 +2,8 @@ import type React from "react"
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Login - AutoAnalytics',
-  description: 'Sign in to AutoAnalytics',
+  title: 'Login - true measure',
+  description: 'Sign in to true measure',
 };
 
 export default function LoginLayout({
@@ -17,8 +17,8 @@ export default function LoginLayout({
       <link 
         rel="preload" 
         as="image" 
-        href="/tagkpi_logo.png" 
-        type="image/png"
+        href="/truemeasure-logo-v1.svg" 
+        type="image/svg+xml"
       />
       {/* Preconnect to API early - reduces connection time */}
       <link rel="preconnect" href="https://tagkpitest-api.xerago.com" crossOrigin="anonymous" />
