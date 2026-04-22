@@ -850,7 +850,7 @@ export default function Dashboard() {
       case 1:
         return {
           title: "website onboarding",
-          description: "Enter your website details to begin-add yout website url to begin analytical detection",
+          description: "Enter your website details to begin with analytics detection",
         };
       case 2:
         return { title: "Scan Result", description: "Review your scan results and choose how to proceed." };
