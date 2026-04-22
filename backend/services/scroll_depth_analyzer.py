@@ -164,7 +164,7 @@ def _parse_aa_pev2_scroll_depth(pev2: str):
 
 
 def _compute_adobe_aa_pev2_milestones(scroll_events: list):
-    """25/75/100 coverage from classic AA pev2 scroll hits (matches WebSDK summary shape)."""
+    """25/50/75/100 coverage from classic AA pev2 scroll hits (aligned with GA4 milestone shape)."""
     percents = []
     for e in scroll_events or []:
         if e.get("type") != ADOBE_ANALYTICS_TYPE or not e.get("is_aa_scroll_beacon"):
@@ -173,22 +173,23 @@ def _compute_adobe_aa_pev2_milestones(scroll_events: list):
         if p is not None:
             percents.append(p)
     m25 = any(p >= 25 for p in percents)
+    m50 = any(p >= 50 for p in percents)
     m75 = any(p >= 75 for p in percents)
     m100 = any(p >= 100 for p in percents)
-    milestones = {"25": m25, "75": m75, "100": m100}
+    milestones = {"25": m25, "50": m50, "75": m75, "100": m100}
     met_count = sum(1 for v in milestones.values() if v)
     yn = lambda ok: "yes" if ok else "no"
-    summary = f"25%={yn(m25)}, 75%={yn(m75)}, 100%={yn(m100)}"
+    summary = f"25%={yn(m25)}, 50%={yn(m50)}, 75%={yn(m75)}, 100%={yn(m100)}"
     return {
         "adobe_aa_scroll_milestones": milestones,
         "adobe_aa_scroll_milestones_met_count": met_count,
-        "adobe_aa_scroll_milestones_all_met": met_count == 3,
+        "adobe_aa_scroll_milestones_all_met": met_count == 4,
         "adobe_aa_scroll_milestones_summary": summary,
     }
 
 
 def _bucket_scroll_percent(pct):
-    """Bucket percent into 25/75/100 using thresholds."""
+    """Bucket percent into 25/50/75/100 using thresholds."""
     if pct is None:
         return None
     try:
@@ -199,6 +200,8 @@ def _bucket_scroll_percent(pct):
         return 100
     if pct >= 75:
         return 75
+    if pct >= 50:
+        return 50
     if pct >= 25:
         return 25
     return None
@@ -206,7 +209,7 @@ def _bucket_scroll_percent(pct):
 
 def _compute_websdk_scroll_milestones(websdk_percents, websdk_buckets):
     """
-    Infer whether 25%, 75%, and 100% scroll depth was reflected in Web SDK payloads.
+    Infer whether 25%, 50%, 75%, and 100% scroll depth was reflected in Web SDK payloads.
     Uses parsed percents (>= threshold) and/or bucket values from _bucket_scroll_percent.
     """
     percents = []
@@ -222,19 +225,20 @@ def _compute_websdk_scroll_milestones(websdk_percents, websdk_buckets):
         except (TypeError, ValueError):
             continue
 
-    m25 = any(p >= 25 for p in percents) or bool(buckets & {25, 75, 100})
+    m25 = any(p >= 25 for p in percents) or bool(buckets & {25, 50, 75, 100})
+    m50 = any(p >= 50 for p in percents) or bool(buckets & {50, 75, 100})
     m75 = any(p >= 75 for p in percents) or bool(buckets & {75, 100})
     m100 = any(p >= 100 for p in percents) or (100 in buckets)
 
-    milestones = {"25": m25, "75": m75, "100": m100}
+    milestones = {"25": m25, "50": m50, "75": m75, "100": m100}
     met_count = sum(1 for v in milestones.values() if v)
     yn = lambda ok: "yes" if ok else "no"
-    summary = f"25%={yn(m25)}, 75%={yn(m75)}, 100%={yn(m100)}"
+    summary = f"25%={yn(m25)}, 50%={yn(m50)}, 75%={yn(m75)}, 100%={yn(m100)}"
 
     return {
         "websdk_scroll_milestones": milestones,
         "websdk_scroll_milestones_met_count": met_count,
-        "websdk_scroll_milestones_all_met": met_count == 3,
+        "websdk_scroll_milestones_all_met": met_count == 4,
         "websdk_scroll_milestones_summary": summary,
     }
 
