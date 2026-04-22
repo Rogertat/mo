@@ -104,20 +104,20 @@ def test_is_ga4_scroll_hit_uses_batch_not_only_first_parsed():
 
 def test_websdk_milestones_from_percent_only():
     m = _compute_websdk_scroll_milestones([80], [])
-    assert m["websdk_scroll_milestones"] == {"25": True, "75": True, "100": False}
-    assert m["websdk_scroll_milestones_met_count"] == 2
+    assert m["websdk_scroll_milestones"] == {"25": True, "50": True, "75": True, "100": False}
+    assert m["websdk_scroll_milestones_met_count"] == 3
     assert m["websdk_scroll_milestones_all_met"] is False
 
 
 def test_websdk_milestones_all_from_buckets():
     m = _compute_websdk_scroll_milestones([], [25, 75, 100])
     assert m["websdk_scroll_milestones_all_met"] is True
-    assert m["websdk_scroll_milestones_met_count"] == 3
+    assert m["websdk_scroll_milestones_met_count"] == 4
 
 
 def test_websdk_milestones_bucket_25_covers_first_threshold_only():
     m = _compute_websdk_scroll_milestones([], [25])
-    assert m["websdk_scroll_milestones"] == {"25": True, "75": False, "100": False}
+    assert m["websdk_scroll_milestones"] == {"25": True, "50": False, "75": False, "100": False}
 
 
 def test_gtm_scroll_tracking_present_without_depth_is_warn():
@@ -219,4 +219,4 @@ def test_adobe_aa_pev2_milestones_summary_matches_scroll_depths():
     ]
     r = _build_analysis_result([], scroll, audit_mode="adobe_launch")
     s = r["adobe_aa_scroll_milestones_summary"]
-    assert "25%=yes" in s and "75%=yes" in s and "100%=yes" in s
+    assert "25%=yes" in s and "50%=yes" in s and "75%=yes" in s and "100%=yes" in s
