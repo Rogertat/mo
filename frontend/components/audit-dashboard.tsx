@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye, Filter, ArrowDownWideNarrow } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -31,8 +31,16 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
 import { AddDevTestUrlsDialog } from "./add-dev-test-urls-dialog"
-import { AuditApiService, AnalyticsPresenceScenario, AnalyticsPresenceAuditSummary } from "@/lib/audit-api"
+import { AuditApiService, AnalyticsPresenceScenario, AnalyticsPresenceAuditSummary, AuditSchedule } from "@/lib/audit-api"
 import {
   transformAuditData,
   generateCSVReport,
@@ -43,6 +51,7 @@ import {
 } from "@/lib/audit-export-utils"
 import { ProjectPagination } from "@/components/project-pagination"
 import { StatCardValue } from "@/components/stat-card-value"
+import { useToast } from "@/components/ui/use-toast"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
 interface AuditProjectItem {
@@ -70,6 +79,7 @@ interface AuditDashboardProps {
 
 export function AuditDashboard({ onStartAudit, projectId, projectName, projects = [], isLoading = false, onProjectRefresh }: AuditDashboardProps) {
   const navigate = useNavigate()
+  const { toast } = useToast()
   // Commented out - summary feature not currently used (referenced in commented-out UI sections)
   // const [summary, setSummary] = useState<AnalyticsPresenceAuditSummary | null>(null)
   // const [loadingSummary, setLoadingSummary] = useState(true)
@@ -88,6 +98,22 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [expandedProjects, setExpandedProjects] = useState<Set<number>>(new Set())
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [pageSize, setPageSize] = useState<number>(10)
+  const [showControllerDialog, setShowControllerDialog] = useState<boolean>(false)
+  const [controllerProject, setControllerProject] = useState<AuditProjectItem | null>(null)
+  const [controllerSchedules, setControllerSchedules] = useState<Record<number, AuditSchedule[]>>({})
+  const [isControllerLoading, setIsControllerLoading] = useState<boolean>(false)
+  const [isControllerSaving, setIsControllerSaving] = useState<boolean>(false)
+  const [controllerTargetUrl, setControllerTargetUrl] = useState<string>("")
+  const [controllerScheduleType, setControllerScheduleType] = useState<"once" | "interval_days">("once")
+  const [controllerRunAt, setControllerRunAt] = useState<string>("")
+  const [controllerIntervalDays, setControllerIntervalDays] = useState<number>(7)
+  const [controllerAuditType, setControllerAuditType] = useState<string>("launch")
+  const [controllerAuditDepth, setControllerAuditDepth] = useState<string>("single")
+  const [controllerScheduleFilter, setControllerScheduleFilter] = useState<"all" | "active" | "inactive">("all")
+  const [controllerSchedulesPage, setControllerSchedulesPage] = useState<number>(1)
+  const [controllerSchedulesPageSize] = useState<number>(5)
+  const [controllerSchedulesTotalPages, setControllerSchedulesTotalPages] = useState<number>(1)
+  const [controllerSchedulesTotalCount, setControllerSchedulesTotalCount] = useState<number>(0)
 
   // Commented out - summary feature not currently used (referenced in commented-out UI sections)
   // useEffect(() => {
@@ -369,11 +395,19 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}${skipLoadingParam}`;
         navigate(url);
       } else {
-        alert('No audit results available for this project');
+        toast({
+          title: "No audit results",
+          description: "No audit results available for this project.",
+          variant: "destructive",
+        })
       }
     } catch (error) {
       console.error('Error fetching audit:', error);
-      alert('Failed to load audit results');
+      toast({
+        title: "Failed to load audit results",
+        description: "Please try again.",
+        variant: "destructive",
+      })
     }
   };
 
@@ -461,7 +495,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         latestStatus: project.latest_status,
         latestAuditSessionId: project.latest_audit_session_id
       })
-      alert('Cannot cancel audit: session ID not found. The audit may have already completed or been cancelled.')
+      toast({
+        title: "Cannot cancel audit",
+        description: "Session ID not found. The audit may have already completed or been cancelled.",
+        variant: "destructive",
+      })
       setProjectToCancel(null)
       return
     }
@@ -480,10 +518,203 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     } catch (error: any) {
       console.error('❌ Error cancelling audit:', error)
       const errorMessage = error?.message || 'Failed to cancel audit'
-      alert(`Failed to cancel audit: ${errorMessage}`)
+      toast({
+        title: "Failed to cancel audit",
+        description: String(errorMessage),
+        variant: "destructive",
+      })
     } finally {
       setCancellingAudit(null)
       setProjectToCancel(null)
+    }
+  }
+
+  const toLocalDateTimeInput = (isoString?: string | null): string => {
+    if (!isoString) return ""
+    const date = new Date(isoString)
+    if (Number.isNaN(date.getTime())) return ""
+    const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
+    return local.toISOString().slice(0, 16)
+  }
+
+  const activeSchedulesForProject = (projectId: number): AuditSchedule[] =>
+    (controllerSchedules[projectId] || []).filter((schedule) => schedule.is_active)
+
+  const loadProjectSchedules = async (
+    projectId: number,
+    page: number = controllerSchedulesPage,
+    status: "all" | "active" | "inactive" = controllerScheduleFilter
+  ) => {
+    const response = await AuditApiService.getProjectAuditSchedules(
+      projectId,
+      true,
+      page,
+      controllerSchedulesPageSize,
+      status
+    )
+    setControllerSchedules((prev) => ({
+      ...prev,
+      [projectId]: response.schedules || [],
+    }))
+    setControllerSchedulesPage(response.page || page)
+    setControllerSchedulesTotalPages(response.total_pages || 1)
+    setControllerSchedulesTotalCount(response.count || 0)
+  }
+
+  const handleOpenControllerDialog = async (project: AuditProjectItem, e: React.MouseEvent) => {
+    e.stopPropagation()
+    setControllerProject(project)
+    setShowControllerDialog(true)
+    setControllerTargetUrl(String(project.project_domain_url || ""))
+    setControllerScheduleType("once")
+    setControllerRunAt("")
+    setControllerIntervalDays(7)
+    setControllerAuditType("launch")
+    setControllerAuditDepth("single")
+    setControllerScheduleFilter("all")
+    setControllerSchedulesPage(1)
+    setControllerSchedulesTotalPages(1)
+    setControllerSchedulesTotalCount(0)
+    setIsControllerLoading(true)
+    try {
+      await loadProjectSchedules(project.id, 1, "all")
+    } catch (error) {
+      console.error("Error loading audit controller schedules:", error)
+      toast({
+        title: "Failed to load schedules",
+        description: "Unable to load audit controller schedule details.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsControllerLoading(false)
+    }
+  }
+
+  const handleCreateSchedule = async () => {
+    if (!controllerProject) return
+    if (!controllerTargetUrl.trim()) {
+      toast({
+        title: "Target URL required",
+        description: "Please provide a target URL.",
+        variant: "destructive",
+      })
+      return
+    }
+    if (controllerScheduleType === "once" && !controllerRunAt) {
+      toast({
+        title: "Date and time required",
+        description: "Please choose date and time for a one-time schedule.",
+        variant: "destructive",
+      })
+      return
+    }
+    if (controllerScheduleType === "interval_days" && (!controllerIntervalDays || controllerIntervalDays < 1)) {
+      toast({
+        title: "Invalid interval",
+        description: "Interval days must be at least 1.",
+        variant: "destructive",
+      })
+      return
+    }
+
+    try {
+      setIsControllerSaving(true)
+      await AuditApiService.createAuditSchedule({
+        project_id: controllerProject.id,
+        target_url: controllerTargetUrl.trim(),
+        audit_type: controllerAuditType,
+        audit_depth: controllerAuditDepth,
+        schedule_type: controllerScheduleType,
+        run_at: controllerRunAt ? new Date(controllerRunAt).toISOString() : undefined,
+        interval_days: controllerScheduleType === "interval_days" ? controllerIntervalDays : undefined,
+      })
+      await loadProjectSchedules(controllerProject.id, 1, controllerScheduleFilter)
+      toast({
+        title: "Schedule created",
+        description: "Audit controller schedule created successfully.",
+      })
+    } catch (error) {
+      console.error("Error creating audit schedule:", error)
+      toast({
+        title: "Failed to create schedule",
+        description: "Please check the form and try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsControllerSaving(false)
+    }
+  }
+
+  const handleStopSchedule = async (schedule: AuditSchedule) => {
+    try {
+      await AuditApiService.updateAuditSchedule(schedule.id, { is_active: false })
+      await loadProjectSchedules(schedule.project_id, controllerSchedulesPage, controllerScheduleFilter)
+      toast({
+        title: "Schedule stopped",
+        description: "Audit controller schedule has been stopped.",
+      })
+    } catch (error) {
+      console.error("Error stopping schedule:", error)
+      toast({
+        title: "Failed to stop schedule",
+        description: "Please try again.",
+        variant: "destructive",
+      })
+    }
+  }
+
+  const handleRunScheduleNow = async (schedule: AuditSchedule) => {
+    try {
+      await AuditApiService.runAuditScheduleNow(schedule.id)
+      await loadProjectSchedules(schedule.project_id, controllerSchedulesPage, controllerScheduleFilter)
+      if (onProjectRefresh) onProjectRefresh()
+      toast({
+        title: "Audit started",
+        description: "Scheduled audit triggered successfully.",
+      })
+    } catch (error) {
+      console.error("Error triggering scheduled audit:", error)
+      toast({
+        title: "Failed to trigger scheduled audit",
+        description: "Please try again.",
+        variant: "destructive",
+      })
+    }
+  }
+
+  const handleControllerFilterChange = async (value: "all" | "active" | "inactive") => {
+    if (!controllerProject) return
+    setControllerScheduleFilter(value)
+    setControllerSchedulesPage(1)
+    setIsControllerLoading(true)
+    try {
+      await loadProjectSchedules(controllerProject.id, 1, value)
+    } catch (error) {
+      console.error("Error applying schedule filter:", error)
+      toast({
+        title: "Failed to filter schedules",
+        description: "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsControllerLoading(false)
+    }
+  }
+
+  const handleControllerPageChange = async (page: number) => {
+    if (!controllerProject) return
+    setIsControllerLoading(true)
+    try {
+      await loadProjectSchedules(controllerProject.id, page, controllerScheduleFilter)
+    } catch (error) {
+      console.error("Error loading schedule page:", error)
+      toast({
+        title: "Failed to load schedules",
+        description: "Please try again.",
+        variant: "destructive",
+      })
+    } finally {
+      setIsControllerLoading(false)
     }
   }
 
@@ -493,7 +724,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       const projectAudits = await AuditApiService.getProjectAudits(project.id)
       
       if (projectAudits.audits.length === 0) {
-        alert("No audit data available for this project")
+        toast({
+          title: "No audit data",
+          description: "No audit data available for this project.",
+          variant: "destructive",
+        })
         return
       }
 
@@ -538,7 +773,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       console.log(`${format.toUpperCase()} report downloaded successfully`);
     } catch (error) {
       console.error(`Error generating ${format.toUpperCase()} report:`, error);
-      alert(`Failed to download ${format.toUpperCase()} report`);
+      toast({
+        title: `Failed to download ${format.toUpperCase()} report`,
+        description: "Please try again.",
+        variant: "destructive",
+      })
     }
   }
 
@@ -622,17 +861,16 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <Button 
             size="sm" 
             variant="outline"
-            className={`w-[120px] justify-center gap-1 ${
+            className={`h-[32px] w-[40px] p-0 justify-center ${
               disabled 
                 ? 'opacity-50 cursor-not-allowed' 
                 : 'hover:bg-gray-50'
             }`}
             disabled={disabled}
-            title={disabled ? disabledTitle : 'Download audit report'}
+            title={disabled ? disabledTitle : 'Download'}
           >
             <FileDown className="h-4 w-4" />
-            Download
-            <ChevronDown className="h-3 w-3" />
+            <span className="sr-only">Download</span>
           </Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
@@ -700,7 +938,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Button 
               size="sm" 
               variant="outline" 
-              className="w-[120px] justify-center"
+              className="w-[40px] h-[32px] p-0 justify-center"
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, url)
@@ -714,8 +952,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     : `Start audit for ${label} URL`
               }
             >
-              <RefreshCw className="h-4 w-4 mr-1" />
-              Audit
+              <RefreshCw className="h-4 w-4" />
+              <span className="sr-only">Audit</span>
             </Button>
             {renderDownloadDropdown(project, true)}
           </div>
@@ -728,6 +966,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const renderProjectRow = (project: any): React.ReactElement => {
     const noAnalytics = isNoAnalyticsProject(project)
     const auditDisabled = isProjectInProgress(project) || noAnalytics
+    const activeSchedules = activeSchedulesForProject(project.id)
+    const hasActiveSchedule = activeSchedules.length > 0
+    const scheduleSummary = hasActiveSchedule
+      ? activeSchedules[0].schedule_type === "interval_days"
+        ? `Every ${activeSchedules[0].interval_days} day(s)`
+        : `At ${toLocalDateTimeInput(activeSchedules[0].next_run_at || activeSchedules[0].run_at)}`
+      : null
     const projectStatus = getResolvedProjectStatus(project)
     return (
       <TableRow 
@@ -769,6 +1014,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <Badge className={`${getStatusColor(projectStatus)} whitespace-nowrap`} variant="secondary">
             {projectStatus}
           </Badge>
+          {hasActiveSchedule && (
+            <div className="mt-1">
+              <Badge variant="outline" className="text-[10px]">
+                {scheduleSummary}
+              </Badge>
+            </div>
+          )}
         </TableCell>
         <TableCell className="text-center">
           {renderAuditResultButton(project)}
@@ -778,7 +1030,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Button 
               size="sm" 
               variant="outline" 
-              className="w-[120px] justify-center"
+              className="w-[40px] h-[32px] p-0 justify-center"
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, project.project_domain_url)
@@ -789,14 +1041,24 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   ? 'No analytics implementation detected for this site'
                   : isProjectInProgress(project)
                     ? 'This audit is already in progress.'
-                    : ''
+                    : (projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit')
               }
             >
-              <RefreshCw className="h-4 w-4 mr-1" />
-              {projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit'}
+              <RefreshCw className="h-4 w-4" />
+              <span className="sr-only">{projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit'}</span>
             </Button>
-            {renderDownloadDropdown(project, projectStatus === 'Yet to start')}
-            {projectStatus === 'In Progress' && (
+            {renderDownloadDropdown(project, project.latest_status === 'Yet to start')}
+            <Button
+              size="sm"
+              variant="outline"
+              className="w-[40px] h-[32px] p-0 justify-center"
+              onClick={(e) => handleOpenControllerDialog(project, e)}
+              title="Controller"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              <span className="sr-only">Controller</span>
+            </Button>
+            {project.latest_status === 'In Progress' && (
               <Button
                 size="sm"
                 variant="destructive"
@@ -1306,6 +1568,173 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           currentTestUrl={projectForUrls.project_qa_url}
         />
       )}
+
+      {/* Audit Controller Dialog */}
+      <Dialog open={showControllerDialog} onOpenChange={setShowControllerDialog}>
+        <DialogContent className="max-w-2xl">
+          <DialogHeader>
+            <DialogTitle>Audit Controller</DialogTitle>
+            <DialogDescription>
+              Schedule one-time or recurring audits for {controllerProject?.title || controllerProject?.project_name || "project"}.
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Target URL</label>
+              <Input
+                value={controllerTargetUrl}
+                onChange={(e) => setControllerTargetUrl(e.target.value)}
+                placeholder="https://example.com"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Schedule Type</label>
+              <select
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                value={controllerScheduleType}
+                onChange={(e) => setControllerScheduleType(e.target.value as "once" | "interval_days")}
+              >
+                <option value="once">One-time</option>
+                <option value="interval_days">Recurring (days)</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Date & Time</label>
+              <Input
+                type="datetime-local"
+                value={controllerRunAt}
+                onChange={(e) => setControllerRunAt(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Interval (days)</label>
+              <Input
+                type="number"
+                min={1}
+                value={controllerIntervalDays}
+                onChange={(e) => setControllerIntervalDays(Number(e.target.value))}
+                disabled={controllerScheduleType !== "interval_days"}
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Audit Type</label>
+              <select
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                value={controllerAuditType}
+                onChange={(e) => setControllerAuditType(e.target.value)}
+              >
+                <option value="launch">Launch</option>
+                <option value="aep_websdk">AEP Web SDK</option>
+                <option value="gtm">GTM</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Audit Depth</label>
+              <select
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                value={controllerAuditDepth}
+                onChange={(e) => setControllerAuditDepth(e.target.value)}
+              >
+                <option value="single">Single page</option>
+                <option value="10">10 pages</option>
+                <option value="25">25 pages</option>
+                <option value="50">50 pages</option>
+                <option value="100">100 pages</option>
+                <option value="all">All pages</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="space-y-2 border rounded-md p-3">
+            <div className="flex items-center justify-between">
+              <p className="text-sm font-medium">Existing Schedules</p>
+              <div className="flex items-center gap-2">
+                <select
+                  className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                  value={controllerScheduleFilter}
+                  onChange={(e) => handleControllerFilterChange(e.target.value as "all" | "active" | "inactive")}
+                >
+                  <option value="all">All</option>
+                  <option value="active">Active</option>
+                  <option value="inactive">Inactive</option>
+                </select>
+                <p className="text-xs text-muted-foreground">
+                  {controllerSchedulesTotalCount} total
+                </p>
+              </div>
+            </div>
+            {isControllerLoading ? (
+              <p className="text-sm text-muted-foreground">Loading schedules...</p>
+            ) : (controllerProject && (controllerSchedules[controllerProject.id] || []).length > 0) ? (
+              <div className="space-y-2 max-h-44 overflow-auto">
+                {(controllerSchedules[controllerProject.id] || []).map((schedule) => (
+                  <div key={schedule.id} className="border rounded-md p-2 flex items-center justify-between gap-2">
+                    <div className="text-xs">
+                      <p className="font-medium">
+                        {schedule.schedule_type === "interval_days"
+                          ? `Every ${schedule.interval_days} day(s)`
+                          : "One-time schedule"}
+                      </p>
+                      <p className="text-muted-foreground">
+                        Next run: {toLocalDateTimeInput(schedule.next_run_at || schedule.run_at) || "--"} | Status: {schedule.last_status || "scheduled"}
+                      </p>
+                    </div>
+                    <div className="flex gap-1">
+                      {schedule.is_active ? (
+                        <>
+                          <Button size="sm" variant="outline" onClick={() => handleRunScheduleNow(schedule)}>
+                            Run now
+                          </Button>
+                          <Button size="sm" variant="destructive" onClick={() => handleStopSchedule(schedule)}>
+                            Stop
+                          </Button>
+                        </>
+                      ) : (
+                        <Badge variant="secondary">Inactive</Badge>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="text-sm text-muted-foreground">No schedules configured.</p>
+            )}
+            <div className="flex items-center justify-between pt-1">
+              <p className="text-xs text-muted-foreground">
+                Page {controllerSchedulesPage} of {controllerSchedulesTotalPages}
+              </p>
+              <div className="flex gap-1">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleControllerPageChange(controllerSchedulesPage - 1)}
+                  disabled={isControllerLoading || controllerSchedulesPage <= 1}
+                >
+                  Previous
+                </Button>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => handleControllerPageChange(controllerSchedulesPage + 1)}
+                  disabled={isControllerLoading || controllerSchedulesPage >= controllerSchedulesTotalPages}
+                >
+                  Next
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setShowControllerDialog(false)}>
+              Close
+            </Button>
+            <Button onClick={handleCreateSchedule} disabled={isControllerSaving}>
+              {isControllerSaving ? "Saving..." : "Create Schedule"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   )
 }

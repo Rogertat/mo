@@ -14,6 +14,13 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+try:
+    from services.audit_scheduler_service import scheduler_loop
+    audit_scheduler_available = True
+except Exception as e:
+    audit_scheduler_available = False
+    logger.warning(f"Audit scheduler import failed: {e}")
+
 # region agent log
 # NDJSON debug logger (Cursor debug mode)
 def _agent_dbg(hypothesisId: str, location: str, message: str, data: dict | None = None, runId: str = "pre-fix"):
@@ -662,6 +669,39 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc"
 )
+
+
+@app.on_event("startup")
+async def startup_scheduler_event():
+    """Start server-side audit scheduler loop."""
+    if not audit_scheduler_available:
+        logger.warning("Audit scheduler is unavailable; scheduled audits will not run.")
+        return
+    try:
+        if database_available:
+            # Ensure newly introduced tables (e.g., audit_schedules) exist.
+            create_db_and_tables()
+        stop_event = asyncio.Event()
+        app.state.audit_scheduler_stop_event = stop_event
+        app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))
+        logger.info("Audit scheduler started successfully")
+    except Exception as e:
+        logger.exception(f"Failed to start audit scheduler: {e}")
+
+
+@app.on_event("shutdown")
+async def shutdown_scheduler_event():
+    """Stop server-side audit scheduler loop cleanly."""
+    try:
+        stop_event = getattr(app.state, "audit_scheduler_stop_event", None)
+        task = getattr(app.state, "audit_scheduler_task", None)
+        if stop_event:
+            stop_event.set()
+        if task:
+            await task
+        logger.info("Audit scheduler stopped successfully")
+    except Exception as e:
+        logger.warning(f"Audit scheduler shutdown warning: {e}")
 
 # ---------------------------------------------------------------------------
 # Minimal fallback routes (when DB/routers fail to import, e.g., missing sqlmodel)
