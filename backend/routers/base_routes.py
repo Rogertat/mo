@@ -40,6 +40,7 @@ from websocket_manager import websocket_manager
 from websocket_auth import get_websocket_auth_middleware
 from services.web_proxy_settings import WEB_PROXY_SETTING_KEY
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +57,7 @@ router = APIRouter()
 # Best-effort schema check to avoid 500s in local dev when new tables were added.
 _activity_schema_checked = False
 _integration_schema_checked = False
+_analytics_presence_index_checked = False
 
 def _ensure_activity_schema(db: Session) -> None:
     global _activity_schema_checked
@@ -113,6 +115,45 @@ def _ensure_integration_schema(db: Session, *, force: bool = False) -> None:
             pass
     finally:
         _integration_schema_checked = True
+
+
+def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> None:
+    """
+    Best-effort index check for dashboard audit listing performance.
+    Prevents MySQL sort-buffer errors on large analytics_presence_audits tables.
+    """
+    global _analytics_presence_index_checked
+    if _analytics_presence_index_checked and not force:
+        return
+    try:
+        from sqlalchemy import inspect
+
+        bind = db.get_bind()
+        insp = inspect(bind)
+        tables = set(insp.get_table_names())
+        if "analytics_presence_audits" not in tables:
+            _analytics_presence_index_checked = True
+            return
+
+        indexes = insp.get_indexes("analytics_presence_audits") or []
+        names = {idx.get("name") for idx in indexes}
+        if "idx_apa_project_created" not in names:
+            db.exec(
+                text(
+                    "CREATE INDEX idx_apa_project_created ON analytics_presence_audits (project_id, created_date)"
+                )
+            )
+            db.commit()
+            logger.info("[analytics-presence] created index idx_apa_project_created")
+    except Exception as e:
+        # Never fail request flow for best-effort index creation.
+        logger.warning(f"[analytics-presence] index check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _analytics_presence_index_checked = True
 
 # -----------------------------------------------------------------------------
 # Activity logging (global)
@@ -3123,15 +3164,44 @@ def get_analytics_presence_audits(
     return audits
 
 @router.get("/api/projects/{project_id}/analytics-presence-audits", response_model=Dict, tags=["AnalyticsPresenceAudit"])
-def get_project_analytics_presence_audits(project_id: int, db: Session = Depends(get_db)):
-    """Get all analytics presence audits for a specific project"""
+def get_project_analytics_presence_audits(
+    project_id: int,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """Get analytics presence audits for a specific project (paginated)."""
+    _ensure_analytics_presence_indexes(db)
+
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     
-    statement = select(AnalyticsPresenceAuditDB).where(AnalyticsPresenceAuditDB.project_id == project_id).order_by(desc(AnalyticsPresenceAuditDB.created_date))
-    audits = db.exec(statement).all()
+    statement = (
+        select(AnalyticsPresenceAuditDB)
+        .where(AnalyticsPresenceAuditDB.project_id == project_id)
+        .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+        .offset(offset)
+        .limit(limit)
+    )
+    try:
+        audits = db.exec(statement).all()
+    except OperationalError as exc:
+        # Fallback for MySQL sort-buffer exhaustion on large audit histories.
+        logger.warning(
+            "Primary audit list query failed for project %s, falling back to id order: %s",
+            project_id,
+            exc,
+        )
+        fallback_statement = (
+            select(AnalyticsPresenceAuditDB)
+            .where(AnalyticsPresenceAuditDB.project_id == project_id)
+            .order_by(desc(AnalyticsPresenceAuditDB.id))
+            .offset(offset)
+            .limit(limit)
+        )
+        audits = db.exec(fallback_statement).all()
     
     return {
         "project_id": project_id,

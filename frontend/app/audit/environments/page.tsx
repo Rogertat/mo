@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dropdown-menu"
 import { ProjectsApi, Project } from "@/lib/api/projects-api"
 import { AuditApiService } from "@/lib/audit-api"
+import { enrichProjectFromAudits } from "@/lib/audit-project-status"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import { AuditDepthDialog } from "@/components/audit-depth-dialog"
 import { CustomUrlAuditDialog } from "@/components/custom-url-audit-dialog"
@@ -195,29 +196,20 @@ export default function EnvironmentDetailsPage() {
 
       try {
         const projAudits = await AuditApiService.getProjectAudits(project.id)
-        const latest = Array.isArray(projAudits?.audits) && projAudits.audits.length > 0 
-          ? projAudits.audits[0] 
-          : null
-        
-        const getCleanStatus = (dbStatus: string) => {
-          if (!dbStatus) return 'Yet to start'
-          const status = dbStatus.toUpperCase()
-          if (status === 'COMPLETED') return 'Completed'
-          if (status === 'CANCELLED') return 'Cancelled'
-          if (status === 'FAILED') return 'Failed'
-          // Business results (FAIL, WARN, PASS, etc.) mean audit completed successfully
-          if (status === 'FAIL' || status === 'WARN' || status === 'PASS' || 
-              status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || status === 'FAIR' || status === 'CRITICAL') {
-            return 'Completed'
-          }
-          if (status === 'RUNNING') return 'In Progress' // RUNNING means audit is in progress
-          return 'Yet to start'
-        }
+        const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
+        const latest = audits.length > 0 ? audits[0] : null
+
+        const { cleanStatus, healthScore } = enrichProjectFromAudits(
+          latest,
+          audits,
+          project.xdr_status,
+          project.id
+        )
 
         rows.push({
           ...env,
-          latest_health_score: latest?.health_score ?? undefined,
-          latest_status: latest ? getCleanStatus(latest.overall_status) : 'Yet to start'
+          latest_health_score: healthScore ?? undefined,
+          latest_status: cleanStatus
         })
       } catch {
         rows.push({
