@@ -223,8 +223,11 @@ export class AuditApiService {
   }
 
   // Get audits for a specific project
-  static async getProjectAudits(projectId: number): Promise<ProjectAudits> {
-    return ApiClient.get<ProjectAudits>(`/projects/${projectId}/analytics-presence-audits`)
+  static async getProjectAudits(
+    projectId: number,
+    params?: { limit?: number; offset?: number }
+  ): Promise<ProjectAudits> {
+    return ApiClient.get<ProjectAudits>(`/projects/${projectId}/analytics-presence-audits`, params)
   }
 
   // Get scenarios for a specific audit

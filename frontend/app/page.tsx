@@ -1165,7 +1165,7 @@ export default function Dashboard() {
     <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       {/* Welcome Text Section - Above Container */}
       <div className="flex flex-col space-y-2 mb-6">
-        <h2 className="text-2xl font-bold tracking-tight">Welcome to True Measure</h2>
+        <h2 className="text-2xl font-bold tracking-tight">Welcome to Truemeasure</h2>
         <p className="text-muted-foreground">
           Automate and Optimize Digital Analytics Implementation
         </p>
@@ -1353,7 +1353,7 @@ export default function Dashboard() {
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between text-xl font-semibold">
-              Welcome to True Measure
+              Welcome to Truemeasure
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
               Start by selecting or creating a project. Once your project is
