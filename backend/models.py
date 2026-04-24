@@ -731,6 +731,30 @@ class AuditDB(SQLModel, table=True):
     def __str__(self):
         return f"Audit {self.id} for Project {self.project_id}"
 
+class AuditScheduleDB(SQLModel, table=True):
+    """Audit controller schedule table for one-time and recurring runs."""
+    __tablename__ = "audit_schedules"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    project_id: int = Field(foreign_key="projects.id", index=True)
+    target_url: str = Field(max_length=500)
+    audit_type: str = Field(default="launch", max_length=50)
+    audit_depth: str = Field(default="single", max_length=50)
+
+    # once | interval_days
+    schedule_type: str = Field(default="once", max_length=20)
+    run_at: Optional[datetime] = Field(default=None, index=True)
+    interval_days: Optional[int] = Field(default=None)
+    next_run_at: Optional[datetime] = Field(default=None, index=True)
+    last_run_at: Optional[datetime] = Field(default=None)
+    last_status: Optional[str] = Field(default=None, max_length=50)
+    is_active: bool = Field(default=True, index=True)
+    created_date: datetime = Field(default_factory=utc_now, index=True)
+    updated_date: Optional[datetime] = Field(default=None)
+
+    def __repr__(self) -> str:
+        return f"<AuditScheduleDB(id={self.id}, project_id={self.project_id}, type={self.schedule_type}, active={self.is_active})>"
+
 # AuditLog model
 class AuditLogDB(SQLModel, table=True):
     """AuditLog table for storing detailed audit analysis results"""

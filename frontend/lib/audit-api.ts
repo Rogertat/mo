@@ -113,6 +113,43 @@ export interface AuditSummary {
   recent_audits: AnalyticsPresenceAudit[]
 }
 
+export interface AuditSchedule {
+  id: number
+  project_id: number
+  target_url: string
+  audit_type: string
+  audit_depth: string
+  schedule_type: 'once' | 'interval_days'
+  run_at?: string | null
+  interval_days?: number | null
+  next_run_at?: string | null
+  last_run_at?: string | null
+  last_status?: string | null
+  is_active: boolean
+  created_date: string
+  updated_date?: string | null
+}
+
+export interface CreateAuditScheduleRequest {
+  project_id: number
+  target_url: string
+  audit_type?: string
+  audit_depth?: string
+  schedule_type: 'once' | 'interval_days'
+  run_at?: string
+  interval_days?: number
+}
+
+export interface UpdateAuditScheduleRequest {
+  target_url?: string
+  audit_type?: string
+  audit_depth?: string
+  schedule_type?: 'once' | 'interval_days'
+  run_at?: string
+  interval_days?: number
+  is_active?: boolean
+}
+
 // Quick Analytics Scan Types
 export interface QuickScanRequest {
   project_id: number
@@ -335,6 +372,46 @@ export class AuditApiService {
     const endpoint = `/analytics-presence-audit/${auditSessionId}/cancel`
     console.log('🛑 Cancel audit endpoint:', endpoint)
     return ApiClient.post<any>(endpoint)
+  }
+
+  static async createAuditSchedule(payload: CreateAuditScheduleRequest): Promise<AuditSchedule> {
+    return ApiClient.post<AuditSchedule>('/audit-schedules', payload)
+  }
+
+  static async getProjectAuditSchedules(
+    projectId: number,
+    includeInactive: boolean = false,
+    page: number = 1,
+    pageSize: number = 10,
+    status: "all" | "active" | "inactive" = "all"
+  ): Promise<{
+    project_id: number
+    count: number
+    page: number
+    page_size: number
+    total_pages: number
+    schedules: AuditSchedule[]
+  }> {
+    return ApiClient.get(`/projects/${projectId}/audit-schedules`, {
+      include_inactive: includeInactive,
+      page,
+      page_size: pageSize,
+      status,
+    })
+  }
+
+  static async updateAuditSchedule(scheduleId: number, payload: UpdateAuditScheduleRequest): Promise<AuditSchedule> {
+    return ApiClient.put<AuditSchedule>(`/audit-schedules/${scheduleId}`, payload)
+  }
+
+  static async runAuditScheduleNow(scheduleId: number): Promise<{
+    schedule_id: number
+    audit_session_id: string
+    audit_id?: number
+    status: string
+    message: string
+  }> {
+    return ApiClient.post(`/audit-schedules/${scheduleId}/run-now`)
   }
 }
 
