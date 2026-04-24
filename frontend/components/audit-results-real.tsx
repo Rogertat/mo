@@ -839,18 +839,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const technicalDetails = (auditData as any)?.technical_details || {};
     const scenarioUrlMapping = technicalDetails.scenario_url_mapping || [];
 
-    // Build lookup maps from technical_details mapping
+    // Map position -> source_url (matches all_scenario_results / DB row order at save time).
+    // Do not key only by scenario_id — multi-URL AEP has many rows with the same scenario_id.
     const mappingByPosition = new Map<number, string>();
-    const mappingByScenarioId = new Map<string, string>();
 
     scenarioUrlMapping.forEach((mapping: any) => {
       if (mapping.position !== undefined && mapping.source_url) {
         mappingByPosition.set(mapping.position, mapping.source_url);
-      }
-      if (mapping.scenario_id && mapping.source_url) {
-        if (!mappingByScenarioId.has(mapping.scenario_id)) {
-          mappingByScenarioId.set(mapping.scenario_id, mapping.source_url);
-        }
       }
     });
 
@@ -893,12 +888,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return null;
     };
 
-    // Priority: explicit scenario.source_url -> evidence marker -> mapping by position -> mapping by scenario_id -> audit root URL
+    // Priority: explicit scenario.source_url -> evidence marker -> mapping by position -> audit root URL
     return (
       (scenario as any).source_url ||
       extractSourceUrlFromEvidence() ||
       mappingByPosition.get(index) ||
-      mappingByScenarioId.get(scenario.scenario_id || '') ||
       auditData?.url ||
       '/'
     );

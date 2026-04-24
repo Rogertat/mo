@@ -506,7 +506,7 @@ def generate_audit_excel(audit_id: int, db: Session) -> Tuple[io.BytesIO, str]:
     statement = (
         select(AnalyticsPresenceScenarioDB)
         .where(AnalyticsPresenceScenarioDB.audit_id == audit_id)
-        .order_by(AnalyticsPresenceScenarioDB.scenario_id)
+        .order_by(AnalyticsPresenceScenarioDB.id)
     )
     scenarios = list(db.exec(statement).all())
 
