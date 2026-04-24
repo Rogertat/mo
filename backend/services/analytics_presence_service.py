@@ -372,7 +372,7 @@ class AnalyticsPresenceService:
         """Get scenarios for a specific audit"""
         statement = select(AnalyticsPresenceScenarioDB).where(
             AnalyticsPresenceScenarioDB.audit_id == audit_id
-        ).order_by(AnalyticsPresenceScenarioDB.scenario_id)
+        ).order_by(AnalyticsPresenceScenarioDB.id)
         
         return self.db.exec(statement).all()
     
