@@ -133,16 +133,35 @@ async def _filter_deduped_urls_by_reachability(
     selected: List[str] = [base_url]
     skipped_unreachable = 0
     skipped_soft_path = 0
+    soft_excluded_candidates: List[str] = []
+    unreachable_candidates: List[str] = []
     for candidate in rest:
         if len(selected) >= url_limit:
             break
         if _discovery_path_soft_excluded(candidate):
             skipped_soft_path += 1
+            soft_excluded_candidates.append(candidate)
             continue
         if reachable_map.get(candidate):
             selected.append(candidate)
         else:
             skipped_unreachable += 1
+            unreachable_candidates.append(candidate)
+
+    # Some sites (especially protected banking domains) can block/disrupt
+    # HEAD/GET preflight checks, which can collapse multi-page audits to 1 URL.
+    # Backfill from discovery candidates so requested depth remains usable.
+    if len(selected) < url_limit:
+        for candidate in unreachable_candidates:
+            if len(selected) >= url_limit:
+                break
+            selected.append(candidate)
+
+    if len(selected) < url_limit:
+        for candidate in soft_excluded_candidates:
+            if len(selected) >= url_limit:
+                break
+            selected.append(candidate)
 
     audit_logger.info(
         f"Discovery reachability filter: kept {len(selected)} URLs for audit cap "
@@ -151,6 +170,11 @@ async def _filter_deduped_urls_by_reachability(
     if len(selected) < url_limit:
         audit_logger.info(
             f"Discovery reachability: fewer than cap ({len(selected)}/{url_limit}) passed HTTP checks"
+        )
+    if skipped_unreachable > 0 and len(selected) > 1:
+        audit_logger.info(
+            f"Discovery reachability fallback applied: backfilled URLs to keep audit depth usable "
+            f"(selected={len(selected)}, cap={url_limit})"
         )
     return selected
 
