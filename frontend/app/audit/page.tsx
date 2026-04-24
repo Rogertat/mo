@@ -16,6 +16,7 @@ import {
   clearActiveAuditSession,
   buildAuditPageSearchParams,
 } from "@/lib/active-audit-session"
+import { enrichProjectFromAudits } from "@/lib/audit-project-status"
 
 export default function AuditPage() {
   const navigate = useNavigate()
@@ -50,7 +51,7 @@ export default function AuditPage() {
   )
   const [projects, setProjects] = useState<any[]>([])
   const [isProjectsLoading, setIsProjectsLoading] = useState(true)
-  const [hasLoadedProjectsOnce, setHasLoadedProjectsOnce] = useState(false)
+  const hasLoadedProjectsOnceRef = useRef(false)
   const hasCheckedInitialAuditStatusRef = useRef(false)
   const hasSwitchedToResultsRef = useRef(false)
   const hasRestoredFromStorageRef = useRef(false)
@@ -65,11 +66,72 @@ export default function AuditPage() {
     setView("results")
   }, [currentAuditId])
 
+  const loadProjects = useCallback(async () => {
+    if (!hasLoadedProjectsOnceRef.current) {
+      setIsProjectsLoading(true)
+    }
+    try {
+      const projectData = await AuditApiService.getProjects()
+      console.log("Loaded projects:", projectData)
+      const list = Array.isArray(projectData) ? projectData : []
+
+      const getProjectAuditsSafely = async (projectId: number) => {
+        try {
+          return await AuditApiService.getProjectAudits(projectId, { limit: 30, offset: 0 })
+        } catch (firstError) {
+          console.warn(`Project audits fetch failed (project ${projectId}), retrying once...`, firstError)
+          return await AuditApiService.getProjectAudits(projectId, { limit: 10, offset: 0 })
+        }
+      }
+
+      // Enrich with latest audit health score for Tag Health display
+      const enriched = await Promise.all(list.map(async (p) => {
+        try {
+          if (!p?.id) return p
+          const projAudits = await getProjectAuditsSafely(p.id)
+          const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
+          const latest = audits.length > 0 ? audits[0] : null
+          
+          const { cleanStatus, healthScore, auditSessionId } = enrichProjectFromAudits(
+            latest,
+            audits,
+            p.xdr_status,
+            p.id
+          )
+
+          return { 
+            ...p, 
+            latest_health_score: healthScore,
+            latest_status: cleanStatus,
+            latest_audit_session_id: auditSessionId
+          }
+        } catch (projectAuditError) {
+          console.error(`Failed to enrich project ${p?.id ?? "unknown"} with audit status`, projectAuditError)
+          return {
+            ...p,
+            latest_status: "Yet to start",
+            latest_health_score: undefined,
+            latest_audit_session_id: undefined,
+          }
+        }
+      }))
+
+      setProjects(enriched)
+    } catch (err) {
+      console.error("Error loading projects:", err)
+      setProjects([])
+    } finally {
+      setIsProjectsLoading(false)
+      hasLoadedProjectsOnceRef.current = true
+    }
+  }, [])
+
   // Load projects on component mount
   useEffect(() => {
-    loadProjects()
-    
-    // If opened in new tab with project ID, load the project
+    void loadProjects()
+  }, [loadProjects])
+
+  useEffect(() => {
     if (isOpenedInNewTab && initialProjectId) {
       const projectId = parseInt(initialProjectId)
       const project = projects.find(p => p.id === projectId)
@@ -77,7 +139,7 @@ export default function AuditPage() {
         setSelectedProject(project)
       }
     }
-  }, [])
+  }, [isOpenedInNewTab, initialProjectId, projects])
   
   // Load project if projectId is provided in URL
   useEffect(() => {
@@ -273,124 +335,6 @@ export default function AuditPage() {
       }, 100)
     }
   }, [initialAuditId, initialAuditSessionId, isOpenedInNewTab, view, switchToResultsOnce])
-
-  // Helper: Map database status to clean UI status
-  const getCleanStatus = (dbStatus: string): string => {
-    if (!dbStatus) return 'Yet to start'
-    const status = dbStatus.toUpperCase()
-    if (status === 'COMPLETED') return 'Completed'
-    if (status === 'CANCELLED') return 'Cancelled'
-    if (status === 'FAILED') return 'Failed'
-    // Business results (FAIL, WARN, PASS, etc.) mean audit completed successfully
-    if (status === 'FAIL' || status === 'WARN' || status === 'PASS' || 
-        status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || status === 'FAIR' || status === 'CRITICAL') {
-      return 'Completed'
-    }
-    if (status === 'RUNNING') return 'In Progress'
-    return 'Yet to start'
-  }
-
-  // Helper: Determine health score based on audit status
-  const determineHealthScore = (
-    cleanStatus: string,
-    latest: any,
-    audits: any[],
-    projectXdrStatus: number | undefined
-  ): number | undefined => {
-    let healthScore: number | undefined = undefined
-    
-    if (cleanStatus === 'Completed') {
-      healthScore = latest?.health_score
-    } else if (cleanStatus === 'In Progress') {
-      const completedAudit = audits.find(audit => {
-        const auditStatus = getCleanStatus(audit.overall_status)
-        return auditStatus === 'Completed'
-      })
-      if (completedAudit) {
-        healthScore = completedAudit.health_score
-      }
-    }
-    
-    // Fallback to xdr_status for edge cases
-    if (healthScore === undefined && cleanStatus !== 'Yet to start' && cleanStatus !== 'In Progress' && cleanStatus !== 'Cancelled') {
-      healthScore = projectXdrStatus
-    }
-    
-    return healthScore
-  }
-
-  // Helper: Get audit session ID for project
-  const getAuditSessionId = (cleanStatus: string, latest: any, audits: any[], projectId: number): string | undefined => {
-    let auditSessionId: string | undefined = undefined
-    
-    if (cleanStatus === 'In Progress') {
-      if (latest?.audit_session_id) {
-        auditSessionId = latest.audit_session_id
-      } else {
-        const runningAudit = audits.find(audit => {
-          const status = audit.overall_status?.toUpperCase()
-          return (status === 'RUNNING' || status === 'IN PROGRESS') && audit.audit_session_id
-        })
-        if (runningAudit?.audit_session_id) {
-          auditSessionId = runningAudit.audit_session_id
-        }
-      }
-      
-      if (!auditSessionId) {
-        console.warn(`⚠️ No audit_session_id found for project ${projectId} with status "In Progress"`, {
-          projectId: projectId,
-          latestAudit: latest,
-          allAudits: audits.map(a => ({ id: a.id, status: a.overall_status, sessionId: a.audit_session_id }))
-        })
-      }
-    } else if (cleanStatus === 'Completed' && latest?.audit_session_id) {
-      auditSessionId = latest.audit_session_id
-    }
-    
-    return auditSessionId
-  }
-
-  const loadProjects = async () => {
-    if (!hasLoadedProjectsOnce) {
-      setIsProjectsLoading(true)
-    }
-    try {
-      const projectData = await AuditApiService.getProjects()
-      console.log("Loaded projects:", projectData)
-      const list = Array.isArray(projectData) ? projectData : []
-
-      // Enrich with latest audit health score for Tag Health display
-      const enriched = await Promise.all(list.map(async (p) => {
-        try {
-          if (!p?.id) return p
-          const projAudits = await AuditApiService.getProjectAudits(p.id)
-          const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
-          const latest = audits.length > 0 ? audits[0] : null
-          
-          const cleanStatus = latest ? getCleanStatus(latest.overall_status) : 'Yet to start'
-          const healthScore = determineHealthScore(cleanStatus, latest, audits, p.xdr_status)
-          const auditSessionId = getAuditSessionId(cleanStatus, latest, audits, p.id)
-
-          return { 
-            ...p, 
-            latest_health_score: healthScore,
-            latest_status: cleanStatus,
-            latest_audit_session_id: auditSessionId
-          }
-        } catch {
-          return { ...p }
-        }
-      }))
-
-      setProjects(enriched)
-    } catch (err) {
-      console.error("Error loading projects:", err)
-      setProjects([])
-    } finally {
-      setIsProjectsLoading(false)
-      setHasLoadedProjectsOnce(true)
-    }
-  }
   
   // Set up polling when projects have in-progress audits
   useEffect(() => {
@@ -405,7 +349,7 @@ export default function AuditPage() {
       
       return () => clearInterval(interval)
     }
-  }, [projects])
+  }, [projects, loadProjects])
 
   const handleStartAudit = async (projectName?: string, url?: string) => {
     // If a specific project name is provided, find project and show depth dialog
@@ -583,8 +527,11 @@ export default function AuditPage() {
       return
     }
     
-    // Normal behavior for same-tab navigation - redirect to audit dashboard
-    navigate('/audit')
+    // Return to the dashboard, reset results guard so another audit can show results, and refresh project table
+    hasSwitchedToResultsRef.current = false
+    setView("dashboard")
+    navigate("/audit", { replace: true })
+    void loadProjects()
   }
 
   // Transition to results view when status polling detects completion
@@ -611,10 +558,11 @@ export default function AuditPage() {
     if (finalAuditId || currentAuditSessionId) {
       console.log('Switching to results view. AuditId:', finalAuditId, 'SessionId:', currentAuditSessionId)
       switchToResultsOnce(finalAuditId ?? null)
+      void loadProjects()
     } else {
       console.error('Cannot switch to results: missing both auditId and auditSessionId')
     }
-  }, [currentAuditId, currentAuditSessionId, switchToResultsOnce])
+  }, [currentAuditId, currentAuditSessionId, switchToResultsOnce, loadProjects])
   
   useAuditStatusPolling(view, currentAuditSessionId, handleAuditCompleted)
   
@@ -629,6 +577,7 @@ export default function AuditPage() {
         setCurrentAuditId(finalResults.audit_id)
       }
       switchToResultsOnce(finalResults?.audit_id ?? currentAuditId)
+      void loadProjects()
     }
 
     auditWebSocket.onComplete(handleWebSocketComplete)
@@ -637,7 +586,7 @@ export default function AuditPage() {
     return () => {
       auditWebSocket.disconnect()
     }
-  }, [view, currentAuditSessionId, currentAuditId, switchToResultsOnce])
+  }, [view, currentAuditSessionId, currentAuditId, switchToResultsOnce, loadProjects])
   
   // Listen for completion and cancellation messages from audit loading component
   useEffect(() => {
@@ -649,6 +598,7 @@ export default function AuditPage() {
           setCurrentAuditId(event.data.auditId)
         }
         switchToResultsOnce(event.data?.auditId ?? currentAuditId)
+        void loadProjects()
       } else if (event.data?.type === 'audit_cancelled') {
         console.log('Received audit cancellation message, returning to dashboard')
         clearActiveAuditSession()
@@ -669,6 +619,7 @@ export default function AuditPage() {
           setCurrentAuditId(event.detail.auditId)
         }
         switchToResultsOnce(event.detail?.auditId ?? currentAuditId)
+        void loadProjects()
       }
     }
     
@@ -694,7 +645,7 @@ export default function AuditPage() {
       window.removeEventListener('auditCompleted', handleCustomEvent as EventListener)
       window.removeEventListener('auditCancelled', handleCancellationEvent as EventListener)
     }
-  }, [currentAuditId, switchToResultsOnce])
+  }, [currentAuditId, switchToResultsOnce, loadProjects])
 
   return (
     <div className="flex h-screen overflow-hidden">

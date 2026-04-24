@@ -156,6 +156,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return "bg-gray-100 text-gray-700 hover:!bg-gray-100" // Default fallback
   }
 
+  // Keep a single status resolver so cards, filters, and table rows never disagree.
+  const getResolvedProjectStatus = (project: any): string => {
+    const raw = typeof project?.latest_status === "string" ? project.latest_status.trim() : ""
+    return raw || "Yet to start"
+  }
+
   const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
     const tool = String(toolRaw ?? "").trim()
     const lower = tool.toLowerCase()
@@ -220,7 +226,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       )
       
       // Status filter
-      const projectStatus = project.latest_status || 'Yet to start'
+      const projectStatus = getResolvedProjectStatus(project)
       
       // Handle "Action needed" filter (Completed projects with health_score < 60)
       if (actionNeededFilter) {
@@ -323,7 +329,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   // Helper: check if a given project is currently in progress
   const isProjectInProgress = (project: any): boolean =>
-    project?.latest_status === 'In Progress'
+    getResolvedProjectStatus(project) === 'In Progress'
 
   // Helper: no analytics detected/implemented projects should not be auditable.
   const isNoAnalyticsProject = (project: any): boolean => {
@@ -793,10 +799,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   // Helper function to render audit result button
   const renderAuditResultButton = (project: any): React.ReactElement | null => {
-    const hasAudit = project.latest_audit_session_id || 
-                    (project.latest_status && 
-                     (project.latest_status === 'Completed' || project.latest_status === 'In Progress') &&
-                     project.id);
+    const status = getResolvedProjectStatus(project)
+    const hasAudit =
+      Boolean(project.latest_audit_session_id) ||
+      (status !== "Yet to start" && Boolean(project.id))
     
     if (!hasAudit) {
       return (
@@ -967,6 +973,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         ? `Every ${activeSchedules[0].interval_days} day(s)`
         : `At ${toLocalDateTimeInput(activeSchedules[0].next_run_at || activeSchedules[0].run_at)}`
       : null
+    const projectStatus = getResolvedProjectStatus(project)
     return (
       <TableRow 
         key={project.id || project.title}
@@ -1004,8 +1011,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           {renderHealthScoreCell(project)}
         </TableCell>
         <TableCell className="text-center">
-          <Badge className={getStatusColor((project.latest_status || 'Yet to start').toString())} variant="secondary">
-            {(project.latest_status || 'Yet to start').toString()}
+          <Badge className={`${getStatusColor(projectStatus)} whitespace-nowrap`} variant="secondary">
+            {projectStatus}
           </Badge>
           {hasActiveSchedule && (
             <div className="mt-1">
@@ -1037,6 +1044,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     : (project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit')
               }
             >
+              <RefreshCw className="h-4 w-4 mr-1" />
+              {projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit'}
               <RefreshCw className="h-4 w-4" />
               <span className="sr-only">{project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}</span>
             </Button>
@@ -1116,7 +1125,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <CardContent>
             <StatCardValue
               isLoading={isLoading}
-              value={projects.filter((project: any) => project.latest_status === 'Completed').length}
+              value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Completed').length}
               className="text-xl font-bold"
             />
           </CardContent>
@@ -1145,7 +1154,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <CardContent>
             <StatCardValue
               isLoading={isLoading}
-              value={projects.filter((project: any) => project.latest_status === 'Yet to start').length}
+              value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Yet to start').length}
               className="text-xl font-bold"
             />
           </CardContent>
@@ -1174,7 +1183,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <CardContent>
             <StatCardValue
               isLoading={isLoading}
-              value={projects.filter((project: any) => project.latest_status === 'Cancelled').length}
+              value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Cancelled').length}
               className="text-xl font-bold"
             />
           </CardContent>
@@ -1200,7 +1209,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <StatCardValue
               isLoading={isLoading}
               value={projects.filter((project: any) => 
-                project.latest_status === 'Completed' && 
+                getResolvedProjectStatus(project) === 'Completed' && 
                 project.latest_health_score < 60
               ).length}
               className="text-xl font-bold"
