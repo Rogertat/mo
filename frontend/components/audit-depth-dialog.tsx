@@ -114,7 +114,7 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
                 <div className="text-sm text-gray-500">Fast scan of main pages</div>
                 <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
                   <Clock className="h-3 w-3" />
-                  <span>Estimated: 2-3 minutes</span>
+                  <span>Estimated: 5-10 mins</span>
                 </div>
               </Label>
             </div>
@@ -126,7 +126,7 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
                 <div className="text-sm text-gray-500">Balanced scan across important sections</div>
                 <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
                   <Clock className="h-3 w-3" />
-                  <span>Estimated: 3-5 minutes</span>
+                  <span>Estimated: 15-20 mins</span>
                 </div>
               </Label>
             </div>
@@ -138,7 +138,7 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
                 <div className="text-sm text-gray-500">Comprehensive analysis of key sections</div>
                 <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
                   <Clock className="h-3 w-3" />
-                  <span>Estimated: 5-10 minutes</span>
+                  <span>Estimated: 30-40 mins</span>
                 </div>
               </Label>
             </div>
@@ -150,7 +150,7 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
                 <div className="text-sm text-gray-500">Complete site-wide analysis</div>
                 <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
                   <Clock className="h-3 w-3" />
-                  <span>Estimated: 15-20 minutes</span>
+                  <span>Estimated: 60 mins</span>
                 </div>
               </Label>
             </div>
@@ -162,7 +162,7 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
                 <div className="text-sm text-gray-500">Exhaustive audit of entire website</div>
                 <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
                   <Clock className="h-3 w-3" />
-                  <span>Estimated: 30+ minutes (varies by site size)</span>
+                  <span>Estimated: More than 1 hour (depends on website)</span>
                 </div>
               </Label>
             </div>
