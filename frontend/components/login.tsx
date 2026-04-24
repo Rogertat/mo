@@ -134,7 +134,7 @@ const Login = () => {
       {/* Left Panel - Welcome Content */}
       <div className="hidden md:flex md:w-1/2 bg-indigo-800 justify-center items-center">
         <div className="text-white px-4 max-w-lg">
-          <h1 className="text-4xl font-bold mb-6">Welcome to True Measure!</h1>
+          <h1 className="text-4xl font-bold mb-6">Welcome to Truemeasure!</h1>
           <p className="text-xl font-semibold mb-4">Tag Smarter. Validate Faster. Define Better.</p>
           <p className="text-lg mb-6 leading-relaxed">
             Get started with analytics the right way. Define KPIs, auto-deploy tags, and validate everything with built-in tools.

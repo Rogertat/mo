@@ -270,10 +270,10 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
               }}
             >
               <SelectTrigger className="w-[180px] bg-background">
-                <SelectValue placeholder="All Statuses" />
+                <SelectValue placeholder="All Status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Statuses</SelectItem>
+                <SelectItem value="all">All Status</SelectItem>
                 {uniqueStatuses.map((status) => (
                   <SelectItem key={status} value={status}>
                     {status}
@@ -354,7 +354,7 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
                       </div>
                     </TableCell>
                     <TableCell className="text-center min-w-[110px] w-[12%]">
-                      <Badge className={getStatusColor(getDashboardStatus(project.stage))}>
+                      <Badge className={`${getStatusColor(getDashboardStatus(project.stage))} whitespace-nowrap`}>
                         {getDashboardStatus(project.stage)}
                       </Badge>
                     </TableCell>

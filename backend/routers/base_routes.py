@@ -13,7 +13,7 @@ from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
     UserDB, ActivityLogDB, IntegrationSettingDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
-    AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB,
+    AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, AutotagDB, AuditSessionLogDB, AuditScheduleDB,
     utc_now
 )
 from schemas import (
@@ -22,6 +22,7 @@ from schemas import (
     Environment, AnalyticsTool, User, UserCreate, UserLogin, UserUpdate, UserStatusUpdate, BulkDeleteUsersRequest, TokenResponse,
     EventCreate, EventUpdate, Category, IndustryResponse, IndustryCreateRequest,
     Audit, AuditCreate, AuditUpdate, AuditLog, AuditLogCreate, AuditLogUpdate,
+    AuditSchedule, AuditScheduleCreate, AuditScheduleUpdate,
     AnalyticsPresenceAudit, AnalyticsPresenceAuditCreate, AnalyticsPresenceAuditUpdate,
     AnalyticsPresenceScenario, AnalyticsPresenceScenarioCreate, AnalyticsPresenceScenarioUpdate,
     AnalyticsPresenceAuditRequest, AnalyticsPresenceAuditResponse, AnalyticsPresenceAuditSummary,
@@ -40,6 +41,7 @@ from websocket_manager import websocket_manager
 from websocket_auth import get_websocket_auth_middleware
 from services.web_proxy_settings import WEB_PROXY_SETTING_KEY
 from sqlalchemy import text
+from sqlalchemy.exc import OperationalError
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +58,8 @@ router = APIRouter()
 # Best-effort schema check to avoid 500s in local dev when new tables were added.
 _activity_schema_checked = False
 _integration_schema_checked = False
+_analytics_presence_index_checked = False
+_audit_schedule_schema_checked = False
 
 def _ensure_activity_schema(db: Session) -> None:
     global _activity_schema_checked
@@ -113,6 +117,67 @@ def _ensure_integration_schema(db: Session, *, force: bool = False) -> None:
             pass
     finally:
         _integration_schema_checked = True
+
+
+def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
+    """Best-effort schema check for audit controller schedules table."""
+    global _audit_schedule_schema_checked
+    if _audit_schedule_schema_checked and not force:
+        return
+    try:
+        from sqlalchemy import inspect
+        insp = inspect(db.get_bind())
+        tables = set(insp.get_table_names())
+        if "audit_schedules" not in tables:
+            import models  # ensure models are loaded
+            SQLModel.metadata.create_all(engine)
+    except Exception as e:
+        logger.warning(f"[audit-schedules] schema check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _audit_schedule_schema_checked = True
+
+
+def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> None:
+    """
+    Best-effort index check for dashboard audit listing performance.
+    Prevents MySQL sort-buffer errors on large analytics_presence_audits tables.
+    """
+    global _analytics_presence_index_checked
+    if _analytics_presence_index_checked and not force:
+        return
+    try:
+        from sqlalchemy import inspect
+
+        bind = db.get_bind()
+        insp = inspect(bind)
+        tables = set(insp.get_table_names())
+        if "analytics_presence_audits" not in tables:
+            _analytics_presence_index_checked = True
+            return
+
+        indexes = insp.get_indexes("analytics_presence_audits") or []
+        names = {idx.get("name") for idx in indexes}
+        if "idx_apa_project_created" not in names:
+            db.exec(
+                text(
+                    "CREATE INDEX idx_apa_project_created ON analytics_presence_audits (project_id, created_date)"
+                )
+            )
+            db.commit()
+            logger.info("[analytics-presence] created index idx_apa_project_created")
+    except Exception as e:
+        # Never fail request flow for best-effort index creation.
+        logger.warning(f"[analytics-presence] index check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _analytics_presence_index_checked = True
 
 # -----------------------------------------------------------------------------
 # Activity logging (global)
@@ -997,18 +1062,59 @@ def delete_project(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Soft delete a project by marking it inactive, and delete dependent KPI structured details."""
+    """Soft delete a project and clean up all project-linked workflow artifacts."""
     try:
         # Step 1: Check if project exists
         db_project = db.get(ProjectDB, project_id)
         if db_project is None:
             raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
 
-        # Step 2: Delete dependent KPI structured details (optional)
+        # Step 2: Remove records that do not support soft delete
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
+        db.exec(delete(AutotagConfigureDB).where(AutotagConfigureDB.project_id == project_id))
+        db.exec(delete(AuditDB).where(AuditDB.project_id == project_id))
+        db.exec(delete(AuditLogDB).where(AuditLogDB.project_id == project_id))
+        db.exec(delete(AuditSessionLogDB).where(AuditSessionLogDB.project_id == project_id))
 
-        # Step 3: Soft delete the project
+        # Remove analytics presence scenarios before deleting parent audits
+        analytics_audit_ids = db.exec(
+            select(AnalyticsPresenceAuditDB.id).where(AnalyticsPresenceAuditDB.project_id == project_id)
+        ).all()
+        if analytics_audit_ids:
+            db.exec(
+                delete(AnalyticsPresenceScenarioDB).where(
+                    AnalyticsPresenceScenarioDB.audit_id.in_(analytics_audit_ids)
+                )
+            )
+        db.exec(delete(AnalyticsPresenceAuditDB).where(AnalyticsPresenceAuditDB.project_id == project_id))
+
+        # Step 3: Soft delete records that support active/inactive state
         db_project.is_active = False
+        project_complete_details = db.exec(
+            select(ProjectCompleteDetailsDB).where(ProjectCompleteDetailsDB.project_id == project_id)
+        ).all()
+        for details in project_complete_details:
+            details.is_active = False
+            details.updated_date = utc_now()
+            db.add(details)
+
+        autotag_configs = db.exec(
+            select(AutotagDB).where(AutotagDB.project_id == project_id)
+        ).all()
+        for autotag in autotag_configs:
+            autotag.is_active = False
+            autotag.updated_at = utc_now()
+            db.add(autotag)
+
+        audit_schedules = db.exec(
+            select(AuditScheduleDB).where(AuditScheduleDB.project_id == project_id)
+        ).all()
+        for schedule in audit_schedules:
+            schedule.is_active = False
+            schedule.last_status = "project_deleted"
+            schedule.updated_date = utc_now()
+            db.add(schedule)
+
         db.commit()
 
         log_activity(
@@ -1020,7 +1126,7 @@ def delete_project(
             details={"project_id": project_id, "name": db_project.project_name or db_project.title},
         )
 
-        return {"message": f"Project ID {project_id} marked as inactive instead of deletion."}
+        return {"message": f"Project ID {project_id} and related workflow data were removed successfully."}
 
     except HTTPException:
         raise
@@ -2432,6 +2538,251 @@ def get_project_audits(project_id: int, db: Session = Depends(get_db)):
         } for audit in audits]
     }
 
+
+# ============================================================================
+# Audit Controller (Scheduler) Endpoints
+# ============================================================================
+
+@router.post("/api/audit-schedules", response_model=Dict, status_code=201, tags=["AuditSchedules"])
+def create_audit_schedule(
+    payload: AuditScheduleCreate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    _ensure_audit_schedule_schema(db)
+
+    project = db.get(ProjectDB, payload.project_id)
+    if not project or not project.is_active:
+        raise HTTPException(status_code=404, detail="Project not found or inactive")
+
+    if payload.schedule_type not in {"once", "interval_days"}:
+        raise HTTPException(status_code=400, detail="schedule_type must be one of: once, interval_days")
+    if payload.schedule_type == "once" and not payload.run_at:
+        raise HTTPException(status_code=400, detail="run_at is required for once schedule")
+    if payload.schedule_type == "interval_days" and (not payload.interval_days or payload.interval_days < 1):
+        raise HTTPException(status_code=400, detail="interval_days must be >= 1 for interval_days schedule")
+
+    next_run_at = payload.run_at
+    if payload.schedule_type == "interval_days":
+        # Start recurring schedule from explicit run_at (if provided) else immediately.
+        next_run_at = payload.run_at or utc_now()
+
+    schedule = AuditScheduleDB(
+        project_id=payload.project_id,
+        target_url=payload.target_url.strip(),
+        audit_type=payload.audit_type or "launch",
+        audit_depth=payload.audit_depth or "single",
+        schedule_type=payload.schedule_type,
+        run_at=payload.run_at,
+        interval_days=payload.interval_days,
+        next_run_at=next_run_at,
+        is_active=True,
+        last_status="scheduled",
+    )
+    db.add(schedule)
+    db.commit()
+    db.refresh(schedule)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="audit",
+        action="AUDIT_SCHEDULE_CREATE",
+        description=f"Created audit schedule for project {payload.project_id}",
+        details={"schedule_id": schedule.id, "project_id": payload.project_id, "schedule_type": payload.schedule_type},
+    )
+
+    return {
+        "id": schedule.id,
+        "project_id": schedule.project_id,
+        "target_url": schedule.target_url,
+        "audit_type": schedule.audit_type,
+        "audit_depth": schedule.audit_depth,
+        "schedule_type": schedule.schedule_type,
+        "run_at": schedule.run_at.isoformat() if schedule.run_at else None,
+        "interval_days": schedule.interval_days,
+        "next_run_at": schedule.next_run_at.isoformat() if schedule.next_run_at else None,
+        "last_run_at": schedule.last_run_at.isoformat() if schedule.last_run_at else None,
+        "last_status": schedule.last_status,
+        "is_active": schedule.is_active,
+        "created_date": schedule.created_date.isoformat(),
+    }
+
+
+@router.get("/api/projects/{project_id}/audit-schedules", response_model=Dict, tags=["AuditSchedules"])
+def list_project_audit_schedules(
+    project_id: int,
+    include_inactive: bool = False,
+    status: str = "all",
+    page: int = 1,
+    page_size: int = 10,
+    db: Session = Depends(get_db),
+):
+    _ensure_audit_schedule_schema(db)
+
+    if page < 1:
+        page = 1
+    if page_size < 1:
+        page_size = 10
+    if page_size > 100:
+        page_size = 100
+
+    statement = select(AuditScheduleDB).where(AuditScheduleDB.project_id == project_id)
+    status_filter = (status or "all").lower()
+    if status_filter == "active":
+        statement = statement.where(AuditScheduleDB.is_active == True)
+    elif status_filter == "inactive":
+        statement = statement.where(AuditScheduleDB.is_active == False)
+    elif not include_inactive:
+        statement = statement.where(AuditScheduleDB.is_active == True)
+
+    all_schedules = db.exec(statement.order_by(desc(AuditScheduleDB.created_date))).all()
+    total_count = len(all_schedules)
+    total_pages = max(1, (total_count + page_size - 1) // page_size)
+    offset = (page - 1) * page_size
+    schedules = all_schedules[offset: offset + page_size]
+
+    return {
+        "project_id": project_id,
+        "count": total_count,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+        "schedules": [
+            {
+                "id": s.id,
+                "project_id": s.project_id,
+                "target_url": s.target_url,
+                "audit_type": s.audit_type,
+                "audit_depth": s.audit_depth,
+                "schedule_type": s.schedule_type,
+                "run_at": s.run_at.isoformat() if s.run_at else None,
+                "interval_days": s.interval_days,
+                "next_run_at": s.next_run_at.isoformat() if s.next_run_at else None,
+                "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
+                "last_status": s.last_status,
+                "is_active": s.is_active,
+                "created_date": s.created_date.isoformat(),
+                "updated_date": s.updated_date.isoformat() if s.updated_date else None,
+            }
+            for s in schedules
+        ],
+    }
+
+
+@router.put("/api/audit-schedules/{schedule_id}", response_model=Dict, tags=["AuditSchedules"])
+def update_audit_schedule(
+    schedule_id: int,
+    payload: AuditScheduleUpdate,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    _ensure_audit_schedule_schema(db)
+
+    schedule = db.get(AuditScheduleDB, schedule_id)
+    if not schedule:
+        raise HTTPException(status_code=404, detail="Audit schedule not found")
+
+    if payload.target_url is not None:
+        schedule.target_url = payload.target_url.strip()
+    if payload.audit_type is not None:
+        schedule.audit_type = payload.audit_type
+    if payload.audit_depth is not None:
+        schedule.audit_depth = payload.audit_depth
+    if payload.schedule_type is not None:
+        if payload.schedule_type not in {"once", "interval_days"}:
+            raise HTTPException(status_code=400, detail="schedule_type must be one of: once, interval_days")
+        schedule.schedule_type = payload.schedule_type
+    if payload.run_at is not None:
+        schedule.run_at = payload.run_at
+    if payload.interval_days is not None:
+        schedule.interval_days = payload.interval_days
+    if payload.is_active is not None:
+        schedule.is_active = payload.is_active
+
+    if schedule.schedule_type == "once":
+        if not schedule.run_at:
+            raise HTTPException(status_code=400, detail="run_at is required for once schedule")
+        schedule.next_run_at = schedule.run_at if schedule.is_active else None
+    else:
+        if not schedule.interval_days or schedule.interval_days < 1:
+            raise HTTPException(status_code=400, detail="interval_days must be >= 1 for interval_days schedule")
+        schedule.next_run_at = schedule.run_at or schedule.next_run_at or utc_now()
+
+    schedule.updated_date = utc_now()
+    db.add(schedule)
+    db.commit()
+    db.refresh(schedule)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="audit",
+        action="AUDIT_SCHEDULE_UPDATE",
+        description=f"Updated audit schedule {schedule_id}",
+        details={"schedule_id": schedule_id, "project_id": schedule.project_id},
+    )
+
+    return {
+        "id": schedule.id,
+        "project_id": schedule.project_id,
+        "target_url": schedule.target_url,
+        "audit_type": schedule.audit_type,
+        "audit_depth": schedule.audit_depth,
+        "schedule_type": schedule.schedule_type,
+        "run_at": schedule.run_at.isoformat() if schedule.run_at else None,
+        "interval_days": schedule.interval_days,
+        "next_run_at": schedule.next_run_at.isoformat() if schedule.next_run_at else None,
+        "last_run_at": schedule.last_run_at.isoformat() if schedule.last_run_at else None,
+        "last_status": schedule.last_status,
+        "is_active": schedule.is_active,
+        "updated_date": schedule.updated_date.isoformat() if schedule.updated_date else None,
+    }
+
+
+@router.post("/api/audit-schedules/{schedule_id}/run-now", response_model=Dict, tags=["AuditSchedules"])
+async def run_audit_schedule_now(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    _ensure_audit_schedule_schema(db)
+
+    schedule = db.get(AuditScheduleDB, schedule_id)
+    if not schedule:
+        raise HTTPException(status_code=404, detail="Audit schedule not found")
+    if not schedule.is_active:
+        raise HTTPException(status_code=400, detail="Audit schedule is inactive")
+
+    request = AnalyticsPresenceAuditRequest(
+        project_id=schedule.project_id,
+        url=schedule.target_url,
+        audit_depth=schedule.audit_depth or "single",
+        audit_type=schedule.audit_type or "launch",
+    )
+    response = await run_analytics_presence_audit(request, db)
+    schedule.last_status = "manual_triggered"
+    schedule.updated_date = utc_now()
+    db.add(schedule)
+    db.commit()
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="audit",
+        action="AUDIT_SCHEDULE_RUN_NOW",
+        description=f"Triggered audit schedule {schedule_id}",
+        details={"schedule_id": schedule_id, "project_id": schedule.project_id},
+    )
+
+    return {
+        "schedule_id": schedule.id,
+        "audit_session_id": response.audit_session_id,
+        "audit_id": response.audit_id,
+        "status": response.status,
+        "message": "Scheduled audit triggered successfully",
+    }
+
 # AuditLog Management endpoints
 @router.get("/api/audit-logs", response_model=Dict, tags=["AuditLogs"])
 def get_audit_logs(
@@ -3123,15 +3474,44 @@ def get_analytics_presence_audits(
     return audits
 
 @router.get("/api/projects/{project_id}/analytics-presence-audits", response_model=Dict, tags=["AnalyticsPresenceAudit"])
-def get_project_analytics_presence_audits(project_id: int, db: Session = Depends(get_db)):
-    """Get all analytics presence audits for a specific project"""
+def get_project_analytics_presence_audits(
+    project_id: int,
+    limit: int = Query(default=50, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    db: Session = Depends(get_db),
+):
+    """Get analytics presence audits for a specific project (paginated)."""
+    _ensure_analytics_presence_indexes(db)
+
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     
-    statement = select(AnalyticsPresenceAuditDB).where(AnalyticsPresenceAuditDB.project_id == project_id).order_by(desc(AnalyticsPresenceAuditDB.created_date))
-    audits = db.exec(statement).all()
+    statement = (
+        select(AnalyticsPresenceAuditDB)
+        .where(AnalyticsPresenceAuditDB.project_id == project_id)
+        .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+        .offset(offset)
+        .limit(limit)
+    )
+    try:
+        audits = db.exec(statement).all()
+    except OperationalError as exc:
+        # Fallback for MySQL sort-buffer exhaustion on large audit histories.
+        logger.warning(
+            "Primary audit list query failed for project %s, falling back to id order: %s",
+            project_id,
+            exc,
+        )
+        fallback_statement = (
+            select(AnalyticsPresenceAuditDB)
+            .where(AnalyticsPresenceAuditDB.project_id == project_id)
+            .order_by(desc(AnalyticsPresenceAuditDB.id))
+            .offset(offset)
+            .limit(limit)
+        )
+        audits = db.exec(fallback_statement).all()
     
     return {
         "project_id": project_id,
