@@ -13,7 +13,7 @@ from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
     UserDB, ActivityLogDB, IntegrationSettingDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
-    AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB,
+    AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, AutotagDB, AuditSessionLogDB,
     utc_now
 )
 from schemas import (
@@ -997,18 +997,50 @@ def delete_project(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    """Soft delete a project by marking it inactive, and delete dependent KPI structured details."""
+    """Soft delete a project and clean up all project-linked workflow artifacts."""
     try:
         # Step 1: Check if project exists
         db_project = db.get(ProjectDB, project_id)
         if db_project is None:
             raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
 
-        # Step 2: Delete dependent KPI structured details (optional)
+        # Step 2: Remove records that do not support soft delete
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
+        db.exec(delete(AutotagConfigureDB).where(AutotagConfigureDB.project_id == project_id))
+        db.exec(delete(AuditDB).where(AuditDB.project_id == project_id))
+        db.exec(delete(AuditLogDB).where(AuditLogDB.project_id == project_id))
+        db.exec(delete(AuditSessionLogDB).where(AuditSessionLogDB.project_id == project_id))
 
-        # Step 3: Soft delete the project
+        # Remove analytics presence scenarios before deleting parent audits
+        analytics_audit_ids = db.exec(
+            select(AnalyticsPresenceAuditDB.id).where(AnalyticsPresenceAuditDB.project_id == project_id)
+        ).all()
+        if analytics_audit_ids:
+            db.exec(
+                delete(AnalyticsPresenceScenarioDB).where(
+                    AnalyticsPresenceScenarioDB.audit_id.in_(analytics_audit_ids)
+                )
+            )
+        db.exec(delete(AnalyticsPresenceAuditDB).where(AnalyticsPresenceAuditDB.project_id == project_id))
+
+        # Step 3: Soft delete records that support active/inactive state
         db_project.is_active = False
+        project_complete_details = db.exec(
+            select(ProjectCompleteDetailsDB).where(ProjectCompleteDetailsDB.project_id == project_id)
+        ).all()
+        for details in project_complete_details:
+            details.is_active = False
+            details.updated_date = utc_now()
+            db.add(details)
+
+        autotag_configs = db.exec(
+            select(AutotagDB).where(AutotagDB.project_id == project_id)
+        ).all()
+        for autotag in autotag_configs:
+            autotag.is_active = False
+            autotag.updated_at = utc_now()
+            db.add(autotag)
+
         db.commit()
 
         log_activity(
@@ -1020,7 +1052,7 @@ def delete_project(
             details={"project_id": project_id, "name": db_project.project_name or db_project.title},
         )
 
-        return {"message": f"Project ID {project_id} marked as inactive instead of deletion."}
+        return {"message": f"Project ID {project_id} and related workflow data were removed successfully."}
 
     except HTTPException:
         raise
