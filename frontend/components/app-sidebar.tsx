@@ -18,6 +18,7 @@ import {
 } from "@/components/ui/sidebar"
 import { Button } from "@/components/ui/button"
 import Logout from "@/components/logout" // Import your Logout component
+import { TRUE_MEASURE_LOGO_URL } from "@/lib/true-measure-logo"
 
 interface User {
   name: string
@@ -121,7 +122,7 @@ export function AppSidebar() {
           <div className="flex items-center justify-center py-3 border-b border-border/40">
             <Button variant="ghost" size="icon" onClick={toggleSidebar} className="h-8 w-8 hover:bg-accent p-1">
               <img
-                src="/truemeasure-logo-v1.svg"
+                src={TRUE_MEASURE_LOGO_URL}
                 alt="true measure logo"
                 className="h-6 w-6 rounded object-contain"
               />
@@ -137,9 +138,9 @@ export function AppSidebar() {
             </Button>
             <Link to="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity cursor-pointer">
               <img
-                src="/truemeasure-logo-v1.svg"
+                src={TRUE_MEASURE_LOGO_URL}
                 alt="true measure logo"
-                className="rounded-lg object-contain"
+                className="h-8 w-auto max-w-[160px] rounded-lg object-contain"
               />
             </Link>
           </div>
