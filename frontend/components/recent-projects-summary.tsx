@@ -270,10 +270,10 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
               }}
             >
               <SelectTrigger className="w-[180px] bg-background">
-                <SelectValue placeholder="All Statuses" />
+                <SelectValue placeholder="All Status" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All Statuses</SelectItem>
+                <SelectItem value="all">All Status</SelectItem>
                 {uniqueStatuses.map((status) => (
                   <SelectItem key={status} value={status}>
                     {status}
