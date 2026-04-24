@@ -3160,7 +3160,9 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     if audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
     
-    statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.scenario_id)
+    # Order by id to preserve the same order as at save time. Ordering by scenario_id
+    # groups duplicate IDs (one row per URL in multi-URL AEP) and breaks URL mapping.
+    statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.id)
     scenarios = db.exec(statement).all()
     
     return scenarios
