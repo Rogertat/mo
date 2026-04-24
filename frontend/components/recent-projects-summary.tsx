@@ -354,7 +354,7 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
                       </div>
                     </TableCell>
                     <TableCell className="text-center min-w-[110px] w-[12%]">
-                      <Badge className={getStatusColor(getDashboardStatus(project.stage))}>
+                      <Badge className={`${getStatusColor(getDashboardStatus(project.stage))} whitespace-nowrap`}>
                         {getDashboardStatus(project.stage)}
                       </Badge>
                     </TableCell>

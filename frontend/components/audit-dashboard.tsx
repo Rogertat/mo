@@ -766,7 +766,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           {renderHealthScoreCell(project)}
         </TableCell>
         <TableCell className="text-center">
-          <Badge className={getStatusColor(projectStatus)} variant="secondary">
+          <Badge className={`${getStatusColor(projectStatus)} whitespace-nowrap`} variant="secondary">
             {projectStatus}
           </Badge>
         </TableCell>
