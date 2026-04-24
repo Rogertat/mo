@@ -867,7 +867,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 : 'hover:bg-gray-50'
             }`}
             disabled={disabled}
-            title={disabled ? disabledTitle : 'Download audit report'}
+            title={disabled ? disabledTitle : 'Download'}
           >
             <FileDown className="h-4 w-4" />
             <span className="sr-only">Download</span>
@@ -1041,13 +1041,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   ? 'No analytics implementation detected for this site'
                   : isProjectInProgress(project)
                     ? 'This audit is already in progress.'
-                    : (project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit')
+                    : (projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit')
               }
             >
-              <RefreshCw className="h-4 w-4 mr-1" />
-              {projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit'}
               <RefreshCw className="h-4 w-4" />
-              <span className="sr-only">{project.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}</span>
+              <span className="sr-only">{projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit'}</span>
             </Button>
             {renderDownloadDropdown(project, project.latest_status === 'Yet to start')}
             <Button
@@ -1055,7 +1053,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               variant="outline"
               className="w-[40px] h-[32px] p-0 justify-center"
               onClick={(e) => handleOpenControllerDialog(project, e)}
-              title="Configure scheduled audits"
+              title="Controller"
             >
               <SlidersHorizontal className="h-4 w-4" />
               <span className="sr-only">Controller</span>

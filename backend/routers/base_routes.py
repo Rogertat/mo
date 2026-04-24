@@ -59,6 +59,7 @@ router = APIRouter()
 _activity_schema_checked = False
 _integration_schema_checked = False
 _analytics_presence_index_checked = False
+_audit_schedule_schema_checked = False
 
 def _ensure_activity_schema(db: Session) -> None:
     global _activity_schema_checked
@@ -116,6 +117,28 @@ def _ensure_integration_schema(db: Session, *, force: bool = False) -> None:
             pass
     finally:
         _integration_schema_checked = True
+
+
+def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
+    """Best-effort schema check for audit controller schedules table."""
+    global _audit_schedule_schema_checked
+    if _audit_schedule_schema_checked and not force:
+        return
+    try:
+        from sqlalchemy import inspect
+        insp = inspect(db.get_bind())
+        tables = set(insp.get_table_names())
+        if "audit_schedules" not in tables:
+            import models  # ensure models are loaded
+            SQLModel.metadata.create_all(engine)
+    except Exception as e:
+        logger.warning(f"[audit-schedules] schema check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _audit_schedule_schema_checked = True
 
 
 def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> None:
