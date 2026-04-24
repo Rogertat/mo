@@ -1,4 +1,4 @@
-/** Maps audit category + scenario status to export/UI severity (FAIL only). */
+/** Maps audit category + scenario status to export/UI severity (FAIL/WARN only). */
 
 export type AuditSeverityLabel = "High" | "Medium" | "Low" | "NA"
 
@@ -7,19 +7,19 @@ export function getDarkSeverityForCategory(
   status: string | undefined
 ): AuditSeverityLabel {
   const normalizedStatus = String(status || "").toUpperCase()
-  if (normalizedStatus !== "FAIL") return "NA"
+  if (normalizedStatus !== "FAIL" && normalizedStatus !== "WARN") return "NA"
 
   const normalizedCategory = String(category || "").trim().toLowerCase()
   if (
     normalizedCategory === "tag presence audit" ||
     normalizedCategory === "library validation" ||
-    normalizedCategory === "error detection"
+    normalizedCategory === "interaction tracking audit"
   ) {
     return "High"
   }
 
   if (
-    normalizedCategory === "interaction tracking audit" ||
+    normalizedCategory === "error detection" ||
     normalizedCategory === "form & engagement tracking audit" ||
     normalizedCategory === "internal search audit"
   ) {
