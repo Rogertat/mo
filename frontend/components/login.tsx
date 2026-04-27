@@ -140,7 +140,7 @@ const Login = () => {
             Get started with analytics the right way. Define KPIs, auto-deploy tags, and validate everything with built-in tools.
           </p>
           <p className="text-lg leading-relaxed">
-            true measure is your all-in-one workspace for digital tracking.
+            TrueMeasure is your all-in-one workspace for digital tracking.
           </p>
         </div>
       </div>
