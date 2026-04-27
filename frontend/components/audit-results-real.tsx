@@ -1476,26 +1476,33 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return CATEGORY_ALIASES[key] ?? (name ? name.trim() : 'Other');
   };
 
-  // Helper: Count categories per URL group
-  const countCategoriesPerUrl = (urlGroups: Array<{ url: string; categories: Array<{ category: string }> }>): Record<string, number> => {
+  // Count issue rows by category using the same iteration data as the Issue List.
+  // "Issue" means scenario status FAIL/WARN (PASS/INFO are excluded).
+  const countScenarioIssuesByCategory = (
+    groups: Array<{ allCategories?: Array<{ category?: string; iterations?: Array<{ status?: string }> }> }>
+  ): Record<string, number> => {
     const categoryCounts: Record<string, number> = {};
 
-    urlGroups.forEach((ug) => {
-      const categoriesInUrl = new Set<string>();
-      ug.categories.forEach((cat) => {
-        categoriesInUrl.add(normalizeCategoryName(cat.category));
-      });
-      categoriesInUrl.forEach((catName) => {
-        categoryCounts[catName] = (categoryCounts[catName] || 0) + 1;
+    groups.forEach((ug) => {
+      (ug.allCategories || []).forEach((cat) => {
+        const normalizedCategory = normalizeCategoryName(cat.category);
+        const issueCount = (cat.iterations || []).filter((it) => {
+          const status = String(it?.status || "").toUpperCase();
+          return status === "FAIL" || status === "WARN";
+        }).length;
+
+        if (issueCount > 0) {
+          categoryCounts[normalizedCategory] = (categoryCounts[normalizedCategory] || 0) + issueCount;
+        }
       });
     });
 
     return categoryCounts;
   };
 
-  // Update issue categories dynamically based on urlGroups (count 1 per URL per category)
+  // Update issue categories dynamically based on scenario issue rows (FAIL/WARN)
   const dynamicIssueCategories = React.useMemo(() => {
-    const categoryCounts = countCategoriesPerUrl(urlGroups);
+    const categoryCounts = countScenarioIssuesByCategory(urlGroups);
 
     return issueCategories.map(cat => ({
       ...cat,
@@ -1554,28 +1561,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const evidenceSummary = (auditData as any)?.evidence_summary || {};
     const technicalDetails = (auditData as any)?.technical_details || {};
     
-    // Count total issues across all URLs (count failing categories per URL)
-    // This ensures we count unique (URL, category) pairs, not just unique category types
-    // For single URL: counts categories correctly
-    // For multiple URLs: counts total failing categories across all URLs
-    const countTotalIssues = () => {
-      return urlGroups.reduce((total, urlGroup) => {
-        // Count failing categories for this URL
-        return total + urlGroup.categories.length;
+    // Keep "Total Issues Found" aligned with visible issue rows:
+    // issue = scenario iteration status FAIL/WARN (PASS/INFO excluded).
+    const totalIssuesCount = urlGroups.reduce((total, urlGroup) => {
+      const issuesInGroup = (urlGroup.allCategories || []).reduce((categoryTotal, category) => {
+        const issueRows = (category.iterations || []).filter((it: any) => {
+          const status = String(it?.status || "").toUpperCase();
+          return status === "FAIL" || status === "WARN";
+        }).length;
+        return categoryTotal + issueRows;
       }, 0);
-    };
-    
-    const totalIssuesCount = countTotalIssues();
-    const persistedIssues = evidenceSummary.total_issues_found;
-    const usePersistedIssueCount =
-      typeof persistedIssues === "number" && !Number.isNaN(persistedIssues);
+      return total + issuesInGroup;
+    }, 0);
 
     return {
       totalPagesScanned: evidenceSummary.requested_pages || evidenceSummary.total_pages_scanned || auditData?.total_scenarios || 0,
       scanningTime: evidenceSummary.scanning_time || 'N/A',
-      totalIssuesFound: usePersistedIssueCount
-        ? persistedIssues
-        : totalIssuesCount || categoryIssues.length || auditData?.failed_scenarios || 0,
+      totalIssuesFound: totalIssuesCount,
       tagsDetected: evidenceSummary.tags_detected || technicalDetails.tags_detected || trackingIds.length,
       activeTags: evidenceSummary.active_tags || auditData?.passed_scenarios || 0,
       failedTags: evidenceSummary.failed_tags || auditData?.failed_scenarios || 0,
@@ -1585,7 +1587,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       errorRate: evidenceSummary.error_rate || 0,
       trackingIds: trackingIds.length > 0 ? trackingIds.join(', ') : 'N/A'
     };
-  }, [auditData, categoryIssues, trackingIds, urlGroups]);
+  }, [auditData, trackingIds, urlGroups]);
 
   // Compute benefits from recommendations
   const computedBenefits = React.useMemo(() => {
@@ -2046,10 +2048,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                           return true
                         })
                   const totalScenarios = allRows.length
-                  const failCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'FAIL').length
-                  const warnCats = allCats.filter((c: any) => String(c?.groupStatus || '').toUpperCase() === 'WARN').length
-                  const suffix = warnCats > 0 ? ` · ${warnCats} warn` : ''
-                  return `${totalScenarios} scenario(s) · ${failCats} fail${suffix}`
+                  const failScenarios = allRows.filter(
+                    (r: any) => String(r?.status || "").toUpperCase() === "FAIL"
+                  ).length
+                  const warnScenarios = allRows.filter(
+                    (r: any) => String(r?.status || "").toUpperCase() === "WARN"
+                  ).length
+                  const parts = [`${totalScenarios} scenario(s)`]
+                  if (johariFilter === "blind") {
+                    parts.push(`${warnScenarios} mistracked`)
+                  } else if (johariFilter === "hiddenUnknown") {
+                    parts.push(`${failScenarios} dark`)
+                  } else {
+                    if (failScenarios > 0) parts.push(`${failScenarios} dark`)
+                    if (warnScenarios > 0) parts.push(`${warnScenarios} mistracked`)
+                  }
+                  return parts.join(" · ")
                 })()}
               </div>
               </div>
