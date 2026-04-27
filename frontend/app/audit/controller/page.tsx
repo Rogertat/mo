@@ -24,10 +24,21 @@ function isNoAnalyticsTool(toolRaw: string): boolean {
   return String(toolRaw || "").trim().toLowerCase().includes("no analytics")
 }
 
+function parseBackendDateTime(value?: string | null): Date | null {
+  if (!value) return null
+  // Backend may return timezone-naive ISO strings. Treat those as UTC
+  // so dashboard-selected schedule times are displayed consistently.
+  const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+  const normalized = hasTimezone ? value : `${value}Z`
+  const date = new Date(normalized)
+  if (Number.isNaN(date.getTime())) return null
+  return date
+}
+
 function formatControllerDateTime(value?: string | null): string {
   if (!value) return "--"
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return "--"
+  const date = parseBackendDateTime(value)
+  if (!date) return "--"
   return date.toLocaleString(undefined, {
     year: "numeric",
     month: "short",
@@ -69,6 +80,7 @@ function formatStatusLabel(schedule: AuditSchedule): string {
   }
 
   if (!normalized) return "Scheduled"
+  if (["running", "triggered", "manual_triggered"].includes(normalized)) return "Running"
   return normalized.charAt(0).toUpperCase() + normalized.slice(1)
 }
 
@@ -234,7 +246,7 @@ export default function AuditControllerPage() {
     if (!schedule.is_active) return false
     const nextRun = schedule.next_run_at || schedule.run_at
     if (!nextRun) return false
-    const timestamp = new Date(nextRun).getTime()
+    const timestamp = parseBackendDateTime(nextRun)?.getTime() ?? Number.NaN
     return Number.isFinite(timestamp) && timestamp >= Date.now()
   }).length
   const completedScheduleCount = summarySchedules.filter((schedule) => {
@@ -417,6 +429,10 @@ export default function AuditControllerPage() {
                   </TableRow>
                 ) : schedules.length > 0 ? (
                   schedules.map((schedule) => (
+                    (() => {
+                      const normalizedStatus = String(schedule.last_status || "").trim().toLowerCase()
+                      const isScheduleRunning = ["running", "triggered", "manual_triggered"].includes(normalizedStatus)
+                      return (
                     <TableRow key={schedule.id}>
                       <TableCell className="font-medium text-xs">
                         {schedule.schedule_type === "interval_days" ? `Every ${schedule.interval_days} day(s)` : "One-time schedule"}
@@ -425,9 +441,22 @@ export default function AuditControllerPage() {
                       <TableCell className="text-xs">{formatStatusLabel(schedule)}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">
-                          {schedule.is_active ? (
+                          {isScheduleRunning ? (
                             <>
-                              <Button size="sm" variant="outline" onClick={() => handleRunScheduleNow(schedule)}>
+                              <Button size="sm" variant="outline" disabled>
+                                Running
+                              </Button>
+                              <Button size="sm" variant="destructive" onClick={() => handleStopSchedule(schedule)}>
+                                Stop
+                              </Button>
+                            </>
+                          ) : schedule.is_active ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                onClick={() => handleRunScheduleNow(schedule)}
+                              >
                                 Run now
                               </Button>
                               <Button size="sm" variant="destructive" onClick={() => handleStopSchedule(schedule)}>
@@ -440,6 +469,8 @@ export default function AuditControllerPage() {
                         </div>
                       </TableCell>
                     </TableRow>
+                      )
+                    })()
                   ))
                 ) : (
                   <TableRow>

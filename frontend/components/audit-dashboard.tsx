@@ -539,18 +539,29 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     }
   }
 
+  const parseBackendDateTime = (value?: string | null): Date | null => {
+    if (!value) return null
+    // Backend sometimes returns timezone-naive ISO strings.
+    // Treat those values as UTC to keep schedule display aligned with selected dashboard time.
+    const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+    const normalized = hasTimezone ? value : `${value}Z`
+    const date = new Date(normalized)
+    if (Number.isNaN(date.getTime())) return null
+    return date
+  }
+
   const toLocalDateTimeInput = (isoString?: string | null): string => {
     if (!isoString) return ""
-    const date = new Date(isoString)
-    if (Number.isNaN(date.getTime())) return ""
+    const date = parseBackendDateTime(isoString)
+    if (!date) return ""
     const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
     return local.toISOString().slice(0, 16)
   }
 
   const formatControllerDateTime = (value?: string | null): string => {
     if (!value) return "--"
-    const date = new Date(value)
-    if (Number.isNaN(date.getTime())) return "--"
+    const date = parseBackendDateTime(value)
+    if (!date) return "--"
     return date.toLocaleString(undefined, {
       year: "numeric",
       month: "short",
