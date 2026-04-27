@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, Body
 from fastapi.responses import Response
 from sqlmodel import Session, select, desc, delete, SQLModel
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any
 from sqlalchemy import func
 from database import get_db, engine
@@ -2648,6 +2648,71 @@ def list_project_audit_schedules(
     offset = (page - 1) * page_size
     schedules = all_schedules[offset: offset + page_size]
 
+    running_like_schedule_states = {"triggered", "manual_triggered", "running"}
+    audit_running_states = {"RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"}
+    audit_failed_states = {"FAILED", "FAIL", "ERROR"}
+    audit_cancelled_states = {"CANCELLED", "CANCELED"}
+    audit_completed_states = {"COMPLETED", "PASS", "WARN", "GOOD", "POOR", "EXCELLENT", "FAIR", "CRITICAL", "SUCCESS"}
+
+    def _normalize_audit_status(overall_status: Optional[str]) -> Optional[str]:
+        status_value = str(overall_status or "").strip().upper()
+        if not status_value:
+            return None
+        if status_value in audit_running_states:
+            return "running"
+        if status_value in audit_failed_states:
+            return "failed"
+        if status_value in audit_cancelled_states:
+            return "cancelled"
+        if status_value in audit_completed_states:
+            return "completed"
+        return None
+
+    schedules_updated = False
+    resolved_schedule_status: Dict[int, str] = {}
+    for schedule in schedules:
+        current_status = str(schedule.last_status or "scheduled").strip().lower()
+        resolved_status = current_status or "scheduled"
+        if current_status in running_like_schedule_states:
+            latest_audit = db.exec(
+                select(AnalyticsPresenceAuditDB)
+                .where(
+                    AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                    AnalyticsPresenceAuditDB.url == schedule.target_url,
+                )
+                .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+                .limit(1)
+            ).first()
+
+            # Fallback: if URL-normalization differs, use most recent audit near last_run_at.
+            if latest_audit is None and schedule.last_run_at is not None:
+                near_run_start = schedule.last_run_at - timedelta(minutes=15)
+                latest_audit = db.exec(
+                    select(AnalyticsPresenceAuditDB)
+                    .where(
+                        AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                        AnalyticsPresenceAuditDB.created_date >= near_run_start,
+                    )
+                    .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+                    .limit(1)
+                ).first()
+
+            normalized_audit_status = _normalize_audit_status(
+                latest_audit.overall_status if latest_audit else None
+            )
+            if normalized_audit_status:
+                resolved_status = normalized_audit_status
+                if current_status != normalized_audit_status:
+                    schedule.last_status = normalized_audit_status
+                    schedule.updated_date = utc_now()
+                    db.add(schedule)
+                    schedules_updated = True
+
+        resolved_schedule_status[schedule.id] = resolved_status
+
+    if schedules_updated:
+        db.commit()
+
     return {
         "project_id": project_id,
         "count": total_count,
@@ -2666,7 +2731,7 @@ def list_project_audit_schedules(
                 "interval_days": s.interval_days,
                 "next_run_at": s.next_run_at.isoformat() if s.next_run_at else None,
                 "last_run_at": s.last_run_at.isoformat() if s.last_run_at else None,
-                "last_status": s.last_status,
+                "last_status": resolved_schedule_status.get(s.id, s.last_status),
                 "is_active": s.is_active,
                 "created_date": s.created_date.isoformat(),
                 "updated_date": s.updated_date.isoformat() if s.updated_date else None,
@@ -2689,6 +2754,8 @@ def update_audit_schedule(
     if not schedule:
         raise HTTPException(status_code=404, detail="Audit schedule not found")
 
+    stopping_schedule = payload.is_active is False
+
     if payload.target_url is not None:
         schedule.target_url = payload.target_url.strip()
     if payload.audit_type is not None:
@@ -2707,7 +2774,9 @@ def update_audit_schedule(
         schedule.is_active = payload.is_active
 
     now_utc = utc_now()
-    if schedule.run_at is not None:
+    # Allow deactivating/stopping schedules even when their run_at is in the past.
+    # Past-time validation is only relevant for active schedules.
+    if schedule.is_active and schedule.run_at is not None:
         run_at_utc = schedule.run_at.astimezone(timezone.utc) if schedule.run_at.tzinfo else schedule.run_at.replace(tzinfo=timezone.utc)
         if run_at_utc < now_utc:
             raise HTTPException(status_code=400, detail="run_at cannot be in the past")
@@ -2720,6 +2789,47 @@ def update_audit_schedule(
         if not schedule.interval_days or schedule.interval_days < 1:
             raise HTTPException(status_code=400, detail="interval_days must be >= 1 for interval_days schedule")
         schedule.next_run_at = schedule.run_at or schedule.next_run_at or utc_now()
+
+    if stopping_schedule:
+        running_audit_statuses = ["RUNNING", "IN_PROGRESS", "IN PROGRESS", "QUEUED", "STARTED", "PENDING"]
+        running_audit = db.exec(
+            select(AnalyticsPresenceAuditDB)
+            .where(
+                AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                AnalyticsPresenceAuditDB.url == schedule.target_url,
+                AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
+            )
+            .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+            .limit(1)
+        ).first()
+
+        # Fallback when URL normalization differs between schedule target and audit url.
+        if running_audit is None:
+            running_audit = db.exec(
+                select(AnalyticsPresenceAuditDB)
+                .where(
+                    AnalyticsPresenceAuditDB.project_id == schedule.project_id,
+                    AnalyticsPresenceAuditDB.overall_status.in_(running_audit_statuses),
+                )
+                .order_by(desc(AnalyticsPresenceAuditDB.created_date))
+                .limit(1)
+            ).first()
+
+        if running_audit is not None:
+            try:
+                ComprehensiveAuditService.cancel_audit(running_audit.audit_session_id)
+            except Exception as exc:
+                logger.warning(
+                    "Failed to signal cancellation for audit_session_id=%s while stopping schedule_id=%s: %s",
+                    running_audit.audit_session_id,
+                    schedule.id,
+                    exc,
+                )
+            running_audit.overall_status = "CANCELLED"
+            running_audit.recommendations = ["Audit was cancelled by schedule stop action"]
+            db.add(running_audit)
+
+        schedule.last_status = "cancelled"
 
     schedule.updated_date = utc_now()
     db.add(schedule)
@@ -2774,6 +2884,9 @@ async def run_audit_schedule_now(
     )
     response = await run_analytics_presence_audit(request, db)
     schedule.last_status = "manual_triggered"
+    # Mark run start time so schedule status reconciliation can reliably
+    # match this trigger to the resulting audit record.
+    schedule.last_run_at = utc_now()
     schedule.updated_date = utc_now()
     db.add(schedule)
     db.commit()
