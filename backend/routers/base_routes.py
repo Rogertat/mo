@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect, Body
 from fastapi.responses import Response
 from sqlmodel import Session, select, desc, delete, SQLModel
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import List, Optional, Dict, Any
 from sqlalchemy import func
 from database import get_db, engine
@@ -2562,6 +2562,12 @@ def create_audit_schedule(
     if payload.schedule_type == "interval_days" and (not payload.interval_days or payload.interval_days < 1):
         raise HTTPException(status_code=400, detail="interval_days must be >= 1 for interval_days schedule")
 
+    now_utc = utc_now()
+    if payload.run_at is not None:
+        run_at_utc = payload.run_at.astimezone(timezone.utc) if payload.run_at.tzinfo else payload.run_at.replace(tzinfo=timezone.utc)
+        if run_at_utc < now_utc:
+            raise HTTPException(status_code=400, detail="run_at cannot be in the past")
+
     next_run_at = payload.run_at
     if payload.schedule_type == "interval_days":
         # Start recurring schedule from explicit run_at (if provided) else immediately.
@@ -2699,6 +2705,12 @@ def update_audit_schedule(
         schedule.interval_days = payload.interval_days
     if payload.is_active is not None:
         schedule.is_active = payload.is_active
+
+    now_utc = utc_now()
+    if schedule.run_at is not None:
+        run_at_utc = schedule.run_at.astimezone(timezone.utc) if schedule.run_at.tzinfo else schedule.run_at.replace(tzinfo=timezone.utc)
+        if run_at_utc < now_utc:
+            raise HTTPException(status_code=400, detail="run_at cannot be in the past")
 
     if schedule.schedule_type == "once":
         if not schedule.run_at:
