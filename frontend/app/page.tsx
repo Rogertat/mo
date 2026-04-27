@@ -41,6 +41,7 @@ import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
 import { useToast } from "@/components/ui/use-toast";
 import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
+import { TRUE_MEASURE_LOGO_URL } from "@/lib/true-measure-logo";
 import { ScanResultStep } from "@/components/scan-result-step";
 import { AuditDepthDialog } from "@/components/audit-depth-dialog";
 import { AuditApiService } from "@/lib/audit-api";
@@ -1165,7 +1166,14 @@ export default function Dashboard() {
     <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       {/* Welcome Text Section - Above Container */}
       <div className="flex flex-col space-y-2 mb-6">
-        <h2 className="text-2xl font-bold tracking-tight">Welcome to Truemeasure</h2>
+        <div className="flex items-end gap-2">
+          <span className="text-2xl font-bold tracking-tight leading-none">Welcome to</span>
+          <img
+            src={TRUE_MEASURE_LOGO_URL}
+            alt="TrueMeasure"
+            className="h-8 w-auto max-w-[220px] object-contain relative top-[1px]"
+          />
+        </div>
         <p className="text-muted-foreground">
           Automate and Optimize Digital Analytics Implementation
         </p>
@@ -1353,7 +1361,14 @@ export default function Dashboard() {
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between text-xl font-semibold">
-              Welcome to Truemeasure
+              <div className="flex items-center gap-2">
+                <span>Welcome to</span>
+                <img
+                  src={TRUE_MEASURE_LOGO_URL}
+                  alt="TrueMeasure"
+                  className="h-8 w-auto max-w-[220px] object-contain"
+                />
+              </div>
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
               Start by selecting or creating a project. Once your project is

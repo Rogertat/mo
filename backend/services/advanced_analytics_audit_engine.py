@@ -38,7 +38,7 @@ def _has_running_event_loop() -> bool:
         return False
 
 class AdvancedAnalyticsAuditEngine:
-    """Advanced analytics audit engine for Adobe Analytics detection"""
+    """Advanced analytics audit engine for Adobe Analytics detection."""
     CTA_ANALYSIS_TIMEOUT_SECONDS = 360
     
     def __init__(self, db: Session, shared_browser=None, shared_context=None, audit_type: str = "launch"):
@@ -1836,7 +1836,7 @@ class AdvancedAnalyticsAuditEngine:
         candidates: List[Dict[str, Any]] = []
         seen_keys: set = set()
 
-        MAX_CTA_CLICKS = 25  # practical upper bound to avoid long/flaky runs
+        MAX_CTA_CLICKS = 5  # keep GTM CTA audits focused on top 5 strongest candidates
         
         for i in range(total):
             button = locator.nth(i)
@@ -1877,14 +1877,22 @@ class AdvancedAnalyticsAuditEngine:
                 )
                 continue
 
-            # Dedupe by (text + resolved href) rather than text only.
+            # Dedupe by (text + href). For no-href CTAs, include structure so
+            # one cloned/incorrect "Book..." variant does not suppress another.
             resolved_href = ""
             if href:
                 try:
                     resolved_href = self._resolved_href_for_cta(url, href)
                 except Exception:
                     resolved_href = href
-            dedupe_key = f"{text_lower}::{(resolved_href or href or '').strip().lower()}"
+            href_part = (resolved_href or href or "").strip().lower()
+            if href_part:
+                dedupe_key = f"{text_lower}::{href_part}"
+            else:
+                # Structural variant for no-href elements.
+                cls_sig = re.sub(r"\s+", " ", class_lower).strip()
+                cls_sig = "|".join(sorted(set([c for c in cls_sig.split(" ") if c][:4])))
+                dedupe_key = f"{text_lower}::{tag}|{role}|{type_attr}|{data_cta}|{cls_sig}"
             if dedupe_key in seen_keys:
                 skipped_duplicate += 1
                 audit_log.info(f"Skipped duplicate CTA: '{button_text}' (text+href already included)")
@@ -1906,12 +1914,24 @@ class AdvancedAnalyticsAuditEngine:
                 "valid_href": valid_href,
                 "tag": tag,
                 "role": role,
+                "locator_nth": i,
             })
 
-        # Click the best-ranked CTAs first (more likely to be “real”).
-        # Stable sort: score desc, valid href first, then text (deterministic run-to-run)
+        # Click the best-ranked CTAs first (more likely to be "real").
+        # Prioritize highest-value CTAs (e.g., "Book a Discovery Call") before generic
+        # score sorting so modal/page state changes do not hide them later.
+        def _cta_priority_bucket(text: str) -> int:
+            t = (text or "").strip().lower()
+            if "book a discovery call" in t:
+                return 3
+            if any(k in t for k in ("book", "schedule", "demo", "talk", "contact", "start")):
+                return 2
+            return 1
+
+        # Stable sort: priority, score desc, valid href first, then text/href
         candidates.sort(
             key=lambda x: (
+                int(_cta_priority_bucket(x.get("text") or "")),
                 int(x.get("score", 0)),
                 1 if x.get("valid_href") else 0,
                 (x.get("text") or "").strip().lower(),
@@ -1945,7 +1965,19 @@ class AdvancedAnalyticsAuditEngine:
                 # Re-locate the CTA fresh on the current page
                 btn = None
                 escaped_text = text.replace('"', '\\"')
-                if href:
+                locator_nth = cta.get("locator_nth")
+
+                # 1) Prefer the original ranked locator instance when still viable.
+                try:
+                    if isinstance(locator_nth, int):
+                        preferred = locator.nth(locator_nth)
+                        if await preferred.is_visible(timeout=400):
+                            btn = preferred
+                except Exception:
+                    pass
+
+                # 2) Resolve by href for anchor CTAs.
+                if btn is None and href:
                     # Prefer href match (most stable), fall back to text match.
                     escaped_href = href.replace('"', '\\"')
                     btn = page.locator(f'a[href="{escaped_href}"]').first
@@ -1954,10 +1986,39 @@ class AdvancedAnalyticsAuditEngine:
                             btn = page.locator(f'a[href*="{escaped_href}"]').first
                     except Exception:
                         btn = page.locator(f'a[href*="{escaped_href}"]').first
+                # 3) Scan same-text candidates and prefer visible + in-viewport match.
                 if btn is None:
-                    btn = page.locator(
+                    all_matches = page.locator(
                         f'button:has-text("{escaped_text}"), a:has-text("{escaped_text}"), [role="button"]:has-text("{escaped_text}")'
-                    ).first
+                    )
+                    picked = None
+                    try:
+                        count = await all_matches.count()
+                    except Exception:
+                        count = 0
+                    for idx in range(count):
+                        cand = all_matches.nth(idx)
+                        try:
+                            if not await cand.is_visible(timeout=200):
+                                continue
+                            in_viewport = await cand.evaluate(
+                                """(el) => {
+                                    try {
+                                      const r = el.getBoundingClientRect();
+                                      const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+                                      const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+                                      return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+                                    } catch (e) { return false; }
+                                }"""
+                            )
+                            if in_viewport:
+                                picked = cand
+                                break
+                            if picked is None:
+                                picked = cand
+                        except Exception:
+                            continue
+                    btn = picked or all_matches.first
 
                 # Capture signature for Excel/debugging before click (identifies which instance).
                 sig_lines: List[str] = []
@@ -1982,14 +2043,35 @@ class AdvancedAnalyticsAuditEngine:
                     except Exception:
                         return False
 
+                # Bring CTA into viewport before click, then prefer regular click.
+                try:
+                    await btn.evaluate(
+                        """(el) => {
+                            try { el.scrollIntoView({behavior: 'instant', block: 'center', inline: 'center'}); } catch (e) {}
+                        }"""
+                    )
+                except Exception:
+                    pass
+                try:
+                    await btn.scroll_into_view_if_needed(timeout=1500)
+                except Exception:
+                    pass
+
                 try:
                     # Some sites load GTM/GA4 late (5–6s+). Give enough buffer.
                     async with page.expect_request(_is_ga4_req, timeout=12000):
-                        await btn.click(timeout=5000, force=True)
+                        await btn.click(timeout=5000)
                 except Exception:
-                    # If no GA4 request is observed within timeout, still perform the click
-                    # and fall back to passive capture.
-                    await btn.click(timeout=5000, force=True)
+                    # If normal click is blocked/intercepted, retry with force.
+                    try:
+                        async with page.expect_request(_is_ga4_req, timeout=7000):
+                            await btn.click(timeout=5000, force=True)
+                    except Exception:
+                        # Last fallback: click even without network request signal.
+                        try:
+                            await btn.click(timeout=5000)
+                        except Exception:
+                            await btn.click(timeout=5000, force=True)
                 actually_clicked += 1
                 # Adaptive post-click observation window:
                 # - detect delayed GA4 collect hits
@@ -3685,7 +3767,7 @@ class AdvancedAnalyticsAuditEngine:
                 else (detection_results.get("challenge_signals", []) if challenge_detected else [])
             ),
             "details": (
-                "Adobe Analytics beacons found"
+                f"Found {len(detection_results.get('ss_beacon_urls', []))} Adobe Analytics beacons"
                 if detection_results['adobe_analytics_beacons']
                 else (
                     f"Beacon detection inconclusive due to challenge/interstitial response. {challenge_reason}"
@@ -3791,7 +3873,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_id": "multiple_server_calls",
                 "scenario_title": "Multiple Server Call Analysis",
                 "status": "FAIL" if detection_results['multiple_server_call_analysis']['severity'] == 'CRITICAL' else "WARN",
-                "evidence": ["Multiple Adobe Analytics beacons observed in the audit window."],
+                "evidence": [f"Total beacons: {detection_results['multiple_server_call_analysis']['total_beacons']}"],
                 "details": f"Root cause: {detection_results['multiple_server_call_analysis']['root_cause']}",
                 "recommendation": "; ".join(detection_results['multiple_server_call_analysis']['recommendations'][:2])
             })
@@ -3800,7 +3882,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_id": "multiple_server_calls",
                 "scenario_title": "Multiple Server Call Analysis",
                 "status": "PASS",
-                "evidence": ["Adobe Analytics beacons found."],
+                "evidence": ["Single beacon detected - optimal configuration"],
                 "details": "No multiple server call issues detected",
                 "recommendation": "Adobe Analytics beacon configuration is optimal"
             })
@@ -3866,11 +3948,15 @@ class AdvancedAnalyticsAuditEngine:
                 unique_pagenames.append(normalized)
                 seen_pagenames.add(normalized)
         
+        # Calculate counts
         unique_count = len(unique_pagenames)
+        total_count = len(all_pagenames)
         
         # Build details string showing unique count and names
         if unique_pagenames:
             details_text = f"Found {unique_count} unique PageName(s)"
+            if total_count > unique_count:
+                details_text += f" (from {total_count} total beacon(s))"
             details_text += f": {', '.join(unique_pagenames)}"
         else:
             details_text = "No PageName found in beacons"
@@ -3883,6 +3969,33 @@ class AdvancedAnalyticsAuditEngine:
             "details": details_text,  # Display only unique pagenames
             "recommendation": "PageName is properly configured" if unique_count > 0 else "Add PageName to Adobe Analytics configuration"
         })
+        
+        # Button Click Tracking (CTA Analysis)
+        if cta_results:
+            # Create a summary scenario for Button Click Tracking
+            success_rate = (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
+            scenarios.append({
+                "scenario_id": "button_click_tracking",
+                "scenario_title": "Button Click Tracking",
+                "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
+                "evidence": [
+                    f"Total interactions: {cta_results['total_interactions']}",
+                    f"Successful interactions: {cta_results['successful_interactions']}",
+                    f"Success rate: {success_rate:.1f}%",
+                    f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}"
+                ],
+                "details": f"Button click tracking analysis completed with {success_rate:.1f}% success rate",
+                "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
+            })
+        else:
+            scenarios.append({
+                "scenario_id": "button_click_tracking",
+                "scenario_title": "Button Click Tracking",
+                "status": "WARN",
+                "evidence": ["CTA tracking analysis returned no results (engine did not run or failed silently)"],
+                "details": "CTA tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
+                "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate link/click tracking manually for this page."
+            })
         
         # Scroll Depth Tracking
         scenarios.append(self._build_scroll_depth_scenario(scroll_results))
@@ -3922,66 +4035,60 @@ class AdvancedAnalyticsAuditEngine:
         else:
             status = "FAIL"
 
-        # Unified 25/50/75/100 milestone display (yes = depth observed at or above that threshold).
-        milestone_keys = ("25", "50", "75", "100")
-        raw_ms: Dict[str, Any] = {}
-        if audit_mode == "gtm":
-            raw_ms = dict(scroll_results.get("ga4_scroll_milestones") or {})
-        elif aa_pev2_scroll > 0:
-            raw_ms = dict(scroll_results.get("adobe_aa_scroll_milestones") or {})
-        elif websdk_scroll > 0:
-            raw_ms = dict(scroll_results.get("websdk_scroll_milestones") or {})
-        milestone_bools = {k: bool(raw_ms.get(k)) for k in milestone_keys}
-        milestone_line = "Milestones — " + ", ".join(
-            f"{k}%: {'yes' if milestone_bools[k] else 'no'}" for k in milestone_keys
-        )
-        accuracy_head = "Scroll depth: Accurate." if status == "PASS" else "Scroll depth: Mistracked."
-
         if status == "PASS":
-            details = f"{accuracy_head} {milestone_line}"
+            details = "Scroll depth analysis completed"
             if audit_mode == "gtm" and ga4_ms_summary:
-                details = f"{details} ({ga4_ms_summary})"
+                details = f"{details}. {ga4_ms_summary}"
             elif aa_pev2_scroll > 0 and aa_ms_summary:
-                details = f"{details} ({aa_ms_summary})"
+                details = f"{details}. {aa_ms_summary}"
             elif websdk_scroll > 0 and ws_ms_summary:
-                details = f"{details} ({ws_ms_summary})"
+                details = f"{details}. {ws_ms_summary}"
         elif status == "WARN":
-            details = (
-                f"{accuracy_head} {milestone_line} "
-                "Partial scroll-depth coverage or scroll hits without full 25/50/75/100% milestone confirmation."
-            )
+            details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
             if audit_mode == "gtm" and ga4_ms_summary:
-                details = f"{details} ({ga4_ms_summary})"
+                details = f"{details} {ga4_ms_summary}"
             elif aa_pev2_scroll > 0 and aa_ms_summary:
-                details = f"{details} ({aa_ms_summary})"
+                details = f"{details} {aa_ms_summary}"
             elif websdk_scroll > 0 and ws_ms_summary:
-                details = f"{details} ({ws_ms_summary})"
+                details = f"{details} {ws_ms_summary}"
         else:
             if audit_mode == "gtm" and ga4_scroll > 0:
                 details = (
-                    f"{accuracy_head} {milestone_line} "
-                    "Scroll-classified GA4 hits were seen but depth milestones were not confirmed as expected."
+                    "Scroll-classified GA4 hits were seen but no 25/50/75/100% depth milestones were confirmed. "
+                    + (ga4_ms_summary or "Milestone summary unavailable.")
                 )
             elif audit_mode == "adobe_launch" and aa_scroll > 0 and aa_pev2_scroll == 0:
                 details = (
-                    f"{accuracy_head} {milestone_line} "
-                    "Adobe /b/ss/ calls were seen while scrolling, but no beacon had pev2 indicating a scroll depth hit."
+                    "Scroll depth analysis: Adobe /b/ss/ calls were seen while scrolling, "
+                    "but no beacon had pev2 indicating a scroll hit (e.g. pev2=scroll 75). "
+                    f"AA /b/ss/ calls={aa_scroll}, pev2 scroll hits={aa_pev2_scroll}."
                 )
             else:
                 details = (
-                    f"{accuracy_head} {milestone_line} "
-                    "No scroll-depth tracking signals matched the audit criteria after automated scrolling."
+                    "Scroll depth analysis failed: no scroll-depth tracking beacons were detected "
+                    "after automated scrolling. "
+                    f"Scroll events captured={scroll_events}, "
+                    f"Adobe Analytics scroll calls={aa_scroll}, "
+                    f"Web SDK scroll calls={websdk_scroll}."
+                    f" GA4 scroll calls={ga4_scroll}."
                 )
 
-        evidence = [accuracy_head, milestone_line]
+        evidence = [
+            f"Scroll events: {scroll_events}",
+            f"Adobe Analytics: {aa_scroll}",
+            f"Adobe Analytics pev2 scroll: {aa_pev2_scroll}",
+            f"WebSDK: {websdk_scroll}",
+            f"GA4: {ga4_scroll}",
+            f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
+        ]
         if audit_mode == "gtm":
             if ga4_ms_summary:
-                evidence.append(ga4_ms_summary)
+                evidence.append(f"GA4 depth milestones: {ga4_ms_summary}")
         else:
             if aa_pev2_scroll > 0 and aa_ms_summary:
-                evidence.append(aa_ms_summary)
+                evidence.append(f"Adobe AA pev2 depth milestones: {aa_ms_summary}")
             elif websdk_scroll > 0 and ws_ms_summary:
-                evidence.append(ws_ms_summary)
+                evidence.append(f"WebSDK depth milestones: {ws_ms_summary}")
 
         rec_pass = "Scroll tracking is working properly"
         rec_warn = (
