@@ -28,7 +28,7 @@ interface User {
 
 export function AppSidebar() {
   const pathname = useLocation().pathname
-  const { toggleSidebar, state, setOpen } = useSidebar()
+  const { toggleSidebar, state, setOpen, isMobile } = useSidebar()
   const [user, setUser] = useState<User | null>(null)
   
   // Check if sidebar is collapsed
@@ -41,6 +41,18 @@ export function AppSidebar() {
       setOpen(true)
     }
     // Removed the auto-close behavior - sidebar should stay open during navigation
+  }
+
+  const handleSidebarMouseEnter = () => {
+    if (!isMobile && collapsed) {
+      setOpen(true)
+    }
+  }
+
+  const handleSidebarMouseLeave = () => {
+    if (!isMobile) {
+      setOpen(false)
+    }
   }
 
   // Get user data from localStorage
@@ -115,7 +127,11 @@ export function AppSidebar() {
   }
 
   return (
-    <Sidebar collapsible="icon">
+    <Sidebar
+      collapsible="icon"
+      onMouseEnter={handleSidebarMouseEnter}
+      onMouseLeave={handleSidebarMouseLeave}
+    >
       <SidebarHeader>
         {collapsed ? (
           // Collapsed state - centered logo as toggle button
