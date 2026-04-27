@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal, FileSearch } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -109,6 +109,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [controllerIntervalDays, setControllerIntervalDays] = useState<number>(7)
   const [controllerAuditType, setControllerAuditType] = useState<string>("launch")
   const [controllerAuditDepth, setControllerAuditDepth] = useState<string>("single")
+  const [controllerRunAtError, setControllerRunAtError] = useState<string>("")
   const [controllerScheduleFilter, setControllerScheduleFilter] = useState<"all" | "active" | "inactive">("all")
   const [controllerSchedulesPage, setControllerSchedulesPage] = useState<number>(1)
   const [controllerSchedulesPageSize] = useState<number>(5)
@@ -337,6 +338,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return tool.includes("no analytics")
   }
 
+  const inferAuditTypeFromProjectTool = (project: AuditProjectItem): "launch" | "aep_websdk" | "gtm" => {
+    const tool = String((project as any)?.project_analytics_tool || "").trim().toLowerCase()
+    if (!tool) return "launch"
+    if (tool.includes("google tag manager") || tool === "gtm") return "gtm"
+    if (tool.includes("web sdk") || tool.includes("aep")) return "aep_websdk"
+    if (tool.includes("adobe analytics") || tool.includes("launch")) return "launch"
+    return "launch"
+  }
+
   const handleOpenTrends = (project: any) => (e: React.MouseEvent) => {
     e.stopPropagation()
     if (!project?.id) return
@@ -537,6 +547,41 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return local.toISOString().slice(0, 16)
   }
 
+  const formatControllerDateTime = (value?: string | null): string => {
+    if (!value) return "--"
+    const date = new Date(value)
+    if (Number.isNaN(date.getTime())) return "--"
+    return date.toLocaleString(undefined, {
+      year: "numeric",
+      month: "short",
+      day: "2-digit",
+      hour: "numeric",
+      minute: "2-digit",
+      hour12: true,
+    })
+  }
+
+  const getScheduleTimingLabel = (schedule: AuditSchedule): string => {
+    if (schedule.schedule_type === "interval_days") {
+      return `Next run: ${formatControllerDateTime(schedule.next_run_at || schedule.run_at)}`
+    }
+    if (schedule.last_run_at) {
+      return `Ran at: ${formatControllerDateTime(schedule.last_run_at)}`
+    }
+    return `Scheduled at: ${formatControllerDateTime(schedule.run_at || schedule.next_run_at)}`
+  }
+
+  const nowLocalDateTimeInput = (): string => {
+    const now = new Date()
+    const local = new Date(now.getTime() - now.getTimezoneOffset() * 60000)
+    return local.toISOString().slice(0, 16)
+  }
+
+  const isPastDateTimeInput = (value: string): boolean => {
+    if (!value) return false
+    return new Date(value).getTime() < Date.now()
+  }
+
   const activeSchedulesForProject = (projectId: number): AuditSchedule[] =>
     (controllerSchedules[projectId] || []).filter((schedule) => schedule.is_active)
 
@@ -563,31 +608,21 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
   const handleOpenControllerDialog = async (project: AuditProjectItem, e: React.MouseEvent) => {
     e.stopPropagation()
-    setControllerProject(project)
-    setShowControllerDialog(true)
-    setControllerTargetUrl(String(project.project_domain_url || ""))
-    setControllerScheduleType("once")
-    setControllerRunAt("")
-    setControllerIntervalDays(7)
-    setControllerAuditType("launch")
-    setControllerAuditDepth("single")
-    setControllerScheduleFilter("all")
-    setControllerSchedulesPage(1)
-    setControllerSchedulesTotalPages(1)
-    setControllerSchedulesTotalCount(0)
-    setIsControllerLoading(true)
-    try {
-      await loadProjectSchedules(project.id, 1, "all")
-    } catch (error) {
-      console.error("Error loading audit controller schedules:", error)
+    if (isNoAnalyticsProject(project)) {
       toast({
-        title: "Failed to load schedules",
-        description: "Unable to load audit controller schedule details.",
+        title: "Controller unavailable",
+        description: "No analytics implementation detected for this site.",
         variant: "destructive",
       })
-    } finally {
-      setIsControllerLoading(false)
+      return
     }
+    const params = new URLSearchParams({
+      projectId: String(project.id),
+      projectName: String(project.title || project.project_name || "Project"),
+      targetUrl: String(project.project_domain_url || ""),
+      analyticsTool: String(project.project_analytics_tool || ""),
+    })
+    navigate(`/audit/controller?${params.toString()}`)
   }
 
   const handleCreateSchedule = async () => {
@@ -608,6 +643,16 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       })
       return
     }
+    if (controllerRunAt && isPastDateTimeInput(controllerRunAt)) {
+      toast({
+        title: "Invalid date/time",
+        description: "Schedule time cannot be in the past.",
+        variant: "destructive",
+      })
+      setControllerRunAtError("Past time is not allowed.")
+      return
+    }
+    setControllerRunAtError("")
     if (controllerScheduleType === "interval_days" && (!controllerIntervalDays || controllerIntervalDays < 1)) {
       toast({
         title: "Invalid interval",
@@ -938,7 +983,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Button 
               size="sm" 
               variant="outline" 
-              className="w-[40px] h-[32px] p-0 justify-center"
+              className="w-[95px] justify-center"
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, url)
@@ -952,10 +997,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     : `Start audit for ${label} URL`
               }
             >
-              <RefreshCw className="h-4 w-4" />
-              <span className="sr-only">Audit</span>
+              <RefreshCw className="h-4 w-4 mr-1" />
+              Audit
             </Button>
-            {renderDownloadDropdown(project, true)}
           </div>
         </TableCell>
       </TableRow>
@@ -971,7 +1015,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const scheduleSummary = hasActiveSchedule
       ? activeSchedules[0].schedule_type === "interval_days"
         ? `Every ${activeSchedules[0].interval_days} day(s)`
-        : `At ${toLocalDateTimeInput(activeSchedules[0].next_run_at || activeSchedules[0].run_at)}`
+        : `At ${formatControllerDateTime(activeSchedules[0].next_run_at || activeSchedules[0].run_at)}`
       : null
     const projectStatus = getResolvedProjectStatus(project)
     return (
@@ -1030,7 +1074,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Button 
               size="sm" 
               variant="outline" 
-              className="w-[40px] h-[32px] p-0 justify-center"
+              className="w-[95px] justify-center"
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, project.project_domain_url)
@@ -1041,22 +1085,22 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   ? 'No analytics implementation detected for this site'
                   : isProjectInProgress(project)
                     ? 'This audit is already in progress.'
-                    : (projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit')
+                    : 'Audit'
               }
             >
-              <RefreshCw className="h-4 w-4" />
-              <span className="sr-only">{projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit'}</span>
+              <FileSearch className="h-4 w-4 mr-1" />
+              Audit
             </Button>
-            {renderDownloadDropdown(project, project.latest_status === 'Yet to start')}
             <Button
               size="sm"
               variant="outline"
-              className="w-[40px] h-[32px] p-0 justify-center"
+              className="w-[95px] justify-center"
               onClick={(e) => handleOpenControllerDialog(project, e)}
-              title="Controller"
+              disabled={noAnalytics}
+              title={noAnalytics ? "No analytics implementation detected for this site" : "Schedule"}
             >
-              <SlidersHorizontal className="h-4 w-4" />
-              <span className="sr-only">Controller</span>
+              <SlidersHorizontal className="h-4 w-4 mr-1" />
+              Schedule
             </Button>
             {project.latest_status === 'In Progress' && (
               <Button
@@ -1604,8 +1648,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               <Input
                 type="datetime-local"
                 value={controllerRunAt}
-                onChange={(e) => setControllerRunAt(e.target.value)}
+                onChange={(e) => {
+                  const next = e.target.value
+                  if (next && isPastDateTimeInput(next)) {
+                    setControllerRunAtError("Past time is not allowed.")
+                    return
+                  }
+                  setControllerRunAtError("")
+                  setControllerRunAt(next)
+                }}
+                min={nowLocalDateTimeInput()}
+                className={controllerRunAtError ? "border-red-500 focus-visible:ring-red-500" : ""}
               />
+              {controllerRunAtError ? (
+                <p className="text-xs text-red-600">{controllerRunAtError}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground">Only current/future date-time can be selected.</p>
+              )}
             </div>
             <div className="space-y-1">
               <label className="text-sm font-medium">Interval (days)</label>
@@ -1677,7 +1736,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                           : "One-time schedule"}
                       </p>
                       <p className="text-muted-foreground">
-                        Next run: {toLocalDateTimeInput(schedule.next_run_at || schedule.run_at) || "--"} | Status: {schedule.last_status || "scheduled"}
+                        {getScheduleTimingLabel(schedule)} | Status: {schedule.last_status || "scheduled"}
                       </p>
                     </div>
                     <div className="flex gap-1">
