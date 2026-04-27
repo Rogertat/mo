@@ -1178,6 +1178,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const requestedUrls = Array.isArray(technicalDetails.requested_urls)
       ? technicalDetails.requested_urls
       : [];
+    const normalizedRequestedUrls = requestedUrls
+      .map((rawUrl: string) => normalizeUrl(rawUrl))
+      .filter(Boolean);
+    const requestedUrlSet = new Set(normalizedRequestedUrls);
+    const hasRequestedUrlScope = requestedUrlSet.size > 0;
 
     // Seed all requested/discovered URLs so UI shows all attempted pages,
     // including URLs that failed and produced no scenario rows.
@@ -1190,6 +1195,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     
     (scenariosForDisplay || []).forEach((s, index) => {
       const url = normalizeUrl(getSourceUrlForScenario(s, index));
+      if (hasRequestedUrlScope && !requestedUrlSet.has(url)) return;
       if (!byUrl[url]) byUrl[url] = [];
       byUrl[url].push(s);
     });
@@ -1345,6 +1351,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     if (failedUrlDetails && Array.isArray(failedUrlDetails)) {
       failedUrlDetails.forEach((failed: { url: string; error?: string }) => {
         const failedUrl = normalizeUrl(failed?.url?.trim() || '');
+        if (hasRequestedUrlScope && !requestedUrlSet.has(failedUrl)) return;
         if (failedUrl && !groups.some((g) => normalizeUrl(g.url) === failedUrl)) {
           groups.push({
             url: failedUrl,
@@ -1371,7 +1378,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       });
     }
 
-    return groups;
+    if (!hasRequestedUrlScope) return groups;
+
+    return groups.filter((group) => requestedUrlSet.has(normalizeUrl(group.url)));
   }, [scenariosForDisplay, auditData, mapScenarioToCategory]);
 
   // Expand URL boxes
