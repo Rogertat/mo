@@ -268,9 +268,9 @@ export default function AuditControllerPage() {
       <div className="space-y-1">
         <Button variant="ghost" onClick={() => navigate("/audit")} className="mb-2 px-0">
           <ArrowLeft className="mr-2 h-4 w-4" />
-          Back to Dashboard
+          Back to Audit Dashboard
         </Button>
-        <h2 className="text-xl md:text-2xl font-bold tracking-tight">Audit Controller</h2>
+        <h2 className="text-xl md:text-2xl font-bold tracking-tight">Audit Scheduler</h2>
         <p className="text-sm text-muted-foreground">
           Schedule one-time or recurring audits for {projectName}.
         </p>
@@ -318,87 +318,94 @@ export default function AuditControllerPage() {
         </Card>
       </div>
 
-      <p className="text-sm font-semibold text-black">
-        Fill this form to create and manage your audit schedule.
-      </p>
+      <div className="space-y-4">
+        <div className="rounded-md border border-gray-200 bg-background overflow-hidden">
+          <div className="border-b border-gray-200 px-4 py-3">
+            <p className="text-sm font-semibold text-gray-900">Schedule Management</p>
+            <p className="text-xs text-muted-foreground">
+              Fill this form to create and manage your audit schedule.
+            </p>
+          </div>
+          <div className="p-4 space-y-4">
+            <p className="text-sm font-semibold text-gray-900">Create Schedule</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Target URL</label>
+              <Input
+                value={targetUrl}
+                readOnly
+                disabled
+                placeholder="https://example.com"
+                className="bg-muted text-muted-foreground cursor-not-allowed"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Schedule Type</label>
+              <select className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm" value={scheduleType} onChange={(e) => setScheduleType(e.target.value as "once" | "interval_days")}>
+                <option value="once">One-time</option>
+                <option value="interval_days">Recurring (days)</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Date & Time</label>
+              <Input
+                type="datetime-local"
+                value={runAt}
+                onChange={(e) => {
+                  const next = e.target.value
+                  if (next && isPastDateTimeInput(next)) {
+                    setRunAtError("Past time is not allowed.")
+                    return
+                  }
+                  setRunAtError("")
+                  setRunAt(next)
+                }}
+                min={nowLocalDateTimeInput()}
+                className={runAtError ? "border-red-500 focus-visible:ring-red-500" : ""}
+              />
+              {runAtError ? (
+                <p className="text-xs text-red-600">{runAtError}</p>
+              ) : (
+                <p className="text-xs text-muted-foreground">Only current/future date-time can be selected.</p>
+              )}
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Interval (days)</label>
+              <Input type="number" min={1} value={intervalDays} onChange={(e) => setIntervalDays(Number(e.target.value))} disabled={scheduleType !== "interval_days"} />
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Audit Type</label>
+              <select className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm" value={auditType} onChange={(e) => setAuditType(e.target.value)}>
+                <option value="launch">Launch</option>
+                <option value="aep_websdk">AEP Web SDK</option>
+                <option value="gtm">GTM</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="text-sm font-medium">Audit Depth</label>
+              <select className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm" value={auditDepth} onChange={(e) => setAuditDepth(e.target.value)}>
+                <option value="single">Single page</option>
+                <option value="10">10 pages</option>
+                <option value="25">25 pages</option>
+                <option value="50">50 pages</option>
+                <option value="100">100 pages</option>
+                <option value="all">All pages</option>
+              </select>
+            </div>
+          </div>
 
-      <div className="rounded-md border border-gray-200 p-4 space-y-4">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="space-y-1">
-            <label className="text-sm font-medium">Target URL</label>
-            <Input
-              value={targetUrl}
-              readOnly
-              disabled
-              placeholder="https://example.com"
-              className="bg-muted text-muted-foreground cursor-not-allowed"
-            />
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" onClick={() => navigate("/audit")}>
+              Close
+            </Button>
+            <Button onClick={handleCreateSchedule} disabled={disableCreate}>
+              {isSaving ? "Saving..." : "Create Schedule"}
+            </Button>
           </div>
-          <div className="space-y-1">
-            <label className="text-sm font-medium">Schedule Type</label>
-            <select className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm" value={scheduleType} onChange={(e) => setScheduleType(e.target.value as "once" | "interval_days")}>
-              <option value="once">One-time</option>
-              <option value="interval_days">Recurring (days)</option>
-            </select>
-          </div>
-          <div className="space-y-1">
-            <label className="text-sm font-medium">Date & Time</label>
-            <Input
-              type="datetime-local"
-              value={runAt}
-              onChange={(e) => {
-                const next = e.target.value
-                if (next && isPastDateTimeInput(next)) {
-                  setRunAtError("Past time is not allowed.")
-                  return
-                }
-                setRunAtError("")
-                setRunAt(next)
-              }}
-              min={nowLocalDateTimeInput()}
-              className={runAtError ? "border-red-500 focus-visible:ring-red-500" : ""}
-            />
-            {runAtError ? (
-              <p className="text-xs text-red-600">{runAtError}</p>
-            ) : (
-              <p className="text-xs text-muted-foreground">Only current/future date-time can be selected.</p>
-            )}
-          </div>
-          <div className="space-y-1">
-            <label className="text-sm font-medium">Interval (days)</label>
-            <Input type="number" min={1} value={intervalDays} onChange={(e) => setIntervalDays(Number(e.target.value))} disabled={scheduleType !== "interval_days"} />
-          </div>
-          <div className="space-y-1">
-            <label className="text-sm font-medium">Audit Type</label>
-            <select className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm" value={auditType} onChange={(e) => setAuditType(e.target.value)}>
-              <option value="launch">Launch</option>
-              <option value="aep_websdk">AEP Web SDK</option>
-              <option value="gtm">GTM</option>
-            </select>
-          </div>
-          <div className="space-y-1">
-            <label className="text-sm font-medium">Audit Depth</label>
-            <select className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm" value={auditDepth} onChange={(e) => setAuditDepth(e.target.value)}>
-              <option value="single">Single page</option>
-              <option value="10">10 pages</option>
-              <option value="25">25 pages</option>
-              <option value="50">50 pages</option>
-              <option value="100">100 pages</option>
-              <option value="all">All pages</option>
-            </select>
           </div>
         </div>
 
-        <div className="flex justify-end gap-2">
-          <Button variant="outline" onClick={() => navigate("/audit")}>
-            Close
-          </Button>
-          <Button onClick={handleCreateSchedule} disabled={disableCreate}>
-            {isSaving ? "Saving..." : "Create Schedule"}
-          </Button>
-        </div>
-
-        <div className="space-y-2 border rounded-md p-3">
+        <div className="rounded-md border border-gray-200 p-3 space-y-2">
           <div className="flex items-center justify-between">
             <p className="text-sm font-medium">Existing Schedules</p>
             <div className="flex items-center gap-2">
