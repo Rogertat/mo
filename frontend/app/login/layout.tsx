@@ -2,8 +2,8 @@ import type React from "react"
 import type { Metadata } from 'next';
 
 export const metadata: Metadata = {
-  title: 'Login - true measure',
-  description: 'Sign in to true measure',
+  title: 'Login - TrueMeasure',
+  description: 'Sign in to TrueMeasure',
 };
 
 export default function LoginLayout({

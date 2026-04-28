@@ -576,7 +576,7 @@ const NewLogin = () => {
                 margin: '0px 0px 4px'
               }}
             >
-              {isProcessingSSO ? 'Processing SSO authentication...' : 'Sign in to true measure'}
+              {isProcessingSSO ? 'Processing SSO authentication...' : 'Sign in to TrueMeasure'}
             </h1>
           </div>
 

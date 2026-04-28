@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal, FileSearch } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -539,18 +539,29 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     }
   }
 
+  const parseBackendDateTime = (value?: string | null): Date | null => {
+    if (!value) return null
+    // Backend sometimes returns timezone-naive ISO strings.
+    // Treat those values as UTC to keep schedule display aligned with selected dashboard time.
+    const hasTimezone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
+    const normalized = hasTimezone ? value : `${value}Z`
+    const date = new Date(normalized)
+    if (Number.isNaN(date.getTime())) return null
+    return date
+  }
+
   const toLocalDateTimeInput = (isoString?: string | null): string => {
     if (!isoString) return ""
-    const date = new Date(isoString)
-    if (Number.isNaN(date.getTime())) return ""
+    const date = parseBackendDateTime(isoString)
+    if (!date) return ""
     const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000)
     return local.toISOString().slice(0, 16)
   }
 
   const formatControllerDateTime = (value?: string | null): string => {
     if (!value) return "--"
-    const date = new Date(value)
-    if (Number.isNaN(date.getTime())) return "--"
+    const date = parseBackendDateTime(value)
+    if (!date) return "--"
     return date.toLocaleString(undefined, {
       year: "numeric",
       month: "short",
@@ -616,32 +627,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       })
       return
     }
-    setControllerProject(project)
-    setShowControllerDialog(true)
-    setControllerTargetUrl(String(project.project_domain_url || ""))
-    setControllerScheduleType("once")
-    setControllerRunAt("")
-    setControllerIntervalDays(7)
-    setControllerAuditType(inferAuditTypeFromProjectTool(project))
-    setControllerAuditDepth("single")
-    setControllerRunAtError("")
-    setControllerScheduleFilter("all")
-    setControllerSchedulesPage(1)
-    setControllerSchedulesTotalPages(1)
-    setControllerSchedulesTotalCount(0)
-    setIsControllerLoading(true)
-    try {
-      await loadProjectSchedules(project.id, 1, "all")
-    } catch (error) {
-      console.error("Error loading audit controller schedules:", error)
-      toast({
-        title: "Failed to load schedules",
-        description: "Unable to load audit controller schedule details.",
-        variant: "destructive",
-      })
-    } finally {
-      setIsControllerLoading(false)
-    }
+    const params = new URLSearchParams({
+      projectId: String(project.id),
+      projectName: String(project.title || project.project_name || "Project"),
+      targetUrl: String(project.project_domain_url || ""),
+      analyticsTool: String(project.project_analytics_tool || ""),
+    })
+    navigate(`/audit/controller?${params.toString()}`)
   }
 
   const handleCreateSchedule = async () => {
@@ -1002,7 +994,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Button 
               size="sm" 
               variant="outline" 
-              className="w-[40px] h-[32px] p-0 justify-center"
+              className="w-[95px] justify-center"
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, url)
@@ -1016,10 +1008,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                     : `Start audit for ${label} URL`
               }
             >
-              <RefreshCw className="h-4 w-4" />
-              <span className="sr-only">Audit</span>
+              <RefreshCw className="h-4 w-4 mr-1" />
+              Audit
             </Button>
-            {renderDownloadDropdown(project, true)}
           </div>
         </TableCell>
       </TableRow>
@@ -1094,7 +1085,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Button 
               size="sm" 
               variant="outline" 
-              className="w-[40px] h-[32px] p-0 justify-center"
+              className="w-[95px] justify-center"
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, project.project_domain_url)
@@ -1105,23 +1096,22 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   ? 'No analytics implementation detected for this site'
                   : isProjectInProgress(project)
                     ? 'This audit is already in progress.'
-                    : (projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit')
+                    : 'Audit'
               }
             >
-              <RefreshCw className="h-4 w-4" />
-              <span className="sr-only">{projectStatus === 'Yet to start' ? 'Audit' : 'Re-Audit'}</span>
+              <FileSearch className="h-4 w-4 mr-1" />
+              Audit
             </Button>
-            {renderDownloadDropdown(project, project.latest_status === 'Yet to start')}
             <Button
               size="sm"
               variant="outline"
-              className="w-[40px] h-[32px] p-0 justify-center"
+              className="w-[95px] justify-center"
               onClick={(e) => handleOpenControllerDialog(project, e)}
               disabled={noAnalytics}
-              title={noAnalytics ? "No analytics implementation detected for this site" : "Controller"}
+              title={noAnalytics ? "No analytics implementation detected for this site" : "Schedule"}
             >
-              <SlidersHorizontal className="h-4 w-4" />
-              <span className="sr-only">Controller</span>
+              <SlidersHorizontal className="h-4 w-4 mr-1" />
+              Schedule
             </Button>
             {project.latest_status === 'In Progress' && (
               <Button
