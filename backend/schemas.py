@@ -39,6 +39,7 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: User
+    must_change_password: bool = False
 
 # Metadata models
 class Platform(BaseModel):
