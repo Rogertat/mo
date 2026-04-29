@@ -190,9 +190,25 @@ class SecureIdGenerator {
 }
 
 // Convert server actions to client-side functions
-export async function getProjects(): Promise<Project[]> {
+export async function getProjects(owner?: string): Promise<Project[]> {
   try {
-    const apiProjects = await ProjectsApi.getProjects()
+    let resolvedOwner = owner
+    if (!resolvedOwner && typeof window !== "undefined") {
+      try {
+        const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+        if (rawUser) {
+          const parsed = JSON.parse(rawUser) as { role?: string; email?: string }
+          const role = String(parsed?.role || "").toLowerCase()
+          if (role !== "admin" && parsed?.email) {
+            resolvedOwner = parsed.email
+          }
+        }
+      } catch {
+        // Ignore invalid storage payload and continue without owner filter.
+      }
+    }
+
+    const apiProjects = await ProjectsApi.getProjects(resolvedOwner)
     const transformedProjects = apiProjects.map(transformApiProject)
     
     return transformedProjects

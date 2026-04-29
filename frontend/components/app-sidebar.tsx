@@ -57,7 +57,7 @@ export function AppSidebar() {
 
   // Get user data from localStorage
   useEffect(() => {
-    const userData = localStorage.getItem('user')
+    const userData = sessionStorage.getItem('user') || localStorage.getItem('user')
     if (userData) {
       try {
         const parsedUser = JSON.parse(userData)

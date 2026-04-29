@@ -715,6 +715,34 @@ def build_project_query(
     # Sort by creation date descending
     return statement.order_by(desc(ProjectDB.created_date))
 
+
+def _is_admin_user(user: UserDB) -> bool:
+    """Return True when user has admin role."""
+    return str(getattr(user, "role", "") or "").strip().lower() == "admin"
+
+
+def _get_effective_owner_filter(requested_owner: Optional[str], current_user: UserDB) -> Optional[str]:
+    """
+    Resolve which owner filter should apply for project listing.
+    - Admin: can use requested owner filter or view all when omitted.
+    - Non-admin: always restricted to their own email.
+    """
+    if _is_admin_user(current_user):
+        return requested_owner
+    return str(getattr(current_user, "email", "") or "").strip() or None
+
+
+def _assert_project_access(project: ProjectDB, current_user: UserDB) -> None:
+    """Allow admin or project owner; otherwise reject with 403."""
+    if _is_admin_user(current_user):
+        return
+
+    current_email = str(getattr(current_user, "email", "") or "").strip().lower()
+    project_owner = str(getattr(project, "owner", "") or "").strip().lower()
+
+    if not current_email or not project_owner or current_email != project_owner:
+        raise HTTPException(status_code=403, detail="You do not have access to this project")
+
 def get_industry_lookup(db: Session, projects: List[ProjectDB]) -> Dict[int, str]:
     """Get industry lookup dictionary for projects"""
     industry_lookup = {}
@@ -764,13 +792,15 @@ def get_projects(
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
     is_active: Optional[bool] = True,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Get all projects or filter by query parameters - refactored to reduce complexity"""
     try:
         # Build query with filters
+        effective_owner = _get_effective_owner_filter(owner, current_user)
         statement = build_project_query(
-            owner, project_type, industry, platform, 
+            effective_owner, project_type, industry, platform,
             environment, analytics_tool, is_active
         )
         
@@ -800,12 +830,18 @@ def get_projects(
         raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
 
 @router.get("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
-def get_project(project_id: int, db: Session = Depends(get_db)):
+def get_project(
+    project_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Get a specific project by ID"""
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
-    
+
+    _assert_project_access(project, current_user)
+
     return {
         'id': project.id,
         'title': project.title,
@@ -865,19 +901,25 @@ def create_project(
     dev_url = normalize_url(project.project_dev_url)
     qa_url = normalize_url(project.project_qa_url)
 
-    # Enforce uniqueness by production domain URL (canonical host)
-    # Note: normalize_url strips scheme + leading www; we additionally compare only by stored canonical value.
+    requested_owner = str(project.owner or "").strip()
+    # Non-admin users cannot assign projects to other owners.
+    owner_value = requested_owner if _is_admin_user(current_user) and requested_owner else current_user.email
+
+    # Enforce uniqueness by (owner + production domain URL) among active projects.
+    # This allows different owners to create projects for the same URL.
     if domain_url:
-        # Only active projects should block creation.
-        # Soft-deleted projects (is_active = 0) are allowed to be recreated with the same URL.
         existing = db.query(ProjectDB).filter(
             ProjectDB.project_domain_url == domain_url,
+            func.lower(func.trim(ProjectDB.owner)) == owner_value.strip().lower(),
             ProjectDB.is_active == True
         ).first()
         if existing is not None:
             raise HTTPException(
                 status_code=409,
-                detail=f"A project with this URL already exists (project_id={existing.id}).",
+                detail=(
+                    f"A project with this URL already exists for owner '{owner_value}' "
+                    f"(project_id={existing.id})."
+                ),
             )
     
     # Debug logging after normalization
@@ -885,10 +927,10 @@ def create_project(
     logger.info(f"  domain_url: {domain_url}")
     logger.info(f"  dev_url: {dev_url}")
     logger.info(f"  qa_url: {qa_url}")
-    
+
     db_project = ProjectDB(
         title=project.title,
-        owner=project.owner,
+        owner=owner_value,
         xdr_status=project.xdr_status,
         tagxpert_status=project.tagxpert_status,
         project_type=project.project_type,
@@ -1006,7 +1048,39 @@ def update_project(
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
-    
+
+    _assert_project_access(db_project, current_user)
+    if project_update.owner is not None and not _is_admin_user(current_user):
+        raise HTTPException(status_code=403, detail="Only admin can reassign project owner")
+
+    # Enforce uniqueness by (owner + production domain URL) when updating.
+    incoming_owner = project_update.owner if project_update.owner is not None else db_project.owner
+    incoming_owner = str(incoming_owner or "").strip()
+    incoming_domain = project_update.project_domain_url if project_update.project_domain_url is not None else db_project.project_domain_url
+    incoming_domain = str(incoming_domain or "").strip()
+    if incoming_domain.startswith("http://"):
+        incoming_domain = incoming_domain[7:]
+    elif incoming_domain.startswith("https://"):
+        incoming_domain = incoming_domain[8:]
+    if incoming_domain.startswith("www."):
+        incoming_domain = incoming_domain[4:]
+
+    if incoming_domain and incoming_owner:
+        existing = db.query(ProjectDB).filter(
+            ProjectDB.id != project_id,
+            ProjectDB.project_domain_url == incoming_domain,
+            func.lower(func.trim(ProjectDB.owner)) == incoming_owner.lower(),
+            ProjectDB.is_active == True
+        ).first()
+        if existing is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"A project with this URL already exists for owner '{incoming_owner}' "
+                    f"(project_id={existing.id})."
+                ),
+            )
+
     # Update fields using helper function
     update_project_fields(db_project, project_update)
     
@@ -1068,6 +1142,8 @@ def delete_project(
         db_project = db.get(ProjectDB, project_id)
         if db_project is None:
             raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
+
+        _assert_project_access(db_project, current_user)
 
         # Step 2: Remove records that do not support soft delete
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
@@ -1149,7 +1225,9 @@ def update_project_status(
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
-    
+
+    _assert_project_access(db_project, current_user)
+
     try:
         changed: Dict[str, Any] = {}
 
@@ -2072,9 +2150,16 @@ def get_properties(
     }
     
 @router.get("/api/dashboard-counts", response_model=Dict, tags=["Dashboard"])
-def get_dashboard_counts(db: Session = Depends(get_db)):
+def get_dashboard_counts(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    owner_filter = None if _is_admin_user(current_user) else current_user.email
+
     # Total Active Projects
     active_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
+    if owner_filter:
+        active_projects_statement = active_projects_statement.where(ProjectDB.owner == owner_filter)
     total_projects = len(db.exec(active_projects_statement).all())
     
     # Total Goals - Count projects with goals defined and Auto-Tag started (but not yet deployed)
@@ -2085,6 +2170,8 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
         ProjectDB.is_active == True,
         ProjectDB.xdr_status == 100
     )
+    if owner_filter:
+        goals_completed_statement = goals_completed_statement.where(ProjectDB.owner == owner_filter)
     total_goals = len(db.exec(goals_completed_statement).all())
     
     # Total Active Websites (count of non-null, non-empty project_domain_url for active projects)
@@ -2093,6 +2180,8 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
         ProjectDB.project_domain_url != "",
         ProjectDB.is_active == True
     )
+    if owner_filter:
+        websites_statement = websites_statement.where(ProjectDB.owner == owner_filter)
     total_websites = len(db.exec(websites_statement).all())
     return {
         "total_websites": total_websites,
@@ -2101,7 +2190,10 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
     }
 
 @router.get("/api/dashboard/deploy-status/configurations", response_model=Dict, tags=["Dashboard"])
-def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
+def get_deploy_status_configurations_count(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Get the count of completed configurations for the Deploy Status section.
     
@@ -2124,6 +2216,8 @@ def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
                 ProjectDB.is_active == True,
                 AutotagConfigureDB.auto_tag_status == "completed"
             )
+        if not _is_admin_user(current_user):
+            query = query.where(ProjectDB.owner == current_user.email)
         
         # Execute the query and count the distinct project_ids
         configurations = db.exec(query).all()
@@ -2141,7 +2235,10 @@ def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
         )
 
 @router.get("/api/dashboard/autotag-stats", response_model=Dict, tags=["Dashboard"])
-def get_autotag_statistics(db: Session = Depends(get_db)):
+def get_autotag_statistics(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Get autotag statistics for the dashboard.
     
@@ -2167,6 +2264,8 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
             )
             .distinct()
         )
+        if not _is_admin_user(current_user):
+            initiated_query = initiated_query.where(ProjectDB.owner == current_user.email)
         initiated_projects = db.exec(initiated_query).all()
         auto_tags_initiated = len(set(initiated_projects))
 
@@ -2180,6 +2279,8 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
             )
             .distinct()
         )
+        if not _is_admin_user(current_user):
+            successful_integrations_query = successful_integrations_query.where(ProjectDB.owner == current_user.email)
         successful_integrations_projects = db.exec(successful_integrations_query).all()
         successful_integrations = len(set(successful_integrations_projects))
 
@@ -2191,6 +2292,8 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
                 ProjectCompleteDetailsDB.is_active == True,
                 ProjectDB.is_active == True
             )
+        if not _is_admin_user(current_user):
+            base_query = base_query.where(ProjectDB.owner == current_user.email)
         
         # Execute the base query to get all distinct project configurations
         all_configurations = db.exec(base_query).all()
@@ -2222,7 +2325,10 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
         )
 
 @router.get("/api/dashboard/xrapper/validated-projects", response_model=Dict, tags=["Dashboard"])
-def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
+def get_xrapper_validated_projects_count(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Get the count of unique projects validated by xrapper (successful integrations).
     Logic:
@@ -2241,6 +2347,8 @@ def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
             )
             .distinct()
         )
+        if not _is_admin_user(current_user):
+            validation_initiated_query = validation_initiated_query.where(ProjectDB.owner == current_user.email)
         validation_initiated_projects = db.exec(validation_initiated_query).all()
         validation_initiated_count = len(set(validation_initiated_projects))
 
@@ -2252,6 +2360,8 @@ def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
             )
             .distinct()
         )
+        if not _is_admin_user(current_user):
+            validated_query = validated_query.where(ProjectDB.owner == current_user.email)
         validated_projects = db.exec(validated_query).all()
         validated_projects_count = len(set(validated_projects))
 
@@ -2510,13 +2620,19 @@ def delete_audit(audit_id: int, db: Session = Depends(get_db)):
     return {"message": "Audit deleted successfully"}
 
 @router.get("/api/projects/{project_id}/audits", response_model=Dict, tags=["Audits"])
-def get_project_audits(project_id: int, db: Session = Depends(get_db)):
+def get_project_audits(
+    project_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Get all audits for a specific project"""
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    
+
+    _assert_project_access(project, current_user)
+
     statement = select(AuditDB).where(AuditDB.project_id == project_id).order_by(desc(AuditDB.created_date))
     audits = db.exec(statement).all()
     
@@ -2554,6 +2670,7 @@ def create_audit_schedule(
     project = db.get(ProjectDB, payload.project_id)
     if not project or not project.is_active:
         raise HTTPException(status_code=404, detail="Project not found or inactive")
+    _assert_project_access(project, current_user)
 
     if payload.schedule_type not in {"once", "interval_days"}:
         raise HTTPException(status_code=400, detail="schedule_type must be one of: once, interval_days")
@@ -2623,8 +2740,14 @@ def list_project_audit_schedules(
     page: int = 1,
     page_size: int = 10,
     db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     _ensure_audit_schedule_schema(db)
+
+    project = db.get(ProjectDB, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    _assert_project_access(project, current_user)
 
     if page < 1:
         page = 1
@@ -3065,13 +3188,19 @@ def delete_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
     return {"message": "Audit log deleted successfully"}
 
 @router.get("/api/projects/{project_id}/audit-logs", response_model=Dict, tags=["AuditLogs"])
-def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
+def get_project_audit_logs(
+    project_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Get all audit logs for a specific project"""
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    
+
+    _assert_project_access(project, current_user)
+
     statement = select(AuditLogDB).where(AuditLogDB.project_id == project_id).order_by(desc(AuditLogDB.created_date))
     audit_logs = db.exec(statement).all()
     

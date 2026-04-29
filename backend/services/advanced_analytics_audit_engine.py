@@ -675,9 +675,8 @@ class AdvancedAnalyticsAuditEngine:
             # ------------------------------------------------------------------
             # GA4 / GTM scenarios (based on captured GA4 hits)
             # ------------------------------------------------------------------
-            if self.ga4_hits:
-                ga4_scenarios = self._generate_ga4_scenarios(self.ga4_hits, url)
-                scenario_results.extend(ga4_scenarios)
+            # Keep Adobe Launch audits strict: do not append GA4/GTM scenarios here.
+            # GA4/GTM scenarios are already produced in GTM mode branch above.
             
             if cta_results:
                 # Filter out PASS scenarios and CSV-only scenarios for UI display
