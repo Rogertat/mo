@@ -55,7 +55,7 @@ export function AppSidebar() {
     }
   }
 
-  // Get user data from localStorage
+  // Get user data from storage
   useEffect(() => {
     const userData = sessionStorage.getItem('user') || localStorage.getItem('user')
     if (userData) {
@@ -66,7 +66,7 @@ export function AppSidebar() {
         console.error('Error parsing user data:', error)
       }
     }
-  }, [])
+  }, [pathname])
 
   // Define menu items with dynamic admin URL
   const menuItems = [

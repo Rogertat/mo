@@ -12,7 +12,7 @@ import platform
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
-    UserDB, ActivityLogDB, IntegrationSettingDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
+    UserDB, SignupRequestDB, ActivityLogDB, IntegrationSettingDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
     AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, AutotagDB, AuditSessionLogDB, AuditScheduleDB,
     utc_now
 )
@@ -42,8 +42,16 @@ from websocket_auth import get_websocket_auth_middleware
 from services.web_proxy_settings import WEB_PROXY_SETTING_KEY
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+import re
+import random
+import smtplib
+import ssl
+from email.message import EmailMessage
 
 logger = logging.getLogger(__name__)
+
+_signup_otp_store: Dict[str, Dict[str, Any]] = {}
+_must_change_password_users: Dict[int, bool] = {}
 
 # Constants to eliminate duplication
 DATE_FORMAT = '%B %d, %Y'
@@ -53,6 +61,42 @@ GOAL_NOT_FOUND = "Goal not found"
 KPI_CATEGORY_NOT_FOUND = "KPI category not found"
 KPI_NOT_FOUND = "KPI not found"
 
+EMAIL_REGEX = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+MOBILE_REGEX = r"^\+?[0-9]{10,15}$"
+DOMAIN_REGEX = r"^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$"
+
+
+def _is_admin(user: Optional[UserDB]) -> bool:
+    return str(getattr(user, "role", "")).strip().lower() == "admin"
+
+
+def _generate_temp_password(length: int = 12) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$"
+    return "".join(random.choice(alphabet) for _ in range(length))
+
+
+def _send_email(to_email: str, subject: str, body: str) -> None:
+    smtp_host = os.getenv("SMTP_HOST")
+    smtp_port = int(os.getenv("SMTP_PORT", "465"))
+    smtp_username = os.getenv("SMTP_USERNAME")
+    smtp_password = os.getenv("SMTP_PASSWORD")
+    from_email = os.getenv("FROM_EMAIL", smtp_username or "")
+    from_name = os.getenv("FROM_NAME", "Hiring team")
+
+    if not smtp_host or not smtp_username or not smtp_password or not from_email:
+        raise HTTPException(status_code=500, detail="SMTP is not configured")
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = f"{from_name} <{from_email}>"
+    msg["To"] = to_email
+    msg.set_content(body)
+
+    context = ssl.create_default_context()
+    with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context) as server:
+        server.login(smtp_username, smtp_password)
+        server.send_message(msg)
+
 router = APIRouter()
 
 # Best-effort schema check to avoid 500s in local dev when new tables were added.
@@ -60,6 +104,8 @@ _activity_schema_checked = False
 _integration_schema_checked = False
 _analytics_presence_index_checked = False
 _audit_schedule_schema_checked = False
+_signup_request_schema_checked = False
+_user_domain_schema_checked = False
 
 def _ensure_activity_schema(db: Session) -> None:
     global _activity_schema_checked
@@ -139,6 +185,69 @@ def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
             pass
     finally:
         _audit_schedule_schema_checked = True
+
+
+def _ensure_signup_request_schema(db: Session, *, force: bool = False) -> None:
+    global _signup_request_schema_checked
+    if _signup_request_schema_checked and not force:
+        return
+    try:
+        from sqlalchemy import inspect
+        insp = inspect(db.get_bind())
+        tables = set(insp.get_table_names())
+        if "signup_requests" not in tables:
+            import models
+            SQLModel.metadata.create_all(engine)
+    except Exception as e:
+        logger.warning(f"[signup-requests] schema check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _signup_request_schema_checked = True
+
+
+def _ensure_user_domain_schema(db: Session, *, force: bool = False) -> None:
+    global _user_domain_schema_checked
+    if _user_domain_schema_checked and not force:
+        return
+    try:
+        from sqlalchemy import inspect
+        insp = inspect(db.get_bind())
+        tables = set(insp.get_table_names())
+        if "users" not in tables:
+            import models
+            SQLModel.metadata.create_all(engine)
+        else:
+            cols = {c.get("name") for c in insp.get_columns("users")}
+            if "allowed_domain" not in cols:
+                db.exec(text("ALTER TABLE users ADD COLUMN allowed_domain VARCHAR(255) NULL"))
+                db.commit()
+    except Exception as e:
+        logger.warning(f"[users.allowed_domain] schema check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _user_domain_schema_checked = True
+
+
+def _normalize_domain_like_input(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    s = str(value).strip().lower()
+    if not s:
+        return None
+    if s.startswith("http://"):
+        s = s[7:]
+    elif s.startswith("https://"):
+        s = s[8:]
+    if s.startswith("www."):
+        s = s[4:]
+    s = s.split("#")[0].split("?")[0].split("/")[0].strip()
+    return s or None
 
 
 def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> None:
@@ -901,12 +1010,23 @@ def create_project(
     dev_url = normalize_url(project.project_dev_url)
     qa_url = normalize_url(project.project_qa_url)
 
-    requested_owner = str(project.owner or "").strip()
-    # Non-admin users cannot assign projects to other owners.
-    owner_value = requested_owner if _is_admin_user(current_user) and requested_owner else current_user.email
+    # Restrict non-admin users to their approved domain.
+    _ensure_user_domain_schema(db)
+    if not _is_admin(current_user):
+        allowed_domain = _normalize_domain_like_input(getattr(current_user, "allowed_domain", None))
+        requested_domain = _normalize_domain_like_input(domain_url)
+        if not allowed_domain:
+            raise HTTPException(status_code=403, detail="No allowed domain configured for this user")
+        if not requested_domain or (
+            requested_domain != allowed_domain and not requested_domain.endswith(f".{allowed_domain}")
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Only domain '{allowed_domain}' is allowed for your account",
+            )
 
-    # Enforce uniqueness by (owner + production domain URL) among active projects.
-    # This allows different owners to create projects for the same URL.
+    # Enforce uniqueness by production domain URL (canonical host)
+    # Note: normalize_url strips scheme + leading www; we additionally compare only by stored canonical value.
     if domain_url:
         existing = db.query(ProjectDB).filter(
             ProjectDB.project_domain_url == domain_url,
@@ -1048,38 +1168,26 @@ def update_project(
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
-
-    _assert_project_access(db_project, current_user)
-    if project_update.owner is not None and not _is_admin_user(current_user):
-        raise HTTPException(status_code=403, detail="Only admin can reassign project owner")
-
-    # Enforce uniqueness by (owner + production domain URL) when updating.
-    incoming_owner = project_update.owner if project_update.owner is not None else db_project.owner
-    incoming_owner = str(incoming_owner or "").strip()
-    incoming_domain = project_update.project_domain_url if project_update.project_domain_url is not None else db_project.project_domain_url
-    incoming_domain = str(incoming_domain or "").strip()
-    if incoming_domain.startswith("http://"):
-        incoming_domain = incoming_domain[7:]
-    elif incoming_domain.startswith("https://"):
-        incoming_domain = incoming_domain[8:]
-    if incoming_domain.startswith("www."):
-        incoming_domain = incoming_domain[4:]
-
-    if incoming_domain and incoming_owner:
-        existing = db.query(ProjectDB).filter(
-            ProjectDB.id != project_id,
-            ProjectDB.project_domain_url == incoming_domain,
-            func.lower(func.trim(ProjectDB.owner)) == incoming_owner.lower(),
-            ProjectDB.is_active == True
-        ).first()
-        if existing is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"A project with this URL already exists for owner '{incoming_owner}' "
-                    f"(project_id={existing.id})."
-                ),
-            )
+    
+    # Restrict non-admin users from changing project domain outside allowed domain.
+    _ensure_user_domain_schema(db)
+    if not _is_admin(current_user):
+        try:
+            payload = project_update.model_dump(exclude_unset=True)
+        except Exception:
+            payload = project_update.dict(exclude_unset=True)
+        if "project_domain_url" in payload and payload.get("project_domain_url") is not None:
+            allowed_domain = _normalize_domain_like_input(getattr(current_user, "allowed_domain", None))
+            requested_domain = _normalize_domain_like_input(payload.get("project_domain_url"))
+            if not allowed_domain:
+                raise HTTPException(status_code=403, detail="No allowed domain configured for this user")
+            if not requested_domain or (
+                requested_domain != allowed_domain and not requested_domain.endswith(f".{allowed_domain}")
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Only domain '{allowed_domain}' is allowed for your account",
+                )
 
     # Update fields using helper function
     update_project_fields(db_project, project_update)
@@ -1290,6 +1398,185 @@ def update_project_status(
         raise HTTPException(status_code=500, detail=f"Error updating project status: {str(e)}")
 
 # User Management endpoints
+def _send_signup_otp_email(email: str, otp: str) -> None:
+    from_name = os.getenv("FROM_NAME", "Hiring team")
+    _send_email(
+        to_email=email,
+        subject="Your OTP for signup form submission",
+        body=f"Hi,\n\nYour OTP is: {otp}\n\nThis OTP is valid for 10 minutes.\n\nRegards,\n{from_name}",
+    )
+
+
+@router.post("/api/signup/send-otp", tags=["Signup"])
+def send_signup_otp(payload: Dict[str, Any] = Body(...)):
+    email = str((payload or {}).get("email") or "").strip().lower()
+    if not email or not re.match(EMAIL_REGEX, email):
+        raise HTTPException(status_code=400, detail="Valid email is required")
+
+    otp = f"{random.randint(0, 999999):06d}"
+    expires_at = utc_now() + timedelta(minutes=10)
+
+    _send_signup_otp_email(email, otp)
+    _signup_otp_store[email] = {"otp": otp, "expires_at": expires_at}
+    return {"message": "OTP sent successfully"}
+
+
+@router.post("/api/signup/submit", tags=["Signup"])
+def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
+    data = payload or {}
+    name = str(data.get("name") or "").strip()
+    domain_name = str(data.get("domain_name") or "").strip().lower()
+    mobile_number = str(data.get("mobile_number") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    otp = str(data.get("otp") or "").strip()
+
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required")
+    if not domain_name or not re.match(DOMAIN_REGEX, domain_name):
+        raise HTTPException(status_code=400, detail="Valid domain name is required")
+    if not mobile_number or not re.match(MOBILE_REGEX, mobile_number):
+        raise HTTPException(status_code=400, detail="Valid mobile number is required")
+    if not email or not re.match(EMAIL_REGEX, email):
+        raise HTTPException(status_code=400, detail="Valid email is required")
+    if not otp or not re.match(r"^\d{6}$", otp):
+        raise HTTPException(status_code=400, detail="Valid 6-digit OTP is required")
+
+    otp_record = _signup_otp_store.get(email)
+    if not otp_record:
+        raise HTTPException(status_code=400, detail="OTP not requested for this email")
+
+    if utc_now() > otp_record["expires_at"]:
+        _signup_otp_store.pop(email, None)
+        raise HTTPException(status_code=400, detail="OTP expired")
+
+    if otp_record["otp"] != otp:
+        raise HTTPException(status_code=400, detail="Invalid OTP")
+
+    _ensure_signup_request_schema(db)
+    existing_signup = db.exec(
+        select(SignupRequestDB).where(
+            func.lower(SignupRequestDB.email) == email,
+            SignupRequestDB.mobile_number == mobile_number,
+        )
+    ).first()
+    if existing_signup:
+        _signup_otp_store.pop(email, None)
+        raise HTTPException(status_code=400, detail="Already registered with this email and mobile number")
+
+    _signup_otp_store.pop(email, None)
+    signup_req = SignupRequestDB(
+        name=name,
+        domain_name=domain_name,
+        mobile_number=mobile_number,
+        email=email,
+        status="pending",
+    )
+    db.add(signup_req)
+    db.commit()
+    db.refresh(signup_req)
+    logger.info(f"Signup request created id={signup_req.id} email={email}")
+    return {"message": "Form submitted. Admin will verify and get back to you."}
+
+
+@router.get("/api/signup/requests", tags=["Signup"])
+def list_signup_requests(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if not _is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    _ensure_signup_request_schema(db)
+    rows = db.exec(select(SignupRequestDB).order_by(desc(SignupRequestDB.id))).all()
+    items = [
+        {
+            "id": r.id,
+            "name": r.name,
+            "domain_name": r.domain_name,
+            "mobile_number": r.mobile_number,
+            "email": r.email,
+            "status": r.status,
+            "submitted_at": r.submitted_at.isoformat() if r.submitted_at else None,
+            "approved_at": r.approved_at.isoformat() if r.approved_at else None,
+            "approved_by": r.approved_by,
+            "created_user_id": r.created_user_id,
+        }
+        for r in rows
+    ]
+    return {"count": len(items), "requests": items}
+
+
+@router.post("/api/signup/requests/{request_id}/approve", tags=["Signup"])
+def approve_signup_request(
+    request_id: int,
+    req: Request,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if not _is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    _ensure_user_domain_schema(db)
+    _ensure_signup_request_schema(db)
+    signup_req = db.get(SignupRequestDB, request_id)
+    if not signup_req:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if signup_req.status != "pending":
+        raise HTTPException(status_code=400, detail="Request is already processed")
+
+    email = str(signup_req.email or "").strip().lower()
+    existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="User already exists for this email")
+
+    temp_password = _generate_temp_password()
+    new_user = create_user(
+        db,
+        UserCreate(
+            name=str(signup_req.name or "").strip(),
+            email=email,
+            password=temp_password,
+            role="viewer",
+        ),
+    )
+    new_user.is_active = True
+    new_user.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+
+    _must_change_password_users[new_user.id] = True
+    signup_req.status = "approved"
+    signup_req.approved_at = utc_now()
+    signup_req.approved_by = current_user.email
+    signup_req.created_user_id = new_user.id
+    db.add(signup_req)
+    db.commit()
+
+    app_url = os.getenv("APPLICATION_URL") or str(req.base_url).rstrip("/")
+    _send_email(
+        to_email=email,
+        subject="Your account has been approved",
+        body=(
+            f"Hi {new_user.name or 'User'},\n\n"
+            "Your request has been approved.\n\n"
+            f"Application URL: {app_url}/login\n"
+            f"Username: {email}\n"
+            f"Password: {temp_password}\n\n"
+            "Please login and change your password immediately.\n\n"
+            f"Regards,\n{os.getenv('FROM_NAME', 'Hiring team')}"
+        ),
+    )
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="user",
+        action="SIGNUP_REQUEST_APPROVED",
+        description=f"Approved signup request for {email}",
+        details={"request_id": request_id, "created_user_id": new_user.id, "email": email},
+    )
+    return {"message": "Request approved and user credentials sent successfully."}
+
+
 @router.post("/api/register", response_model=User, tags=["Users"])
 def register_user(
     user: UserCreate,
@@ -1340,7 +1627,35 @@ def login(user_login: UserLogin, db: Session = Depends(get_db)):
         description=f"{(user.name or user.email or 'User')} logged in",
         details={"email": user.email, "role": getattr(user, "role", None)},
     )
-    return TokenResponse(access_token=token, user=user)
+    must_change_password = bool(_must_change_password_users.get(int(user.id), False))
+    return TokenResponse(access_token=token, user=user, must_change_password=must_change_password)
+
+
+@router.post("/api/users/change-password", tags=["Users"])
+def change_password(
+    payload: Dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    new_password = str((payload or {}).get("new_password") or "").strip()
+    if len(new_password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+
+    current_user.hashed_password = get_password_hash(new_password)
+    db.add(current_user)
+    db.commit()
+    db.refresh(current_user)
+    _must_change_password_users.pop(int(current_user.id), None)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="auth",
+        action="PASSWORD_CHANGED",
+        description=f"{(current_user.name or current_user.email or 'User')} changed password",
+        details={"user_id": current_user.id, "email": current_user.email},
+    )
+    return {"message": "Password changed successfully"}
 
 # ---------------------------------------------------------------------------
 # SSO (optional) endpoints

@@ -3,6 +3,12 @@ from sqlmodel import Session, select
 from database import get_db
 from models import UserDB
 import warnings
+import hashlib
+
+try:
+    import bcrypt
+except Exception:
+    bcrypt = None
 
 # Central password context:
 # - `bcrypt_sha256` supports long passwords safely (pre-hash + bcrypt)
@@ -20,6 +26,16 @@ def verify_password(plain_password, hashed_password):
     if not plain_password or not hashed_password:
         return False
 
+    # Primary safe path: direct bcrypt verify with SHA-256 prehash.
+    # This avoids bcrypt's 72-byte raw password limit and passlib backend-init issues.
+    if bcrypt and isinstance(hashed_password, str) and hashed_password.startswith("$2"):
+        try:
+            secret = hashlib.sha256(plain_password.encode("utf-8")).hexdigest().encode("utf-8")
+            return bcrypt.checkpw(secret, hashed_password.encode("utf-8"))
+        except Exception:
+            # Continue to compatibility fallbacks below.
+            pass
+
     # Prefer passlib for any modern hash format (bcrypt / bcrypt_sha256).
     # Fall back to legacy SHA-256 hashes already stored in DB.
     if _PWD_CONTEXT and isinstance(hashed_password, str) and hashed_password.startswith("$"):
@@ -29,7 +45,6 @@ def verify_password(plain_password, hashed_password):
             # Fall back to legacy verification below.
             pass
 
-    import hashlib
     password_hash = hashlib.sha256(plain_password.encode()).hexdigest()
     return password_hash == hashed_password
 
@@ -38,11 +53,14 @@ def get_password_hash(password):
     if not password:
         raise ValueError("Password is required")
 
-    if not _PWD_CONTEXT:
-        raise RuntimeError("passlib is required for password hashing but is not installed")
+    # Primary safe path: bcrypt(hash(sha256(password))) to avoid 72-byte limit.
+    if bcrypt:
+        secret = hashlib.sha256(password.encode("utf-8")).hexdigest().encode("utf-8")
+        return bcrypt.hashpw(secret, bcrypt.gensalt()).decode("utf-8")
 
-    # Use bcrypt_sha256 by default (first scheme) to avoid bcrypt 72-byte limit.
-    return _PWD_CONTEXT.hash(password)
+    if not _PWD_CONTEXT:
+        raise RuntimeError("Password hashing backend is not available")
+    return _PWD_CONTEXT.hash(password, scheme="bcrypt_sha256")
 
 # User operations
 def create_user(db: Session, user):
