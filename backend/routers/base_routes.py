@@ -1509,7 +1509,7 @@ def approve_signup_request(
     db.add(signup_req)
     db.commit()
 
-    app_url = os.getenv("APPLICATION_URL") or str(req.base_url).rstrip("/")
+    app_url = (os.getenv("APPLICATION_URL") or "https://autoanalyticsdemo.xerago.com").rstrip("/")
     _send_email(
         to_email=email,
         subject="Your account has been approved",
