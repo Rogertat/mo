@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal, FileSearch } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Plus, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal, FileSearch } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1036,17 +1036,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       >
         <TableCell className="font-medium max-w-[200px]">
           <div className="flex items-center gap-1.5">
-            <button
-              onClick={(e) => toggleProjectExpansion(project.id, e)}
-              className="p-0.5 hover:bg-gray-100 rounded flex-shrink-0"
-              title={expandedProjects.has(project.id) ? "Collapse URLs" : "Expand URLs"}
-            >
-              {expandedProjects.has(project.id) ? (
-                <ChevronDown className="h-3.5 w-3.5 text-gray-500" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-gray-500" />
-              )}
-            </button>
             <span className="truncate flex-1">{project.title || project.project_name}</span>
             <button
               onClick={(e) => handleAddDevTestUrlsClick(project, e)}
@@ -1105,13 +1094,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Button
               size="sm"
               variant="outline"
-              className="w-[95px] justify-center"
+              className="min-w-[120px] px-3 justify-center gap-1.5"
               onClick={(e) => handleOpenControllerDialog(project, e)}
               disabled={noAnalytics}
-              title={noAnalytics ? "No analytics implementation detected for this site" : "Schedule"}
+              title={noAnalytics ? "No analytics implementation detected for this site" : "Scheduler"}
             >
               <SlidersHorizontal className="h-4 w-4 mr-1" />
-              Schedule
+              Scheduler
             </Button>
             {project.latest_status === 'In Progress' && (
               <Button
@@ -1155,8 +1144,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
       {/* Summary Stats */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-                <Card 
-          className={`cursor-pointer transition-all hover:shadow-md ${
+        <Card 
+          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
             statusFilter === 'completed' && !actionNeededFilter ? 'ring-2 ring-green-500' : ''
           }`}
           onClick={() => {
@@ -1169,23 +1158,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             }
           }}
         >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Completed
-            </CardTitle>
-            <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
+          <CardContent className="flex h-full flex-col p-5">
+            <div className="flex items-center justify-between">
+              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
+                Completed
+              </div>
+              <CheckCircle className="h-6 w-6 text-green-600" />
+            </div>
             <StatCardValue
               isLoading={isLoading}
               value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Completed').length}
-              className="text-xl font-bold"
+              className="mt-3 text-3xl leading-tight font-extrabold"
             />
           </CardContent>
         </Card>
 
         <Card 
-          className={`cursor-pointer transition-all hover:shadow-md ${
+          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
             statusFilter === 'yet-to-start' && !actionNeededFilter ? 'ring-2 ring-gray-500' : ''
           }`}
           onClick={() => {
@@ -1198,23 +1187,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             }
           }}
         >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Yet to start
-            </CardTitle>
-            <Clock className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
+          <CardContent className="flex h-full flex-col p-5">
+            <div className="flex items-center justify-between">
+              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
+                Yet to start
+              </div>
+              <Clock className="h-6 w-6 text-gray-600" />
+            </div>
             <StatCardValue
               isLoading={isLoading}
               value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Yet to start').length}
-              className="text-xl font-bold"
+              className="mt-3 text-3xl leading-tight font-extrabold"
             />
           </CardContent>
         </Card>
 
         <Card 
-          className={`cursor-pointer transition-all hover:shadow-md ${
+          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
             statusFilter === 'cancelled' && !actionNeededFilter ? 'ring-2 ring-orange-500' : ''
           }`}
           onClick={() => {
@@ -1227,23 +1216,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             }
           }}
         >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Cancelled
-            </CardTitle>
-            <XCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
+          <CardContent className="flex h-full flex-col p-5">
+            <div className="flex items-center justify-between">
+              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
+                Cancelled
+              </div>
+              <XCircle className="h-6 w-6 text-orange-600" />
+            </div>
             <StatCardValue
               isLoading={isLoading}
               value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Cancelled').length}
-              className="text-xl font-bold"
+              className="mt-3 text-3xl leading-tight font-extrabold"
             />
           </CardContent>
         </Card>
 
         <Card 
-          className={`cursor-pointer transition-all hover:shadow-md ${
+          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
             actionNeededFilter ? 'ring-2 ring-red-500' : ''
           }`}
           onClick={() => {
@@ -1252,20 +1241,20 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             setStatusFilter('all-status')
           }}
         >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Action needed
-            </CardTitle>
-            <AlertTriangle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
+          <CardContent className="flex h-full flex-col p-5">
+            <div className="flex items-center justify-between">
+              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
+                Action needed
+              </div>
+              <AlertTriangle className="h-6 w-6 text-red-600" />
+            </div>
             <StatCardValue
               isLoading={isLoading}
               value={projects.filter((project: any) => 
                 getResolvedProjectStatus(project) === 'Completed' && 
                 project.latest_health_score < 60
               ).length}
-              className="text-xl font-bold"
+              className="mt-3 text-3xl leading-tight font-extrabold"
             />
           </CardContent>
         </Card>
@@ -1492,8 +1481,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[200px] text-center">Project Name</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Analytics Tool</TableHead>
+                <TableHead className="w-[200px] text-center">Website Name</TableHead>
+                <TableHead className="whitespace-nowrap text-center">Tool Detected</TableHead>
                 <TableHead className="whitespace-nowrap text-center">Platform</TableHead>
                 <TableHead className="whitespace-nowrap text-center">Created On</TableHead>
               <TableHead className="text-center">
@@ -1503,7 +1492,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
                   title="Sort by Tag Health"
                 >
-                  Tag Health
+                  Overall Score
                   {healthSort === 'none' && (
                     <ArrowUpDown className="ml-1 h-4 w-4 text-gray-400" />
                   )}
@@ -1515,7 +1504,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   )}
                 </button>
               </TableHead>
-                <TableHead className="text-center">Status</TableHead>
+                <TableHead className="text-center">Audit Status</TableHead>
                 <TableHead className="text-center">Result</TableHead>
                 <TableHead className="text-center">Actions</TableHead>
               </TableRow>

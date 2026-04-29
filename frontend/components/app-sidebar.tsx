@@ -110,6 +110,17 @@ export function AppSidebar() {
     matchPaths: ["/settings"]
   }
 
+  // Per-icon optical alignment classes.
+  // Keep these independent so each symbol can be tuned without affecting others.
+  const iconAlignmentClasses: Record<string, string> = {
+    Dashboard: "",
+    Audit: "",
+    "Define Goals": "",
+    Deploy: "",
+    Validate: "",
+    Settings: "-translate-x-1.5",
+  }
+
   // Function to check if a menu item should be active
   const isMenuItemActive = (item: typeof menuItems[0]) => {
     // For dashboard, exact match only
@@ -179,7 +190,9 @@ export function AppSidebar() {
                       to={item.url} 
                       onClick={() => handleNavItemClick(item)}
                     >
-                      <item.icon className={`h-4 w-4 ${isMenuItemActive(item) ? 'text-green-600' : ''}`} />
+                      <span className="inline-flex h-4 w-4 items-center justify-center">
+                        <item.icon className={`h-4 w-4 ${iconAlignmentClasses[item.title] || ""} ${isMenuItemActive(item) ? 'text-green-600' : ''}`} />
+                      </span>
                       <span className={`text-sm font-medium ${isMenuItemActive(item) ? 'text-green-600' : ''}`}>{item.title}</span>
                     </Link>
                   </SidebarMenuButton>
@@ -202,7 +215,9 @@ export function AppSidebar() {
                   className="data-[active=true]:text-green-600 hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
                 >
                   <Link to={settingsItem.url} onClick={() => handleNavItemClick(settingsItem)}>
-                    <Settings className={`h-4 w-4 ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`} />
+                    <span className="inline-flex h-4 w-4 items-center justify-center">
+                      <Settings className={`h-4 w-4 ${iconAlignmentClasses.Settings} ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`} />
+                    </span>
                     <span className={`text-sm font-medium ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`}>{settingsItem.title}</span>
                   </Link>
                 </SidebarMenuButton>
