@@ -97,6 +97,7 @@ def _send_email(to_email: str, subject: str, body: str) -> None:
         server.login(smtp_username, smtp_password)
         server.send_message(msg)
 
+
 router = APIRouter()
 
 # Best-effort schema check to avoid 500s in local dev when new tables were added.
@@ -1604,6 +1605,15 @@ def register_user(
     statement = select(UserDB).where(func.lower(UserDB.email) == normalized_email)
     db_user = db.exec(statement).first()
     if db_user:
+        if getattr(db_user, "is_active", True) is False:
+            db_user.name = user.name
+            db_user.role = "admin"
+            db_user.hashed_password = get_password_hash(user.password)
+            db_user.is_active = True
+            db.add(db_user)
+            db.commit()
+            db.refresh(db_user)
+            return db_user
         raise HTTPException(status_code=400, detail="Email already registered")
     
     # Create new user
@@ -1794,10 +1804,10 @@ def get_activity_log(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(get_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """
-    Global activity log for Settings/User actions + Project actions.
+    User-scoped activity log for the signed-in user.
     """
     try:
         limit = max(1, min(int(limit), 500))
@@ -1807,6 +1817,12 @@ def get_activity_log(
         skip = 0
 
     stmt = select(ActivityLogDB)
+    if not _is_admin(current_user):
+        actor_id = getattr(current_user, "id", None)
+        if actor_id is None:
+            return {"count": 0, "activities": []}
+        stmt = stmt.where(ActivityLogDB.actor_user_id == actor_id)
+
     if category and category != "all":
         stmt = stmt.where(ActivityLogDB.category == category)
     stmt = stmt.order_by(desc(ActivityLogDB.created_at))
@@ -1871,6 +1887,23 @@ def create_user_admin_only(
     normalized_email = str(payload.email).strip().lower()
     existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == normalized_email)).first()
     if existing:
+        if getattr(existing, "is_active", True) is False:
+            existing.name = payload.name
+            existing.role = "admin"
+            existing.hashed_password = get_password_hash(payload.password)
+            existing.is_active = True
+            db.add(existing)
+            db.commit()
+            db.refresh(existing)
+            log_activity(
+                db,
+                actor=current_user,
+                category="user",
+                action="USER_REACTIVATE",
+                description=f"Reactivated user: {existing.email}",
+                details={"target_user_id": existing.id, "target_email": existing.email, "role": existing.role, "is_active": existing.is_active},
+            )
+            return existing
         raise HTTPException(status_code=400, detail="Email already registered")
 
     new_user = create_user(db, payload)
@@ -2000,15 +2033,16 @@ def delete_user_admin_only(
     if len(remaining_active) < 1:
         raise HTTPException(status_code=400, detail="Cannot delete the last active admin")
 
-    db.delete(user)
+    user.is_active = False
+    db.add(user)
     db.commit()
     log_activity(
         db,
         actor=current_user,
         category="user",
-        action="USER_DELETE",
-        description=f"Deleted user: {user.email}",
-        details={"target_user_id": user_id, "target_email": user.email},
+        action="USER_DEACTIVATE",
+        description=f"Deactivated user: {user.email}",
+        details={"target_user_id": user_id, "target_email": user.email, "is_active": user.is_active},
     )
     return {"success": True}
 
@@ -2032,12 +2066,13 @@ def bulk_delete_users_admin_only(
     deleted_emails: List[str] = []
     for uid in ids:
         u = db.get(UserDB, int(uid))
-        if u:
+        if u and getattr(u, "is_active", True):
             try:
                 deleted_emails.append(u.email)
             except Exception:
                 pass
-            db.delete(u)
+            u.is_active = False
+            db.add(u)
             deleted += 1
     db.commit()
     if deleted:
@@ -2045,9 +2080,9 @@ def bulk_delete_users_admin_only(
             db,
             actor=current_user,
             category="user",
-            action="USER_BULK_DELETE",
-            description=f"Bulk deleted {deleted} user(s)",
-            details={"deleted_count": deleted, "deleted_emails": deleted_emails[:50]},
+            action="USER_BULK_DEACTIVATE",
+            description=f"Bulk deactivated {deleted} user(s)",
+            details={"deactivated_count": deleted, "deactivated_emails": deleted_emails[:50]},
         )
     return {"success": True, "deleted": deleted}
 

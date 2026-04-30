@@ -257,7 +257,7 @@ export function SettingsActivityLog() {
         <div className="space-y-1 max-w-2xl">
           <h3 className="text-2xl font-semibold tracking-tight">Activity Log</h3>
           <p className="text-sm text-muted-foreground">
-            View actions performed across the app. Export logs for compliance audits. Live data will appear here when
+            View actions performed by your account. Export logs for compliance audits. Live data will appear here when
             the activity API is connected.
           </p>
         </div>
