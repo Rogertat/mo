@@ -534,6 +534,38 @@ export default function AuditPage() {
     void loadProjects()
   }
 
+  const redirectToDeployOnCompletion = useCallback(() => {
+    clearActiveAuditSession()
+    hasSwitchedToResultsRef.current = false
+    setView("dashboard")
+    navigate("/deploy", { replace: true })
+    void loadProjects()
+  }, [navigate, loadProjects])
+
+  const isNonAdminUser = useCallback(() => {
+    try {
+      const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+      if (!rawUser) return false
+      const parsed = JSON.parse(rawUser)
+      const role = String(parsed?.role || "").toLowerCase()
+      return role.length > 0 && role !== "admin"
+    } catch {
+      return false
+    }
+  }, [])
+
+  const handleCompletionNavigation = useCallback(
+    (finalAuditId?: number | null) => {
+      if (isNonAdminUser()) {
+        redirectToDeployOnCompletion()
+        return
+      }
+      switchToResultsOnce(finalAuditId ?? null)
+      void loadProjects()
+    },
+    [isNonAdminUser, redirectToDeployOnCompletion, switchToResultsOnce, loadProjects]
+  )
+
   // Transition to results view when status polling detects completion
   const handleAuditCompleted = useCallback(async () => {
     let finalAuditId = currentAuditId
@@ -554,15 +586,14 @@ export default function AuditPage() {
       }
     }
     
-    // Switch to results view - ensure we have either auditId or auditSessionId
+    // User-only behavior: non-admins go to Deploy; admins stay on audit results.
     if (finalAuditId || currentAuditSessionId) {
       console.log('Switching to results view. AuditId:', finalAuditId, 'SessionId:', currentAuditSessionId)
-      switchToResultsOnce(finalAuditId ?? null)
-      void loadProjects()
+      handleCompletionNavigation(finalAuditId)
     } else {
       console.error('Cannot switch to results: missing both auditId and auditSessionId')
     }
-  }, [currentAuditId, currentAuditSessionId, switchToResultsOnce, loadProjects])
+  }, [currentAuditId, currentAuditSessionId, handleCompletionNavigation])
   
   useAuditStatusPolling(view, currentAuditSessionId, handleAuditCompleted)
   
@@ -576,8 +607,7 @@ export default function AuditPage() {
       if (finalResults?.audit_id && finalResults.audit_id !== currentAuditId) {
         setCurrentAuditId(finalResults.audit_id)
       }
-      switchToResultsOnce(finalResults?.audit_id ?? currentAuditId)
-      void loadProjects()
+      handleCompletionNavigation(finalResults?.audit_id ?? currentAuditId)
     }
 
     auditWebSocket.onComplete(handleWebSocketComplete)
@@ -586,7 +616,7 @@ export default function AuditPage() {
     return () => {
       auditWebSocket.disconnect()
     }
-  }, [view, currentAuditSessionId, currentAuditId, switchToResultsOnce, loadProjects])
+  }, [view, currentAuditSessionId, currentAuditId, handleCompletionNavigation])
   
   // Listen for completion and cancellation messages from audit loading component
   useEffect(() => {
@@ -597,8 +627,7 @@ export default function AuditPage() {
         if (event.data?.auditId && event.data.auditId !== currentAuditId) {
           setCurrentAuditId(event.data.auditId)
         }
-        switchToResultsOnce(event.data?.auditId ?? currentAuditId)
-        void loadProjects()
+        handleCompletionNavigation(event.data?.auditId ?? currentAuditId)
       } else if (event.data?.type === 'audit_cancelled') {
         console.log('Received audit cancellation message, returning to dashboard')
         clearActiveAuditSession()
@@ -618,8 +647,7 @@ export default function AuditPage() {
         if (event.detail?.auditId && event.detail.auditId !== currentAuditId) {
           setCurrentAuditId(event.detail.auditId)
         }
-        switchToResultsOnce(event.detail?.auditId ?? currentAuditId)
-        void loadProjects()
+        handleCompletionNavigation(event.detail?.auditId ?? currentAuditId)
       }
     }
     
@@ -645,7 +673,7 @@ export default function AuditPage() {
       window.removeEventListener('auditCompleted', handleCustomEvent as EventListener)
       window.removeEventListener('auditCancelled', handleCancellationEvent as EventListener)
     }
-  }, [currentAuditId, switchToResultsOnce, loadProjects])
+  }, [currentAuditId, handleCompletionNavigation, loadProjects])
 
   return (
     <div className="flex h-screen overflow-hidden">
