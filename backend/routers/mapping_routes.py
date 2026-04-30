@@ -46,6 +46,8 @@ from schemas import (
     XrapperUpdateResponse,
     XrapperGetResponse
 )
+from jwt_auth import get_current_user
+from models import UserDB
 
 
 router = APIRouter(
@@ -2754,7 +2756,10 @@ def get_goals_by_industry(industry_id: int, db: Session = Depends(get_db)):
     return [{"id": goal.id, "name": goal.name} for goal in goals]
 
 @router.get("/xdr-dashboard-counts", response_model=Dict, tags=["Dashboard"])
-def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
+def get_xdr_dashboard_counts(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Returns a summary for the XDR dashboard:
     - Total number of projects (all active projects from ProjectDB)
@@ -2762,8 +2767,14 @@ def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
     - Total number of projects with goals defined (xdr_status == 100; aligns with Goals Dashboard status)
     - Total number of KPIs mapped (across all active mapped projects)
     """
-    # Get total projects count (all projects)
+    owner_filter = None
+    if str(getattr(current_user, "role", "") or "").strip().lower() != "admin":
+        owner_filter = str(getattr(current_user, "email", "") or "").strip()
+
+    # Get total projects count (all projects for admin, own projects for non-admin)
     total_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
+    if owner_filter:
+        total_projects_statement = total_projects_statement.where(ProjectDB.owner == owner_filter)
     total_projects = len(db.exec(total_projects_statement).all())
 
     # Projects where the Define Goals step is complete (matches UI: xdrStatus === 100 -> "Goal Defined")
@@ -2771,6 +2782,8 @@ def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
         ProjectDB.is_active == True,
         ProjectDB.xdr_status == 100,
     )
+    if owner_filter:
+        goals_defined_statement = goals_defined_statement.where(ProjectDB.owner == owner_filter)
     total_goals_mapped = len(db.exec(goals_defined_statement).all())
     
     # Get mapped projects count (projects with complete details and is_active = True)
@@ -2781,6 +2794,8 @@ def get_xdr_dashboard_counts(db: Session = Depends(get_db)):
             ProjectCompleteDetailsDB.is_active == True,
             ProjectDB.is_active == True
         )
+    if owner_filter:
+        mapped_projects_statement = mapped_projects_statement.where(ProjectDB.owner == owner_filter)
     complete_details = db.exec(mapped_projects_statement).all()
     mapped_projects = len(complete_details)
     

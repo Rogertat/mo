@@ -50,6 +50,7 @@ const router = createBrowserRouter([
     children: [
       { index: true, lazy: () => import("@/app/page").then((m) => ({ Component: m.default })) },
       { path: "login", lazy: () => import("@/app/login/page").then((m) => ({ Component: m.default })) },
+      { path: "signup", lazy: () => import("@/app/signup/page").then((m) => ({ Component: m.default })) },
       { path: "audit", lazy: () => import("@/app/audit/page").then((m) => ({ Component: m.default })) },
       { path: "audit/environments", lazy: () => import("@/app/audit/environments/page").then((m) => ({ Component: m.default })) },
       { path: "audit/controller", lazy: () => import("@/app/audit/controller/page").then((m) => ({ Component: m.default })) },

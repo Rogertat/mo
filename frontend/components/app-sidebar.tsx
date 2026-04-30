@@ -55,9 +55,9 @@ export function AppSidebar() {
     }
   }
 
-  // Get user data from localStorage
+  // Get user data from storage
   useEffect(() => {
-    const userData = localStorage.getItem('user')
+    const userData = sessionStorage.getItem('user') || localStorage.getItem('user')
     if (userData) {
       try {
         const parsedUser = JSON.parse(userData)
@@ -66,9 +66,10 @@ export function AppSidebar() {
         console.error('Error parsing user data:', error)
       }
     }
-  }, [])
+  }, [pathname])
 
   // Define menu items with dynamic admin URL
+  const isAdmin = (user?.role || "").toLowerCase() === "admin"
   const menuItems = [
     {
       title: "Dashboard",
@@ -83,23 +84,27 @@ export function AppSidebar() {
       matchPaths: ["/audit"] // Match audit pages
     },
     {
-      title: "Define Goals",
-      url: "/define-goal",
-      icon: FileText,
-      matchPaths: ["/define-goal", "/xdr"] // goals live under /define-goal/goals/:id
-    },
-    {
       title: "Deploy",
       url: "/deploy",
       icon: Tag,
       matchPaths: ["/deploy", "/auto-tag"]
     },
-    {
-      title: "Validate",
-      url: "/validate",
-      icon: CheckCircle,
-      matchPaths: ["/validate", "/xrapper"]
-    },
+    ...(isAdmin
+      ? [
+          {
+            title: "Define Goals",
+            url: "/define-goal",
+            icon: FileText,
+            matchPaths: ["/define-goal", "/xdr"],
+          },
+          {
+            title: "Validate",
+            url: "/validate",
+            icon: CheckCircle,
+            matchPaths: ["/validate", "/xrapper"],
+          },
+        ]
+      : []),
   ]
 
   // Settings menu item – external admin URL (demoadmin)
@@ -108,6 +113,17 @@ export function AppSidebar() {
     url: "/settings",
     icon: Settings,
     matchPaths: ["/settings"]
+  }
+
+  // Per-icon optical alignment classes.
+  // Keep these independent so each symbol can be tuned without affecting others.
+  const iconAlignmentClasses: Record<string, string> = {
+    Dashboard: "",
+    Audit: "",
+    Deploy: "",
+    "Define Goals": "",
+    Validate: "",
+    Settings: "-translate-x-1.5",
   }
 
   // Function to check if a menu item should be active
@@ -179,7 +195,9 @@ export function AppSidebar() {
                       to={item.url} 
                       onClick={() => handleNavItemClick(item)}
                     >
-                      <item.icon className={`h-4 w-4 ${isMenuItemActive(item) ? 'text-green-600' : ''}`} />
+                      <span className="inline-flex h-4 w-4 items-center justify-center">
+                        <item.icon className={`h-4 w-4 ${iconAlignmentClasses[item.title] || ""} ${isMenuItemActive(item) ? 'text-green-600' : ''}`} />
+                      </span>
                       <span className={`text-sm font-medium ${isMenuItemActive(item) ? 'text-green-600' : ''}`}>{item.title}</span>
                     </Link>
                   </SidebarMenuButton>
@@ -202,7 +220,9 @@ export function AppSidebar() {
                   className="data-[active=true]:text-green-600 hover:bg-transparent transition-colors duration-200 rounded-lg h-11 px-3"
                 >
                   <Link to={settingsItem.url} onClick={() => handleNavItemClick(settingsItem)}>
-                    <Settings className={`h-4 w-4 ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`} />
+                    <span className="inline-flex h-4 w-4 items-center justify-center">
+                      <Settings className={`h-4 w-4 ${iconAlignmentClasses.Settings} ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`} />
+                    </span>
                     <span className={`text-sm font-medium ${isMenuItemActive(settingsItem) ? 'text-green-600' : ''}`}>{settingsItem.title}</span>
                   </Link>
                 </SidebarMenuButton>

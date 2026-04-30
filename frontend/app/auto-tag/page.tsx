@@ -219,10 +219,26 @@ export default function AutoTagPage() {
   const [activeImplementations, setActiveImplementations] = useState<
     { project_id: number; implementation_id: string; config_id: number | null }[]
   >([]);
+  const [isNonAdminUser, setIsNonAdminUser] = useState(false);
 
   // Pagination state
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
+
+  useEffect(() => {
+    const userData = sessionStorage.getItem("user") || localStorage.getItem("user");
+    if (userData) {
+      try {
+        const parsed = JSON.parse(userData);
+        const role = String(parsed?.role || "").toLowerCase();
+        setIsNonAdminUser(role.length > 0 && role !== "admin");
+      } catch {
+        setIsNonAdminUser(false);
+      }
+    } else {
+      setIsNonAdminUser(false);
+    }
+  }, []);
 
   useEffect(() => {
     const fetchProjects = async () => {
@@ -231,8 +247,10 @@ export default function AutoTagPage() {
         const fetchedProjects = await getProjects();
         logProjectsData(fetchedProjects, "📋 All fetched projects:");
 
-        // Filter projects to show only those where Design is complete (xdr_status >= 100)
-        const autoTagEligibleProjects = filterEligibleProjects(fetchedProjects);
+        // Admin keeps existing eligibility logic; users can see project list after audit.
+        const autoTagEligibleProjects = isNonAdminUser
+          ? fetchedProjects
+          : filterEligibleProjects(fetchedProjects);
         logEligibleProjects(autoTagEligibleProjects);
         setAllProjects(autoTagEligibleProjects);
       } finally {
@@ -255,7 +273,7 @@ export default function AutoTagPage() {
     fetchAutotagStats();
     setCurrentMainStep("auto-tag");
     setCurrentSubStep("configure");
-  }, []);
+  }, [isNonAdminUser]);
 
   const refreshActiveImplementations = useCallback(async () => {
     try {
@@ -302,7 +320,9 @@ export default function AutoTagPage() {
           logProjectsData(fetchedProjects, "📋 Refreshed projects:");
 
           // Filter projects to show only those where Design is complete (xdr_status >= 100)
-          const autoTagEligibleProjects = filterEligibleProjects(fetchedProjects);
+          const autoTagEligibleProjects = isNonAdminUser
+            ? fetchedProjects
+            : filterEligibleProjects(fetchedProjects);
           logEligibleProjects(autoTagEligibleProjects);
           setAllProjects(autoTagEligibleProjects);
         };
@@ -324,7 +344,7 @@ export default function AutoTagPage() {
     return () => {
       channel.close();
     };
-  }, [refreshActiveImplementations]);
+  }, [refreshActiveImplementations, isNonAdminUser]);
 
   const filteredAndSortedProjects = useMemo(() => {
     let currentProjects = [...allProjects];

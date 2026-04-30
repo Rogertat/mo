@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, ChevronDown, X, Plus, ChevronRight, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal, FileSearch } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Plus, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal, FileSearch } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -108,13 +108,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [controllerRunAt, setControllerRunAt] = useState<string>("")
   const [controllerIntervalDays, setControllerIntervalDays] = useState<number>(7)
   const [controllerAuditType, setControllerAuditType] = useState<string>("launch")
-  const [controllerAuditDepth, setControllerAuditDepth] = useState<string>("single")
+  const [controllerTargetUrlsText, setControllerTargetUrlsText] = useState<string>("")
   const [controllerRunAtError, setControllerRunAtError] = useState<string>("")
   const [controllerScheduleFilter, setControllerScheduleFilter] = useState<"all" | "active" | "inactive">("all")
   const [controllerSchedulesPage, setControllerSchedulesPage] = useState<number>(1)
   const [controllerSchedulesPageSize] = useState<number>(5)
   const [controllerSchedulesTotalPages, setControllerSchedulesTotalPages] = useState<number>(1)
   const [controllerSchedulesTotalCount, setControllerSchedulesTotalCount] = useState<number>(0)
+  const [detectedAuditTypesByProject, setDetectedAuditTypesByProject] = useState<Record<string, string[]>>({})
 
   // Commented out - summary feature not currently used (referenced in commented-out UI sections)
   // useEffect(() => {
@@ -173,6 +174,42 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     if (lower === "aep web sdk" || lower === "adobe web sdk") return "AEP"
     return tool
   }
+
+  const getSelectedToolLabel = (project: any): string => {
+    const runType = String(project?.latest_audit_type || "").trim().toLowerCase()
+    if (runType === "gtm") return "Google Tag Manager"
+    if (runType === "aep_websdk") return "AEP"
+    if (runType === "launch" || runType === "adobe_launch") return "Adobe Launch"
+    return project?.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : "Not specified"
+  }
+
+  const formatDetectedAuditTypesLabel = (types: string[]): string => {
+    const normalized = Array.from(new Set((types || []).map((t) => String(t || "").trim().toLowerCase()).filter(Boolean)))
+    const labels: string[] = []
+    if (normalized.includes("gtm")) labels.push("Google Tag Manager")
+    if (normalized.includes("adobe_launch")) labels.push("Adobe Launch")
+    if (normalized.includes("aep_websdk")) labels.push("AEP Web SDK")
+    return labels.length > 0 ? labels.join(" + ") : "Not specified"
+  }
+
+  const getDetectedToolsLabel = (project: any): string => {
+    const key = String(project?.id || "")
+    const storedTypes = detectedAuditTypesByProject[key]
+    if (Array.isArray(storedTypes) && storedTypes.length > 0) {
+      return formatDetectedAuditTypesLabel(storedTypes)
+    }
+    return project?.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : "Not specified"
+  }
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("detected_audit_types_by_project")
+      const parsed = raw ? JSON.parse(raw) : {}
+      setDetectedAuditTypesByProject(parsed && typeof parsed === "object" ? parsed : {})
+    } catch {
+      setDetectedAuditTypesByProject({})
+    }
+  }, [projects])
 
   // Filter projects based on selected filters
   const getFilteredProjects = () => {
@@ -338,13 +375,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return tool.includes("no analytics")
   }
 
-  const inferAuditTypeFromProjectTool = (project: AuditProjectItem): "launch" | "aep_websdk" | "gtm" => {
+  const inferAuditTypeFromProjectTool = (project: AuditProjectItem): "adobe_launch" | "aep_websdk" | "gtm" => {
     const tool = String((project as any)?.project_analytics_tool || "").trim().toLowerCase()
-    if (!tool) return "launch"
+    if (!tool) return "adobe_launch"
     if (tool.includes("google tag manager") || tool === "gtm") return "gtm"
     if (tool.includes("web sdk") || tool.includes("aep")) return "aep_websdk"
-    if (tool.includes("adobe analytics") || tool.includes("launch")) return "launch"
-    return "launch"
+    if (tool.includes("adobe analytics") || tool.includes("launch")) return "adobe_launch"
+    return "adobe_launch"
   }
 
   const handleOpenTrends = (project: any) => (e: React.MouseEvent) => {
@@ -375,13 +412,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       }
       
       const projectIdParam = project.id ? `&projectId=${project.id}` : '';
-      const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${projectIdParam}${skipLoadingParam}`;
+      const auditTypeParam = `&auditType=${encodeURIComponent(inferAuditTypeFromProjectTool(project))}`;
+      const url = `/audit?fromNewTab=true${auditId}&auditSessionId=${project.latest_audit_session_id}${projectIdParam}${auditTypeParam}${skipLoadingParam}`;
       navigate(url);
     } catch (error) {
       console.error('Error opening audit results:', error);
       // Fallback: navigate with just session ID
       const projectIdParam = project.id ? `&projectId=${project.id}` : '';
-      const fallbackUrl = `/audit?fromNewTab=true&auditSessionId=${project.latest_audit_session_id}${projectIdParam}`;
+      const auditTypeParam = `&auditType=${encodeURIComponent(inferAuditTypeFromProjectTool(project))}`;
+      const fallbackUrl = `/audit?fromNewTab=true&auditSessionId=${project.latest_audit_session_id}${projectIdParam}${auditTypeParam}`;
       navigate(fallbackUrl);
     }
   };
@@ -402,7 +441,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         const skipLoadingParam = isCompleted ? '&skipLoading=true' : '';
         
         const auditIdParam = latestAudit.id ? `&auditId=${latestAudit.id}` : '';
-        const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}${skipLoadingParam}`;
+        const auditTypeParam = `&auditType=${encodeURIComponent(inferAuditTypeFromProjectTool(project))}`;
+        const url = `/audit?fromNewTab=true${auditIdParam}&auditSessionId=${latestAudit.audit_session_id}&projectId=${project.id}${auditTypeParam}${skipLoadingParam}`;
         navigate(url);
       } else {
         toast({
@@ -646,6 +686,43 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       })
       return
     }
+    const parsedTargetUrls = Array.from(
+      new Set(
+        controllerTargetUrlsText
+          .split(/[\n,]/)
+          .map((u) => u.trim())
+          .filter(Boolean)
+          .map((u) => (u.startsWith("http://") || u.startsWith("https://") ? u : `https://${u}`))
+      )
+    ).slice(0, 25)
+    if (parsedTargetUrls.length === 0) {
+      toast({
+        title: "URL list required",
+        description: "Please provide at least one URL to audit.",
+        variant: "destructive",
+      })
+      return
+    }
+    const normalizedProjectUrl = controllerTargetUrl.startsWith("http://") || controllerTargetUrl.startsWith("https://")
+      ? controllerTargetUrl
+      : `https://${controllerTargetUrl}`
+    const invalidDomainUrl = parsedTargetUrls.find((value) => {
+      try {
+        const projectHost = new URL(normalizedProjectUrl).hostname.replace(/^www\./i, "")
+        const candidateHost = new URL(value).hostname.replace(/^www\./i, "")
+        return projectHost !== candidateHost
+      } catch {
+        return true
+      }
+    })
+    if (invalidDomainUrl) {
+      toast({
+        title: "Invalid URL domain",
+        description: "All URLs must belong to the same project domain.",
+        variant: "destructive",
+      })
+      return
+    }
     if (controllerScheduleType === "once" && !controllerRunAt) {
       toast({
         title: "Date and time required",
@@ -678,8 +755,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       await AuditApiService.createAuditSchedule({
         project_id: controllerProject.id,
         target_url: controllerTargetUrl.trim(),
+        target_urls: parsedTargetUrls,
         audit_type: controllerAuditType,
-        audit_depth: controllerAuditDepth,
+        audit_depth: "single",
         schedule_type: controllerScheduleType,
         run_at: controllerRunAt ? new Date(controllerRunAt).toISOString() : undefined,
         interval_days: controllerScheduleType === "interval_days" ? controllerIntervalDays : undefined,
@@ -978,7 +1056,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </div>
         </TableCell>
         <TableCell className="whitespace-nowrap text-center">
-          {project.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : 'Not specified'}
+          {getDetectedToolsLabel(project)}
+        </TableCell>
+        <TableCell className="whitespace-nowrap text-center">
+          {getSelectedToolLabel(project)}
         </TableCell>
         <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
         <TableCell className="whitespace-nowrap text-center">--</TableCell>
@@ -1031,22 +1112,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const projectStatus = getResolvedProjectStatus(project)
     return (
       <TableRow 
-        key={project.id || project.title}
+        key={project.audit_row_id || `${project.id || "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
         className="hover:bg-gray-50"
       >
         <TableCell className="font-medium max-w-[200px]">
           <div className="flex items-center gap-1.5">
-            <button
-              onClick={(e) => toggleProjectExpansion(project.id, e)}
-              className="p-0.5 hover:bg-gray-100 rounded flex-shrink-0"
-              title={expandedProjects.has(project.id) ? "Collapse URLs" : "Expand URLs"}
-            >
-              {expandedProjects.has(project.id) ? (
-                <ChevronDown className="h-3.5 w-3.5 text-gray-500" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5 text-gray-500" />
-              )}
-            </button>
             <span className="truncate flex-1">{project.title || project.project_name}</span>
             <button
               onClick={(e) => handleAddDevTestUrlsClick(project, e)}
@@ -1058,7 +1128,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </div>
         </TableCell>
         <TableCell className="whitespace-nowrap text-center">
-          {project.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : 'Not specified'}
+          {getDetectedToolsLabel(project)}
+        </TableCell>
+        <TableCell className="whitespace-nowrap text-center">
+          {getSelectedToolLabel(project)}
         </TableCell>
         <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
         <TableCell className="whitespace-nowrap text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
@@ -1105,13 +1178,13 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Button
               size="sm"
               variant="outline"
-              className="w-[95px] justify-center"
+              className="min-w-[120px] px-3 justify-center gap-1.5"
               onClick={(e) => handleOpenControllerDialog(project, e)}
               disabled={noAnalytics}
-              title={noAnalytics ? "No analytics implementation detected for this site" : "Schedule"}
+              title={noAnalytics ? "No analytics implementation detected for this site" : "Scheduler"}
             >
               <SlidersHorizontal className="h-4 w-4 mr-1" />
-              Schedule
+              Scheduler
             </Button>
             {project.latest_status === 'In Progress' && (
               <Button
@@ -1155,8 +1228,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
       {/* Summary Stats */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-                <Card 
-          className={`cursor-pointer transition-all hover:shadow-md ${
+        <Card 
+          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
             statusFilter === 'completed' && !actionNeededFilter ? 'ring-2 ring-green-500' : ''
           }`}
           onClick={() => {
@@ -1169,23 +1242,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             }
           }}
         >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Completed
-            </CardTitle>
-            <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
+          <CardContent className="flex h-full flex-col p-5">
+            <div className="flex items-center justify-between">
+              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
+                Completed
+              </div>
+              <CheckCircle className="h-6 w-6 text-green-600" />
+            </div>
             <StatCardValue
               isLoading={isLoading}
               value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Completed').length}
-              className="text-xl font-bold"
+              className="mt-3 text-3xl leading-tight font-extrabold"
             />
           </CardContent>
         </Card>
 
         <Card 
-          className={`cursor-pointer transition-all hover:shadow-md ${
+          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
             statusFilter === 'yet-to-start' && !actionNeededFilter ? 'ring-2 ring-gray-500' : ''
           }`}
           onClick={() => {
@@ -1198,23 +1271,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             }
           }}
         >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Yet to start
-            </CardTitle>
-            <Clock className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
+          <CardContent className="flex h-full flex-col p-5">
+            <div className="flex items-center justify-between">
+              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
+                Yet to start
+              </div>
+              <Clock className="h-6 w-6 text-gray-600" />
+            </div>
             <StatCardValue
               isLoading={isLoading}
               value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Yet to start').length}
-              className="text-xl font-bold"
+              className="mt-3 text-3xl leading-tight font-extrabold"
             />
           </CardContent>
         </Card>
 
         <Card 
-          className={`cursor-pointer transition-all hover:shadow-md ${
+          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
             statusFilter === 'cancelled' && !actionNeededFilter ? 'ring-2 ring-orange-500' : ''
           }`}
           onClick={() => {
@@ -1227,23 +1300,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             }
           }}
         >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Cancelled
-            </CardTitle>
-            <XCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
+          <CardContent className="flex h-full flex-col p-5">
+            <div className="flex items-center justify-between">
+              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
+                Cancelled
+              </div>
+              <XCircle className="h-6 w-6 text-orange-600" />
+            </div>
             <StatCardValue
               isLoading={isLoading}
               value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Cancelled').length}
-              className="text-xl font-bold"
+              className="mt-3 text-3xl leading-tight font-extrabold"
             />
           </CardContent>
         </Card>
 
         <Card 
-          className={`cursor-pointer transition-all hover:shadow-md ${
+          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
             actionNeededFilter ? 'ring-2 ring-red-500' : ''
           }`}
           onClick={() => {
@@ -1252,20 +1325,20 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             setStatusFilter('all-status')
           }}
         >
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Action needed
-            </CardTitle>
-            <AlertTriangle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
+          <CardContent className="flex h-full flex-col p-5">
+            <div className="flex items-center justify-between">
+              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
+                Action needed
+              </div>
+              <AlertTriangle className="h-6 w-6 text-red-600" />
+            </div>
             <StatCardValue
               isLoading={isLoading}
               value={projects.filter((project: any) => 
                 getResolvedProjectStatus(project) === 'Completed' && 
                 project.latest_health_score < 60
               ).length}
-              className="text-xl font-bold"
+              className="mt-3 text-3xl leading-tight font-extrabold"
             />
           </CardContent>
         </Card>
@@ -1492,8 +1565,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[200px] text-center">Project Name</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Analytics Tool</TableHead>
+                <TableHead className="w-[200px] text-center">Website Name</TableHead>
+                <TableHead className="whitespace-nowrap text-center">Detected Tools</TableHead>
+                <TableHead className="whitespace-nowrap text-center">Selected Tool</TableHead>
                 <TableHead className="whitespace-nowrap text-center">Platform</TableHead>
                 <TableHead className="whitespace-nowrap text-center">Created On</TableHead>
               <TableHead className="text-center">
@@ -1503,7 +1577,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
                   title="Sort by Tag Health"
                 >
-                  Tag Health
+                  Overall Score
                   {healthSort === 'none' && (
                     <ArrowUpDown className="ml-1 h-4 w-4 text-gray-400" />
                   )}
@@ -1515,7 +1589,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   )}
                 </button>
               </TableHead>
-                <TableHead className="text-center">Status</TableHead>
+                <TableHead className="text-center">Audit Status</TableHead>
                 <TableHead className="text-center">Result</TableHead>
                 <TableHead className="text-center">Actions</TableHead>
               </TableRow>
@@ -1527,7 +1601,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 if (isLoading) {
                   return (
                     <TableRow>
-                      <TableCell colSpan={8} className="text-center py-8 text-muted-foreground">
+                      <TableCell colSpan={9} className="text-center py-8 text-muted-foreground">
                         Loading projects...
                       </TableCell>
                     </TableRow>
@@ -1536,7 +1610,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 if (filteredProjects.length === 0) {
                   return (
                     <TableRow>
-                      <TableCell colSpan={8} className="text-center py-8">
+                      <TableCell colSpan={9} className="text-center py-8">
                         <div className="flex flex-col items-center gap-2">
                           <Search className="h-8 w-8 text-gray-400" />
                           <p className="text-gray-500">No projects found</p>
@@ -1699,20 +1773,17 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <option value="gtm">GTM</option>
               </select>
             </div>
-            <div className="space-y-1">
-              <label className="text-sm font-medium">Audit Depth</label>
-              <select
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                value={controllerAuditDepth}
-                onChange={(e) => setControllerAuditDepth(e.target.value)}
-              >
-                <option value="single">Single page</option>
-                <option value="10">10 pages</option>
-                <option value="25">25 pages</option>
-                <option value="50">50 pages</option>
-                <option value="100">100 pages</option>
-                <option value="all">All pages</option>
-              </select>
+            <div className="space-y-1 md:col-span-2">
+              <label className="text-sm font-medium">URL Audit List (max 25)</label>
+              <textarea
+                className="w-full min-h-[90px] rounded-md border border-input bg-muted px-3 py-2 text-sm text-muted-foreground cursor-not-allowed"
+                value={controllerTargetUrlsText}
+                readOnly
+                placeholder={`https://example.com/page-1\nhttps://example.com/page-2`}
+              />
+              <p className="text-xs text-muted-foreground">
+                Auto-filled from latest audited/scheduled URLs.
+              </p>
             </div>
           </div>
 
@@ -1749,6 +1820,18 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                       <p className="text-muted-foreground">
                         {getScheduleTimingLabel(schedule)} | Status: {schedule.last_status || "scheduled"}
                       </p>
+                      {Array.isArray(schedule.target_urls) && schedule.target_urls.length > 0 && (
+                        <div className="mt-1 space-y-0.5 text-muted-foreground">
+                          {schedule.target_urls.slice(0, 3).map((url, index) => (
+                            <p key={`${schedule.id}-${index}`} className="truncate max-w-[460px]" title={url}>
+                              - {url}
+                            </p>
+                          ))}
+                          {schedule.target_urls.length > 3 && (
+                            <p className="text-[11px]">+{schedule.target_urls.length - 3} more URL(s)</p>
+                          )}
+                        </div>
+                      )}
                     </div>
                     <div className="flex gap-1">
                       {schedule.is_active ? (

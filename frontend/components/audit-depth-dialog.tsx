@@ -20,18 +20,44 @@ interface AuditDepthDialogProps {
   readonly onConfirm: (depth: string, auditType: string) => void
   readonly projectName?: string
   readonly defaultAuditType?: "adobe_launch" | "aep_websdk" | "gtm"
+  readonly allowedAuditTypes?: Array<"adobe_launch" | "aep_websdk" | "gtm">
 }
 
-export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaultAuditType }: AuditDepthDialogProps) {
+export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaultAuditType, allowedAuditTypes }: AuditDepthDialogProps) {
   const [selectedDepth, setSelectedDepth] = useState("single")
   const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "adobe_launch")
-  const isGtmOnly = defaultAuditType === "gtm"
+  const [isAdminUser, setIsAdminUser] = useState<boolean>(false)
+  const resolvedAllowedAuditTypes = (Array.isArray(allowedAuditTypes) && allowedAuditTypes.length > 0)
+    ? Array.from(new Set(allowedAuditTypes))
+    : ["adobe_launch", "aep_websdk", "gtm"]
+  const isPlatformLocked = resolvedAllowedAuditTypes.length === 1
 
   useEffect(() => {
-    if (open && defaultAuditType) {
+    if (!open) return
+    if (defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)) {
       setAuditType(defaultAuditType)
+      return
     }
-  }, [open, defaultAuditType])
+    setAuditType(resolvedAllowedAuditTypes[0] || "adobe_launch")
+  }, [open, defaultAuditType, resolvedAllowedAuditTypes])
+
+  useEffect(() => {
+    try {
+      const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+      const parsedUser = rawUser ? JSON.parse(rawUser) : null
+      const role = String(parsedUser?.role || "").trim().toLowerCase()
+      setIsAdminUser(role === "admin")
+    } catch {
+      setIsAdminUser(false)
+    }
+  }, [])
+
+  useEffect(() => {
+    if (isAdminUser) return
+    if (["50", "100", "all"].includes(selectedDepth)) {
+      setSelectedDepth("25")
+    }
+  }, [isAdminUser, selectedDepth])
 
   const handleConfirm = () => {
     onConfirm(selectedDepth, auditType)
@@ -57,38 +83,54 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
           {/* Audit type selector */}
           <div>
             <Label className="text-sm font-medium mb-1.5 block">Audit Type</Label>
-            {isGtmOnly ? (
+            {isPlatformLocked ? (
               <div className="rounded-lg border border-gray-200 p-2.5 bg-gray-50">
-                <div className="font-medium">Google Tag Manager (GTM)</div>
+                <div className="font-medium">
+                  {auditType === "aep_websdk"
+                    ? "AEP"
+                    : auditType === "gtm"
+                      ? "Google Tag Manager (GTM)"
+                      : "Adobe Launch"}
+                </div>
                 <div className="text-sm text-gray-500">
-                  Validate GTM container and dataLayer implementation
+                  {auditType === "aep_websdk"
+                    ? "Validate Alloy SDK, window.alloy, config ID, XDM"
+                    : auditType === "gtm"
+                      ? "Validate GTM container, dataLayer, and tag firing behavior"
+                      : "Validate DTM/Launch tags and rules"}
                 </div>
               </div>
             ) : (
               <RadioGroup value={auditType} onValueChange={setAuditType} className="space-y-2">
-                <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
-                  <RadioGroupItem value="adobe_launch" id="audit-launch" className="mt-0.5" />
-                  <Label htmlFor="audit-launch" className="flex-1 cursor-pointer">
-                    <div className="font-medium">Adobe Launch</div>
-                    <div className="text-sm text-gray-500">Validate DTM/Launch tags and rules</div>
-                  </Label>
-                </div>
-                <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
-                  <RadioGroupItem value="aep_websdk" id="audit-aep" className="mt-0.5" />
-                  <Label htmlFor="audit-aep" className="flex-1 cursor-pointer">
-                    <div className="font-medium">AEP</div>
-                    <div className="text-sm text-gray-500">Validate Alloy SDK, window.alloy, config ID, XDM</div>
-                  </Label>
-                </div>
-                <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
-                  <RadioGroupItem value="gtm" id="audit-gtm" className="mt-0.5" />
-                  <Label htmlFor="audit-gtm" className="flex-1 cursor-pointer">
-                    <div className="font-medium">Google Tag Manager (GTM)</div>
-                    <div className="text-sm text-gray-500">
-                      Validate GTM container, dataLayer, and tag firing behavior
-                    </div>
-                  </Label>
-                </div>
+                {resolvedAllowedAuditTypes.includes("adobe_launch") && (
+                  <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                    <RadioGroupItem value="adobe_launch" id="audit-launch" className="mt-0.5" />
+                    <Label htmlFor="audit-launch" className="flex-1 cursor-pointer">
+                      <div className="font-medium">Adobe Launch</div>
+                      <div className="text-sm text-gray-500">Validate DTM/Launch tags and rules</div>
+                    </Label>
+                  </div>
+                )}
+                {resolvedAllowedAuditTypes.includes("aep_websdk") && (
+                  <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                    <RadioGroupItem value="aep_websdk" id="audit-aep" className="mt-0.5" />
+                    <Label htmlFor="audit-aep" className="flex-1 cursor-pointer">
+                      <div className="font-medium">AEP</div>
+                      <div className="text-sm text-gray-500">Validate Alloy SDK, window.alloy, config ID, XDM</div>
+                    </Label>
+                  </div>
+                )}
+                {resolvedAllowedAuditTypes.includes("gtm") && (
+                  <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                    <RadioGroupItem value="gtm" id="audit-gtm" className="mt-0.5" />
+                    <Label htmlFor="audit-gtm" className="flex-1 cursor-pointer">
+                      <div className="font-medium">Google Tag Manager (GTM)</div>
+                      <div className="text-sm text-gray-500">
+                        Validate GTM container, dataLayer, and tag firing behavior
+                      </div>
+                    </Label>
+                  </div>
+                )}
               </RadioGroup>
             )}
           </div>
@@ -131,41 +173,45 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
               </Label>
             </div>
 
-            <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="50" id="depth-50" className="mt-0.5" />
-              <Label htmlFor="depth-50" className="flex-1 cursor-pointer">
-                <div className="font-medium">Standard Audit (50 pages)</div>
-                <div className="text-sm text-gray-500">Comprehensive analysis of key sections</div>
-                <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
-                  <Clock className="h-3 w-3" />
-                  <span>Estimated: 30-40 mins</span>
+            {isAdminUser && (
+              <>
+                <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                  <RadioGroupItem value="50" id="depth-50" className="mt-0.5" />
+                  <Label htmlFor="depth-50" className="flex-1 cursor-pointer">
+                    <div className="font-medium">Standard Audit (50 pages)</div>
+                    <div className="text-sm text-gray-500">Comprehensive analysis of key sections</div>
+                    <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
+                      <Clock className="h-3 w-3" />
+                      <span>Estimated: 30-40 mins</span>
+                    </div>
+                  </Label>
                 </div>
-              </Label>
-            </div>
 
-            <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="100" id="depth-100" className="mt-0.5" />
-              <Label htmlFor="depth-100" className="flex-1 cursor-pointer">
-                <div className="font-medium">Deep Audit (100 pages)</div>
-                <div className="text-sm text-gray-500">Complete site-wide analysis</div>
-                <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
-                  <Clock className="h-3 w-3" />
-                  <span>Estimated: 60 mins</span>
+                <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                  <RadioGroupItem value="100" id="depth-100" className="mt-0.5" />
+                  <Label htmlFor="depth-100" className="flex-1 cursor-pointer">
+                    <div className="font-medium">Deep Audit (100 pages)</div>
+                    <div className="text-sm text-gray-500">Complete site-wide analysis</div>
+                    <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
+                      <Clock className="h-3 w-3" />
+                      <span>Estimated: 60 mins</span>
+                    </div>
+                  </Label>
                 </div>
-              </Label>
-            </div>
 
-            <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
-              <RadioGroupItem value="all" id="depth-all" className="mt-0.5" />
-              <Label htmlFor="depth-all" className="flex-1 cursor-pointer">
-                <div className="font-medium">Full Audit (All pages)</div>
-                <div className="text-sm text-gray-500">Exhaustive audit of entire website</div>
-                <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
-                  <Clock className="h-3 w-3" />
-                  <span>Estimated: More than 1 hour (depends on website)</span>
+                <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5 hover:bg-gray-50 transition-colors">
+                  <RadioGroupItem value="all" id="depth-all" className="mt-0.5" />
+                  <Label htmlFor="depth-all" className="flex-1 cursor-pointer">
+                    <div className="font-medium">Full Audit (All pages)</div>
+                    <div className="text-sm text-gray-500">Exhaustive audit of entire website</div>
+                    <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
+                      <Clock className="h-3 w-3" />
+                      <span>Estimated: More than 1 hour (depends on website)</span>
+                    </div>
+                  </Label>
                 </div>
-              </Label>
-            </div>
+              </>
+            )}
           </RadioGroup>
         </div>
 

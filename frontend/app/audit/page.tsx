@@ -6,6 +6,7 @@ import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
 import { AuditResults } from "@/components/audit-results-real"
 import { AuditDepthDialog } from "@/components/audit-depth-dialog"
+import { UrlListAuditDialog } from "@/components/url-list-audit-dialog"
 import { LauncherChoiceDialog } from "@/components/launcher-choice-dialog"
 import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
 import { auditWebSocket } from "@/services/audit-websocket"
@@ -37,6 +38,10 @@ export default function AuditPage() {
   const [selectedProject, setSelectedProject] = useState<any>(null)
   const [showProjectDialog, setShowProjectDialog] = useState(false)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
+  const [showUrlListDialog, setShowUrlListDialog] = useState(false)
+  const [reAuditUrls, setReAuditUrls] = useState<string[]>([])
+  const [reAuditType, setReAuditType] = useState<AuditType>("adobe_launch")
+  const [reAuditAllowedTypes, setReAuditAllowedTypes] = useState<AuditType[]>(["adobe_launch"])
   const [showLauncherDialog, setShowLauncherDialog] = useState(false)
   const [launcherDetection, setLauncherDetection] = useState<{ adobe: boolean; gtm: boolean; error?: string } | null>(null)
   const [detectingLauncher, setDetectingLauncher] = useState(false)
@@ -56,6 +61,30 @@ export default function AuditPage() {
   const hasSwitchedToResultsRef = useRef(false)
   const hasRestoredFromStorageRef = useRef(false)
 
+  const AUDIT_TYPE_BY_SESSION_STORAGE_KEY = "audit_type_by_session_id"
+
+  const normalizeAuditType = useCallback((value: unknown): AuditType | "" => {
+    const raw = String(value || "").trim().toLowerCase()
+    if (!raw) return ""
+    if (raw === "launch" || raw === "adobe_launch") return "adobe_launch"
+    if (raw === "gtm") return "gtm"
+    if (raw === "aep_websdk" || raw === "aep") return "aep_websdk"
+    return ""
+  }, [])
+
+  const saveAuditTypeForSession = useCallback((sessionId: string, auditType: AuditType) => {
+    if (!sessionId) return
+    try {
+      const raw = localStorage.getItem(AUDIT_TYPE_BY_SESSION_STORAGE_KEY)
+      const parsed = raw ? JSON.parse(raw) : {}
+      const next = parsed && typeof parsed === "object" ? parsed : {}
+      next[sessionId] = auditType
+      localStorage.setItem(AUDIT_TYPE_BY_SESSION_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // Non-blocking storage write.
+    }
+  }, [])
+
   const switchToResultsOnce = useCallback((auditId?: number | null) => {
     if (hasSwitchedToResultsRef.current) return
     hasSwitchedToResultsRef.current = true
@@ -74,6 +103,14 @@ export default function AuditPage() {
       const projectData = await AuditApiService.getProjects()
       console.log("Loaded projects:", projectData)
       const list = Array.isArray(projectData) ? projectData : []
+      let persistedAuditTypeBySession: Record<string, string> = {}
+      try {
+        const raw = localStorage.getItem(AUDIT_TYPE_BY_SESSION_STORAGE_KEY)
+        const parsed = raw ? JSON.parse(raw) : {}
+        persistedAuditTypeBySession = parsed && typeof parsed === "object" ? parsed : {}
+      } catch {
+        persistedAuditTypeBySession = {}
+      }
 
       const getProjectAuditsSafely = async (projectId: number) => {
         try {
@@ -84,39 +121,84 @@ export default function AuditPage() {
         }
       }
 
-      // Enrich with latest audit health score for Tag Health display
-      const enriched = await Promise.all(list.map(async (p) => {
+      // Build dashboard rows:
+      // - one row per audit run (latest first)
+      // - fallback single row for projects that have never been audited
+      const projectRows = await Promise.all(list.map(async (p) => {
         try {
           if (!p?.id) return p
           const projAudits = await getProjectAuditsSafely(p.id)
           const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
-          const latest = audits.length > 0 ? audits[0] : null
-          
-          const { cleanStatus, healthScore, auditSessionId } = enrichProjectFromAudits(
-            latest,
-            audits,
-            p.xdr_status,
-            p.id
-          )
 
-          return { 
-            ...p, 
-            latest_health_score: healthScore,
-            latest_status: cleanStatus,
-            latest_audit_session_id: auditSessionId
+          if (audits.length === 0) {
+            return [{
+              ...p,
+              latest_status: "Yet to start",
+              latest_health_score: undefined,
+              latest_audit_session_id: undefined,
+              audit_row_id: `project-${p.id}-no-audit`,
+              audit_run_created_at: p.created_date || null,
+            }]
           }
+
+          return audits.map((audit: any, index: number) => {
+            const { cleanStatus, healthScore, auditSessionId } = enrichProjectFromAudits(
+              audit,
+              audits,
+              p.xdr_status,
+              p.id
+            )
+
+            const runCreatedAt =
+              audit?.created_at ||
+              audit?.updated_at ||
+              audit?.finished_at ||
+              audit?.started_at ||
+              p.created_date ||
+              null
+
+            const resolvedAuditType =
+              normalizeAuditType(
+                audit?.technical_details?.audit_type ||
+                audit?.audit_type ||
+                audit?.analytics_tool ||
+                audit?.selected_tool ||
+                audit?.tool
+              ) ||
+              normalizeAuditType(persistedAuditTypeBySession[String(audit?.audit_session_id || "")]) ||
+              ""
+
+            return {
+              ...p,
+              latest_health_score: healthScore,
+              latest_status: cleanStatus,
+              latest_audit_session_id: auditSessionId || audit?.audit_session_id,
+              latest_audit_type: resolvedAuditType,
+              created_date: runCreatedAt || p.created_date,
+              audit_run_created_at: runCreatedAt,
+              audit_id: audit?.id,
+              audit_row_id: `project-${p.id}-audit-${audit?.audit_session_id || audit?.id || index}`,
+            }
+          })
         } catch (projectAuditError) {
           console.error(`Failed to enrich project ${p?.id ?? "unknown"} with audit status`, projectAuditError)
-          return {
+          return [{
             ...p,
             latest_status: "Yet to start",
             latest_health_score: undefined,
             latest_audit_session_id: undefined,
-          }
+            audit_row_id: `project-${p?.id ?? "unknown"}-fallback`,
+            audit_run_created_at: p?.created_date || null,
+          }]
         }
       }))
-
-      setProjects(enriched)
+      const flattenedRows = projectRows.flat()
+      const sortedRows = flattenedRows.sort((a: any, b: any) => {
+        const aTime = a?.audit_run_created_at ? new Date(a.audit_run_created_at).getTime() : 0
+        const bTime = b?.audit_run_created_at ? new Date(b.audit_run_created_at).getTime() : 0
+        return bTime - aTime
+      })
+      setProjects(sortedRows)
     } catch (err) {
       console.error("Error loading projects:", err)
       setProjects([])
@@ -124,7 +206,7 @@ export default function AuditPage() {
       setIsProjectsLoading(false)
       hasLoadedProjectsOnceRef.current = true
     }
-  }, [])
+  }, [normalizeAuditType])
 
   // Load projects on component mount
   useEffect(() => {
@@ -362,7 +444,58 @@ export default function AuditPage() {
         } else {
           setSelectedProject(project)
         }
-        setShowDepthDialog(true) // Show depth dialog instead of running directly
+        // If previous audit for this project was URL-list based, show URL list dialog for re-audit.
+        try {
+          const projectAudits = await AuditApiService.getProjectAudits(project.id, { limit: 5, offset: 0 })
+          const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
+          const latestWithSession = audits.find((a: any) => !!a.audit_session_id)
+          const latestSessionId = latestWithSession?.audit_session_id || project.latest_audit_session_id
+          if (latestSessionId) {
+            const latestAudit = await AuditApiService.getAuditBySessionId(latestSessionId)
+            const requestedUrls = Array.isArray((latestAudit as any)?.technical_details?.requested_urls)
+              ? (latestAudit as any).technical_details.requested_urls.map((u: unknown) => String(u || "").trim()).filter(Boolean)
+              : []
+            const latestAuditTypeRaw = String((latestAudit as any)?.technical_details?.audit_type || "").trim().toLowerCase()
+            const resolvedReAuditType: AuditType =
+              latestAuditTypeRaw === "gtm"
+                ? "gtm"
+                : latestAuditTypeRaw === "aep_websdk"
+                  ? "aep_websdk"
+                  : latestAuditTypeRaw === "launch" || latestAuditTypeRaw === "adobe_launch"
+                    ? "adobe_launch"
+                    : inferAuditTypeFromProjectTool(project)
+            const fallbackAllowedTypes = inferAllowedAuditTypesFromProjectTool(
+              (latestAudit as any)?.analytics_tool || project?.project_analytics_tool
+            )
+            const scanDetectedTypes = readDetectedAuditTypesFromScanResults(project?.id)
+            let resolvedAllowedTypes = scanDetectedTypes.length > 0
+              ? scanDetectedTypes
+              : fallbackAllowedTypes.length > 0
+              ? fallbackAllowedTypes
+              : [resolvedReAuditType]
+
+            // Keep this path fast: do not block dialog open on live launcher detection.
+            // Fallback + stored scan types are sufficient for immediate UX.
+            // (Live detection can be reintroduced asynchronously if needed.)
+
+            const alignedReAuditType = resolvedAllowedTypes.includes(resolvedReAuditType)
+              ? resolvedReAuditType
+              : (resolvedAllowedTypes[0] || resolvedReAuditType)
+            if (requestedUrls.length > 0) {
+              setReAuditType(alignedReAuditType)
+              setReAuditAllowedTypes(resolvedAllowedTypes)
+              setReAuditUrls(requestedUrls.slice(0, 25))
+              setShowUrlListDialog(true)
+              return
+            }
+            setReAuditType(alignedReAuditType)
+            setReAuditAllowedTypes(resolvedAllowedTypes)
+          }
+        } catch (err) {
+          console.log("Could not resolve previous URL list for re-audit; falling back to depth dialog.", err)
+        }
+
+        setShowDepthDialog(true) // Default flow for regular audits
         return
       }
     }
@@ -380,6 +513,43 @@ export default function AuditPage() {
     setSelectedProject(project)
     setShowProjectDialog(false)
     setShowDepthDialog(true)
+  }
+
+  const inferAuditTypeFromProjectTool = (project: any): AuditType => {
+    const tool = String(project?.project_analytics_tool || "").trim().toLowerCase()
+    if (tool.includes("google tag manager") || tool === "gtm") return "gtm"
+    if (tool.includes("web sdk") || tool.includes("aep")) return "aep_websdk"
+    return "adobe_launch"
+  }
+
+  const inferAllowedAuditTypesFromProjectTool = (toolRaw: unknown): AuditType[] => {
+    const tool = String(toolRaw || "").trim().toLowerCase()
+    const types: AuditType[] = []
+    if (tool.includes("google tag manager") || tool.includes("gtm")) types.push("gtm")
+    if (tool.includes("web sdk") || tool.includes("aep")) types.push("aep_websdk")
+    if (tool.includes("adobe launch") || tool.includes("launch") || tool.includes("adobe analytics")) types.push("adobe_launch")
+    return Array.from(new Set(types))
+  }
+
+  const readDetectedAuditTypesFromScanResults = (projectId?: number): AuditType[] => {
+    if (!projectId) return []
+    try {
+      const storageKey = "detected_audit_types_by_project"
+      const raw = localStorage.getItem(storageKey)
+      const parsed = raw ? JSON.parse(raw) : {}
+      const values = Array.isArray(parsed?.[String(projectId)]) ? parsed[String(projectId)] : []
+      return values
+        .map((v: unknown) => String(v || "").trim().toLowerCase())
+        .filter((v: string) => ["adobe_launch", "aep_websdk", "gtm"].includes(v)) as AuditType[]
+    } catch {
+      return []
+    }
+  }
+
+  const getAuditTypeLabel = (auditType: AuditType): string => {
+    if (auditType === "gtm") return "Google Tag Manager (GTM)"
+    if (auditType === "aep_websdk") return "AEP Web SDK"
+    return "Adobe Launch"
   }
 
   const doRunAudit = async (depth: string, auditType: AuditType) => {
@@ -410,6 +580,7 @@ export default function AuditPage() {
       }
 
       if (result.audit_session_id) {
+        saveAuditTypeForSession(result.audit_session_id, auditType)
         saveActiveAuditSession({
           auditSessionId: result.audit_session_id,
           auditId: result.audit_id ?? null,
@@ -436,6 +607,57 @@ export default function AuditPage() {
     } catch (err) {
       console.error("Error running audit:", err)
       alert("Failed to start audit. Please try again.")
+    }
+  }
+
+  const doRunUrlListAudit = async (
+    urls: string[],
+    auditType: AuditType,
+    auditDepth: "single" | "10" | "25" = "single"
+  ) => {
+    if (!selectedProject || urls.length === 0) return
+    try {
+      const cleanAuditType = auditType === "adobe_launch" ? "launch" : auditType
+      const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
+      const result = await AuditApiService.runAnalyticsPresenceAudit({
+        project_id: selectedProject.id,
+        url: auditUrl,
+        urls,
+        enable_proxy_rotation: true,
+        max_concurrent: 3,
+        audit_depth: auditDepth,
+        audit_type: cleanAuditType,
+      })
+
+      if (result.audit_id) setCurrentAuditId(result.audit_id)
+      if (result.audit_session_id) setCurrentAuditSessionId(result.audit_session_id)
+
+      if (result.audit_session_id) {
+        saveAuditTypeForSession(result.audit_session_id, auditType)
+        saveActiveAuditSession({
+          auditSessionId: result.audit_session_id,
+          auditId: result.audit_id ?? null,
+          projectId: selectedProject.id,
+          auditDepth,
+          auditType: String(auditType),
+        })
+      }
+
+      loadProjects()
+      setTimeout(() => loadProjects(), 1000)
+      setChosenAuditType(auditType)
+      hasSwitchedToResultsRef.current = false
+      setView("loading")
+      const auditPageUrl =
+        `/audit?fromNewTab=true&projectId=${selectedProject.id}` +
+        `&auditId=${result.audit_id ?? ""}` +
+        `&auditSessionId=${result.audit_session_id ?? ""}` +
+        `&auditDepth=${encodeURIComponent(auditDepth)}` +
+        `&auditType=${encodeURIComponent(auditType)}`
+      navigate(auditPageUrl)
+    } catch (err) {
+      console.error("Error running URL-list re-audit:", err)
+      alert("Failed to start URL-list re-audit. Please try again.")
     }
   }
 
@@ -534,6 +756,14 @@ export default function AuditPage() {
     void loadProjects()
   }
 
+  const handleCompletionNavigation = useCallback(
+    (finalAuditId?: number | null) => {
+      switchToResultsOnce(finalAuditId ?? null)
+      void loadProjects()
+    },
+    [switchToResultsOnce, loadProjects]
+  )
+
   // Transition to results view when status polling detects completion
   const handleAuditCompleted = useCallback(async () => {
     let finalAuditId = currentAuditId
@@ -554,15 +784,14 @@ export default function AuditPage() {
       }
     }
     
-    // Switch to results view - ensure we have either auditId or auditSessionId
+    // Always show audit results after completion.
     if (finalAuditId || currentAuditSessionId) {
       console.log('Switching to results view. AuditId:', finalAuditId, 'SessionId:', currentAuditSessionId)
-      switchToResultsOnce(finalAuditId ?? null)
-      void loadProjects()
+      handleCompletionNavigation(finalAuditId)
     } else {
       console.error('Cannot switch to results: missing both auditId and auditSessionId')
     }
-  }, [currentAuditId, currentAuditSessionId, switchToResultsOnce, loadProjects])
+  }, [currentAuditId, currentAuditSessionId, handleCompletionNavigation])
   
   useAuditStatusPolling(view, currentAuditSessionId, handleAuditCompleted)
   
@@ -576,8 +805,7 @@ export default function AuditPage() {
       if (finalResults?.audit_id && finalResults.audit_id !== currentAuditId) {
         setCurrentAuditId(finalResults.audit_id)
       }
-      switchToResultsOnce(finalResults?.audit_id ?? currentAuditId)
-      void loadProjects()
+      handleCompletionNavigation(finalResults?.audit_id ?? currentAuditId)
     }
 
     auditWebSocket.onComplete(handleWebSocketComplete)
@@ -586,7 +814,7 @@ export default function AuditPage() {
     return () => {
       auditWebSocket.disconnect()
     }
-  }, [view, currentAuditSessionId, currentAuditId, switchToResultsOnce, loadProjects])
+  }, [view, currentAuditSessionId, currentAuditId, handleCompletionNavigation])
   
   // Listen for completion and cancellation messages from audit loading component
   useEffect(() => {
@@ -597,8 +825,7 @@ export default function AuditPage() {
         if (event.data?.auditId && event.data.auditId !== currentAuditId) {
           setCurrentAuditId(event.data.auditId)
         }
-        switchToResultsOnce(event.data?.auditId ?? currentAuditId)
-        void loadProjects()
+        handleCompletionNavigation(event.data?.auditId ?? currentAuditId)
       } else if (event.data?.type === 'audit_cancelled') {
         console.log('Received audit cancellation message, returning to dashboard')
         clearActiveAuditSession()
@@ -618,8 +845,7 @@ export default function AuditPage() {
         if (event.detail?.auditId && event.detail.auditId !== currentAuditId) {
           setCurrentAuditId(event.detail.auditId)
         }
-        switchToResultsOnce(event.detail?.auditId ?? currentAuditId)
-        void loadProjects()
+        handleCompletionNavigation(event.detail?.auditId ?? currentAuditId)
       }
     }
     
@@ -645,7 +871,7 @@ export default function AuditPage() {
       window.removeEventListener('auditCompleted', handleCustomEvent as EventListener)
       window.removeEventListener('auditCancelled', handleCancellationEvent as EventListener)
     }
-  }, [currentAuditId, switchToResultsOnce, loadProjects])
+  }, [currentAuditId, handleCompletionNavigation, loadProjects])
 
   return (
     <div className="flex h-screen overflow-hidden">
@@ -691,13 +917,28 @@ export default function AuditPage() {
         onClose={() => setShowDepthDialog(false)}
         onConfirm={(depth, auditType) => handleDepthConfirm(depth, auditType)}
         projectName={selectedProject?.title || selectedProject?.project_name}
-        defaultAuditType={
-          searchParams.get("auditType") === "aep_websdk"
-            ? "aep_websdk"
-            : searchParams.get("auditType") === "gtm"
-              ? "gtm"
-              : "adobe_launch"
-        }
+        defaultAuditType={reAuditType}
+        allowedAuditTypes={reAuditAllowedTypes}
+      />
+
+      <UrlListAuditDialog
+        open={showUrlListDialog}
+        onClose={() => {
+          setShowUrlListDialog(false)
+          setReAuditUrls([])
+        }}
+        onConfirm={(urls, selectedType, selectedDepth) => {
+          setShowUrlListDialog(false)
+          doRunUrlListAudit(urls, selectedType || reAuditType, selectedDepth || "single")
+        }}
+        baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || "https://example.com"}
+        maxUrls={25}
+        initialUrls={reAuditUrls}
+        readOnlyList={reAuditUrls.length > 0}
+        auditTypeLabel={reAuditUrls.length > 0 ? getAuditTypeLabel(reAuditType) : undefined}
+        allowAuditTypeSelection={reAuditUrls.length > 0}
+        defaultAuditType={reAuditType}
+        allowedAuditTypes={reAuditAllowedTypes}
       />
 
       <LauncherChoiceDialog
@@ -716,7 +957,7 @@ export default function AuditPage() {
         open={showProjectDialog}
         onClose={() => setShowProjectDialog(false)}
         onConfirm={handleProjectSelected}
-        projects={projects}
+        projects={Array.from(new Map(projects.map((p: any) => [p.id, p])).values())}
       />
     </div>
   )

@@ -77,9 +77,10 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
       return { token: authToken, expiry: sessionExpiry };
     };
 
-    // Helper: Handle login page authentication logic
+    // Helper: Handle public auth pages authentication logic
     const handleLoginPageAuth = (authToken: string | null, sessionExpiry: string | null): boolean => {
-      if (pathname !== '/login') {
+      const isPublicAuthPage = pathname === '/login' || pathname === '/signup';
+      if (!isPublicAuthPage) {
         return false;
       }
 
@@ -88,7 +89,7 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
         return true;
       }
 
-      // User is on login page but has token - check expiry
+      // User is on a public auth page but has token - check expiry
       if (isSessionExpired(sessionExpiry)) {
         clearAuthStorage();
         setIsAuthenticated(true);
@@ -145,8 +146,8 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     checkAuth();
   }, [navigate, pathname, searchParams]);
 
-  // Optimize login page: Skip loading state to improve performance
-  const isLoginPage = pathname === '/login';
+  // Optimize public auth pages: Skip loading state to improve performance
+  const isPublicAuthPage = pathname === '/login' || pathname === '/signup';
 
   // Before mount: render same placeholder on server and client to prevent hydration mismatch.
   // After mount: show loading spinner or content based on auth state.
@@ -158,7 +159,7 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   }
 
   // Show loading while checking authentication (client-only, after mount)
-  if (isAuthenticated === null && !isLoginPage) {
+  if (isAuthenticated === null && !isPublicAuthPage) {
     return (
       <div className="flex items-center justify-center min-h-screen">
         <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-gray-900"></div>
@@ -166,8 +167,8 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     );
   }
 
-  // On login page, render immediately (AuthGuard will handle redirect if needed)
-  if (isLoginPage && isAuthenticated === null) {
+  // On public auth pages, render immediately (AuthGuard will handle redirect if needed)
+  if (isPublicAuthPage && isAuthenticated === null) {
     return <>{children}</>;
   }
 

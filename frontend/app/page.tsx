@@ -44,6 +44,7 @@ import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
 import { TRUE_MEASURE_LOGO_URL } from "@/lib/true-measure-logo";
 import { ScanResultStep } from "@/components/scan-result-step";
 import { AuditDepthDialog } from "@/components/audit-depth-dialog";
+import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
 import { AuditApiService } from "@/lib/audit-api";
 import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
@@ -190,6 +191,8 @@ export default function Dashboard() {
   const [scanProgress, setScanProgress] = useState(0);
   const [currentActivity, setCurrentActivity] = useState("");
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
+  const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
+  const [isAdminUser, setIsAdminUser] = useState(false);
   
   // Form schema for project creation
   const projectFormSchema = z.object({
@@ -219,7 +222,22 @@ export default function Dashboard() {
   useEffect(() => {
     const fetchProjects = async () => {
       try {
-        const fetchedProjects = await getProjects();
+        const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
+        let ownerFilter: string | undefined;
+        if (rawUser) {
+          try {
+            const parsed = JSON.parse(rawUser) as { role?: string; email?: string };
+            const userRole = String(parsed?.role || "").toLowerCase();
+            setIsAdminUser(userRole === "admin");
+            if (userRole !== "admin" && parsed?.email) {
+              ownerFilter = parsed.email;
+            }
+          } catch {
+            // If user parsing fails, fall back to unfiltered call.
+          }
+        }
+
+        const fetchedProjects = await getProjects(ownerFilter);
         setProjects(fetchedProjects);
       } finally {
         setIsProjectsLoading(false);
@@ -535,6 +553,7 @@ export default function Dashboard() {
             );
             
             setScanResults(results);
+            persistDetectedAuditTypes(projectId, results);
             const isWebSdk = !!results?.websdk_detected;
             const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
             const hasAnyAnalytics = isWebSdk || hasAdobe || !!results?.tealium_detected;
@@ -713,7 +732,48 @@ export default function Dashboard() {
     setContainerStep(2);
   }, []);
 
+  const persistDetectedAuditTypes = useCallback((projectId: number, results: any) => {
+    if (!projectId) return;
+    try {
+      const detected: Array<"adobe_launch" | "aep_websdk" | "gtm"> = [];
+      const hasLaunch = !!results?.launch_container_detected || !!results?.js_objects?.hasSatellite;
+      const hasWebSdk = !!results?.websdk_detected || !!results?.js_objects?.hasAlloy;
+      const hasGtm = !!results?.gtm_detected || !!results?.js_objects?.hasDataLayer || !!results?.js_objects?.hasGoogleTagManager;
+
+      if (hasLaunch) detected.push("adobe_launch");
+      if (hasWebSdk) detected.push("aep_websdk");
+      if (hasGtm) detected.push("gtm");
+
+      if (detected.length === 0) return;
+
+      const storageKey = "detected_audit_types_by_project";
+      const existingRaw = localStorage.getItem(storageKey);
+      const existing = existingRaw ? JSON.parse(existingRaw) : {};
+      existing[String(projectId)] = Array.from(new Set(detected));
+      localStorage.setItem(storageKey, JSON.stringify(existing));
+    } catch (err) {
+      console.warn("Could not persist detected audit types:", err);
+    }
+  }, []);
+
   // Handle Run Full Audit (Step 2 -> Show Dialog)
+  const getDefaultAuditTypeFromProject = useCallback((): "adobe_launch" | "aep_websdk" | "gtm" => {
+    const tool = (createdProject?.analyticsTool || "").toLowerCase();
+    const isWebSdk =
+      selectedAnalyticsType === "aep_websdk" ||
+      tool.includes("web sdk") ||
+      tool.includes("aep websdk") ||
+      tool.includes("aep_websdk");
+    const isGtm =
+      tool.includes("google tag manager") ||
+      tool.includes("gtm") ||
+      tool.includes("google analytics");
+
+    if (isGtm) return "gtm";
+    if (isWebSdk) return "aep_websdk";
+    return "adobe_launch";
+  }, [createdProject, selectedAnalyticsType]);
+
   const handleRunAudit = () => {
     if (!createdProject) {
       toast({
@@ -724,31 +784,93 @@ export default function Dashboard() {
       return;
     }
 
-    // Ensure default audit type aligns with how the project was created
-    const tool = (createdProject.analyticsTool || "").toLowerCase();
-
-    const isWebSdk =
-      selectedAnalyticsType === "aep_websdk" ||
-      tool.includes("web sdk") ||
-      tool.includes("aep websdk") ||
-      tool.includes("aep_websdk");
-
-    const isGtm =
-      tool.includes("google tag manager") ||
-      tool.includes("gtm") ||
-      tool.includes("google analytics");
-
-    let defaultType: "adobe_launch" | "aep_websdk" | "gtm" = "adobe_launch";
-
-    if (isGtm) {
-      defaultType = "gtm";
-    } else if (isWebSdk) {
-      defaultType = "aep_websdk";
-    }
-
-    setDetectedAuditType(defaultType);
+    setDetectedAuditType(getDefaultAuditTypeFromProject());
 
     setShowAuditDepthDialog(true);
+  };
+
+  const handleOpenUrlListAudit = () => {
+    if (!createdProject) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      });
+      return;
+    }
+    setDetectedAuditType(getDefaultAuditTypeFromProject());
+    setShowUrlListAuditDialog(true);
+  };
+
+  const handleUrlListAuditConfirm = async (urls: string[]) => {
+    if (!createdProject) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    if (!urls.length) {
+      toast({
+        title: "Error",
+        description: "Please provide at least one URL.",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const cleanAuditType =
+      detectedAuditType === "aep_websdk"
+        ? "aep_websdk"
+        : detectedAuditType === "gtm"
+          ? "gtm"
+          : "launch";
+
+    try {
+      let auditUrl = createdProject.url;
+      if (!auditUrl.startsWith("http://") && !auditUrl.startsWith("https://")) {
+        auditUrl = `https://${auditUrl}`;
+      }
+
+      const result = await AuditApiService.runAnalyticsPresenceAudit({
+        project_id: createdProject.id,
+        url: auditUrl,
+        urls,
+        enable_proxy_rotation: true,
+        max_concurrent: 3,
+        audit_depth: "single",
+        audit_type: cleanAuditType,
+      });
+
+      toast({
+        title: "URL List Audit Started",
+        description: `Started audit for ${urls.length} URL${urls.length > 1 ? "s" : ""}. Redirecting...`,
+      });
+
+      if (result.audit_session_id) {
+        saveActiveAuditSession({
+          auditSessionId: result.audit_session_id,
+          auditId: result.audit_id ?? null,
+          projectId: createdProject.id,
+          auditDepth: "single",
+          auditType: String(cleanAuditType),
+        });
+      }
+
+      setTimeout(() => {
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent("single")}&auditType=${encodeURIComponent(cleanAuditType)}`;
+        navigate(auditPageUrl);
+      }, 500);
+    } catch (error: any) {
+      console.error("Failed to start URL list audit:", error);
+      toast({
+        title: "Error",
+        description: `Failed to start URL list audit: ${error?.message || "Unknown error"}. Please try again.`,
+        variant: "destructive",
+      });
+    }
   };
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
@@ -1256,6 +1378,8 @@ export default function Dashboard() {
                         scanResults={scanResults}
                         onRunAudit={handleRunAudit}
                         onStartKPIs={handleStartKPIs}
+                        onUrlListAudit={handleOpenUrlListAudit}
+                        hideUrlListAudit={isAdminUser}
                         analyticsImplementationType={
                           scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
                         }
@@ -1468,6 +1592,14 @@ export default function Dashboard() {
         onConfirm={handleAuditDepthConfirm}
         projectName={createdProject?.name}
         defaultAuditType={detectedAuditType}
+      />
+
+      <UrlListAuditDialog
+        open={showUrlListAuditDialog}
+        onClose={() => setShowUrlListAuditDialog(false)}
+        onConfirm={handleUrlListAuditConfirm}
+        baseUrl={createdProject?.url || domainUrl}
+        maxUrls={25}
       />
 
     </div>

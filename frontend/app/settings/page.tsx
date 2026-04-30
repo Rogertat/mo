@@ -28,7 +28,8 @@ import { SettingsActivityLog } from "@/components/settings-activity-log"
 import { ProjectPagination } from "@/components/project-pagination"
 
 export default function SettingsPage() {
-  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity">("users")
+  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity">("integrations")
+  const [currentUserRole, setCurrentUserRole] = useState<string>("")
   const [users, setUsers] = useState<User[]>([])
   const [addUserState, setAddUserState] = useState<{ success?: boolean; message?: string } | null>(null)
   const [isAddingUser, setIsAddingUser] = useState(false)
@@ -68,6 +69,25 @@ export default function SettingsPage() {
   const [webProxyUpdatedBy, setWebProxyUpdatedBy] = useState<string | null>(null)
   const [isWebProxyLoading, setIsWebProxyLoading] = useState(false)
   const [isWebProxySaving, setIsWebProxySaving] = useState(false)
+
+  useEffect(() => {
+    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+    if (!rawUser) return
+    try {
+      const parsed = JSON.parse(rawUser)
+      setCurrentUserRole(String(parsed?.role || "").toLowerCase())
+    } catch {
+      setCurrentUserRole("")
+    }
+  }, [])
+
+  const isAdmin = currentUserRole === "admin"
+
+  useEffect(() => {
+    if (!isAdmin && settingsTab === "users") {
+      setSettingsTab("integrations")
+    }
+  }, [isAdmin, settingsTab])
 
   const handleAddUser = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
@@ -251,19 +271,21 @@ export default function SettingsPage() {
           </div>
 
           <div className="inline-flex items-center rounded-lg border bg-muted/30 p-1 w-fit">
-            <button
-              type="button"
-              onClick={() => setSettingsTab("users")}
-              className={[
-                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
-                settingsTab === "users"
-                  ? "bg-green-600 text-white shadow"
-                  : "text-muted-foreground hover:text-foreground",
-              ].join(" ")}
-            >
-              <Users className="h-4 w-4" />
-              User Management
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setSettingsTab("users")}
+                className={[
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  settingsTab === "users"
+                    ? "bg-green-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground",
+                ].join(" ")}
+              >
+                <Users className="h-4 w-4" />
+                User Management
+              </button>
+            )}
 
             <button
               type="button"
@@ -296,7 +318,7 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {settingsTab === "users" && (
+      {isAdmin && settingsTab === "users" && (
         <>
           <div className="space-y-6">
             <div className="space-y-1">
