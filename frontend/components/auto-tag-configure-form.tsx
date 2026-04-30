@@ -251,6 +251,7 @@ export function AutoTagConfigureForm({
   const [isSavingConfig, setIsSavingConfig] = useState<boolean>(false);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
   const [configSaved, setConfigSaved] = useState<boolean>(false);
+  const [isDeployLockedForUser, setIsDeployLockedForUser] = useState<boolean>(false);
 
   // Tips are now managed by the TipsProvider
 
@@ -512,6 +513,21 @@ export function AutoTagConfigureForm({
       fetchProject()
     }
   }, [projectId])
+
+  useEffect(() => {
+    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
+    if (!rawUser) {
+      setIsDeployLockedForUser(false);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(rawUser);
+      const role = String(parsed?.role || "").toLowerCase();
+      setIsDeployLockedForUser(role.length > 0 && role !== "admin");
+    } catch {
+      setIsDeployLockedForUser(false);
+    }
+  }, []);
 
   // Auto-select Analytical Platform from the project's analytics tool (do not override manual user selection).
   useEffect(() => {
@@ -856,6 +872,16 @@ export function AutoTagConfigureForm({
     `${window.location.origin}/deploy/gtm-oauth-callback`;
 
   const handleStartGtmOAuth = async () => {
+    if (isDeployLockedForUser) {
+      toast({
+        title: "Payment Required",
+        description:
+          "Deploy is locked for your account. Please complete payment to unlock this feature.",
+        variant: "default",
+      });
+      return;
+    }
+
     if (!gtmClientId.trim() || !gtmClientSecret.trim()) {
       toast({
         title: "Missing Credentials",
@@ -910,6 +936,16 @@ export function AutoTagConfigureForm({
   };
 
   const handleNextStep = async () => {
+    if (isDeployLockedForUser) {
+      toast({
+        title: "Payment Required",
+        description:
+          "Deploy is locked for your account. Please complete payment to unlock this feature.",
+        variant: "default",
+      });
+      return;
+    }
+
     if (step === 1) {
       setIsSubmitting(true);
       try {
@@ -1294,6 +1330,16 @@ export function AutoTagConfigureForm({
 
   // Add new function to handle saving configuration
   const handleSaveConfiguration = async () => {
+    if (isDeployLockedForUser) {
+      toast({
+        title: "Payment Required",
+        description:
+          "Saving deploy configuration is locked. Please complete payment to unlock.",
+        variant: "default",
+      });
+      return;
+    }
+
     setIsSavingConfig(true);
     try {
       // Get project complete details from session storage
@@ -1355,6 +1401,16 @@ export function AutoTagConfigureForm({
 
   // add new function to handle processing (placeholder for now)
   const handleProcessConfiguration = async () => {
+    if (isDeployLockedForUser) {
+      toast({
+        title: "Payment Required",
+        description:
+          "Deploy implementation is locked. Please complete payment to unlock.",
+        variant: "default",
+      });
+      return;
+    }
+
     setIsProcessing(true);
     try {
       // Step 1: Get and validate the latest configuration
@@ -1470,6 +1526,16 @@ export function AutoTagConfigureForm({
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-6">
+          {isDeployLockedForUser && (
+            <Card className="border-amber-300 bg-amber-50">
+              <CardContent className="pt-6">
+                <p className="text-sm text-amber-900 font-medium">
+                  Deploy is available as a paid feature for this user account. You can review and fill details, but submit/save/implement actions are locked until payment unlock.
+                </p>
+              </CardContent>
+            </Card>
+          )}
+
           {/* Project Summary */}
           {project && (
             <>
@@ -1680,7 +1746,7 @@ export function AutoTagConfigureForm({
                           type="button"
                           variant="outline"
                           onClick={handleStartGtmOAuth}
-                          disabled={isGtmOAuthLoading || !gtmClientId.trim() || !gtmClientSecret.trim()}
+                          disabled={isDeployLockedForUser || isGtmOAuthLoading || !gtmClientId.trim() || !gtmClientSecret.trim()}
                         >
                           {isGtmOAuthLoading ? "Redirecting..." : "Authenticate with Google"}
                         </Button>
@@ -2242,6 +2308,7 @@ export function AutoTagConfigureForm({
                         variant="outline"
                         onClick={handleSaveConfiguration}
                         disabled={
+                          isDeployLockedForUser ||
                           isSavingConfig ||
                           !username.trim() ||
                           !key.trim()
@@ -2255,7 +2322,7 @@ export function AutoTagConfigureForm({
                       <Button 
                         type="button"
                         onClick={handleProcessConfiguration}
-                        disabled={isProcessing}
+                        disabled={isDeployLockedForUser || isProcessing}
                       >
                         {isProcessing ? "Processing..." : "Implement Deploy"}
                         <Settings className="w-4 h-4 ml-2" />
@@ -2268,6 +2335,7 @@ export function AutoTagConfigureForm({
                     type="button" 
                     onClick={handleNextStep}
                     disabled={
+                      isDeployLockedForUser ||
                       isSubmitting ||
                       (isGtm(selectedAnalyticsTool)
                         ? (!gtmClientId.trim() || !gtmClientSecret.trim() || !isGtmOAuthComplete || !gtmRefreshToken.trim())
@@ -2287,6 +2355,7 @@ export function AutoTagConfigureForm({
                       variant="outline"
                       onClick={handleSaveConfiguration}
                       disabled={
+                        isDeployLockedForUser ||
                         isSavingConfig ||
                         (isGtm(selectedAnalyticsTool)
                           ? (!gtmAccountId.trim() ||
@@ -2313,7 +2382,7 @@ export function AutoTagConfigureForm({
                     <Button 
                       type="button"
                       onClick={handleProcessConfiguration}
-                      disabled={isProcessing}
+                      disabled={isDeployLockedForUser || isProcessing}
                     >
                       {isProcessing ? "Processing..." : "Implement Deploy"}
                       <Settings className="w-4 h-4 ml-2" />
