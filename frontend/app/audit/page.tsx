@@ -534,36 +534,12 @@ export default function AuditPage() {
     void loadProjects()
   }
 
-  const redirectToDeployOnCompletion = useCallback(() => {
-    clearActiveAuditSession()
-    hasSwitchedToResultsRef.current = false
-    setView("dashboard")
-    navigate("/deploy", { replace: true })
-    void loadProjects()
-  }, [navigate, loadProjects])
-
-  const isNonAdminUser = useCallback(() => {
-    try {
-      const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
-      if (!rawUser) return false
-      const parsed = JSON.parse(rawUser)
-      const role = String(parsed?.role || "").toLowerCase()
-      return role.length > 0 && role !== "admin"
-    } catch {
-      return false
-    }
-  }, [])
-
   const handleCompletionNavigation = useCallback(
     (finalAuditId?: number | null) => {
-      if (isNonAdminUser()) {
-        redirectToDeployOnCompletion()
-        return
-      }
       switchToResultsOnce(finalAuditId ?? null)
       void loadProjects()
     },
-    [isNonAdminUser, redirectToDeployOnCompletion, switchToResultsOnce, loadProjects]
+    [switchToResultsOnce, loadProjects]
   )
 
   // Transition to results view when status polling detects completion
@@ -586,7 +562,7 @@ export default function AuditPage() {
       }
     }
     
-    // User-only behavior: non-admins go to Deploy; admins stay on audit results.
+    // Always show audit results after completion.
     if (finalAuditId || currentAuditSessionId) {
       console.log('Switching to results view. AuditId:', finalAuditId, 'SessionId:', currentAuditSessionId)
       handleCompletionNavigation(finalAuditId)
