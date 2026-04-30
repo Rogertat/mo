@@ -177,6 +177,11 @@ def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
         if "audit_schedules" not in tables:
             import models  # ensure models are loaded
             SQLModel.metadata.create_all(engine)
+        else:
+            cols = {c.get("name") for c in insp.get_columns("audit_schedules")}
+            if "target_urls_json" not in cols:
+                db.exec(text("ALTER TABLE audit_schedules ADD COLUMN target_urls_json JSON NULL"))
+                db.commit()
     except Exception as e:
         logger.warning(f"[audit-schedules] schema check failed: {e}")
         try:
@@ -1009,6 +1014,15 @@ def create_project(
     domain_url = normalize_url(project.project_domain_url)
     dev_url = normalize_url(project.project_dev_url)
     qa_url = normalize_url(project.project_qa_url)
+
+    requested_owner = str(getattr(project, "owner", "") or "").strip()
+    current_user_email = str(getattr(current_user, "email", "") or "").strip()
+    if _is_admin(current_user):
+        owner_value = requested_owner or current_user_email
+    else:
+        owner_value = current_user_email
+    if not owner_value:
+        raise HTTPException(status_code=400, detail="Project owner could not be resolved")
 
     # Restrict non-admin users to their approved domain.
     _ensure_user_domain_schema(db)
@@ -3005,9 +3019,20 @@ def create_audit_schedule(
         # Start recurring schedule from explicit run_at (if provided) else immediately.
         next_run_at = payload.run_at or utc_now()
 
+    normalized_target_urls = None
+    if payload.target_urls:
+        cleaned = [
+            str(u).strip()
+            for u in payload.target_urls
+            if isinstance(u, str) and str(u).strip()
+        ]
+        if cleaned:
+            normalized_target_urls = list(dict.fromkeys(cleaned))[:25]
+
     schedule = AuditScheduleDB(
         project_id=payload.project_id,
         target_url=payload.target_url.strip(),
+        target_urls_json=normalized_target_urls,
         audit_type=payload.audit_type or "launch",
         audit_depth=payload.audit_depth or "single",
         schedule_type=payload.schedule_type,
@@ -3034,6 +3059,7 @@ def create_audit_schedule(
         "id": schedule.id,
         "project_id": schedule.project_id,
         "target_url": schedule.target_url,
+        "target_urls": schedule.target_urls_json or [],
         "audit_type": schedule.audit_type,
         "audit_depth": schedule.audit_depth,
         "schedule_type": schedule.schedule_type,
@@ -3162,6 +3188,7 @@ def list_project_audit_schedules(
                 "id": s.id,
                 "project_id": s.project_id,
                 "target_url": s.target_url,
+                "target_urls": s.target_urls_json or [],
                 "audit_type": s.audit_type,
                 "audit_depth": s.audit_depth,
                 "schedule_type": s.schedule_type,
@@ -3196,6 +3223,13 @@ def update_audit_schedule(
 
     if payload.target_url is not None:
         schedule.target_url = payload.target_url.strip()
+    if payload.target_urls is not None:
+        cleaned = [
+            str(u).strip()
+            for u in payload.target_urls
+            if isinstance(u, str) and str(u).strip()
+        ]
+        schedule.target_urls_json = list(dict.fromkeys(cleaned))[:25] if cleaned else []
     if payload.audit_type is not None:
         schedule.audit_type = payload.audit_type
     if payload.audit_depth is not None:
@@ -3287,6 +3321,7 @@ def update_audit_schedule(
         "id": schedule.id,
         "project_id": schedule.project_id,
         "target_url": schedule.target_url,
+        "target_urls": schedule.target_urls_json or [],
         "audit_type": schedule.audit_type,
         "audit_depth": schedule.audit_depth,
         "schedule_type": schedule.schedule_type,
@@ -3317,6 +3352,7 @@ async def run_audit_schedule_now(
     request = AnalyticsPresenceAuditRequest(
         project_id=schedule.project_id,
         url=schedule.target_url,
+        urls=(schedule.target_urls_json or None),
         audit_depth=schedule.audit_depth or "single",
         audit_type=schedule.audit_type or "launch",
     )

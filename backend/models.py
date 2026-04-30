@@ -754,6 +754,7 @@ class AuditScheduleDB(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     project_id: int = Field(foreign_key="projects.id", index=True)
     target_url: str = Field(max_length=500)
+    target_urls_json: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
     audit_type: str = Field(default="launch", max_length=50)
     audit_depth: str = Field(default="single", max_length=50)
 

@@ -100,7 +100,8 @@ export default function AuditControllerPage() {
   const [runAt, setRunAt] = useState<string>("")
   const [intervalDays, setIntervalDays] = useState<number>(7)
   const [auditType, setAuditType] = useState<string>(inferAuditTypeFromTool(analyticsTool))
-  const [auditDepth, setAuditDepth] = useState<string>("single")
+  const [targetUrlsText, setTargetUrlsText] = useState<string>("")
+  const [hasEditedTargetUrls, setHasEditedTargetUrls] = useState<boolean>(false)
   const [runAtError, setRunAtError] = useState<string>("")
   const [scheduleFilter, setScheduleFilter] = useState<ScheduleFilter>("all")
   const [schedules, setSchedules] = useState<AuditSchedule[]>([])
@@ -115,6 +116,31 @@ export default function AuditControllerPage() {
   const invalidProject = !Number.isFinite(projectId) || projectId <= 0
 
   const disableCreate = useMemo(() => noAnalytics || invalidProject || isSaving, [noAnalytics, invalidProject, isSaving])
+
+  const withUrlScheme = (value: string): string => {
+    const trimmed = String(value || "").trim()
+    if (!trimmed) return ""
+    return trimmed.startsWith("http://") || trimmed.startsWith("https://") ? trimmed : `https://${trimmed}`
+  }
+
+  const parseTargetUrls = (): string[] => {
+    const parsed = targetUrlsText
+      .split(/[\n,]/)
+      .map((u) => u.trim())
+      .filter(Boolean)
+      .map(withUrlScheme)
+    return Array.from(new Set(parsed)).slice(0, 25)
+  }
+
+  const matchesTargetDomain = (urlValue: string): boolean => {
+    try {
+      const root = new URL(targetUrl.startsWith("http://") || targetUrl.startsWith("https://") ? targetUrl : `https://${targetUrl}`)
+      const candidate = new URL(urlValue)
+      return root.hostname.replace(/^www\./i, "") === candidate.hostname.replace(/^www\./i, "")
+    } catch {
+      return false
+    }
+  }
 
   const loadSchedules = async (nextPage: number = page, filter: ScheduleFilter = scheduleFilter) => {
     if (invalidProject) return
@@ -148,6 +174,70 @@ export default function AuditControllerPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [projectId])
 
+  useEffect(() => {
+    // Reset text when switching projects so fresh auto-fill can apply.
+    setTargetUrlsText("")
+    setHasEditedTargetUrls(false)
+  }, [projectId])
+
+  useEffect(() => {
+    if (hasEditedTargetUrls) return
+    if (targetUrlsText.trim()) return
+
+    let isCancelled = false
+
+    const applyAutoFill = async () => {
+      // Priority 1: Latest schedule with URL list.
+      const latestScheduleWithUrlList = [...summarySchedules]
+        .sort((a, b) => Number(b.id || 0) - Number(a.id || 0))
+        .find((schedule) => Array.isArray(schedule.target_urls) && schedule.target_urls.length > 0)
+
+      if (latestScheduleWithUrlList && Array.isArray(latestScheduleWithUrlList.target_urls)) {
+        const normalized = Array.from(
+          new Set(latestScheduleWithUrlList.target_urls.map((u) => withUrlScheme(String(u || "").trim())).filter(Boolean))
+        ).slice(0, 25)
+        if (!isCancelled && normalized.length > 0) {
+          setTargetUrlsText(normalized.join("\n"))
+          return
+        }
+      }
+
+      // Priority 2: Latest audit's requested_urls.
+      try {
+        const projectAudits = await AuditApiService.getProjectAudits(projectId, { limit: 5, offset: 0 })
+        const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
+        const latestWithSession = audits.find((a: any) => !!a?.audit_session_id)
+        const latestSessionId = latestWithSession?.audit_session_id
+        if (latestSessionId) {
+          const latestAudit = await AuditApiService.getAuditBySessionId(latestSessionId)
+          const requestedUrlsRaw = Array.isArray((latestAudit as any)?.technical_details?.requested_urls)
+            ? (latestAudit as any).technical_details.requested_urls
+            : []
+          const requestedUrls = Array.from(
+            new Set(requestedUrlsRaw.map((u: unknown) => withUrlScheme(String(u || "").trim())).filter(Boolean))
+          ).slice(0, 25)
+          if (!isCancelled && requestedUrls.length > 0) {
+            setTargetUrlsText(requestedUrls.join("\n"))
+            return
+          }
+        }
+      } catch {
+        // Silent fallback: base project URL.
+      }
+
+      // Priority 3: Base project URL fallback.
+      const fallbackUrl = withUrlScheme(targetUrl)
+      if (!isCancelled && fallbackUrl) {
+        setTargetUrlsText(fallbackUrl)
+      }
+    }
+
+    void applyAutoFill()
+    return () => {
+      isCancelled = true
+    }
+  }, [summarySchedules, targetUrl, hasEditedTargetUrls, targetUrlsText, projectId])
+
   const handleCreateSchedule = async () => {
     if (invalidProject) {
       toast({ title: "Invalid project", description: "Missing project context.", variant: "destructive" })
@@ -159,6 +249,20 @@ export default function AuditControllerPage() {
     }
     if (!targetUrl.trim()) {
       toast({ title: "Target URL required", description: "Please provide a target URL.", variant: "destructive" })
+      return
+    }
+    const parsedTargetUrls = parseTargetUrls()
+    if (parsedTargetUrls.length === 0) {
+      toast({ title: "URL list required", description: "Please provide at least one URL to audit.", variant: "destructive" })
+      return
+    }
+    const invalidDomainUrl = parsedTargetUrls.find((u) => !matchesTargetDomain(u))
+    if (invalidDomainUrl) {
+      toast({
+        title: "Invalid URL domain",
+        description: "All URLs must belong to the same project domain.",
+        variant: "destructive",
+      })
       return
     }
     if (scheduleType === "once" && !runAt) {
@@ -180,8 +284,9 @@ export default function AuditControllerPage() {
       await AuditApiService.createAuditSchedule({
         project_id: projectId,
         target_url: targetUrl.trim(),
+        target_urls: parsedTargetUrls,
         audit_type: auditType,
-        audit_depth: auditDepth,
+        audit_depth: "single",
         schedule_type: scheduleType,
         run_at: runAt ? new Date(runAt).toISOString() : undefined,
         interval_days: scheduleType === "interval_days" ? intervalDays : undefined,
@@ -381,16 +486,17 @@ export default function AuditControllerPage() {
                 <option value="gtm">GTM</option>
               </select>
             </div>
-            <div className="space-y-1">
-              <label className="text-sm font-medium">Audit Depth</label>
-              <select className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm" value={auditDepth} onChange={(e) => setAuditDepth(e.target.value)}>
-                <option value="single">Single page</option>
-                <option value="10">10 pages</option>
-                <option value="25">25 pages</option>
-                <option value="50">50 pages</option>
-                <option value="100">100 pages</option>
-                <option value="all">All pages</option>
-              </select>
+            <div className="space-y-1 md:col-span-2">
+              <label className="text-sm font-medium">URL Audit List (max 25)</label>
+              <textarea
+                className="w-full min-h-[90px] rounded-md border border-input bg-muted px-3 py-2 text-sm text-muted-foreground cursor-not-allowed"
+                value={targetUrlsText}
+                readOnly
+                placeholder={`https://example.com/page-1\nhttps://example.com/page-2`}
+              />
+              <p className="text-xs text-muted-foreground">
+                Auto-filled from latest audited/scheduled URLs. Current count: {parseTargetUrls().length}/25
+              </p>
             </div>
           </div>
 
@@ -444,7 +550,23 @@ export default function AuditControllerPage() {
                       <TableCell className="font-medium text-xs">
                         {schedule.schedule_type === "interval_days" ? `Every ${schedule.interval_days} day(s)` : "One-time schedule"}
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">{getScheduleTimingLabel(schedule)}</TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        <div>{getScheduleTimingLabel(schedule)}</div>
+                        {Array.isArray(schedule.target_urls) && schedule.target_urls.length > 0 && (
+                          <div className="mt-1 space-y-0.5">
+                            {schedule.target_urls.slice(0, 3).map((url, index) => (
+                              <div key={`${schedule.id}-${index}`} className="truncate max-w-[420px]" title={url}>
+                                - {url}
+                              </div>
+                            ))}
+                            {schedule.target_urls.length > 3 && (
+                              <div className="text-[11px] text-muted-foreground">
+                                +{schedule.target_urls.length - 3} more URL(s)
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </TableCell>
                       <TableCell className="text-xs">{formatStatusLabel(schedule)}</TableCell>
                       <TableCell>
                         <div className="flex justify-end gap-1">

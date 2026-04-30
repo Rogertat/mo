@@ -192,6 +192,7 @@ export default function Dashboard() {
   const [currentActivity, setCurrentActivity] = useState("");
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
+  const [isAdminUser, setIsAdminUser] = useState(false);
   
   // Form schema for project creation
   const projectFormSchema = z.object({
@@ -227,6 +228,7 @@ export default function Dashboard() {
           try {
             const parsed = JSON.parse(rawUser) as { role?: string; email?: string };
             const userRole = String(parsed?.role || "").toLowerCase();
+            setIsAdminUser(userRole === "admin");
             if (userRole !== "admin" && parsed?.email) {
               ownerFilter = parsed.email;
             }
@@ -551,6 +553,7 @@ export default function Dashboard() {
             );
             
             setScanResults(results);
+            persistDetectedAuditTypes(projectId, results);
             const isWebSdk = !!results?.websdk_detected;
             const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
             const hasAnyAnalytics = isWebSdk || hasAdobe || !!results?.tealium_detected;
@@ -727,6 +730,30 @@ export default function Dashboard() {
   const handleSmartScanComplete = useCallback((results: any) => {
     setScanResults(results);
     setContainerStep(2);
+  }, []);
+
+  const persistDetectedAuditTypes = useCallback((projectId: number, results: any) => {
+    if (!projectId) return;
+    try {
+      const detected: Array<"adobe_launch" | "aep_websdk" | "gtm"> = [];
+      const hasLaunch = !!results?.launch_container_detected || !!results?.js_objects?.hasSatellite;
+      const hasWebSdk = !!results?.websdk_detected || !!results?.js_objects?.hasAlloy;
+      const hasGtm = !!results?.gtm_detected || !!results?.js_objects?.hasDataLayer || !!results?.js_objects?.hasGoogleTagManager;
+
+      if (hasLaunch) detected.push("adobe_launch");
+      if (hasWebSdk) detected.push("aep_websdk");
+      if (hasGtm) detected.push("gtm");
+
+      if (detected.length === 0) return;
+
+      const storageKey = "detected_audit_types_by_project";
+      const existingRaw = localStorage.getItem(storageKey);
+      const existing = existingRaw ? JSON.parse(existingRaw) : {};
+      existing[String(projectId)] = Array.from(new Set(detected));
+      localStorage.setItem(storageKey, JSON.stringify(existing));
+    } catch (err) {
+      console.warn("Could not persist detected audit types:", err);
+    }
   }, []);
 
   // Handle Run Full Audit (Step 2 -> Show Dialog)
@@ -1352,6 +1379,7 @@ export default function Dashboard() {
                         onRunAudit={handleRunAudit}
                         onStartKPIs={handleStartKPIs}
                         onUrlListAudit={handleOpenUrlListAudit}
+                        hideUrlListAudit={isAdminUser}
                         analyticsImplementationType={
                           scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
                         }

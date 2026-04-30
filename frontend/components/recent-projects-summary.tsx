@@ -6,7 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Eye, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 
 interface Project {
   readonly id: number;
@@ -20,6 +20,8 @@ interface Project {
   readonly description?: string;
   readonly industry?: string;
 }
+
+type AuditTypeKey = "adobe_launch" | "aep_websdk" | "gtm";
 
 interface RecentProjectsSummaryProps {
   readonly projects: Project[];
@@ -69,9 +71,32 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
   const [filterIndustry, setFilterIndustry] = useState<string>("all");
   const [filterStage, setFilterStage] = useState<string>("all");
   const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [detectedAuditTypesByProject, setDetectedAuditTypesByProject] = useState<Record<string, AuditTypeKey[]>>({});
 
   // Ensure projects is always an array
   const safeProjects = Array.isArray(projects) ? projects : [];
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem("detected_audit_types_by_project");
+      const parsed = raw ? JSON.parse(raw) : {};
+      setDetectedAuditTypesByProject(parsed && typeof parsed === "object" ? parsed : {});
+    } catch {
+      setDetectedAuditTypesByProject({});
+    }
+  }, [safeProjects.length]);
+
+  const formatDetectedToolsLabel = (projectId: number): string => {
+    const types = Array.isArray(detectedAuditTypesByProject[String(projectId)])
+      ? detectedAuditTypesByProject[String(projectId)]
+      : [];
+    const normalized = Array.from(new Set(types.map((t) => String(t || "").trim().toLowerCase())));
+    const labels: string[] = [];
+    if (normalized.includes("gtm")) labels.push("Google Tag Manager");
+    if (normalized.includes("adobe_launch")) labels.push("Adobe Launch");
+    if (normalized.includes("aep_websdk")) labels.push("AEP Web SDK");
+    return labels.length > 0 ? labels.join(" + ") : "Not specified";
+  };
 
   // Get unique values for filters
   const uniqueIndustries = useMemo(() => {
@@ -319,7 +344,8 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
                   <TableHead className="pl-11 min-w-[200px] w-[25%]">Name</TableHead>
                   <TableHead className="text-center min-w-[120px] w-[15%]">Industry</TableHead>
                   <TableHead className="text-center min-w-[100px] w-[12%]">Platform</TableHead>
-                  <TableHead className="text-center min-w-[140px] w-[18%]">Analytics Tool</TableHead>
+                  <TableHead className="text-center min-w-[170px] w-[20%]">Detected Tools</TableHead>
+                  <TableHead className="text-center min-w-[140px] w-[18%]">Selected Tool</TableHead>
                   <TableHead className="text-center min-w-[110px] w-[12%]">Status</TableHead>
                   <TableHead className="text-center min-w-[110px] w-[12%]">Stage</TableHead>
                   <TableHead className="text-center min-w-[140px] w-[15%]">Actions</TableHead>
@@ -346,6 +372,11 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
                     <TableCell className="text-center min-w-[100px] w-[12%]">
                       <div className="text-sm">
                         {project.platform}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-center min-w-[170px] w-[20%]">
+                      <div className="text-sm">
+                        {formatDetectedToolsLabel(project.id)}
                       </div>
                     </TableCell>
                     <TableCell className="text-center min-w-[140px] w-[18%]">
