@@ -175,6 +175,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return tool
   }
 
+  const getSelectedToolLabel = (project: any): string => {
+    const runType = String(project?.latest_audit_type || "").trim().toLowerCase()
+    if (runType === "gtm") return "Google Tag Manager"
+    if (runType === "aep_websdk") return "AEP"
+    if (runType === "launch" || runType === "adobe_launch") return "Adobe Launch"
+    return project?.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : "Not specified"
+  }
+
   const formatDetectedAuditTypesLabel = (types: string[]): string => {
     const normalized = Array.from(new Set((types || []).map((t) => String(t || "").trim().toLowerCase()).filter(Boolean)))
     const labels: string[] = []
@@ -1051,7 +1059,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           {getDetectedToolsLabel(project)}
         </TableCell>
         <TableCell className="whitespace-nowrap text-center">
-          {project.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : 'Not specified'}
+          {getSelectedToolLabel(project)}
         </TableCell>
         <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
         <TableCell className="whitespace-nowrap text-center">--</TableCell>
@@ -1104,7 +1112,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const projectStatus = getResolvedProjectStatus(project)
     return (
       <TableRow 
-        key={project.id || project.title}
+        key={project.audit_row_id || `${project.id || "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
         className="hover:bg-gray-50"
       >
         <TableCell className="font-medium max-w-[200px]">
@@ -1123,7 +1131,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           {getDetectedToolsLabel(project)}
         </TableCell>
         <TableCell className="whitespace-nowrap text-center">
-          {project.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : 'Not specified'}
+          {getSelectedToolLabel(project)}
         </TableCell>
         <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
         <TableCell className="whitespace-nowrap text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>

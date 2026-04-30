@@ -17,7 +17,11 @@ import { Upload, X, Plus, FileText } from "lucide-react"
 interface UrlListAuditDialogProps {
   readonly open: boolean
   readonly onClose: () => void
-  readonly onConfirm: (urls: string[], auditType?: "adobe_launch" | "aep_websdk" | "gtm") => void
+  readonly onConfirm: (
+    urls: string[],
+    auditType?: "adobe_launch" | "aep_websdk" | "gtm",
+    auditDepth?: "single" | "10" | "25"
+  ) => void
   readonly baseUrl: string
   readonly maxUrls?: number
   readonly initialUrls?: string[]
@@ -47,6 +51,7 @@ export function UrlListAuditDialog({
   const [errorMessage, setErrorMessage] = useState("")
   const [currentPage, setCurrentPage] = useState(1)
   const [selectedAuditType, setSelectedAuditType] = useState<"adobe_launch" | "aep_websdk" | "gtm">(defaultAuditType)
+  const [selectedAuditDepth, setSelectedAuditDepth] = useState<"single" | "10" | "25" | "manual_entry">("single")
   const urlsPerPage = 8
   const resolvedAllowedAuditTypes = useMemo<Array<"adobe_launch" | "aep_websdk" | "gtm">>(() => {
     if (Array.isArray(allowedAuditTypes) && allowedAuditTypes.length > 0) {
@@ -84,11 +89,16 @@ export function UrlListAuditDialog({
         ? defaultAuditType
         : resolvedAllowedAuditTypes[0] || "adobe_launch"
     )
+    setSelectedAuditDepth("single")
   }, [open, maxUrls, initialUrls?.length, Array.isArray(initialUrls) ? initialUrls.join("|") : "", defaultAuditType, resolvedAllowedAuditTypes])
 
   const totalPages = Math.max(1, Math.ceil(urls.length / urlsPerPage))
   const startIndex = (currentPage - 1) * urlsPerPage
   const paginatedUrls = urls.slice(startIndex, startIndex + urlsPerPage)
+
+  useEffect(() => {
+    setCurrentPage((prev) => Math.min(prev, totalPages))
+  }, [totalPages])
 
   const handleAddUrl = () => {
     if (urls.length >= maxUrls) {
@@ -112,6 +122,21 @@ export function UrlListAuditDialog({
     newUrls[index] = value
     setUrls(newUrls)
     setErrorMessage("")
+
+    const trimmed = value.trim()
+    if (!trimmed || !normalizedBaseHost) return
+    try {
+      const withScheme =
+        trimmed.startsWith("http://") || trimmed.startsWith("https://")
+          ? trimmed
+          : `https://${trimmed}`
+      const host = new URL(withScheme).hostname.replace(/^www\./i, "").toLowerCase()
+      if (host !== normalizedBaseHost) {
+        setErrorMessage(`All URLs must belong to ${normalizedBaseHost}. Found: ${host}`)
+      }
+    } catch {
+      // Ignore transient typing states; final validation still runs on confirm.
+    }
   }
 
   const parseUploadedUrls = (content: string) => {
@@ -119,7 +144,14 @@ export function UrlListAuditDialog({
       .split(/[,\n]/)
       .map((url) => url.trim())
       .filter((url) => url.length > 0)
+    if (parsed.length > maxUrls) {
+      setErrorMessage(`You can upload up to ${maxUrls} URLs only.`)
+      setUrls(parsed.slice(0, maxUrls))
+      setCurrentPage(1)
+      return
+    }
     setUrls(parsed)
+    setCurrentPage(1)
   }
 
   const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
@@ -172,7 +204,7 @@ export function UrlListAuditDialog({
   const handleConfirm = () => {
     const validUrls = normalizeAndValidate(urls)
     if (!validUrls) return
-    onConfirm(validUrls, selectedAuditType)
+    onConfirm(validUrls, selectedAuditType, selectedAuditDepth === "manual_entry" ? "single" : selectedAuditDepth)
     handleClose()
   }
 
@@ -219,6 +251,25 @@ export function UrlListAuditDialog({
               </select>
             </div>
           ) : null}
+          <div className="pt-2">
+            <Label className="text-xs text-muted-foreground mb-1 block">Page Depth</Label>
+            <select
+              className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+              value={selectedAuditDepth}
+              onChange={(e) => {
+                const value = e.target.value as "single" | "10" | "25" | "manual_entry"
+                setSelectedAuditDepth(value)
+                if (value !== "manual_entry") {
+                  setBulkMode(false)
+                }
+              }}
+            >
+              <option value="single">Single Page Audit</option>
+              <option value="10">10 Page Audit</option>
+              <option value="25">25 Page Audit</option>
+              <option value="manual_entry">Manual URL Entry</option>
+            </select>
+          </div>
         </DialogHeader>
 
         <div className="py-4 space-y-4">
@@ -226,7 +277,7 @@ export function UrlListAuditDialog({
             <>
               <div>
                 <Label className="text-sm font-medium mb-2 block">
-                  {readOnlyList ? "Audited URL List" : "Add URLs individually"}
+                  {selectedAuditDepth === "manual_entry" ? "Manual URL List" : "Audited URL List"}
                 </Label>
                 <div className="space-y-2">
                   {paginatedUrls.map((url, pageIndex) => {
@@ -238,11 +289,11 @@ export function UrlListAuditDialog({
                         placeholder="https://example.com/page"
                         value={url}
                         onChange={(e) => handleUrlChange(index, e.target.value)}
-                        disabled={readOnlyList}
-                        readOnly={readOnlyList}
+                        readOnly={readOnlyList && selectedAuditDepth !== "manual_entry"}
+                        disabled={readOnlyList && selectedAuditDepth !== "manual_entry"}
                         className="flex-1"
                       />
-                      {!readOnlyList && urls.length > 1 && (
+                      {urls.length > 1 && selectedAuditDepth === "manual_entry" && (
                         <Button
                           type="button"
                           variant="ghost"
@@ -279,7 +330,7 @@ export function UrlListAuditDialog({
                     </Button>
                   </div>
                 </div>
-                {!readOnlyList && (
+                {selectedAuditDepth === "manual_entry" && (
                   <Button
                     type="button"
                     variant="outline"
@@ -293,7 +344,7 @@ export function UrlListAuditDialog({
                 )}
               </div>
 
-              {!readOnlyList && (
+              {selectedAuditDepth === "manual_entry" && (
                 <Button
                   type="button"
                   variant="outline"
