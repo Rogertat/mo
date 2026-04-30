@@ -445,6 +445,12 @@ const NewLogin = () => {
             role: userData.role
           }));
         }
+        const mustChangePassword = Boolean(authResponse?.must_change_password);
+        if (mustChangePassword) {
+          sessionStorage.setItem('mustChangePassword', 'true');
+        } else {
+          sessionStorage.removeItem('mustChangePassword');
+        }
         
         navigate('/');
       } else {
@@ -854,6 +860,36 @@ const NewLogin = () => {
                     </>
                   )}
                 </button>
+
+                <div className="text-center" style={{ width: '400px', marginTop: '8px' }}>
+                  <span
+                    style={{
+                      fontFamily: 'Inter, sans-serif',
+                      fontSize: '13.12px',
+                      color: '#6B7280'
+                    }}
+                  >
+                    Don't have an account?{' '}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      window.location.href = '/signup';
+                    }}
+                    style={{
+                      fontFamily: 'Inter, sans-serif',
+                      fontSize: '13.12px',
+                      color: '#249E5E',
+                      background: 'transparent',
+                      border: 'none',
+                      cursor: 'pointer',
+                      padding: 0,
+                      fontWeight: 500
+                    }}
+                  >
+                    Sign up
+                  </button>
+                </div>
               </form>
 
               {/* SSO Section */}

@@ -12,7 +12,7 @@ import platform
 from models import (
     ProjectDB, GoalDB, KpiCategoryDB, KpiDB, TypeDB, 
     MetricDB, DimensionDB, EvarDB, PropertyDB, EventDB, 
-    UserDB, ActivityLogDB, IntegrationSettingDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
+    UserDB, SignupRequestDB, ActivityLogDB, IntegrationSettingDB, KpiStructuredDetailsDB, Industry, AutotagConfigureDB, ProjectCompleteDetailsDB, 
     AuditDB, AuditLogDB, AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, AutotagDB, AuditSessionLogDB, AuditScheduleDB,
     utc_now
 )
@@ -42,8 +42,16 @@ from websocket_auth import get_websocket_auth_middleware
 from services.web_proxy_settings import WEB_PROXY_SETTING_KEY
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
+import re
+import random
+import smtplib
+import ssl
+from email.message import EmailMessage
 
 logger = logging.getLogger(__name__)
+
+_signup_otp_store: Dict[str, Dict[str, Any]] = {}
+_must_change_password_users: Dict[int, bool] = {}
 
 # Constants to eliminate duplication
 DATE_FORMAT = '%B %d, %Y'
@@ -53,6 +61,43 @@ GOAL_NOT_FOUND = "Goal not found"
 KPI_CATEGORY_NOT_FOUND = "KPI category not found"
 KPI_NOT_FOUND = "KPI not found"
 
+EMAIL_REGEX = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+MOBILE_REGEX = r"^\+?[0-9]{10,15}$"
+DOMAIN_REGEX = r"^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$"
+
+
+def _is_admin(user: Optional[UserDB]) -> bool:
+    return str(getattr(user, "role", "")).strip().lower() == "admin"
+
+
+def _generate_temp_password(length: int = 12) -> str:
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$"
+    return "".join(random.choice(alphabet) for _ in range(length))
+
+
+def _send_email(to_email: str, subject: str, body: str) -> None:
+    smtp_host = os.getenv("SMTP_HOST")
+    smtp_port = int(os.getenv("SMTP_PORT", "465"))
+    smtp_username = os.getenv("SMTP_USERNAME")
+    smtp_password = os.getenv("SMTP_PASSWORD")
+    from_email = os.getenv("FROM_EMAIL", smtp_username or "")
+    from_name = os.getenv("FROM_NAME", "Hiring team")
+
+    if not smtp_host or not smtp_username or not smtp_password or not from_email:
+        raise HTTPException(status_code=500, detail="SMTP is not configured")
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = f"{from_name} <{from_email}>"
+    msg["To"] = to_email
+    msg.set_content(body)
+
+    context = ssl.create_default_context()
+    with smtplib.SMTP_SSL(smtp_host, smtp_port, context=context) as server:
+        server.login(smtp_username, smtp_password)
+        server.send_message(msg)
+
+
 router = APIRouter()
 
 # Best-effort schema check to avoid 500s in local dev when new tables were added.
@@ -60,6 +105,8 @@ _activity_schema_checked = False
 _integration_schema_checked = False
 _analytics_presence_index_checked = False
 _audit_schedule_schema_checked = False
+_signup_request_schema_checked = False
+_user_domain_schema_checked = False
 
 def _ensure_activity_schema(db: Session) -> None:
     global _activity_schema_checked
@@ -131,6 +178,11 @@ def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
         if "audit_schedules" not in tables:
             import models  # ensure models are loaded
             SQLModel.metadata.create_all(engine)
+        else:
+            cols = {c.get("name") for c in insp.get_columns("audit_schedules")}
+            if "target_urls_json" not in cols:
+                db.exec(text("ALTER TABLE audit_schedules ADD COLUMN target_urls_json JSON NULL"))
+                db.commit()
     except Exception as e:
         logger.warning(f"[audit-schedules] schema check failed: {e}")
         try:
@@ -139,6 +191,69 @@ def _ensure_audit_schedule_schema(db: Session, *, force: bool = False) -> None:
             pass
     finally:
         _audit_schedule_schema_checked = True
+
+
+def _ensure_signup_request_schema(db: Session, *, force: bool = False) -> None:
+    global _signup_request_schema_checked
+    if _signup_request_schema_checked and not force:
+        return
+    try:
+        from sqlalchemy import inspect
+        insp = inspect(db.get_bind())
+        tables = set(insp.get_table_names())
+        if "signup_requests" not in tables:
+            import models
+            SQLModel.metadata.create_all(engine)
+    except Exception as e:
+        logger.warning(f"[signup-requests] schema check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _signup_request_schema_checked = True
+
+
+def _ensure_user_domain_schema(db: Session, *, force: bool = False) -> None:
+    global _user_domain_schema_checked
+    if _user_domain_schema_checked and not force:
+        return
+    try:
+        from sqlalchemy import inspect
+        insp = inspect(db.get_bind())
+        tables = set(insp.get_table_names())
+        if "users" not in tables:
+            import models
+            SQLModel.metadata.create_all(engine)
+        else:
+            cols = {c.get("name") for c in insp.get_columns("users")}
+            if "allowed_domain" not in cols:
+                db.exec(text("ALTER TABLE users ADD COLUMN allowed_domain VARCHAR(255) NULL"))
+                db.commit()
+    except Exception as e:
+        logger.warning(f"[users.allowed_domain] schema check failed: {e}")
+        try:
+            db.rollback()
+        except Exception:
+            pass
+    finally:
+        _user_domain_schema_checked = True
+
+
+def _normalize_domain_like_input(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    s = str(value).strip().lower()
+    if not s:
+        return None
+    if s.startswith("http://"):
+        s = s[7:]
+    elif s.startswith("https://"):
+        s = s[8:]
+    if s.startswith("www."):
+        s = s[4:]
+    s = s.split("#")[0].split("?")[0].split("/")[0].strip()
+    return s or None
 
 
 def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> None:
@@ -715,6 +830,34 @@ def build_project_query(
     # Sort by creation date descending
     return statement.order_by(desc(ProjectDB.created_date))
 
+
+def _is_admin_user(user: UserDB) -> bool:
+    """Return True when user has admin role."""
+    return str(getattr(user, "role", "") or "").strip().lower() == "admin"
+
+
+def _get_effective_owner_filter(requested_owner: Optional[str], current_user: UserDB) -> Optional[str]:
+    """
+    Resolve which owner filter should apply for project listing.
+    - Admin: can use requested owner filter or view all when omitted.
+    - Non-admin: always restricted to their own email.
+    """
+    if _is_admin_user(current_user):
+        return requested_owner
+    return str(getattr(current_user, "email", "") or "").strip() or None
+
+
+def _assert_project_access(project: ProjectDB, current_user: UserDB) -> None:
+    """Allow admin or project owner; otherwise reject with 403."""
+    if _is_admin_user(current_user):
+        return
+
+    current_email = str(getattr(current_user, "email", "") or "").strip().lower()
+    project_owner = str(getattr(project, "owner", "") or "").strip().lower()
+
+    if not current_email or not project_owner or current_email != project_owner:
+        raise HTTPException(status_code=403, detail="You do not have access to this project")
+
 def get_industry_lookup(db: Session, projects: List[ProjectDB]) -> Dict[int, str]:
     """Get industry lookup dictionary for projects"""
     industry_lookup = {}
@@ -764,13 +907,15 @@ def get_projects(
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
     is_active: Optional[bool] = True,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Get all projects or filter by query parameters - refactored to reduce complexity"""
     try:
         # Build query with filters
+        effective_owner = _get_effective_owner_filter(owner, current_user)
         statement = build_project_query(
-            owner, project_type, industry, platform, 
+            effective_owner, project_type, industry, platform,
             environment, analytics_tool, is_active
         )
         
@@ -800,12 +945,18 @@ def get_projects(
         raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
 
 @router.get("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
-def get_project(project_id: int, db: Session = Depends(get_db)):
+def get_project(
+    project_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Get a specific project by ID"""
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
-    
+
+    _assert_project_access(project, current_user)
+
     return {
         'id': project.id,
         'title': project.title,
@@ -865,19 +1016,45 @@ def create_project(
     dev_url = normalize_url(project.project_dev_url)
     qa_url = normalize_url(project.project_qa_url)
 
+    requested_owner = str(getattr(project, "owner", "") or "").strip()
+    current_user_email = str(getattr(current_user, "email", "") or "").strip()
+    if _is_admin(current_user):
+        owner_value = requested_owner or current_user_email
+    else:
+        owner_value = current_user_email
+    if not owner_value:
+        raise HTTPException(status_code=400, detail="Project owner could not be resolved")
+
+    # Restrict non-admin users to their approved domain.
+    _ensure_user_domain_schema(db)
+    if not _is_admin(current_user):
+        allowed_domain = _normalize_domain_like_input(getattr(current_user, "allowed_domain", None))
+        requested_domain = _normalize_domain_like_input(domain_url)
+        if not allowed_domain:
+            raise HTTPException(status_code=403, detail="No allowed domain configured for this user")
+        if not requested_domain or (
+            requested_domain != allowed_domain and not requested_domain.endswith(f".{allowed_domain}")
+        ):
+            raise HTTPException(
+                status_code=403,
+                detail=f"Only domain '{allowed_domain}' is allowed for your account",
+            )
+
     # Enforce uniqueness by production domain URL (canonical host)
     # Note: normalize_url strips scheme + leading www; we additionally compare only by stored canonical value.
     if domain_url:
-        # Only active projects should block creation.
-        # Soft-deleted projects (is_active = 0) are allowed to be recreated with the same URL.
         existing = db.query(ProjectDB).filter(
             ProjectDB.project_domain_url == domain_url,
+            func.lower(func.trim(ProjectDB.owner)) == owner_value.strip().lower(),
             ProjectDB.is_active == True
         ).first()
         if existing is not None:
             raise HTTPException(
                 status_code=409,
-                detail=f"A project with this URL already exists (project_id={existing.id}).",
+                detail=(
+                    f"A project with this URL already exists for owner '{owner_value}' "
+                    f"(project_id={existing.id})."
+                ),
             )
     
     # Debug logging after normalization
@@ -885,10 +1062,10 @@ def create_project(
     logger.info(f"  domain_url: {domain_url}")
     logger.info(f"  dev_url: {dev_url}")
     logger.info(f"  qa_url: {qa_url}")
-    
+
     db_project = ProjectDB(
         title=project.title,
-        owner=project.owner,
+        owner=owner_value,
         xdr_status=project.xdr_status,
         tagxpert_status=project.tagxpert_status,
         project_type=project.project_type,
@@ -1007,6 +1184,26 @@ def update_project(
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
+    # Restrict non-admin users from changing project domain outside allowed domain.
+    _ensure_user_domain_schema(db)
+    if not _is_admin(current_user):
+        try:
+            payload = project_update.model_dump(exclude_unset=True)
+        except Exception:
+            payload = project_update.dict(exclude_unset=True)
+        if "project_domain_url" in payload and payload.get("project_domain_url") is not None:
+            allowed_domain = _normalize_domain_like_input(getattr(current_user, "allowed_domain", None))
+            requested_domain = _normalize_domain_like_input(payload.get("project_domain_url"))
+            if not allowed_domain:
+                raise HTTPException(status_code=403, detail="No allowed domain configured for this user")
+            if not requested_domain or (
+                requested_domain != allowed_domain and not requested_domain.endswith(f".{allowed_domain}")
+            ):
+                raise HTTPException(
+                    status_code=403,
+                    detail=f"Only domain '{allowed_domain}' is allowed for your account",
+                )
+
     # Update fields using helper function
     update_project_fields(db_project, project_update)
     
@@ -1068,6 +1265,8 @@ def delete_project(
         db_project = db.get(ProjectDB, project_id)
         if db_project is None:
             raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
+
+        _assert_project_access(db_project, current_user)
 
         # Step 2: Remove records that do not support soft delete
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
@@ -1149,7 +1348,9 @@ def update_project_status(
     db_project = db.get(ProjectDB, project_id)
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
-    
+
+    _assert_project_access(db_project, current_user)
+
     try:
         changed: Dict[str, Any] = {}
 
@@ -1212,6 +1413,185 @@ def update_project_status(
         raise HTTPException(status_code=500, detail=f"Error updating project status: {str(e)}")
 
 # User Management endpoints
+def _send_signup_otp_email(email: str, otp: str) -> None:
+    from_name = os.getenv("FROM_NAME", "Hiring team")
+    _send_email(
+        to_email=email,
+        subject="Your OTP for signup form submission",
+        body=f"Hi,\n\nYour OTP is: {otp}\n\nThis OTP is valid for 10 minutes.\n\nRegards,\n{from_name}",
+    )
+
+
+@router.post("/api/signup/send-otp", tags=["Signup"])
+def send_signup_otp(payload: Dict[str, Any] = Body(...)):
+    email = str((payload or {}).get("email") or "").strip().lower()
+    if not email or not re.match(EMAIL_REGEX, email):
+        raise HTTPException(status_code=400, detail="Valid email is required")
+
+    otp = f"{random.randint(0, 999999):06d}"
+    expires_at = utc_now() + timedelta(minutes=10)
+
+    _send_signup_otp_email(email, otp)
+    _signup_otp_store[email] = {"otp": otp, "expires_at": expires_at}
+    return {"message": "OTP sent successfully"}
+
+
+@router.post("/api/signup/submit", tags=["Signup"])
+def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
+    data = payload or {}
+    name = str(data.get("name") or "").strip()
+    domain_name = str(data.get("domain_name") or "").strip().lower()
+    mobile_number = str(data.get("mobile_number") or "").strip()
+    email = str(data.get("email") or "").strip().lower()
+    otp = str(data.get("otp") or "").strip()
+
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required")
+    if not domain_name or not re.match(DOMAIN_REGEX, domain_name):
+        raise HTTPException(status_code=400, detail="Valid domain name is required")
+    if not mobile_number or not re.match(MOBILE_REGEX, mobile_number):
+        raise HTTPException(status_code=400, detail="Valid mobile number is required")
+    if not email or not re.match(EMAIL_REGEX, email):
+        raise HTTPException(status_code=400, detail="Valid email is required")
+    if not otp or not re.match(r"^\d{6}$", otp):
+        raise HTTPException(status_code=400, detail="Valid 6-digit OTP is required")
+
+    otp_record = _signup_otp_store.get(email)
+    if not otp_record:
+        raise HTTPException(status_code=400, detail="OTP not requested for this email")
+
+    if utc_now() > otp_record["expires_at"]:
+        _signup_otp_store.pop(email, None)
+        raise HTTPException(status_code=400, detail="OTP expired")
+
+    if otp_record["otp"] != otp:
+        raise HTTPException(status_code=400, detail="Invalid OTP")
+
+    _ensure_signup_request_schema(db)
+    existing_signup = db.exec(
+        select(SignupRequestDB).where(
+            func.lower(SignupRequestDB.email) == email,
+            SignupRequestDB.mobile_number == mobile_number,
+        )
+    ).first()
+    if existing_signup:
+        _signup_otp_store.pop(email, None)
+        raise HTTPException(status_code=400, detail="Already registered with this email and mobile number")
+
+    _signup_otp_store.pop(email, None)
+    signup_req = SignupRequestDB(
+        name=name,
+        domain_name=domain_name,
+        mobile_number=mobile_number,
+        email=email,
+        status="pending",
+    )
+    db.add(signup_req)
+    db.commit()
+    db.refresh(signup_req)
+    logger.info(f"Signup request created id={signup_req.id} email={email}")
+    return {"message": "Form submitted. Admin will verify and get back to you."}
+
+
+@router.get("/api/signup/requests", tags=["Signup"])
+def list_signup_requests(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if not _is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    _ensure_signup_request_schema(db)
+    rows = db.exec(select(SignupRequestDB).order_by(desc(SignupRequestDB.id))).all()
+    items = [
+        {
+            "id": r.id,
+            "name": r.name,
+            "domain_name": r.domain_name,
+            "mobile_number": r.mobile_number,
+            "email": r.email,
+            "status": r.status,
+            "submitted_at": r.submitted_at.isoformat() if r.submitted_at else None,
+            "approved_at": r.approved_at.isoformat() if r.approved_at else None,
+            "approved_by": r.approved_by,
+            "created_user_id": r.created_user_id,
+        }
+        for r in rows
+    ]
+    return {"count": len(items), "requests": items}
+
+
+@router.post("/api/signup/requests/{request_id}/approve", tags=["Signup"])
+def approve_signup_request(
+    request_id: int,
+    req: Request,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if not _is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    _ensure_user_domain_schema(db)
+    _ensure_signup_request_schema(db)
+    signup_req = db.get(SignupRequestDB, request_id)
+    if not signup_req:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if signup_req.status != "pending":
+        raise HTTPException(status_code=400, detail="Request is already processed")
+
+    email = str(signup_req.email or "").strip().lower()
+    existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
+    if existing:
+        raise HTTPException(status_code=400, detail="User already exists for this email")
+
+    temp_password = _generate_temp_password()
+    new_user = create_user(
+        db,
+        UserCreate(
+            name=str(signup_req.name or "").strip(),
+            email=email,
+            password=temp_password,
+            role="viewer",
+        ),
+    )
+    new_user.is_active = True
+    new_user.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
+    db.add(new_user)
+    db.commit()
+    db.refresh(new_user)
+
+    _must_change_password_users[new_user.id] = True
+    signup_req.status = "approved"
+    signup_req.approved_at = utc_now()
+    signup_req.approved_by = current_user.email
+    signup_req.created_user_id = new_user.id
+    db.add(signup_req)
+    db.commit()
+
+    app_url = (os.getenv("APPLICATION_URL") or "https://autoanalyticsdemo.xerago.com").rstrip("/")
+    _send_email(
+        to_email=email,
+        subject="Your account has been approved",
+        body=(
+            f"Hi {new_user.name or 'User'},\n\n"
+            "Your request has been approved.\n\n"
+            f"Application URL: {app_url}/login\n"
+            f"Username: {email}\n"
+            f"Password: {temp_password}\n\n"
+            "Please login and change your password immediately.\n\n"
+            f"Regards,\n{os.getenv('FROM_NAME', 'Hiring team')}"
+        ),
+    )
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="user",
+        action="SIGNUP_REQUEST_APPROVED",
+        description=f"Approved signup request for {email}",
+        details={"request_id": request_id, "created_user_id": new_user.id, "email": email},
+    )
+    return {"message": "Request approved and user credentials sent successfully."}
+
+
 @router.post("/api/register", response_model=User, tags=["Users"])
 def register_user(
     user: UserCreate,
@@ -1225,6 +1605,15 @@ def register_user(
     statement = select(UserDB).where(func.lower(UserDB.email) == normalized_email)
     db_user = db.exec(statement).first()
     if db_user:
+        if getattr(db_user, "is_active", True) is False:
+            db_user.name = user.name
+            db_user.role = "admin"
+            db_user.hashed_password = get_password_hash(user.password)
+            db_user.is_active = True
+            db.add(db_user)
+            db.commit()
+            db.refresh(db_user)
+            return db_user
         raise HTTPException(status_code=400, detail="Email already registered")
     
     # Create new user
@@ -1262,7 +1651,35 @@ def login(user_login: UserLogin, db: Session = Depends(get_db)):
         description=f"{(user.name or user.email or 'User')} logged in",
         details={"email": user.email, "role": getattr(user, "role", None)},
     )
-    return TokenResponse(access_token=token, user=user)
+    must_change_password = bool(_must_change_password_users.get(int(user.id), False))
+    return TokenResponse(access_token=token, user=user, must_change_password=must_change_password)
+
+
+@router.post("/api/users/change-password", tags=["Users"])
+def change_password(
+    payload: Dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    new_password = str((payload or {}).get("new_password") or "").strip()
+    if len(new_password) < 8:
+        raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+
+    current_user.hashed_password = get_password_hash(new_password)
+    db.add(current_user)
+    db.commit()
+    db.refresh(current_user)
+    _must_change_password_users.pop(int(current_user.id), None)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="auth",
+        action="PASSWORD_CHANGED",
+        description=f"{(current_user.name or current_user.email or 'User')} changed password",
+        details={"user_id": current_user.id, "email": current_user.email},
+    )
+    return {"message": "Password changed successfully"}
 
 # ---------------------------------------------------------------------------
 # SSO (optional) endpoints
@@ -1387,10 +1804,10 @@ def get_activity_log(
     skip: int = 0,
     limit: int = 100,
     db: Session = Depends(get_db),
-    _: UserDB = Depends(get_current_user),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """
-    Global activity log for Settings/User actions + Project actions.
+    User-scoped activity log for the signed-in user.
     """
     try:
         limit = max(1, min(int(limit), 500))
@@ -1400,6 +1817,12 @@ def get_activity_log(
         skip = 0
 
     stmt = select(ActivityLogDB)
+    if not _is_admin(current_user):
+        actor_id = getattr(current_user, "id", None)
+        if actor_id is None:
+            return {"count": 0, "activities": []}
+        stmt = stmt.where(ActivityLogDB.actor_user_id == actor_id)
+
     if category and category != "all":
         stmt = stmt.where(ActivityLogDB.category == category)
     stmt = stmt.order_by(desc(ActivityLogDB.created_at))
@@ -1464,6 +1887,23 @@ def create_user_admin_only(
     normalized_email = str(payload.email).strip().lower()
     existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == normalized_email)).first()
     if existing:
+        if getattr(existing, "is_active", True) is False:
+            existing.name = payload.name
+            existing.role = "admin"
+            existing.hashed_password = get_password_hash(payload.password)
+            existing.is_active = True
+            db.add(existing)
+            db.commit()
+            db.refresh(existing)
+            log_activity(
+                db,
+                actor=current_user,
+                category="user",
+                action="USER_REACTIVATE",
+                description=f"Reactivated user: {existing.email}",
+                details={"target_user_id": existing.id, "target_email": existing.email, "role": existing.role, "is_active": existing.is_active},
+            )
+            return existing
         raise HTTPException(status_code=400, detail="Email already registered")
 
     new_user = create_user(db, payload)
@@ -1593,15 +2033,16 @@ def delete_user_admin_only(
     if len(remaining_active) < 1:
         raise HTTPException(status_code=400, detail="Cannot delete the last active admin")
 
-    db.delete(user)
+    user.is_active = False
+    db.add(user)
     db.commit()
     log_activity(
         db,
         actor=current_user,
         category="user",
-        action="USER_DELETE",
-        description=f"Deleted user: {user.email}",
-        details={"target_user_id": user_id, "target_email": user.email},
+        action="USER_DEACTIVATE",
+        description=f"Deactivated user: {user.email}",
+        details={"target_user_id": user_id, "target_email": user.email, "is_active": user.is_active},
     )
     return {"success": True}
 
@@ -1625,12 +2066,13 @@ def bulk_delete_users_admin_only(
     deleted_emails: List[str] = []
     for uid in ids:
         u = db.get(UserDB, int(uid))
-        if u:
+        if u and getattr(u, "is_active", True):
             try:
                 deleted_emails.append(u.email)
             except Exception:
                 pass
-            db.delete(u)
+            u.is_active = False
+            db.add(u)
             deleted += 1
     db.commit()
     if deleted:
@@ -1638,9 +2080,9 @@ def bulk_delete_users_admin_only(
             db,
             actor=current_user,
             category="user",
-            action="USER_BULK_DELETE",
-            description=f"Bulk deleted {deleted} user(s)",
-            details={"deleted_count": deleted, "deleted_emails": deleted_emails[:50]},
+            action="USER_BULK_DEACTIVATE",
+            description=f"Bulk deactivated {deleted} user(s)",
+            details={"deactivated_count": deleted, "deactivated_emails": deleted_emails[:50]},
         )
     return {"success": True, "deleted": deleted}
 
@@ -2072,9 +2514,16 @@ def get_properties(
     }
     
 @router.get("/api/dashboard-counts", response_model=Dict, tags=["Dashboard"])
-def get_dashboard_counts(db: Session = Depends(get_db)):
+def get_dashboard_counts(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    owner_filter = None if _is_admin_user(current_user) else current_user.email
+
     # Total Active Projects
     active_projects_statement = select(ProjectDB).where(ProjectDB.is_active == True)
+    if owner_filter:
+        active_projects_statement = active_projects_statement.where(ProjectDB.owner == owner_filter)
     total_projects = len(db.exec(active_projects_statement).all())
     
     # Total Goals - Count projects with goals defined and Auto-Tag started (but not yet deployed)
@@ -2085,6 +2534,8 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
         ProjectDB.is_active == True,
         ProjectDB.xdr_status == 100
     )
+    if owner_filter:
+        goals_completed_statement = goals_completed_statement.where(ProjectDB.owner == owner_filter)
     total_goals = len(db.exec(goals_completed_statement).all())
     
     # Total Active Websites (count of non-null, non-empty project_domain_url for active projects)
@@ -2093,6 +2544,8 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
         ProjectDB.project_domain_url != "",
         ProjectDB.is_active == True
     )
+    if owner_filter:
+        websites_statement = websites_statement.where(ProjectDB.owner == owner_filter)
     total_websites = len(db.exec(websites_statement).all())
     return {
         "total_websites": total_websites,
@@ -2101,7 +2554,10 @@ def get_dashboard_counts(db: Session = Depends(get_db)):
     }
 
 @router.get("/api/dashboard/deploy-status/configurations", response_model=Dict, tags=["Dashboard"])
-def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
+def get_deploy_status_configurations_count(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Get the count of completed configurations for the Deploy Status section.
     
@@ -2124,6 +2580,8 @@ def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
                 ProjectDB.is_active == True,
                 AutotagConfigureDB.auto_tag_status == "completed"
             )
+        if not _is_admin_user(current_user):
+            query = query.where(ProjectDB.owner == current_user.email)
         
         # Execute the query and count the distinct project_ids
         configurations = db.exec(query).all()
@@ -2141,7 +2599,10 @@ def get_deploy_status_configurations_count(db: Session = Depends(get_db)):
         )
 
 @router.get("/api/dashboard/autotag-stats", response_model=Dict, tags=["Dashboard"])
-def get_autotag_statistics(db: Session = Depends(get_db)):
+def get_autotag_statistics(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Get autotag statistics for the dashboard.
     
@@ -2167,6 +2628,8 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
             )
             .distinct()
         )
+        if not _is_admin_user(current_user):
+            initiated_query = initiated_query.where(ProjectDB.owner == current_user.email)
         initiated_projects = db.exec(initiated_query).all()
         auto_tags_initiated = len(set(initiated_projects))
 
@@ -2180,6 +2643,8 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
             )
             .distinct()
         )
+        if not _is_admin_user(current_user):
+            successful_integrations_query = successful_integrations_query.where(ProjectDB.owner == current_user.email)
         successful_integrations_projects = db.exec(successful_integrations_query).all()
         successful_integrations = len(set(successful_integrations_projects))
 
@@ -2191,6 +2656,8 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
                 ProjectCompleteDetailsDB.is_active == True,
                 ProjectDB.is_active == True
             )
+        if not _is_admin_user(current_user):
+            base_query = base_query.where(ProjectDB.owner == current_user.email)
         
         # Execute the base query to get all distinct project configurations
         all_configurations = db.exec(base_query).all()
@@ -2222,7 +2689,10 @@ def get_autotag_statistics(db: Session = Depends(get_db)):
         )
 
 @router.get("/api/dashboard/xrapper/validated-projects", response_model=Dict, tags=["Dashboard"])
-def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
+def get_xrapper_validated_projects_count(
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Get the count of unique projects validated by xrapper (successful integrations).
     Logic:
@@ -2241,6 +2711,8 @@ def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
             )
             .distinct()
         )
+        if not _is_admin_user(current_user):
+            validation_initiated_query = validation_initiated_query.where(ProjectDB.owner == current_user.email)
         validation_initiated_projects = db.exec(validation_initiated_query).all()
         validation_initiated_count = len(set(validation_initiated_projects))
 
@@ -2252,6 +2724,8 @@ def get_xrapper_validated_projects_count(db: Session = Depends(get_db)):
             )
             .distinct()
         )
+        if not _is_admin_user(current_user):
+            validated_query = validated_query.where(ProjectDB.owner == current_user.email)
         validated_projects = db.exec(validated_query).all()
         validated_projects_count = len(set(validated_projects))
 
@@ -2510,13 +2984,19 @@ def delete_audit(audit_id: int, db: Session = Depends(get_db)):
     return {"message": "Audit deleted successfully"}
 
 @router.get("/api/projects/{project_id}/audits", response_model=Dict, tags=["Audits"])
-def get_project_audits(project_id: int, db: Session = Depends(get_db)):
+def get_project_audits(
+    project_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Get all audits for a specific project"""
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    
+
+    _assert_project_access(project, current_user)
+
     statement = select(AuditDB).where(AuditDB.project_id == project_id).order_by(desc(AuditDB.created_date))
     audits = db.exec(statement).all()
     
@@ -2554,6 +3034,7 @@ def create_audit_schedule(
     project = db.get(ProjectDB, payload.project_id)
     if not project or not project.is_active:
         raise HTTPException(status_code=404, detail="Project not found or inactive")
+    _assert_project_access(project, current_user)
 
     if payload.schedule_type not in {"once", "interval_days"}:
         raise HTTPException(status_code=400, detail="schedule_type must be one of: once, interval_days")
@@ -2573,9 +3054,20 @@ def create_audit_schedule(
         # Start recurring schedule from explicit run_at (if provided) else immediately.
         next_run_at = payload.run_at or utc_now()
 
+    normalized_target_urls = None
+    if payload.target_urls:
+        cleaned = [
+            str(u).strip()
+            for u in payload.target_urls
+            if isinstance(u, str) and str(u).strip()
+        ]
+        if cleaned:
+            normalized_target_urls = list(dict.fromkeys(cleaned))[:25]
+
     schedule = AuditScheduleDB(
         project_id=payload.project_id,
         target_url=payload.target_url.strip(),
+        target_urls_json=normalized_target_urls,
         audit_type=payload.audit_type or "launch",
         audit_depth=payload.audit_depth or "single",
         schedule_type=payload.schedule_type,
@@ -2602,6 +3094,7 @@ def create_audit_schedule(
         "id": schedule.id,
         "project_id": schedule.project_id,
         "target_url": schedule.target_url,
+        "target_urls": schedule.target_urls_json or [],
         "audit_type": schedule.audit_type,
         "audit_depth": schedule.audit_depth,
         "schedule_type": schedule.schedule_type,
@@ -2623,8 +3116,14 @@ def list_project_audit_schedules(
     page: int = 1,
     page_size: int = 10,
     db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     _ensure_audit_schedule_schema(db)
+
+    project = db.get(ProjectDB, project_id)
+    if project is None:
+        raise HTTPException(status_code=404, detail="Project not found")
+    _assert_project_access(project, current_user)
 
     if page < 1:
         page = 1
@@ -2724,6 +3223,7 @@ def list_project_audit_schedules(
                 "id": s.id,
                 "project_id": s.project_id,
                 "target_url": s.target_url,
+                "target_urls": s.target_urls_json or [],
                 "audit_type": s.audit_type,
                 "audit_depth": s.audit_depth,
                 "schedule_type": s.schedule_type,
@@ -2758,6 +3258,13 @@ def update_audit_schedule(
 
     if payload.target_url is not None:
         schedule.target_url = payload.target_url.strip()
+    if payload.target_urls is not None:
+        cleaned = [
+            str(u).strip()
+            for u in payload.target_urls
+            if isinstance(u, str) and str(u).strip()
+        ]
+        schedule.target_urls_json = list(dict.fromkeys(cleaned))[:25] if cleaned else []
     if payload.audit_type is not None:
         schedule.audit_type = payload.audit_type
     if payload.audit_depth is not None:
@@ -2849,6 +3356,7 @@ def update_audit_schedule(
         "id": schedule.id,
         "project_id": schedule.project_id,
         "target_url": schedule.target_url,
+        "target_urls": schedule.target_urls_json or [],
         "audit_type": schedule.audit_type,
         "audit_depth": schedule.audit_depth,
         "schedule_type": schedule.schedule_type,
@@ -2879,6 +3387,7 @@ async def run_audit_schedule_now(
     request = AnalyticsPresenceAuditRequest(
         project_id=schedule.project_id,
         url=schedule.target_url,
+        urls=(schedule.target_urls_json or None),
         audit_depth=schedule.audit_depth or "single",
         audit_type=schedule.audit_type or "launch",
     )
@@ -3065,13 +3574,19 @@ def delete_audit_log(audit_log_id: int, db: Session = Depends(get_db)):
     return {"message": "Audit log deleted successfully"}
 
 @router.get("/api/projects/{project_id}/audit-logs", response_model=Dict, tags=["AuditLogs"])
-def get_project_audit_logs(project_id: int, db: Session = Depends(get_db)):
+def get_project_audit_logs(
+    project_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Get all audit logs for a specific project"""
     # Verify project exists
     project = db.get(ProjectDB, project_id)
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
-    
+
+    _assert_project_access(project, current_user)
+
     statement = select(AuditLogDB).where(AuditLogDB.project_id == project_id).order_by(desc(AuditLogDB.created_date))
     audit_logs = db.exec(statement).all()
     

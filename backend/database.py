@@ -310,6 +310,29 @@ def create_db_and_tables():
         logger.info("🏗️ Creating database tables...")
         SQLModel.metadata.create_all(engine)
         logger.info(f" All tables created successfully! (Took {time.time() - create_tables_start:.2f}s)")
+
+        # Backward-compatible schema fix: ensure users.allowed_domain exists.
+        # Some running environments may have an older users table without this column,
+        # which causes ORM SELECTs to fail immediately.
+        ensure_user_domain_start = time.time()
+        with engine.connect() as connection:
+            column_check = connection.execute(
+                text(
+                    """
+                    SELECT COUNT(*) AS cnt
+                    FROM information_schema.COLUMNS
+                    WHERE TABLE_SCHEMA = :db_name
+                      AND TABLE_NAME = 'users'
+                      AND COLUMN_NAME = 'allowed_domain'
+                    """
+                ),
+                {"db_name": MYSQL_CONFIG["database"]},
+            ).scalar()
+            if int(column_check or 0) == 0:
+                connection.execute(text("ALTER TABLE users ADD COLUMN allowed_domain VARCHAR(255) NULL"))
+                connection.commit()
+                logger.info(" Added missing column users.allowed_domain")
+        logger.info(f" users.allowed_domain schema check completed. (Took {time.time() - ensure_user_domain_start:.2f}s)")
         
         # Verify table creation
         verify_tables_start = time.time()

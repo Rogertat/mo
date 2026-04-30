@@ -65,8 +65,8 @@ export interface DashboardCounts {
 // Projects API service
 export class ProjectsApi {
   // Fetch all projects
-  static async getProjects(): Promise<Project[]> {
-    const response = await ApiClient.get<ProjectsApiResponse>('/projects');
+  static async getProjects(owner?: string): Promise<Project[]> {
+    const response = await ApiClient.get<ProjectsApiResponse>('/projects', owner ? { owner } : undefined);
     return response.projects || [];
   }
 
@@ -78,6 +78,19 @@ export class ProjectsApi {
 
   // Create new project
   static async createProject(projectData: CreateProjectData): Promise<Project> {
+    const getStoredUser = (): { email?: string; name?: string } | null => {
+      try {
+        const raw = sessionStorage.getItem("user") || localStorage.getItem("user");
+        if (!raw) return null;
+        return JSON.parse(raw);
+      } catch {
+        return null;
+      }
+    };
+
+    const currentUser = getStoredUser();
+    const ownerValue = (currentUser?.email || currentUser?.name || "Admin").trim();
+
     // Helper to convert empty strings to undefined
     const cleanUrl = (url: string | undefined): string | undefined => {
       if (!url || url.trim() === '') return undefined
@@ -86,7 +99,7 @@ export class ProjectsApi {
     
     const formattedData: any = {
       title: projectData.projectName,
-      owner: "Admin",
+      owner: ownerValue,
       created_date: new Date().toISOString(),
       xdr_status: 40,
       tagxpert_status: 40,

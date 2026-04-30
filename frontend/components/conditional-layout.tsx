@@ -31,10 +31,10 @@ const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
     return getPlaceholder()
   }
 
-  const isLoginPage = pathname === "/login"
+  const isPublicAuthPage = pathname === "/login" || pathname === "/signup"
 
   // Login page: minimal providers
-  if (isLoginPage) {
+  if (isPublicAuthPage) {
     return <>{children}</>
   }
 

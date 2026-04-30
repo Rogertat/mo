@@ -1043,6 +1043,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
+  const userRole = (() => {
+    try {
+      const raw = sessionStorage.getItem("user") || localStorage.getItem("user")
+      if (!raw) return ""
+      const parsed = JSON.parse(raw)
+      return String(parsed?.role || "").toLowerCase()
+    } catch {
+      return ""
+    }
+  })()
+  const isNonAdminUser = userRole.length > 0 && userRole !== "admin"
   // Preserve null/undefined for cancelled audits - don't default to 0
   // If health_score is null/undefined, it means there was no previous score (should show "--" equivalent)
   const overallScore = auditData?.health_score ?? null
@@ -1729,6 +1740,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     }
 
                     const queryString = params.toString()
+                    if (isNonAdminUser) {
+                      navigate(`/deploy${queryString ? `?${queryString}` : ''}`)
+                      return
+                    }
                     if (projectId) {
                       navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ''}`)
                     } else {
@@ -1751,6 +1766,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     if (id) params.append('auditId', id)
 
                     const queryString = params.toString()
+                    if (isNonAdminUser) {
+                      navigate(`/deploy${queryString ? `?${queryString}` : ''}`)
+                      return
+                    }
                     navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
                   }}
                 >

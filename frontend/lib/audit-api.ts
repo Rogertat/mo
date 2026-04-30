@@ -117,6 +117,7 @@ export interface AuditSchedule {
   id: number
   project_id: number
   target_url: string
+  target_urls?: string[]
   audit_type: string
   audit_depth: string
   schedule_type: 'once' | 'interval_days'
@@ -133,6 +134,7 @@ export interface AuditSchedule {
 export interface CreateAuditScheduleRequest {
   project_id: number
   target_url: string
+  target_urls?: string[]
   audit_type?: string
   audit_depth?: string
   schedule_type: 'once' | 'interval_days'
@@ -142,6 +144,7 @@ export interface CreateAuditScheduleRequest {
 
 export interface UpdateAuditScheduleRequest {
   target_url?: string
+  target_urls?: string[]
   audit_type?: string
   audit_depth?: string
   schedule_type?: 'once' | 'interval_days'

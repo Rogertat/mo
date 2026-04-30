@@ -9,6 +9,8 @@ interface ScanResultStepProps {
   readonly scanResults: QuickScanResponse | null
   readonly onRunAudit: () => void
   readonly onStartKPIs: () => void
+  readonly onUrlListAudit: () => void
+  readonly hideUrlListAudit?: boolean
   readonly analyticsImplementationType?: "adobe_analytics" | "aep_websdk"
   readonly projectId?: number
   readonly onToolSelected?: (tool: string) => Promise<void>
@@ -256,7 +258,16 @@ function getDetectedTools(scanResults: QuickScanResponse): {
   }
 }
 
-export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analyticsImplementationType, projectId, onToolSelected }: ScanResultStepProps) {
+export function ScanResultStep({
+  scanResults,
+  onRunAudit,
+  onStartKPIs,
+  onUrlListAudit,
+  hideUrlListAudit = false,
+  analyticsImplementationType,
+  projectId,
+  onToolSelected,
+}: ScanResultStepProps) {
   const [selectedTool, setSelectedTool] = useState<string | null>(null)
   const [isUpdating, setIsUpdating] = useState(false)
   const onToolSelectedRef = useRef(onToolSelected)
@@ -454,7 +465,7 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
             // PASS or PARTIALLY PASSED status: Show existing two options
             <>
               <h3 className="text-base font-semibold mb-4">How would you like to proceed?</h3>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className={`grid grid-cols-1 ${hideUrlListAudit ? "md:grid-cols-2" : "md:grid-cols-3"} gap-4`}>
                 {/* Option 1: Run Full Audit */}
                 <Card 
                   className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col"
@@ -483,7 +494,28 @@ export function ScanResultStep({ scanResults, onRunAudit, onStartKPIs, analytics
                   </div>
                 </Card>
 
-                {/* Option 2: Start with KPIs */}
+                {!hideUrlListAudit && (
+                  <>
+                    {/* Option 2: URL List Audit */}
+                    <Card className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col">
+                      <div className="flex flex-col flex-1 gap-4">
+                        <div className="flex-1">
+                          <p className="text-sm text-gray-700 leading-relaxed">
+                            Upload or enter up to 25 page URLs from this detected domain and run a focused audit on those pages.
+                          </p>
+                        </div>
+                        <Button
+                          onClick={onUrlListAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-6 py-2 h-10 text-sm rounded-lg shadow-sm transition-colors w-full"
+                        >
+                          URL List Audit
+                        </Button>
+                      </div>
+                    </Card>
+                  </>
+                )}
+
+                {/* Option 3: Start with KPIs */}
                 <Card className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col">
                   <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">

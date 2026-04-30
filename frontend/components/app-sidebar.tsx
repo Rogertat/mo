@@ -55,9 +55,9 @@ export function AppSidebar() {
     }
   }
 
-  // Get user data from localStorage
+  // Get user data from storage
   useEffect(() => {
-    const userData = localStorage.getItem('user')
+    const userData = sessionStorage.getItem('user') || localStorage.getItem('user')
     if (userData) {
       try {
         const parsedUser = JSON.parse(userData)
@@ -66,9 +66,10 @@ export function AppSidebar() {
         console.error('Error parsing user data:', error)
       }
     }
-  }, [])
+  }, [pathname])
 
   // Define menu items with dynamic admin URL
+  const isAdmin = (user?.role || "").toLowerCase() === "admin"
   const menuItems = [
     {
       title: "Dashboard",
@@ -83,23 +84,27 @@ export function AppSidebar() {
       matchPaths: ["/audit"] // Match audit pages
     },
     {
-      title: "Define Goals",
-      url: "/define-goal",
-      icon: FileText,
-      matchPaths: ["/define-goal", "/xdr"] // goals live under /define-goal/goals/:id
-    },
-    {
       title: "Deploy",
       url: "/deploy",
       icon: Tag,
       matchPaths: ["/deploy", "/auto-tag"]
     },
-    {
-      title: "Validate",
-      url: "/validate",
-      icon: CheckCircle,
-      matchPaths: ["/validate", "/xrapper"]
-    },
+    ...(isAdmin
+      ? [
+          {
+            title: "Define Goals",
+            url: "/define-goal",
+            icon: FileText,
+            matchPaths: ["/define-goal", "/xdr"],
+          },
+          {
+            title: "Validate",
+            url: "/validate",
+            icon: CheckCircle,
+            matchPaths: ["/validate", "/xrapper"],
+          },
+        ]
+      : []),
   ]
 
   // Settings menu item – external admin URL (demoadmin)
@@ -115,8 +120,8 @@ export function AppSidebar() {
   const iconAlignmentClasses: Record<string, string> = {
     Dashboard: "",
     Audit: "",
-    "Define Goals": "",
     Deploy: "",
+    "Define Goals": "",
     Validate: "",
     Settings: "-translate-x-1.5",
   }
