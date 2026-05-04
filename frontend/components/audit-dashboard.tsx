@@ -202,13 +202,19 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   useEffect(() => {
-    try {
-      const raw = localStorage.getItem("detected_audit_types_by_project")
-      const parsed = raw ? JSON.parse(raw) : {}
-      setDetectedAuditTypesByProject(parsed && typeof parsed === "object" ? parsed : {})
-    } catch {
-      setDetectedAuditTypesByProject({})
+    const loadFromStorage = () => {
+      try {
+        const raw = localStorage.getItem("detected_audit_types_by_project")
+        const parsed = raw ? JSON.parse(raw) : {}
+        setDetectedAuditTypesByProject(parsed && typeof parsed === "object" ? parsed : {})
+      } catch {
+        setDetectedAuditTypesByProject({})
+      }
     }
+    loadFromStorage()
+    if (typeof window === "undefined") return
+    window.addEventListener("detected_audit_types_updated", loadFromStorage)
+    return () => window.removeEventListener("detected_audit_types_updated", loadFromStorage)
   }, [projects])
 
   // Filter projects based on selected filters

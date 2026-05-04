@@ -16,6 +16,17 @@ const getApiUrl = (): string => {
   return `http://localhost:${port}/api`;
 };
 
+/** Strip scheme, path, query; align with backend `_normalize_domain_like_input`. */
+function normalizeSignupDomain(raw: string): string {
+  let s = String(raw || "").trim().toLowerCase();
+  if (!s) return "";
+  if (s.startsWith("http://")) s = s.slice(7);
+  else if (s.startsWith("https://")) s = s.slice(8);
+  if (s.startsWith("www.")) s = s.slice(4);
+  s = s.split("#")[0].split("?")[0].split("/")[0].trim();
+  return s;
+}
+
 export default function SignupPage() {
   const navigate = useNavigate();
   const [formData, setFormData] = useState({
@@ -68,7 +79,10 @@ export default function SignupPage() {
       const response = await fetch(`${getApiUrl()}/signup/submit`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(formData),
+        body: JSON.stringify({
+          ...formData,
+          domain_name: normalizeSignupDomain(formData.domain_name),
+        }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.detail || "Form submission failed");
@@ -94,7 +108,14 @@ export default function SignupPage() {
 
         <form className="space-y-4" onSubmit={submitForm}>
           <input className="w-full border rounded-lg p-3" name="name" placeholder="Name" value={formData.name} onChange={onChange} required />
-          <input className="w-full border rounded-lg p-3" name="domain_name" placeholder="Domain name" value={formData.domain_name} onChange={onChange} required />
+          <input
+            className="w-full border rounded-lg p-3"
+            name="domain_name"
+            placeholder="Domain (e.g. example.com or https://example.com)"
+            value={formData.domain_name}
+            onChange={onChange}
+            required
+          />
           <input className="w-full border rounded-lg p-3" name="mobile_number" placeholder="Mobile number" value={formData.mobile_number} onChange={onChange} required />
           <input className="w-full border rounded-lg p-3" name="email" type="email" placeholder="Email id" value={formData.email} onChange={onChange} required />
 

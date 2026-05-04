@@ -48,6 +48,8 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 
+from env_defaults import env_application_url, env_from_name, env_smtp_settings
+
 logger = logging.getLogger(__name__)
 
 _signup_otp_store: Dict[str, Dict[str, Any]] = {}
@@ -76,12 +78,13 @@ def _generate_temp_password(length: int = 12) -> str:
 
 
 def _send_email(to_email: str, subject: str, body: str) -> None:
-    smtp_host = os.getenv("SMTP_HOST")
-    smtp_port = int(os.getenv("SMTP_PORT", "465"))
-    smtp_username = os.getenv("SMTP_USERNAME")
-    smtp_password = os.getenv("SMTP_PASSWORD")
-    from_email = os.getenv("FROM_EMAIL", smtp_username or "")
-    from_name = os.getenv("FROM_NAME", "Hiring team")
+    cfg = env_smtp_settings()
+    smtp_host = str(cfg["host"])
+    smtp_port = int(cfg["port"])
+    smtp_username = str(cfg["username"])
+    smtp_password = str(cfg["password"])
+    from_email = str(cfg["from_email"])
+    from_name = str(cfg["from_name"])
 
     if not smtp_host or not smtp_username or not smtp_password or not from_email:
         raise HTTPException(status_code=500, detail="SMTP is not configured")
@@ -1414,7 +1417,7 @@ def update_project_status(
 
 # User Management endpoints
 def _send_signup_otp_email(email: str, otp: str) -> None:
-    from_name = os.getenv("FROM_NAME", "Hiring team")
+    from_name = env_from_name()
     _send_email(
         to_email=email,
         subject="Your OTP for signup form submission",
@@ -1440,7 +1443,7 @@ def send_signup_otp(payload: Dict[str, Any] = Body(...)):
 def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
     data = payload or {}
     name = str(data.get("name") or "").strip()
-    domain_name = str(data.get("domain_name") or "").strip().lower()
+    domain_name = _normalize_domain_like_input(str(data.get("domain_name") or "").strip()) or ""
     mobile_number = str(data.get("mobile_number") or "").strip()
     email = str(data.get("email") or "").strip().lower()
     otp = str(data.get("otp") or "").strip()
@@ -1472,6 +1475,7 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
         select(SignupRequestDB).where(
             func.lower(SignupRequestDB.email) == email,
             SignupRequestDB.mobile_number == mobile_number,
+            SignupRequestDB.status.in_(("pending", "approved")),
         )
     ).first()
     if existing_signup:
@@ -1566,7 +1570,7 @@ def approve_signup_request(
     db.add(signup_req)
     db.commit()
 
-    app_url = (os.getenv("APPLICATION_URL") or "https://autoanalyticsdemo.xerago.com").rstrip("/")
+    app_url = env_application_url()
     _send_email(
         to_email=email,
         subject="Your account has been approved",
@@ -1577,7 +1581,7 @@ def approve_signup_request(
             f"Username: {email}\n"
             f"Password: {temp_password}\n\n"
             "Please login and change your password immediately.\n\n"
-            f"Regards,\n{os.getenv('FROM_NAME', 'Hiring team')}"
+            f"Regards,\n{env_from_name()}"
         ),
     )
 
@@ -1590,6 +1594,54 @@ def approve_signup_request(
         details={"request_id": request_id, "created_user_id": new_user.id, "email": email},
     )
     return {"message": "Request approved and user credentials sent successfully."}
+
+
+@router.post("/api/signup/requests/{request_id}/reject", tags=["Signup"])
+def reject_signup_request(
+    request_id: int,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if not _is_admin(current_user):
+        raise HTTPException(status_code=403, detail="Admin access required")
+    _ensure_signup_request_schema(db)
+    signup_req = db.get(SignupRequestDB, request_id)
+    if not signup_req:
+        raise HTTPException(status_code=404, detail="Request not found")
+    if signup_req.status != "pending":
+        raise HTTPException(status_code=400, detail="Request is already processed")
+
+    email = str(signup_req.email or "").strip().lower()
+    applicant_name = str(signup_req.name or "").strip() or "User"
+
+    signup_req.status = "rejected"
+    signup_req.approved_at = utc_now()
+    signup_req.approved_by = current_user.email
+    signup_req.created_user_id = None
+    db.add(signup_req)
+    db.commit()
+
+    _send_email(
+        to_email=email,
+        subject="Your signup request was not approved",
+        body=(
+            f"Hi {applicant_name},\n\n"
+            "Thank you for your interest. After review, your signup request has not been approved.\n\n"
+            "You will not receive login access for this application. If you believe this is a mistake, "
+            "please contact your administrator.\n\n"
+            f"Regards,\n{env_from_name()}"
+        ),
+    )
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="user",
+        action="SIGNUP_REQUEST_REJECTED",
+        description=f"Rejected signup request for {email}",
+        details={"request_id": request_id, "email": email},
+    )
+    return {"message": "Request rejected and notification email sent."}
 
 
 @router.post("/api/register", response_model=User, tags=["Users"])

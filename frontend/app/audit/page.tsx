@@ -18,6 +18,27 @@ import {
   buildAuditPageSearchParams,
 } from "@/lib/active-audit-session"
 import { enrichProjectFromAudits } from "@/lib/audit-project-status"
+import {
+  inferAuditTypeFromProjectTool,
+  inferAllowedAuditTypesFromProjectTool,
+  readDetectedAuditTypesFromScanResults,
+  resolveReAuditDialogTypesFromProject,
+} from "@/lib/audit-reaudit-dialog-types"
+
+function normalizeProjectProductionUrl(project: {
+  project_domain_url?: string
+  project_url?: string
+}): string | null {
+  const raw = String(project.project_domain_url || project.project_url || "").trim()
+  if (!raw) return null
+  const withScheme = raw.startsWith("http://") || raw.startsWith("https://") ? raw : `https://${raw}`
+  try {
+    new URL(withScheme)
+    return withScheme
+  } catch {
+    return null
+  }
+}
 
 export default function AuditPage() {
   const navigate = useNavigate()
@@ -42,6 +63,7 @@ export default function AuditPage() {
   const [reAuditUrls, setReAuditUrls] = useState<string[]>([])
   const [reAuditType, setReAuditType] = useState<AuditType>("adobe_launch")
   const [reAuditAllowedTypes, setReAuditAllowedTypes] = useState<AuditType[]>(["adobe_launch"])
+  const [urlListDialogContext, setUrlListDialogContext] = useState<"reaudit" | "initial">("reaudit")
   const [showLauncherDialog, setShowLauncherDialog] = useState(false)
   const [launcherDetection, setLauncherDetection] = useState<{ adobe: boolean; gtm: boolean; error?: string } | null>(null)
   const [detectingLauncher, setDetectingLauncher] = useState(false)
@@ -445,6 +467,7 @@ export default function AuditPage() {
           setSelectedProject(project)
         }
         // If previous audit for this project was URL-list based, show URL list dialog for re-audit.
+        let syncedAuditTypesFromPriorSession = false
         try {
           const projectAudits = await AuditApiService.getProjectAudits(project.id, { limit: 5, offset: 0 })
           const audits = Array.isArray(projectAudits?.audits) ? projectAudits.audits : []
@@ -485,17 +508,33 @@ export default function AuditPage() {
               setReAuditType(alignedReAuditType)
               setReAuditAllowedTypes(resolvedAllowedTypes)
               setReAuditUrls(requestedUrls.slice(0, 25))
+              setUrlListDialogContext("reaudit")
               setShowUrlListDialog(true)
+              syncedAuditTypesFromPriorSession = true
               return
             }
             setReAuditType(alignedReAuditType)
             setReAuditAllowedTypes(resolvedAllowedTypes)
+            syncedAuditTypesFromPriorSession = true
           }
         } catch (err) {
           console.log("Could not resolve previous URL list for re-audit; falling back to depth dialog.", err)
         }
 
-        setShowDepthDialog(true) // Default flow for regular audits
+        if (!syncedAuditTypesFromPriorSession) {
+          const { alignedReAuditType, resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject(project)
+          setReAuditType(alignedReAuditType)
+          setReAuditAllowedTypes(resolvedAllowedTypes)
+        }
+
+        const startUrl = normalizeProjectProductionUrl(project)
+        if (startUrl) {
+          setReAuditUrls([startUrl])
+          setUrlListDialogContext("initial")
+          setShowUrlListDialog(true)
+        } else {
+          setShowDepthDialog(true)
+        }
         return
       }
     }
@@ -512,37 +551,16 @@ export default function AuditPage() {
   const handleProjectSelected = (project: any) => {
     setSelectedProject(project)
     setShowProjectDialog(false)
-    setShowDepthDialog(true)
-  }
-
-  const inferAuditTypeFromProjectTool = (project: any): AuditType => {
-    const tool = String(project?.project_analytics_tool || "").trim().toLowerCase()
-    if (tool.includes("google tag manager") || tool === "gtm") return "gtm"
-    if (tool.includes("web sdk") || tool.includes("aep")) return "aep_websdk"
-    return "adobe_launch"
-  }
-
-  const inferAllowedAuditTypesFromProjectTool = (toolRaw: unknown): AuditType[] => {
-    const tool = String(toolRaw || "").trim().toLowerCase()
-    const types: AuditType[] = []
-    if (tool.includes("google tag manager") || tool.includes("gtm")) types.push("gtm")
-    if (tool.includes("web sdk") || tool.includes("aep")) types.push("aep_websdk")
-    if (tool.includes("adobe launch") || tool.includes("launch") || tool.includes("adobe analytics")) types.push("adobe_launch")
-    return Array.from(new Set(types))
-  }
-
-  const readDetectedAuditTypesFromScanResults = (projectId?: number): AuditType[] => {
-    if (!projectId) return []
-    try {
-      const storageKey = "detected_audit_types_by_project"
-      const raw = localStorage.getItem(storageKey)
-      const parsed = raw ? JSON.parse(raw) : {}
-      const values = Array.isArray(parsed?.[String(projectId)]) ? parsed[String(projectId)] : []
-      return values
-        .map((v: unknown) => String(v || "").trim().toLowerCase())
-        .filter((v: string) => ["adobe_launch", "aep_websdk", "gtm"].includes(v)) as AuditType[]
-    } catch {
-      return []
+    const { alignedReAuditType, resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject(project)
+    setReAuditType(alignedReAuditType)
+    setReAuditAllowedTypes(resolvedAllowedTypes)
+    const startUrl = normalizeProjectProductionUrl(project)
+    if (startUrl) {
+      setReAuditUrls([startUrl])
+      setUrlListDialogContext("initial")
+      setShowUrlListDialog(true)
+    } else {
+      setShowDepthDialog(true)
     }
   }
 
@@ -926,9 +944,11 @@ export default function AuditPage() {
         onClose={() => {
           setShowUrlListDialog(false)
           setReAuditUrls([])
+          setUrlListDialogContext("reaudit")
         }}
         onConfirm={(urls, selectedType, selectedDepth) => {
           setShowUrlListDialog(false)
+          setUrlListDialogContext("reaudit")
           doRunUrlListAudit(urls, selectedType || reAuditType, selectedDepth || "single")
         }}
         baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || "https://example.com"}
@@ -939,6 +959,7 @@ export default function AuditPage() {
         allowAuditTypeSelection={reAuditUrls.length > 0}
         defaultAuditType={reAuditType}
         allowedAuditTypes={reAuditAllowedTypes}
+        listContext={urlListDialogContext}
       />
 
       <LauncherChoiceDialog

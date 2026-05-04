@@ -46,6 +46,7 @@ import { ScanResultStep } from "@/components/scan-result-step";
 import { AuditDepthDialog } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
 import { AuditApiService } from "@/lib/audit-api";
+import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
 import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
 import { useNavigate } from "react-router-dom";
@@ -557,30 +558,47 @@ export default function Dashboard() {
             const isWebSdk = !!results?.websdk_detected;
             const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
             const hasAnyAnalytics = isWebSdk || hasAdobe || !!results?.tealium_detected;
-            const resolvedAnalyticsTool = isWebSdk
-              ? "Adobe Experience Platform Web SDK"
-              : hasAdobe
-                ? "Adobe Analytics"
-                : "No analytics implemented";
 
-            setDetectedAuditType(isWebSdk ? "aep_websdk" : "adobe_launch");
-            setSelectedAnalyticsType(isWebSdk ? "aep_websdk" : "adobe_analytics");
+            const detectedTools = getDetectedTools(results);
+            // Multiple stacks: do not persist a "selected" tool until the user picks one in ScanResultStep.
+            if (detectedTools.count > 1) {
+              // Intentionally skip ProjectsApi.updateProject for project_analytics_tool here.
+            } else {
+              const resolvedAnalyticsTool =
+                detectedTools.count === 1 && detectedTools.tools[0]?.value
+                  ? detectedTools.tools[0].value
+                  : "No analytics implemented";
 
-            // Persist detected analytics tool so downstream screens can enforce correct actions.
-            try {
-              await ProjectsApi.updateProject(projectId, {
-                analyticsTool: resolvedAnalyticsTool,
-              });
-              setCreatedProject((prev) =>
-                prev ? { ...prev, analyticsTool: resolvedAnalyticsTool } : prev
-              );
-              setProjects((prev) =>
-                prev.map((p) =>
-                  p.id === projectId ? { ...p, analyticsTool: resolvedAnalyticsTool } : p
-                )
-              );
-            } catch (toolUpdateError) {
-              console.warn("Failed to persist detected analytics tool:", toolUpdateError);
+              const resolvedLower = resolvedAnalyticsTool.toLowerCase();
+              if (resolvedLower.includes("experience platform web sdk")) {
+                setDetectedAuditType("aep_websdk");
+                setSelectedAnalyticsType("aep_websdk");
+              } else if (
+                resolvedLower.includes("google tag manager") ||
+                resolvedLower === "google analytics"
+              ) {
+                setDetectedAuditType("gtm");
+                setSelectedAnalyticsType("adobe_analytics");
+              } else {
+                setDetectedAuditType(isWebSdk ? "aep_websdk" : "adobe_launch");
+                setSelectedAnalyticsType(isWebSdk ? "aep_websdk" : "adobe_analytics");
+              }
+
+              try {
+                await ProjectsApi.updateProject(projectId, {
+                  analyticsTool: resolvedAnalyticsTool,
+                });
+                setCreatedProject((prev) =>
+                  prev ? { ...prev, analyticsTool: resolvedAnalyticsTool } : prev
+                );
+                setProjects((prev) =>
+                  prev.map((p) =>
+                    p.id === projectId ? { ...p, analyticsTool: resolvedAnalyticsTool } : p
+                  )
+                );
+              } catch (toolUpdateError) {
+                console.warn("Failed to persist detected analytics tool:", toolUpdateError);
+              }
             }
 
             if (!hasAnyAnalytics) {
@@ -751,6 +769,9 @@ export default function Dashboard() {
       const existing = existingRaw ? JSON.parse(existingRaw) : {};
       existing[String(projectId)] = Array.from(new Set(detected));
       localStorage.setItem(storageKey, JSON.stringify(existing));
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("detected_audit_types_updated")); // keep in sync with RecentProjectsSummary
+      }
     } catch (err) {
       console.warn("Could not persist detected audit types:", err);
     }
