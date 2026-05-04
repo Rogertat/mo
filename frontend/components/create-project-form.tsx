@@ -302,6 +302,12 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     navigate('/define-goal')
   }
 
+  const handleUrlListAudit = () => {
+    // URL-list audit is not supported in this modal flow yet.
+    // Keep API compatibility with ScanResultStep and use standard audit flow.
+    handleRunAudit()
+  }
+
   return (
     <div className="flex h-full overflow-hidden">
       <div className="w-80 flex-shrink-0 border-r border-border">
@@ -464,8 +470,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           scanResults={scanResults}
           onRunAudit={handleRunAudit}
           onStartKPIs={handleStartKPIs}
-          onUrlListAudit={() => {}}
-          hideUrlListAudit
+          onUrlListAudit={handleUrlListAudit}
+          hideUrlListAudit={true}
         />
       )}
       {currentStep === 4 && createdProject && (

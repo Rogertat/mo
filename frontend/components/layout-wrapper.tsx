@@ -116,7 +116,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
         <main className="flex-1 overflow-x-hidden max-w-full h-screen overflow-y-auto">{children}</main>
 
         {isAdmin && !isLoginPage && (
-          <div className="fixed top-4 right-4 z-50">
+          <div className="fixed top-4 right-8 z-50 flex flex-col items-end">
             <button
               type="button"
               className="relative bg-white border border-gray-200 rounded-full p-3 shadow-md"
