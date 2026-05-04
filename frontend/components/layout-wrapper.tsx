@@ -22,6 +22,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   const [readRequestIds, setReadRequestIds] = useState<number[]>([])
   const [selectedRequest, setSelectedRequest] = useState<any>(null)
   const [notifError, setNotifError] = useState("")
+  const [signupModalAction, setSignupModalAction] = useState<null | "approve" | "reject">(null)
   const [showChangePassword, setShowChangePassword] = useState(false)
   const [newPassword, setNewPassword] = useState("")
   const [confirmPassword, setConfirmPassword] = useState("")
@@ -66,12 +67,37 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   }, [isAdmin, isLoginPage])
 
   const approveRequest = async (requestId: number) => {
+    setNotifError("")
+    setSignupModalAction("approve")
     try {
       await ApiClient.post(`/signup/requests/${requestId}/approve`)
       setSelectedRequest(null)
       await fetchSignupRequests()
     } catch (e: any) {
       setNotifError(e?.message || "Failed to approve request")
+    } finally {
+      setSignupModalAction(null)
+    }
+  }
+
+  const rejectRequest = async (requestId: number) => {
+    if (
+      !window.confirm(
+        "Reject this signup request? The applicant will receive an email that their request was not approved.",
+      )
+    ) {
+      return
+    }
+    setNotifError("")
+    setSignupModalAction("reject")
+    try {
+      await ApiClient.post(`/signup/requests/${requestId}/reject`)
+      setSelectedRequest(null)
+      await fetchSignupRequests()
+    } catch (e: any) {
+      setNotifError(e?.message || "Failed to reject request")
+    } finally {
+      setSignupModalAction(null)
     }
   }
 
@@ -161,6 +187,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
                         key={req.id}
                         type="button"
                         onClick={() => {
+                          setNotifError("")
                           setSelectedRequest(req)
                           if (!readRequestIds.includes(req.id)) {
                             setReadRequestIds((prev) => [...prev, req.id])
@@ -209,13 +236,36 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
                 <div><span className="font-medium">Mobile:</span> {selectedRequest.mobile_number}</div>
                 <div><span className="font-medium">Email:</span> {selectedRequest.email}</div>
               </div>
-              <div className="mt-4 flex justify-end gap-2">
-                <button className="px-3 py-2 border rounded" onClick={() => setSelectedRequest(null)}>Close</button>
+              {notifError && (
+                <div className="mt-3 text-sm text-red-600 bg-red-50 border border-red-100 rounded p-2">{notifError}</div>
+              )}
+              <div className="mt-4 flex flex-wrap justify-end gap-2">
                 <button
-                  className="px-3 py-2 bg-emerald-600 text-white rounded"
+                  type="button"
+                  className="px-3 py-2 border rounded disabled:opacity-50"
+                  disabled={!!signupModalAction}
+                  onClick={() => {
+                    setNotifError("")
+                    setSelectedRequest(null)
+                  }}
+                >
+                  Close
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-2 border border-red-300 text-red-700 rounded hover:bg-red-50 disabled:opacity-50"
+                  disabled={!!signupModalAction}
+                  onClick={() => rejectRequest(selectedRequest.id)}
+                >
+                  {signupModalAction === "reject" ? "Rejecting…" : "Reject"}
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-2 bg-emerald-600 text-white rounded disabled:opacity-50"
+                  disabled={!!signupModalAction}
                   onClick={() => approveRequest(selectedRequest.id)}
                 >
-                  Approve
+                  {signupModalAction === "approve" ? "Approving…" : "Approve"}
                 </button>
               </div>
             </div>
