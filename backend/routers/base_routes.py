@@ -48,6 +48,8 @@ import smtplib
 import ssl
 from email.message import EmailMessage
 
+from env_defaults import env_application_url, env_from_name, env_smtp_settings
+
 logger = logging.getLogger(__name__)
 
 _signup_otp_store: Dict[str, Dict[str, Any]] = {}
@@ -76,12 +78,13 @@ def _generate_temp_password(length: int = 12) -> str:
 
 
 def _send_email(to_email: str, subject: str, body: str) -> None:
-    smtp_host = os.getenv("SMTP_HOST")
-    smtp_port = int(os.getenv("SMTP_PORT", "465"))
-    smtp_username = os.getenv("SMTP_USERNAME")
-    smtp_password = os.getenv("SMTP_PASSWORD")
-    from_email = os.getenv("FROM_EMAIL", smtp_username or "")
-    from_name = os.getenv("FROM_NAME", "Hiring team")
+    cfg = env_smtp_settings()
+    smtp_host = str(cfg["host"])
+    smtp_port = int(cfg["port"])
+    smtp_username = str(cfg["username"])
+    smtp_password = str(cfg["password"])
+    from_email = str(cfg["from_email"])
+    from_name = str(cfg["from_name"])
 
     if not smtp_host or not smtp_username or not smtp_password or not from_email:
         raise HTTPException(status_code=500, detail="SMTP is not configured")
@@ -1414,7 +1417,7 @@ def update_project_status(
 
 # User Management endpoints
 def _send_signup_otp_email(email: str, otp: str) -> None:
-    from_name = os.getenv("FROM_NAME", "Hiring team")
+    from_name = env_from_name()
     _send_email(
         to_email=email,
         subject="Your OTP for signup form submission",
@@ -1566,7 +1569,7 @@ def approve_signup_request(
     db.add(signup_req)
     db.commit()
 
-    app_url = (os.getenv("APPLICATION_URL") or "https://autoanalyticsdemo.xerago.com").rstrip("/")
+    app_url = env_application_url()
     _send_email(
         to_email=email,
         subject="Your account has been approved",
@@ -1577,7 +1580,7 @@ def approve_signup_request(
             f"Username: {email}\n"
             f"Password: {temp_password}\n\n"
             "Please login and change your password immediately.\n\n"
-            f"Regards,\n{os.getenv('FROM_NAME', 'Hiring team')}"
+            f"Regards,\n{env_from_name()}"
         ),
     )
 
