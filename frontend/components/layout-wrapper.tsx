@@ -139,10 +139,9 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
     <TipsProvider>
       <SidebarProvider defaultOpen={false}>
         <AppSidebar />
-        <main className="flex-1 overflow-x-hidden max-w-full h-screen overflow-y-auto">{children}</main>
-
-        {isAdmin && !isLoginPage && (
-          <div className="fixed top-4 right-8 z-50 flex flex-col items-end">
+        <main className="relative flex-1 overflow-x-hidden max-w-full h-screen overflow-y-auto">
+          {isAdmin && !isLoginPage && (
+            <div className="absolute top-4 right-4 z-40 flex flex-col items-end md:right-8">
             <button
               type="button"
               className="relative bg-white border border-gray-200 rounded-full p-3 shadow-md"
@@ -223,8 +222,11 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
                 )}
               </div>
             )}
-          </div>
-        )}
+            </div>
+          )}
+
+          {children}
+        </main>
 
         {selectedRequest && (
           <div className="fixed inset-0 z-50 bg-black/30 flex items-center justify-center p-4">
