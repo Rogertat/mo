@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from sqlmodel import Session
 from models import AutotagConfigureDB
+from env_defaults import env_aep_sandbox_name
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -2018,7 +2019,7 @@ async def execute_implementation(
             sandbox_name = (
                 str(config_data.get("x_sandbox_name") or "").strip()
                 or str(config_data.get("sandbox_name") or "").strip()
-                or (os.getenv("AEP_SANDBOX_NAME") or "").strip()
+                or env_aep_sandbox_name().strip()
                 or "prod"
             )
             project_title = str(config_data.get("project_title") or "Project").strip()
