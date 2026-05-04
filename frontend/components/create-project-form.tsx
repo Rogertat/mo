@@ -464,6 +464,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           scanResults={scanResults}
           onRunAudit={handleRunAudit}
           onStartKPIs={handleStartKPIs}
+          onUrlListAudit={() => {}}
+          hideUrlListAudit
         />
       )}
       {currentStep === 4 && createdProject && (
