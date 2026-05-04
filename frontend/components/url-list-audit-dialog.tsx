@@ -30,6 +30,8 @@ interface UrlListAuditDialogProps {
   readonly allowAuditTypeSelection?: boolean
   readonly defaultAuditType?: "adobe_launch" | "aep_websdk" | "gtm"
   readonly allowedAuditTypes?: Array<"adobe_launch" | "aep_websdk" | "gtm">
+  /** `initial` = first audit from production URL (dashboard); `reaudit` = prior audit URL list */
+  readonly listContext?: "reaudit" | "initial"
 }
 
 export function UrlListAuditDialog({
@@ -44,6 +46,7 @@ export function UrlListAuditDialog({
   allowAuditTypeSelection = false,
   defaultAuditType = "adobe_launch",
   allowedAuditTypes,
+  listContext = "reaudit",
 }: UrlListAuditDialogProps) {
   const [urls, setUrls] = useState<string[]>([""])
   const [bulkMode, setBulkMode] = useState(false)
@@ -222,18 +225,23 @@ export function UrlListAuditDialog({
         <DialogHeader>
           <DialogTitle>URL List Audit</DialogTitle>
           <DialogDescription>
-            {readOnlyList
-              ? `Using previously audited URLs from ${normalizedBaseHost || "the detected domain"}.`
-              : `Add or upload up to ${maxUrls} URLs from ${normalizedBaseHost || "the detected domain"}.`}
+            {readOnlyList && listContext === "initial"
+              ? `Using your production URL from ${normalizedBaseHost || "the detected domain"}.`
+              : readOnlyList
+                ? `Using previously audited URLs from ${normalizedBaseHost || "the detected domain"}.`
+                : `Add or upload up to ${maxUrls} URLs from ${normalizedBaseHost || "the detected domain"}.`}
           </DialogDescription>
           {auditTypeLabel ? (
             <p className="text-xs text-muted-foreground pt-1">
-              Re-audit Platform: <span className="font-medium">{auditTypeLabel}</span>
+              {listContext === "initial" ? "Platform" : "Re-audit Platform"}:{" "}
+              <span className="font-medium">{auditTypeLabel}</span>
             </p>
           ) : null}
           {allowAuditTypeSelection ? (
             <div className="pt-2">
-              <Label className="text-xs text-muted-foreground mb-1 block">Select Platform for Re-audit</Label>
+              <Label className="text-xs text-muted-foreground mb-1 block">
+                {listContext === "initial" ? "Select Platform" : "Select Platform for Re-audit"}
+              </Label>
               <select
                 className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                 value={selectedAuditType}

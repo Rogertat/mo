@@ -13,13 +13,26 @@ interface Project {
   readonly name: string;
   readonly platform: string;
   readonly domain: string;
-  readonly analyticsTool: string;
+  readonly analyticsTool?: string;
   readonly stage: string;
   readonly status: string;
   readonly createdDate: string;
   readonly description?: string;
   readonly industry?: string;
 }
+
+/** Match audit-dashboard: shorter labels for stored analytics tool strings. */
+const displayAnalyticsToolLabel = (toolRaw: unknown): string => {
+  const tool = String(toolRaw ?? "").trim();
+  const lower = tool.toLowerCase();
+  if (lower === "adobe experience platform web sdk" || lower.includes("experience platform web sdk")) {
+    return "AEP";
+  }
+  if (lower === "aep web sdk" || lower === "adobe web sdk") return "AEP";
+  return tool;
+};
+
+const DETECTED_AUDIT_TYPES_UPDATED_EVENT = "detected_audit_types_updated";
 
 type AuditTypeKey = "adobe_launch" | "aep_websdk" | "gtm";
 
@@ -76,26 +89,45 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
   // Ensure projects is always an array
   const safeProjects = Array.isArray(projects) ? projects : [];
 
-  useEffect(() => {
-    try {
-      const raw = localStorage.getItem("detected_audit_types_by_project");
-      const parsed = raw ? JSON.parse(raw) : {};
-      setDetectedAuditTypesByProject(parsed && typeof parsed === "object" ? parsed : {});
-    } catch {
-      setDetectedAuditTypesByProject({});
-    }
-  }, [safeProjects.length]);
+  // Re-sync when project rows change (e.g. analytics tool after scan) — not only when count changes.
+  const projectsStorageSyncKey = useMemo(
+    () =>
+      [...safeProjects]
+        .sort((a, b) => a.id - b.id)
+        .map((p) => `${p.id}:${String(p.analyticsTool ?? "").trim()}`)
+        .join("|"),
+    [safeProjects]
+  );
 
-  const formatDetectedToolsLabel = (projectId: number): string => {
-    const types = Array.isArray(detectedAuditTypesByProject[String(projectId)])
-      ? detectedAuditTypesByProject[String(projectId)]
+  useEffect(() => {
+    const loadFromStorage = () => {
+      try {
+        const raw = localStorage.getItem("detected_audit_types_by_project");
+        const parsed = raw ? JSON.parse(raw) : {};
+        setDetectedAuditTypesByProject(parsed && typeof parsed === "object" ? parsed : {});
+      } catch {
+        setDetectedAuditTypesByProject({});
+      }
+    };
+    loadFromStorage();
+    if (typeof window === "undefined") return;
+    window.addEventListener(DETECTED_AUDIT_TYPES_UPDATED_EVENT, loadFromStorage);
+    return () => window.removeEventListener(DETECTED_AUDIT_TYPES_UPDATED_EVENT, loadFromStorage);
+  }, [projectsStorageSyncKey]);
+
+  const formatDetectedToolsLabel = (project: Project): string => {
+    const types = Array.isArray(detectedAuditTypesByProject[String(project.id)])
+      ? detectedAuditTypesByProject[String(project.id)]
       : [];
     const normalized = Array.from(new Set(types.map((t) => String(t || "").trim().toLowerCase())));
     const labels: string[] = [];
     if (normalized.includes("gtm")) labels.push("Google Tag Manager");
     if (normalized.includes("adobe_launch")) labels.push("Adobe Launch");
     if (normalized.includes("aep_websdk")) labels.push("AEP Web SDK");
-    return labels.length > 0 ? labels.join(" + ") : "Not specified";
+    if (labels.length > 0) return labels.join(" + ");
+    const fallback = String(project.analyticsTool ?? "").trim();
+    if (fallback) return displayAnalyticsToolLabel(fallback);
+    return "Not specified";
   };
 
   // Get unique values for filters
@@ -376,12 +408,12 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
                     </TableCell>
                     <TableCell className="text-center min-w-[170px] w-[20%]">
                       <div className="text-sm">
-                        {formatDetectedToolsLabel(project.id)}
+                        {formatDetectedToolsLabel(project)}
                       </div>
                     </TableCell>
                     <TableCell className="text-center min-w-[140px] w-[18%]">
                       <div className="text-sm">
-                        {project.analyticsTool || "No analytics"}
+                        {project.analyticsTool?.trim() ? project.analyticsTool : "Not specified"}
                       </div>
                     </TableCell>
                     <TableCell className="text-center min-w-[110px] w-[12%]">
