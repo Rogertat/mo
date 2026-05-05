@@ -7,12 +7,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network } from "lucide-react"
+import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect } from "react"
 import {
   addUser,
+  changeOwnPassword,
   deleteUser,
   getUsers,
   setUserStatus,
@@ -28,7 +29,7 @@ import { SettingsActivityLog } from "@/components/settings-activity-log"
 import { ProjectPagination } from "@/components/project-pagination"
 
 export default function SettingsPage() {
-  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity">("integrations")
+  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity" | "password">("integrations")
   const [currentUserRole, setCurrentUserRole] = useState<string>("")
   const [users, setUsers] = useState<User[]>([])
   const [addUserState, setAddUserState] = useState<{ success?: boolean; message?: string } | null>(null)
@@ -69,6 +70,10 @@ export default function SettingsPage() {
   const [webProxyUpdatedBy, setWebProxyUpdatedBy] = useState<string | null>(null)
   const [isWebProxyLoading, setIsWebProxyLoading] = useState(false)
   const [isWebProxySaving, setIsWebProxySaving] = useState(false)
+  const [currentPasswordInput, setCurrentPasswordInput] = useState("")
+  const [newPasswordInput, setNewPasswordInput] = useState("")
+  const [confirmNewPasswordInput, setConfirmNewPasswordInput] = useState("")
+  const [isChangingPassword, setIsChangingPassword] = useState(false)
 
   useEffect(() => {
     const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
@@ -209,6 +214,33 @@ export default function SettingsPage() {
     return true
   }
 
+  const handleSelfPasswordChange = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!currentPasswordInput.trim()) {
+      toast({ title: "Missing current password", description: "Please enter your current password.", variant: "destructive" })
+      return
+    }
+    if (newPasswordInput.trim().length < 8) {
+      toast({ title: "Invalid password", description: "New password must be at least 8 characters.", variant: "destructive" })
+      return
+    }
+    if (newPasswordInput !== confirmNewPasswordInput) {
+      toast({ title: "Passwords do not match", description: "Confirm password should match new password.", variant: "destructive" })
+      return
+    }
+    setIsChangingPassword(true)
+    const result = await changeOwnPassword(currentPasswordInput, newPasswordInput)
+    setIsChangingPassword(false)
+    if (!result.success) {
+      toast({ title: "Unable to change password", description: result.message || "Please try again.", variant: "destructive" })
+      return
+    }
+    setCurrentPasswordInput("")
+    setNewPasswordInput("")
+    setConfirmNewPasswordInput("")
+    toast({ title: "Password changed", description: result.message || "Password changed successfully.", variant: "default" })
+  }
+
   const normalizeId = (id: User["id"]) => String(id)
 
   const getInitials = (name: string) => {
@@ -236,6 +268,10 @@ export default function SettingsPage() {
     const matchesStatus = statusFilter === "all" ? true : u.status === statusFilter
     const matchesRole = roleFilter === "all" ? true : u.role === roleFilter
     return matchesQuery && matchesStatus && matchesRole
+  }).sort((a, b) => {
+    const aTime = new Date((a as any).created_date ?? (a as any).createdAt ?? 0).getTime()
+    const bTime = new Date((b as any).created_date ?? (b as any).createdAt ?? 0).getTime()
+    return bTime - aTime
   })
 
   const usersTotalPages = Math.max(1, Math.ceil(filteredUsers.length / usersPageSize))
@@ -314,6 +350,22 @@ export default function SettingsPage() {
               <ScrollText className="h-4 w-4" />
               Activity
             </button>
+
+            {!isAdmin && (
+              <button
+                type="button"
+                onClick={() => setSettingsTab("password")}
+                className={[
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  settingsTab === "password"
+                    ? "bg-green-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground",
+                ].join(" ")}
+              >
+                <KeyRound className="h-4 w-4" />
+                Password Change
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1162,6 +1214,60 @@ export default function SettingsPage() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {!isAdmin && settingsTab === "password" && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border bg-white/60 shadow-sm p-6 space-y-4">
+            <div>
+              <h3 className="text-xl font-semibold tracking-tight">Change Password</h3>
+              <p className="text-sm text-muted-foreground">Update your password using your current password.</p>
+            </div>
+            <form className="grid grid-cols-1 md:grid-cols-2 gap-4" onSubmit={handleSelfPasswordChange}>
+              <div className="space-y-2 md:col-span-2">
+                <Label htmlFor="currentPasswordInput">Current Password</Label>
+                <Input
+                  id="currentPasswordInput"
+                  type="password"
+                  value={currentPasswordInput}
+                  onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                  placeholder="Enter current password"
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="newPasswordInput">New Password</Label>
+                <Input
+                  id="newPasswordInput"
+                  type="password"
+                  value={newPasswordInput}
+                  onChange={(e) => setNewPasswordInput(e.target.value)}
+                  placeholder="Enter new password"
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="confirmNewPasswordInput">Confirm New Password</Label>
+                <Input
+                  id="confirmNewPasswordInput"
+                  type="password"
+                  value={confirmNewPasswordInput}
+                  onChange={(e) => setConfirmNewPasswordInput(e.target.value)}
+                  placeholder="Confirm new password"
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+              <div className="md:col-span-2 flex justify-end">
+                <Button type="submit" className="bg-green-600 hover:bg-green-700" disabled={isChangingPassword}>
+                  {isChangingPassword ? "Updating..." : "Change Password"}
+                </Button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

@@ -1760,9 +1760,12 @@ def change_password(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    current_password = str((payload or {}).get("current_password") or "").strip()
     new_password = str((payload or {}).get("new_password") or "").strip()
     if len(new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if current_password and not verify_password(current_password, getattr(current_user, "hashed_password", None)):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
 
     current_user.hashed_password = get_password_hash(new_password)
     db.add(current_user)
