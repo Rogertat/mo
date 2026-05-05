@@ -433,7 +433,9 @@ export function ScanResultStep({
                   <div className="flex flex-col flex-1 gap-4">
                     <div className="flex-1">
                       <p className="text-sm text-gray-700 leading-relaxed">
-                        If you're confident about the current implementation and want to use our algorithmically identified goals, choose this option to receive a full audit, including gap analysis, recommendations, and fixes.
+                        {hideUrlListAudit
+                          ? "If you're confident about the current implementation and want to use our algorithmically identified goals, choose this option to receive a full audit, including gap analysis, recommendations, and fixes."
+                          : "You can run a full audit for up to 25 URLs to view gap analysis and recommendations. Fixes are available after payment."}
                       </p>
                     </div>
                     <Button
@@ -445,7 +447,7 @@ export function ScanResultStep({
                       type="button"
                       className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-6 py-2 h-10 text-sm rounded-lg shadow-sm transition-colors w-full"
                     >
-                      Run Full Audit
+                      {hideUrlListAudit ? "Run Full Audit" : "Run Full Audit (Up to 25 URLs)"}
                     </Button>
                   </div>
                 </Card>
