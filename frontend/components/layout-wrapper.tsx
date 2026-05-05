@@ -30,6 +30,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   const [confirmPassword, setConfirmPassword] = useState("")
   const [passwordError, setPasswordError] = useState("")
   const [passwordSaving, setPasswordSaving] = useState(false)
+  const [passwordSuccessOpen, setPasswordSuccessOpen] = useState(false)
 
   // Prevent back navigation to login page for authenticated users
   // Hook is called unconditionally (React rules), but only active on non-login pages
@@ -124,10 +125,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
       setShowChangePassword(false)
       setNewPassword("")
       setConfirmPassword("")
-      toast({
-        title: "Password updated",
-        description: "Password changed successfully.",
-      })
+      setPasswordSuccessOpen(true)
     } catch (e: any) {
       setPasswordError(e?.message || "Failed to change password")
     } finally {
@@ -338,6 +336,24 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
               >
                 {passwordSaving ? "Saving..." : "Update Password"}
               </button>
+            </div>
+          </div>
+        )}
+
+        {passwordSuccessOpen && (
+          <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-white rounded-xl p-5 shadow-xl">
+              <h3 className="text-lg font-semibold mb-2">Password Updated</h3>
+              <p className="text-sm text-gray-700">Password changed successfully.</p>
+              <div className="mt-4 flex justify-end">
+                <button
+                  type="button"
+                  className="px-4 py-2 rounded bg-emerald-600 text-white"
+                  onClick={() => setPasswordSuccessOpen(false)}
+                >
+                  OK
+                </button>
+              </div>
             </div>
           </div>
         )}

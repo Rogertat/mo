@@ -503,6 +503,47 @@ export async function deleteUser(
   }
 }
 
+export async function changeOwnPassword(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ success: boolean; message?: string }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+    if (!currentPassword.trim()) return { success: false, message: "Current password is required" };
+    if (newPassword.trim().length < 8) {
+      return { success: false, message: "New password must be at least 8 characters long" };
+    }
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/users/change-password`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({
+        current_password: currentPassword,
+        new_password: newPassword,
+      }),
+    });
+
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message: err?.detail || err?.message || `Failed to change password (HTTP ${res.status})`,
+      };
+    }
+
+    const data = await res.json().catch(() => ({}));
+    return { success: true, message: data?.message || "Password changed successfully" };
+  } catch (error) {
+    console.error("[actions] Error changing own password:", error);
+    return { success: false, message: "Failed to change password due to server error" };
+  }
+}
+
 function getStoredAuthToken(): string | null {
   if (typeof window === "undefined") return null;
   return window.sessionStorage.getItem("authToken") || window.localStorage.getItem("authToken");
