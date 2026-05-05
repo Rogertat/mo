@@ -500,7 +500,7 @@ class AdvancedAnalyticsAuditEngine:
                     )
                 total_scenarios = len(scenario_results)
                 passed_scenarios = len([s for s in scenario_results if s['status'] == 'PASS'])
-                failed_scenarios = len([s for s in scenario_results if s['status'] == 'FAIL'])
+                failed_scenarios = len([s for s in scenario_results if s['status'] in ('FAIL', 'ORPHAN')])
                 warning_scenarios = len([s for s in scenario_results if s['status'] == 'WARN'])
 
                 weighted_score_result = self._calculate_weighted_score(scenario_results)
@@ -546,7 +546,7 @@ class AdvancedAnalyticsAuditEngine:
                 recommendation_counts: Dict[str, int] = {}
                 
                 for s in scenario_results:
-                    if s.get("status") in ("FAIL", "WARN") and s.get("recommendation"):
+                    if s.get("status") in ("FAIL", "WARN", "ORPHAN") and s.get("recommendation"):
                         rec = s["recommendation"]
                         recommendation_counts[rec] = recommendation_counts.get(rec, 0) + 1
                 
@@ -682,7 +682,7 @@ class AdvancedAnalyticsAuditEngine:
                 # Filter out PASS scenarios and CSV-only scenarios for UI display
                 ui_cta_scenarios = [
                     scenario for scenario in cta_results['cta_scenarios'] 
-                    if scenario['status'] in ['FAIL', 'WARN'] and not scenario.get('csv_only', False)
+                    if scenario['status'] in ['FAIL', 'WARN', 'ORPHAN'] and not scenario.get('csv_only', False)
                 ]
                 scenario_results.extend(ui_cta_scenarios)
             
@@ -726,7 +726,7 @@ class AdvancedAnalyticsAuditEngine:
             # Calculate overall results (for backward compatibility)
             total_scenarios = len(scenario_results)
             passed_scenarios = len([s for s in scenario_results if s['status'] == 'PASS'])
-            failed_scenarios = len([s for s in scenario_results if s['status'] == 'FAIL'])
+            failed_scenarios = len([s for s in scenario_results if s['status'] in ('FAIL', 'ORPHAN')])
             warning_scenarios = len([s for s in scenario_results if s['status'] == 'WARN'])
             
             # Calculate weighted health score using PRD-based scoring
@@ -1955,10 +1955,14 @@ class AdvancedAnalyticsAuditEngine:
             click_t0 = 0
             queued_after_click = 0
             was_submit_cta = False
+            saw_navigation_after_click = False
+            saw_popup_after_click = False
             href = ""
             cls = ""
             href = (cta.get("href") or "").strip()
             cls = (cta.get("class") or "").strip()
+            resolved_href = (cta.get("resolved_href") or "").strip()
+            valid_href = bool(cta.get("valid_href"))
 
             try:
                 # Re-locate the CTA fresh on the current page
@@ -2119,6 +2123,14 @@ class AdvancedAnalyticsAuditEngine:
                     await page.wait_for_load_state("networkidle", timeout=2000)
                 except Exception:
                     pass
+                try:
+                    saw_navigation_after_click = page.url != original_url
+                except Exception:
+                    saw_navigation_after_click = False
+                try:
+                    saw_popup_after_click = len(list(getattr(page.context, "pages", []) or [])) > 1
+                except Exception:
+                    saw_popup_after_click = False
             except Exception:
                 # If a specific CTA cannot be clicked, skip it and continue
                 try:
@@ -2309,6 +2321,26 @@ class AdvancedAnalyticsAuditEngine:
                         ),
                     })
                 else:
+                    if valid_href and (not was_submit_cta) and (not saw_navigation_after_click) and (not saw_popup_after_click):
+                        scenarios.append({
+                            "scenario_id": "gtm_cta_orphan",
+                            "scenario_title": "GTM CTA orphaned interaction",
+                            "status": "ORPHAN",
+                            "evidence": [
+                                (
+                                    f'CTA "{text}" has navigation intent '
+                                    f'("{resolved_href or href}") but produced no navigation and no GA4 event.'
+                                )
+                            ] + (sig_lines or []),
+                            "details": (
+                                f'CTA "{text}" appears link-like but the click did not navigate and no GA4 collect hit was detected.'
+                            ),
+                            "recommendation": (
+                                "Fix CTA wiring so the click performs a real route transition or destination load, "
+                                "then emit a CTA event (for example cta_click) with link_text/link_url context."
+                            ),
+                        })
+                        continue
                     if was_submit_cta:
                         scenarios.append({
                             "scenario_id": "gtm_cta_tracking_missing",
@@ -2426,11 +2458,12 @@ class AdvancedAnalyticsAuditEngine:
         logger.info(f"  Skipped (hidden/cloned): {skipped_hidden}")
         logger.info(f"  Actually clicked and audited: {actually_clicked}")
 
-        # Safety net: dedupe scenarios by CTA text in evidence, keep best outcome (PASS > WARN > FAIL > INFO)
-        status_rank = {"PASS": 3, "WARN": 2, "FAIL": 1, "INFO": 0}
+        # Safety net: dedupe scenarios by CTA text in evidence, keep best outcome (PASS > WARN > ORPHAN > FAIL > INFO)
+        status_rank = {"PASS": 4, "WARN": 3, "ORPHAN": 2, "FAIL": 1, "INFO": 0}
         scenario_rank = {
             "gtm_cta_tracking": 3,
             "gtm_cta_tracking_unknown_event": 2,
+            "gtm_cta_orphan": 2,
             "gtm_cta_tracking_missing": 1,
         }
 
@@ -3558,6 +3591,7 @@ class AdvancedAnalyticsAuditEngine:
         STATUS_POINTS = {
             'PASS': 1.0,   # 100% credit
             'WARN': 0.5,   # 50% credit
+            'ORPHAN': 0.0, # 0% credit (broken/disconnected CTA path)
             'INFO': 0.0,   # 0% credit (neutral)
             'FAIL': 0.0    # 0% credit
         }
@@ -3601,6 +3635,7 @@ class AdvancedAnalyticsAuditEngine:
             passed = sum(1 for s in scenarios if s.get('status') == 'PASS')
             warned = sum(1 for s in scenarios if s.get('status') == 'WARN')
             failed = sum(1 for s in scenarios if s.get('status') == 'FAIL')
+            orphaned = sum(1 for s in scenarios if s.get('status') == 'ORPHAN')
             info = sum(1 for s in scenarios if s.get('status') == 'INFO')
             
             category_scores[category] = {
@@ -3610,6 +3645,7 @@ class AdvancedAnalyticsAuditEngine:
                 'passed': passed,
                 'warned': warned,
                 'failed': failed,
+                'orphaned': orphaned,
                 'info': info,
                 'weight': weight
             }
@@ -4172,7 +4208,7 @@ class AdvancedAnalyticsAuditEngine:
         # Check if any button click tracking scenarios have failures or warnings
         if cta_results.get('cta_scenarios'):
             has_failures = any(
-                scenario.get('status') in ['FAIL', 'WARN'] 
+                scenario.get('status') in ['FAIL', 'WARN', 'ORPHAN'] 
                 for scenario in cta_results['cta_scenarios']
             )
             
