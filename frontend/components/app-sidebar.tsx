@@ -83,12 +83,6 @@ export function AppSidebar() {
       icon: FileSearch,
       matchPaths: ["/audit"] // Match audit pages
     },
-    {
-      title: "Deploy",
-      url: "/deploy",
-      icon: Tag,
-      matchPaths: ["/deploy", "/auto-tag"]
-    },
     ...(isAdmin
       ? [
           {
@@ -97,6 +91,16 @@ export function AppSidebar() {
             icon: FileText,
             matchPaths: ["/define-goal", "/xdr"],
           },
+        ]
+      : []),
+    {
+      title: "Deploy",
+      url: "/deploy",
+      icon: Tag,
+      matchPaths: ["/deploy", "/auto-tag"]
+    },
+    ...(isAdmin
+      ? [
           {
             title: "Validate",
             url: "/validate",
