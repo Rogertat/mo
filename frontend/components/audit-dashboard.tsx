@@ -940,6 +940,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   // Helper function to render audit result button
   const renderAuditResultButton = (project: any): React.ReactElement | null => {
     const status = getResolvedProjectStatus(project)
+    if (status === "Cancelled" || status === "Canceled") {
+      return (
+        <div className="flex justify-center">
+          <span className="text-sm text-muted-foreground">--</span>
+        </div>
+      )
+    }
+
     const hasAudit =
       Boolean(project.latest_audit_session_id) ||
       (status !== "Yet to start" && Boolean(project.id))
