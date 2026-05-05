@@ -1,5 +1,5 @@
 from fastapi import Depends, HTTPException, status
-from sqlmodel import Session, select
+from sqlmodel import Session, select, desc
 from database import get_db
 from models import UserDB
 import warnings
@@ -106,8 +106,8 @@ def get_users(db: Session, skip: int = 0, limit: int = 100, role: str = None):
     if role:
         statement = statement.where(UserDB.role == role)
     
-    # Add pagination
-    statement = statement.offset(skip).limit(limit)
+    # Newest users first.
+    statement = statement.order_by(desc(UserDB.created_date)).offset(skip).limit(limit)
     
     # Execute and return results
     users = db.exec(statement).all()

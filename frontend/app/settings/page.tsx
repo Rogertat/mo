@@ -236,6 +236,10 @@ export default function SettingsPage() {
     const matchesStatus = statusFilter === "all" ? true : u.status === statusFilter
     const matchesRole = roleFilter === "all" ? true : u.role === roleFilter
     return matchesQuery && matchesStatus && matchesRole
+  }).sort((a, b) => {
+    const aTime = new Date((a as any).created_date ?? (a as any).createdAt ?? 0).getTime()
+    const bTime = new Date((b as any).created_date ?? (b as any).createdAt ?? 0).getTime()
+    return bTime - aTime
   })
 
   const usersTotalPages = Math.max(1, Math.ceil(filteredUsers.length / usersPageSize))
