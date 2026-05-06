@@ -31,6 +31,7 @@ import { ProjectPagination } from "@/components/project-pagination"
 export default function SettingsPage() {
   const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity" | "password">("integrations")
   const [currentUserRole, setCurrentUserRole] = useState<string>("")
+  const [currentUserId, setCurrentUserId] = useState<string | number | null>(null)
   const [users, setUsers] = useState<User[]>([])
   const [addUserState, setAddUserState] = useState<{ success?: boolean; message?: string } | null>(null)
   const [isAddingUser, setIsAddingUser] = useState(false)
@@ -55,6 +56,8 @@ export default function SettingsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deletingUser, setDeletingUser] = useState<User | null>(null)
   const [isDeletingUser, setIsDeletingUser] = useState(false)
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false)
 
   const [activeIntegration, setActiveIntegration] = useState<"sso" | "web_proxy" | null>(null)
   const [ssoBasicOpen, setSsoBasicOpen] = useState(true)
@@ -81,8 +84,10 @@ export default function SettingsPage() {
     try {
       const parsed = JSON.parse(rawUser)
       setCurrentUserRole(String(parsed?.role || "").toLowerCase())
+      setCurrentUserId(parsed?.id != null ? parsed.id : null)
     } catch {
       setCurrentUserRole("")
+      setCurrentUserId(null)
     }
   }, [])
 
@@ -297,6 +302,18 @@ export default function SettingsPage() {
     setSelectedIds(next)
   }
 
+  const selectedIdList = Object.entries(selectedIds)
+    .filter(([, v]) => v)
+    .map(([id]) => id)
+  const selectedCount = selectedIdList.length
+  const selfIdNormalized = currentUserId != null ? String(currentUserId) : null
+  const bulkDeletableIds = selfIdNormalized
+    ? selectedIdList.filter((id) => id !== selfIdNormalized)
+    : selectedIdList
+  const bulkDeleteSkipsSelf = selectedCount > bulkDeletableIds.length
+
+  const clearUserSelection = () => setSelectedIds({})
+
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
       <div className="flex items-center space-x-2">
@@ -443,6 +460,29 @@ export default function SettingsPage() {
                     </Select>
                   </div>
                 </div>
+
+                {selectedCount > 0 && (
+                  <div className="flex flex-col gap-3 rounded-md border bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-sm font-medium text-foreground">
+                      {selectedCount} user{selectedCount === 1 ? "" : "s"} selected
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                      <Button type="button" variant="link" className="h-auto p-0 text-foreground" onClick={clearUserSelection}>
+                        Clear selection
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        className="gap-2"
+                        onClick={() => setBulkDeleteOpen(true)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Delete selected
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="rounded-md border">
                   <Table>
@@ -872,6 +912,86 @@ export default function SettingsPage() {
                   }}
                 >
                   {isDeletingUser ? "Deleting..." : "Delete"}
+                </Button>
+                </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog
+            open={bulkDeleteOpen}
+            onOpenChange={(open) => {
+              setBulkDeleteOpen(open)
+            }}
+          >
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Delete selected users</DialogTitle>
+                <DialogDescription>
+                  {bulkDeletableIds.length === 0 ? (
+                    <>You cannot delete your own account. Clear selection or choose other users.</>
+                  ) : (
+                    <>
+                      Permanently delete {bulkDeletableIds.length} user
+                      {bulkDeletableIds.length === 1 ? "" : "s"}? This cannot be undone.
+                      {bulkDeleteSkipsSelf ? (
+                        <span className="mt-2 block text-muted-foreground">
+                          Your account will be skipped and remain active.
+                        </span>
+                      ) : null}
+                    </>
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setBulkDeleteOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={bulkDeletableIds.length === 0 || isBulkDeleting}
+                  onClick={async () => {
+                    if (bulkDeletableIds.length === 0) {
+                      toast({
+                        title: "Nothing to delete",
+                        description: "You cannot delete your own account.",
+                        variant: "destructive",
+                      })
+                      return
+                    }
+                    setIsBulkDeleting(true)
+                    try {
+                      for (const idStr of bulkDeletableIds) {
+                        const res = await deleteUser(idStr)
+                        if (!res.success) {
+                          toast({
+                            title: "Error",
+                            description: res.message || `Failed to delete user ${idStr}`,
+                            variant: "destructive",
+                          })
+                          setIsBulkDeleting(false)
+                          return
+                        }
+                      }
+                      const fetched = await getUsers()
+                      setUsers(fetched)
+                      clearUserSelection()
+                      setBulkDeleteOpen(false)
+                      toast({
+                        title: "Deleted",
+                        description:
+                          bulkDeletableIds.length === 1
+                            ? "1 user deleted successfully."
+                            : `${bulkDeletableIds.length} users deleted successfully.`,
+                        variant: "default",
+                      })
+                    } finally {
+                      setIsBulkDeleting(false)
+                    }
+                  }}
+                >
+                  {isBulkDeleting ? "Deleting..." : "Delete selected"}
                 </Button>
               </DialogFooter>
             </DialogContent>
