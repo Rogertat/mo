@@ -142,7 +142,7 @@ export default function SignupPage() {
       const response = await fetch(`${getApiUrl()}/signup/send-otp`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: formData.email }),
+        body: JSON.stringify({ email: formData.email, name: formData.name }),
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.detail || "Failed to send OTP");
@@ -172,7 +172,8 @@ export default function SignupPage() {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.detail || "Form submission failed");
 
-      const successMessage = result.message || "Form submitted. Admin will verify and get back to you.";
+      const successMessage =
+        "The admin team will verify your request and share your login credentials to your registered email address once approved. Please wait.";
       setSuccessPopupMessage(successMessage);
       setSuccessPopupOpen(true);
     } catch (err: any) {

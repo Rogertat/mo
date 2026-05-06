@@ -69,4 +69,8 @@ if __name__ == "__main__":
         logger.info("\n Migration completed successfully!")
         logger.info("🚀 You can now use the xrapper API!")
     else:
-        logger.error("\n❌ Migration failed!") 
+        logger.error("\n❌ Migration failed!")
+
+
+        
+         

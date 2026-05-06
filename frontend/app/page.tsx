@@ -1357,8 +1357,12 @@ export default function Dashboard() {
                         </label>
                         <input
                           id="domainUrl"
+                          name="domainUrl"
                           type="text"
                           placeholder="https://example.com"
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
                           value={domainUrl}
                           onChange={(e) => setDomainUrl(e.target.value)}
                           disabled={isScanning || isCreatingProject}
