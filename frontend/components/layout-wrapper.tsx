@@ -8,6 +8,7 @@ import { AppSidebar } from "@/components/app-sidebar"
 import { TipsProvider } from "@/context/tips-context"
 import { usePreventBackNavigation } from "@/hooks/usePreventBackNavigation"
 import { ApiClient } from "@/lib/api-config"
+import { toast } from "@/components/ui/use-toast"
 
 interface LayoutWrapperProps {
   readonly children: React.ReactNode
@@ -21,6 +22,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   const [pendingRequests, setPendingRequests] = useState<any[]>([])
   const [readRequestIds, setReadRequestIds] = useState<number[]>([])
   const [selectedRequest, setSelectedRequest] = useState<any>(null)
+  const [confirmRejectRequest, setConfirmRejectRequest] = useState<any>(null)
   const [notifError, setNotifError] = useState("")
   const [signupModalAction, setSignupModalAction] = useState<null | "approve" | "reject">(null)
   const [showChangePassword, setShowChangePassword] = useState(false)
@@ -28,6 +30,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   const [confirmPassword, setConfirmPassword] = useState("")
   const [passwordError, setPasswordError] = useState("")
   const [passwordSaving, setPasswordSaving] = useState(false)
+  const [passwordSuccessOpen, setPasswordSuccessOpen] = useState(false)
 
   // Prevent back navigation to login page for authenticated users
   // Hook is called unconditionally (React rules), but only active on non-login pages
@@ -73,6 +76,10 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
       await ApiClient.post(`/signup/requests/${requestId}/approve`)
       setSelectedRequest(null)
       await fetchSignupRequests()
+      toast({
+        title: "Request approved",
+        description: "Signup approved and credentials email sent.",
+      })
     } catch (e: any) {
       setNotifError(e?.message || "Failed to approve request")
     } finally {
@@ -81,19 +88,17 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
   }
 
   const rejectRequest = async (requestId: number) => {
-    if (
-      !window.confirm(
-        "Reject this signup request? The applicant will receive an email that their request was not approved.",
-      )
-    ) {
-      return
-    }
     setNotifError("")
     setSignupModalAction("reject")
     try {
       await ApiClient.post(`/signup/requests/${requestId}/reject`)
       setSelectedRequest(null)
+      setConfirmRejectRequest(null)
       await fetchSignupRequests()
+      toast({
+        title: "Request rejected",
+        description: "Applicant has been notified by email.",
+      })
     } catch (e: any) {
       setNotifError(e?.message || "Failed to reject request")
     } finally {
@@ -120,7 +125,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
       setShowChangePassword(false)
       setNewPassword("")
       setConfirmPassword("")
-      window.alert("Password changed successfully.")
+      setPasswordSuccessOpen(true)
     } catch (e: any) {
       setPasswordError(e?.message || "Failed to change password")
     } finally {
@@ -257,7 +262,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
                   type="button"
                   className="px-3 py-2 border border-red-300 text-red-700 rounded hover:bg-red-50 disabled:opacity-50"
                   disabled={!!signupModalAction}
-                  onClick={() => rejectRequest(selectedRequest.id)}
+                  onClick={() => setConfirmRejectRequest(selectedRequest)}
                 >
                   {signupModalAction === "reject" ? "Rejecting…" : "Reject"}
                 </button>
@@ -268,6 +273,36 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
                   onClick={() => approveRequest(selectedRequest.id)}
                 >
                   {signupModalAction === "approve" ? "Approving…" : "Approve"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {confirmRejectRequest && (
+          <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-white rounded-xl p-5 shadow-xl">
+              <h3 className="text-lg font-semibold mb-2">Reject Signup Request</h3>
+              <p className="text-sm text-gray-700">
+                Reject request for <span className="font-medium">{confirmRejectRequest.email}</span>?
+                They will receive an email saying their signup was not approved.
+              </p>
+              <div className="mt-4 flex justify-end gap-2">
+                <button
+                  type="button"
+                  className="px-3 py-2 border rounded"
+                  disabled={signupModalAction === "reject"}
+                  onClick={() => setConfirmRejectRequest(null)}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="px-3 py-2 bg-red-600 text-white rounded disabled:opacity-50"
+                  disabled={signupModalAction === "reject"}
+                  onClick={() => rejectRequest(confirmRejectRequest.id)}
+                >
+                  {signupModalAction === "reject" ? "Rejecting…" : "Confirm Reject"}
                 </button>
               </div>
             </div>
@@ -301,6 +336,24 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
               >
                 {passwordSaving ? "Saving..." : "Update Password"}
               </button>
+            </div>
+          </div>
+        )}
+
+        {passwordSuccessOpen && (
+          <div className="fixed inset-0 z-[60] bg-black/40 flex items-center justify-center p-4">
+            <div className="w-full max-w-md bg-white rounded-xl p-5 shadow-xl">
+              <h3 className="text-lg font-semibold mb-2">Password Updated</h3>
+              <p className="text-sm text-gray-700">Password changed successfully.</p>
+              <div className="mt-4 flex justify-end">
+                <button
+                  type="button"
+                  className="px-4 py-2 rounded bg-emerald-600 text-white"
+                  onClick={() => setPasswordSuccessOpen(false)}
+                >
+                  OK
+                </button>
+              </div>
             </div>
           </div>
         )}

@@ -1471,16 +1471,29 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
         raise HTTPException(status_code=400, detail="Invalid OTP")
 
     _ensure_signup_request_schema(db)
-    existing_signup = db.exec(
+    pending_signup = db.exec(
         select(SignupRequestDB).where(
             func.lower(SignupRequestDB.email) == email,
             SignupRequestDB.mobile_number == mobile_number,
-            SignupRequestDB.status.in_(("pending", "approved")),
+            SignupRequestDB.status == "pending",
         )
     ).first()
-    if existing_signup:
+    if pending_signup:
         _signup_otp_store.pop(email, None)
-        raise HTTPException(status_code=400, detail="Already registered with this email and mobile number")
+        raise HTTPException(
+            status_code=400,
+            detail="A signup request is already pending for this email and mobile number",
+        )
+
+    active_user = db.exec(
+        select(UserDB).where(
+            func.lower(UserDB.email) == email,
+            UserDB.is_active == True,
+        )
+    ).first()
+    if active_user:
+        _signup_otp_store.pop(email, None)
+        raise HTTPException(status_code=400, detail="An active account already exists for this email")
 
     _signup_otp_store.pop(email, None)
     signup_req = SignupRequestDB(
@@ -1543,30 +1556,45 @@ def approve_signup_request(
 
     email = str(signup_req.email or "").strip().lower()
     existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="User already exists for this email")
-
     temp_password = _generate_temp_password()
-    new_user = create_user(
-        db,
-        UserCreate(
-            name=str(signup_req.name or "").strip(),
-            email=email,
-            password=temp_password,
-            role="viewer",
-        ),
-    )
-    new_user.is_active = True
-    new_user.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
-    db.add(new_user)
-    db.commit()
-    db.refresh(new_user)
+    reactivated = False
 
-    _must_change_password_users[new_user.id] = True
+    if existing:
+        if getattr(existing, "is_active", True):
+            raise HTTPException(status_code=400, detail="User already exists for this email")
+        reactivated = True
+        existing.name = str(signup_req.name or "").strip() or existing.name
+        existing.hashed_password = get_password_hash(temp_password)
+        existing.is_active = True
+        existing.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
+        if not str(getattr(existing, "role", "") or "").strip():
+            existing.role = "viewer"
+        db.add(existing)
+        db.commit()
+        db.refresh(existing)
+        target_user = existing
+    else:
+        new_user = create_user(
+            db,
+            UserCreate(
+                name=str(signup_req.name or "").strip(),
+                email=email,
+                password=temp_password,
+                role="viewer",
+            ),
+        )
+        new_user.is_active = True
+        new_user.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
+        db.add(new_user)
+        db.commit()
+        db.refresh(new_user)
+        target_user = new_user
+
+    _must_change_password_users[target_user.id] = True
     signup_req.status = "approved"
     signup_req.approved_at = utc_now()
     signup_req.approved_by = current_user.email
-    signup_req.created_user_id = new_user.id
+    signup_req.created_user_id = target_user.id
     db.add(signup_req)
     db.commit()
 
@@ -1575,9 +1603,13 @@ def approve_signup_request(
         to_email=email,
         subject="Your account has been approved",
         body=(
-            f"Hi {new_user.name or 'User'},\n\n"
-            "Your request has been approved.\n\n"
-            f"Application URL: {app_url}/login\n"
+            f"Hi {target_user.name or 'User'},\n\n"
+            + (
+                "Your account has been reactivated and your signup approved.\n\n"
+                if reactivated
+                else "Your request has been approved.\n\n"
+            )
+            + f"Application URL: {app_url}/login\n"
             f"Username: {email}\n"
             f"Password: {temp_password}\n\n"
             "Please login and change your password immediately.\n\n"
@@ -1590,10 +1622,25 @@ def approve_signup_request(
         actor=current_user,
         category="user",
         action="SIGNUP_REQUEST_APPROVED",
-        description=f"Approved signup request for {email}",
-        details={"request_id": request_id, "created_user_id": new_user.id, "email": email},
+        description=(
+            f"Approved signup request for {email} (reactivated user)"
+            if reactivated
+            else f"Approved signup request for {email}"
+        ),
+        details={
+            "request_id": request_id,
+            "created_user_id": target_user.id,
+            "email": email,
+            "reactivated": reactivated,
+        },
     )
-    return {"message": "Request approved and user credentials sent successfully."}
+    return {
+        "message": (
+            "Request approved; user was reactivated and credentials sent."
+            if reactivated
+            else "Request approved and user credentials sent successfully."
+        )
+    }
 
 
 @router.post("/api/signup/requests/{request_id}/reject", tags=["Signup"])
@@ -1713,9 +1760,12 @@ def change_password(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
+    current_password = str((payload or {}).get("current_password") or "").strip()
     new_password = str((payload or {}).get("new_password") or "").strip()
     if len(new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
+    if current_password and not verify_password(current_password, getattr(current_user, "hashed_password", None)):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
 
     current_user.hashed_password = get_password_hash(new_password)
     db.add(current_user)

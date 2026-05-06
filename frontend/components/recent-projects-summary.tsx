@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Eye, ChevronLeft, ChevronRight, Search, X } from "lucide-react";
+import { Eye, ChevronLeft, ChevronRight, Search } from "lucide-react";
 import { useState, useMemo, useEffect } from "react";
 
 interface Project {
@@ -40,6 +40,7 @@ interface RecentProjectsSummaryProps {
   readonly projects: Project[];
   readonly isLoading?: boolean;
   readonly onViewProject?: (projectId: number) => void;
+  readonly isAdminUser?: boolean;
 }
 
 const getStatusColor = (status: string) => {
@@ -77,7 +78,12 @@ const getDashboardStatus = (stage: string): "Completed" | "In Progress" => {
   return stage === "Complete" ? "Completed" : "In Progress";
 };
 
-export function RecentProjectsSummary({ projects, isLoading = false, onViewProject }: RecentProjectsSummaryProps) {
+export function RecentProjectsSummary({
+  projects,
+  isLoading = false,
+  onViewProject,
+  isAdminUser = false,
+}: RecentProjectsSummaryProps) {
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
   const [searchQuery, setSearchQuery] = useState("");
@@ -220,7 +226,7 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-lg font-semibold">Recent Projects</h3>
+          <h3 className="text-lg font-semibold">Tracking Dashboard</h3>
           <p className="text-sm text-muted-foreground">
             Showing {paginatedProjects.length} of {filteredAndSortedProjects.length} projects
             {safeProjects.length !== filteredAndSortedProjects.length && (
@@ -236,111 +242,101 @@ export function RecentProjectsSummary({ projects, isLoading = false, onViewProje
       </div>
 
       {/* Search and Filters */}
-      <div className="space-y-3 p-4 bg-muted/30 rounded-lg border border-border/50">
-        <div className="flex flex-col sm:flex-row gap-3">
-          {/* Search Bar */}
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Search by project name or domain..."
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                handleFilterChange();
-              }}
-              className="pl-9 bg-background"
-            />
-          </div>
-          
-          {/* Clear Filters Button */}
-          {hasActiveFilters && (
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={clearFilters}
-              className="whitespace-nowrap"
-            >
-              <X className="h-4 w-4 mr-2" />
-              Clear Filters
-            </Button>
-          )}
-        </div>
-
-        {/* Filter Dropdowns */}
-        <div className="flex flex-wrap gap-3">
-          {/* Industry Filter */}
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">Industry</label>
-            <Select
-              value={filterIndustry}
-              onValueChange={(value) => {
-                setFilterIndustry(value);
-                handleFilterChange();
-              }}
-            >
-              <SelectTrigger className="w-[180px] bg-background">
-                <SelectValue placeholder="All Industries" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Industries</SelectItem>
-                {uniqueIndustries.map((industry) => (
-                  <SelectItem key={industry} value={industry}>
-                    {industry}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+      {isAdminUser && (
+        <div className="space-y-3 p-4 bg-muted/30 rounded-lg border border-border/50">
+          <div className="flex flex-col sm:flex-row gap-3">
+            {/* Search Bar */}
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Search by project name or domain..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  handleFilterChange();
+                }}
+                className="pl-9 bg-background"
+              />
+            </div>
+            
           </div>
 
-          {/* Stage Filter */}
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">Stage</label>
-            <Select
-              value={filterStage}
-              onValueChange={(value) => {
-                setFilterStage(value);
-                handleFilterChange();
-              }}
-            >
-              <SelectTrigger className="w-[180px] bg-background">
-                <SelectValue placeholder="All Stages" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Stages</SelectItem>
-                {uniqueStages.map((stage) => (
-                  <SelectItem key={stage} value={stage}>
-                    {stage}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          {/* Filter Dropdowns */}
+          <div className="flex flex-wrap gap-3">
+            {/* Industry Filter */}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-medium text-muted-foreground">Industry</label>
+              <Select
+                value={filterIndustry}
+                onValueChange={(value) => {
+                  setFilterIndustry(value);
+                  handleFilterChange();
+                }}
+              >
+                <SelectTrigger className="w-[180px] bg-background">
+                  <SelectValue placeholder="All Industries" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Industries</SelectItem>
+                  {uniqueIndustries.map((industry) => (
+                    <SelectItem key={industry} value={industry}>
+                      {industry}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
 
-          {/* Status Filter */}
-          <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-medium text-muted-foreground">Status</label>
-            <Select
-              value={filterStatus}
-              onValueChange={(value) => {
-                setFilterStatus(value);
-                handleFilterChange();
-              }}
-            >
-              <SelectTrigger className="w-[180px] bg-background">
-                <SelectValue placeholder="All Status" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All Status</SelectItem>
-                {uniqueStatuses.map((status) => (
-                  <SelectItem key={status} value={status}>
-                    {status}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {/* Stage Filter */}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-medium text-muted-foreground">Stage</label>
+              <Select
+                value={filterStage}
+                onValueChange={(value) => {
+                  setFilterStage(value);
+                  handleFilterChange();
+                }}
+              >
+                <SelectTrigger className="w-[180px] bg-background">
+                  <SelectValue placeholder="All Stages" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Stages</SelectItem>
+                  {uniqueStages.map((stage) => (
+                    <SelectItem key={stage} value={stage}>
+                      {stage}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            {/* Status Filter */}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-medium text-muted-foreground">Status</label>
+              <Select
+                value={filterStatus}
+                onValueChange={(value) => {
+                  setFilterStatus(value);
+                  handleFilterChange();
+                }}
+              >
+                <SelectTrigger className="w-[180px] bg-background">
+                  <SelectValue placeholder="All Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Status</SelectItem>
+                  {uniqueStatuses.map((status) => (
+                    <SelectItem key={status} value={status}>
+                      {status}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </div>
-      </div>
+      )}
 
       {isLoading ? (
         <div className="text-center py-8">

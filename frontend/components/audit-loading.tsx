@@ -1080,7 +1080,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
           </p>
           <div className="mt-2 space-y-1">
             <p className="text-sm text-gray-500">
-              Audit Depth: {depth === "single" ? "1 page (single)" : `${depth} pages`}
+              {depth === "single" && totalUrls > 1
+                ? `Audit Scope: URL List (${totalUrls} pages)`
+                : `Audit Depth: ${depth === "single" ? "1 page (single)" : `${depth} pages`}`}
             </p>
           </div>
 

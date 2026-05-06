@@ -70,6 +70,12 @@ export function AppSidebar() {
 
   // Define menu items with dynamic admin URL
   const isAdmin = (user?.role || "").toLowerCase() === "admin"
+  const roleDisplayName = (() => {
+    const role = String(user?.role || "").trim().toLowerCase()
+    if (role === "viewer") return "Analyst"
+    if (!role) return "Employee"
+    return user?.role
+  })()
   const menuItems = [
     {
       title: "Dashboard",
@@ -83,12 +89,6 @@ export function AppSidebar() {
       icon: FileSearch,
       matchPaths: ["/audit"] // Match audit pages
     },
-    {
-      title: "Deploy",
-      url: "/deploy",
-      icon: Tag,
-      matchPaths: ["/deploy", "/auto-tag"]
-    },
     ...(isAdmin
       ? [
           {
@@ -97,6 +97,16 @@ export function AppSidebar() {
             icon: FileText,
             matchPaths: ["/define-goal", "/xdr"],
           },
+        ]
+      : []),
+    {
+      title: "Deploy",
+      url: "/deploy",
+      icon: Tag,
+      matchPaths: ["/deploy", "/auto-tag"]
+    },
+    ...(isAdmin
+      ? [
           {
             title: "Validate",
             url: "/validate",
@@ -245,7 +255,7 @@ export function AppSidebar() {
                       {user?.name || 'Admin'}
                     </div>
                     <div className="text-xs text-muted-foreground truncate">
-                      {user?.role || 'Employee'}
+                      {roleDisplayName}
                     </div>
                   </div>
                   <div className="flex-shrink-0">
