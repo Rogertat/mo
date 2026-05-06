@@ -185,6 +185,9 @@ export default function SignupPage() {
   return (
     <div className="min-h-screen flex items-center justify-center bg-white px-4">
       <div className="w-full max-w-lg border border-gray-200 rounded-xl p-6 shadow-sm">
+        <div className="mb-4 flex justify-center">
+          <img src="/truemeasure-logo-v1.svg" alt="TrueMeasure logo" className="h-12 w-auto" />
+        </div>
         <h1 className="text-2xl font-semibold mb-1">Sign up</h1>
         <p className="text-sm text-gray-600 mb-6">Fill the form and verify OTP to submit.</p>
 
