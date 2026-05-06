@@ -1981,14 +1981,37 @@ class AdvancedAnalyticsAuditEngine:
 
                 # 2) Resolve by href for anchor CTAs.
                 if btn is None and href:
-                    # Prefer href match (most stable), fall back to text match.
+                    # Prefer visible href match (most stable), fall back to text match.
                     escaped_href = href.replace('"', '\\"')
-                    btn = page.locator(f'a[href="{escaped_href}"]').first
+                    href_matches = page.locator(f'a[href="{escaped_href}"], a[href*="{escaped_href}"]')
+                    picked_href = None
                     try:
-                        if not await btn.is_visible(timeout=800):
-                            btn = page.locator(f'a[href*="{escaped_href}"]').first
+                        href_count = await href_matches.count()
                     except Exception:
-                        btn = page.locator(f'a[href*="{escaped_href}"]').first
+                        href_count = 0
+                    for idx in range(href_count):
+                        cand = href_matches.nth(idx)
+                        try:
+                            if not await cand.is_visible(timeout=300):
+                                continue
+                            in_viewport = await cand.evaluate(
+                                """(el) => {
+                                    try {
+                                      const r = el.getBoundingClientRect();
+                                      const vw = window.innerWidth || document.documentElement.clientWidth || 0;
+                                      const vh = window.innerHeight || document.documentElement.clientHeight || 0;
+                                      return r.width > 0 && r.height > 0 && r.bottom > 0 && r.right > 0 && r.top < vh && r.left < vw;
+                                    } catch (e) { return false; }
+                                }"""
+                            )
+                            if in_viewport:
+                                picked_href = cand
+                                break
+                            if picked_href is None:
+                                picked_href = cand
+                        except Exception:
+                            continue
+                    btn = picked_href or href_matches.first
                 # 3) Scan same-text candidates and prefer visible + in-viewport match.
                 if btn is None:
                     all_matches = page.locator(
@@ -2035,6 +2058,68 @@ class AdvancedAnalyticsAuditEngine:
                     if await self._cta_element_triggers_form_submit(btn):
                         was_submit_cta = True
                         await self._prevent_default_next_submit_for_cta_click(btn)
+                except Exception:
+                    pass
+
+                # Install nav tracker (pushState/hash/popstate/history delta) to reduce SPA false ORPHANs.
+                try:
+                    await page.evaluate(
+                        """() => {
+                          try {
+                            const w = window;
+                            if (!w.__xdrNavTrackerInstalled) {
+                              w.__xdrNavTrackerInstalled = true;
+                              w.__xdrNavTrackerState = {
+                                route_changes: 0,
+                                hash_changes: 0,
+                                popstate_changes: 0,
+                                href_changes: 0,
+                                baseline_href: String(location.href || ""),
+                                baseline_history_len: (history && typeof history.length === "number") ? history.length : 0,
+                              };
+                              w.__xdrNavTrackerLastHref = String(location.href || "");
+                              const updateHref = () => {
+                                try {
+                                  const cur = String(location.href || "");
+                                  if (cur !== w.__xdrNavTrackerLastHref) {
+                                    w.__xdrNavTrackerState.href_changes += 1;
+                                    w.__xdrNavTrackerLastHref = cur;
+                                  }
+                                } catch (e) {}
+                              };
+                              const _push = history.pushState ? history.pushState.bind(history) : null;
+                              if (_push) {
+                                history.pushState = function(...args) {
+                                  const out = _push(...args);
+                                  try { w.__xdrNavTrackerState.route_changes += 1; updateHref(); } catch (e) {}
+                                  return out;
+                                };
+                              }
+                              const _replace = history.replaceState ? history.replaceState.bind(history) : null;
+                              if (_replace) {
+                                history.replaceState = function(...args) {
+                                  const out = _replace(...args);
+                                  try { w.__xdrNavTrackerState.route_changes += 1; updateHref(); } catch (e) {}
+                                  return out;
+                                };
+                              }
+                              w.addEventListener("hashchange", () => {
+                                try { w.__xdrNavTrackerState.hash_changes += 1; updateHref(); } catch (e) {}
+                              }, true);
+                              w.addEventListener("popstate", () => {
+                                try { w.__xdrNavTrackerState.popstate_changes += 1; updateHref(); } catch (e) {}
+                              }, true);
+                            }
+                            w.__xdrNavTrackerState.route_changes = 0;
+                            w.__xdrNavTrackerState.hash_changes = 0;
+                            w.__xdrNavTrackerState.popstate_changes = 0;
+                            w.__xdrNavTrackerState.href_changes = 0;
+                            w.__xdrNavTrackerState.baseline_href = String(location.href || "");
+                            w.__xdrNavTrackerState.baseline_history_len = (history && typeof history.length === "number") ? history.length : 0;
+                            w.__xdrNavTrackerLastHref = String(location.href || "");
+                          } catch (e) {}
+                        }"""
+                    )
                 except Exception:
                     pass
 
@@ -2127,6 +2212,50 @@ class AdvancedAnalyticsAuditEngine:
                     saw_navigation_after_click = page.url != original_url
                 except Exception:
                     saw_navigation_after_click = False
+                try:
+                    nav_snapshot = await page.evaluate(
+                        """() => {
+                          try {
+                            const w = window;
+                            const st = w.__xdrNavTrackerState || {};
+                            const cur_hist = (history && typeof history.length === "number") ? history.length : 0;
+                            return {
+                              route_changes: Number(st.route_changes || 0),
+                              hash_changes: Number(st.hash_changes || 0),
+                              popstate_changes: Number(st.popstate_changes || 0),
+                              href_changes: Number(st.href_changes || 0),
+                              baseline_history_len: Number(st.baseline_history_len || 0),
+                              current_history_len: Number(cur_hist || 0),
+                            };
+                          } catch (e) {
+                            return {
+                              route_changes: 0,
+                              hash_changes: 0,
+                              popstate_changes: 0,
+                              href_changes: 0,
+                              baseline_history_len: 0,
+                              current_history_len: 0,
+                            };
+                          }
+                        }"""
+                    )
+                except Exception:
+                    nav_snapshot = {
+                        "route_changes": 0,
+                        "hash_changes": 0,
+                        "popstate_changes": 0,
+                        "href_changes": 0,
+                        "baseline_history_len": 0,
+                        "current_history_len": 0,
+                    }
+                saw_navigation_after_click = (
+                    saw_navigation_after_click
+                    or int(nav_snapshot.get("route_changes", 0)) > 0
+                    or int(nav_snapshot.get("hash_changes", 0)) > 0
+                    or int(nav_snapshot.get("popstate_changes", 0)) > 0
+                    or int(nav_snapshot.get("href_changes", 0)) > 0
+                    or int(nav_snapshot.get("current_history_len", 0)) > int(nav_snapshot.get("baseline_history_len", 0))
+                )
                 try:
                     saw_popup_after_click = len(list(getattr(page.context, "pages", []) or [])) > 1
                 except Exception:
@@ -2307,6 +2436,30 @@ class AdvancedAnalyticsAuditEngine:
                     })
                     continue
 
+                # Conservative policy: avoid ORPHAN classification unless extremely high confidence.
+                # In ambiguous automation flows (SPA routing, overlays, duplicate CTA instances), this
+                # can false-positive. Fall back to standard missing-tracking status instead.
+                if valid_href and (not was_submit_cta) and (not saw_navigation_after_click) and (not saw_popup_after_click):
+                    scenarios.append({
+                        "scenario_id": "gtm_cta_tracking_missing",
+                        "scenario_title": "GTM CTA tracking not configured",
+                        "status": "FAIL",
+                        "evidence": [
+                            (
+                                f'CTA "{text}" has navigation intent '
+                                f'("{resolved_href or href}") but no reliable redirect signal was detected during audit.'
+                            )
+                        ] + (sig_lines or []),
+                        "details": (
+                            f'CTA "{text}" click did not produce a detectable GA4 collect hit and navigation could not be confirmed with confidence.'
+                        ),
+                        "recommendation": (
+                            "Verify CTA click behavior in runtime and ensure a dedicated GA4 CTA event fires "
+                            "(for example cta_click with link_text/link_url context)."
+                        ),
+                    })
+                    continue
+
                 if queued_after_click and int(queued_after_click) > 0:
                     # STRICT MODE: queued activity without observed GA4 collect is still FAIL.
                     scenarios.append({
@@ -2321,26 +2474,6 @@ class AdvancedAnalyticsAuditEngine:
                         ),
                     })
                 else:
-                    if valid_href and (not was_submit_cta) and (not saw_navigation_after_click) and (not saw_popup_after_click):
-                        scenarios.append({
-                            "scenario_id": "gtm_cta_orphan",
-                            "scenario_title": "GTM CTA orphaned interaction",
-                            "status": "ORPHAN",
-                            "evidence": [
-                                (
-                                    f'CTA "{text}" has navigation intent '
-                                    f'("{resolved_href or href}") but produced no navigation and no GA4 event.'
-                                )
-                            ] + (sig_lines or []),
-                            "details": (
-                                f'CTA "{text}" appears link-like but the click did not navigate and no GA4 collect hit was detected.'
-                            ),
-                            "recommendation": (
-                                "Fix CTA wiring so the click performs a real route transition or destination load, "
-                                "then emit a CTA event (for example cta_click) with link_text/link_url context."
-                            ),
-                        })
-                        continue
                     if was_submit_cta:
                         scenarios.append({
                             "scenario_id": "gtm_cta_tracking_missing",
