@@ -566,12 +566,12 @@ export default function AutoTagPage() {
         </Card>
       </div>
 
-      {/* Projects List */}
+      {/* Websites List */}
       <div className="space-y-4 border border-gray-200 rounded-md p-4">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
             <h3 className="text-lg font-semibold tracking-tight">
-              Projects
+              Websites
             </h3>
           </div>
           <div className="flex items-center gap-2 w-full sm:w-auto">
@@ -579,7 +579,7 @@ export default function AutoTagPage() {
               <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
               <Input
                 type="search"
-                placeholder="Search projects..."
+                placeholder="Search websites..."
                 className="w-full rounded-lg bg-background pl-8"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
@@ -590,7 +590,7 @@ export default function AutoTagPage() {
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="icon" className="shrink-0">
                   <Filter className="h-4 w-4" />
-                  <span className="sr-only">Filter projects</span>
+                  <span className="sr-only">Filter websites</span>
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-[200px]">
@@ -704,7 +704,7 @@ export default function AutoTagPage() {
               <DropdownMenuTrigger asChild>
                 <Button variant="outline" size="icon" className="shrink-0">
                   <ArrowDownWideNarrow className="h-4 w-4" />
-                  <span className="sr-only">Sort projects</span>
+                  <span className="sr-only">Sort websites</span>
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="w-[180px]">
@@ -729,7 +729,7 @@ export default function AutoTagPage() {
           <Table>
             <TableHeader>
               <TableRow>
-                <TableHead className="pl-7">Project Name</TableHead>
+                <TableHead className="pl-7">Website Name</TableHead>
                 <TableHead className="text-center">Analytics Tool</TableHead>
                 <TableHead className="text-center">Platform</TableHead>
                 <TableHead className="text-center">Industry</TableHead>

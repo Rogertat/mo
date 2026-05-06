@@ -318,6 +318,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
               <input
                 type="password"
                 placeholder="New password"
+                autoComplete="new-password"
                 className="w-full border rounded p-2 mb-2"
                 value={newPassword}
                 onChange={(e) => setNewPassword(e.target.value)}
@@ -325,6 +326,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
               <input
                 type="password"
                 placeholder="Confirm password"
+                autoComplete="new-password"
                 className="w-full border rounded p-2 mb-3"
                 value={confirmPassword}
                 onChange={(e) => setConfirmPassword(e.target.value)}

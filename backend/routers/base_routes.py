@@ -1416,25 +1416,34 @@ def update_project_status(
         raise HTTPException(status_code=500, detail=f"Error updating project status: {str(e)}")
 
 # User Management endpoints
-def _send_signup_otp_email(email: str, otp: str) -> None:
-    from_name = env_from_name()
+def _send_signup_otp_email(email: str, otp: str, name: str) -> None:
+    safe_name = str(name or "").strip() or "User"
     _send_email(
         to_email=email,
-        subject="Your OTP for signup form submission",
-        body=f"Hi,\n\nYour OTP is: {otp}\n\nThis OTP is valid for 10 minutes.\n\nRegards,\n{from_name}",
+        subject="TrueMeasure - Your One-Time Password (OTP) for Verification",
+        body=(
+            f"Hi {safe_name},\n\n"
+            "Your One-Time Password (OTP) for verification is:\n\n"
+            f"{otp}\n\n"
+            "This OTP is valid for the next 10 minutes. Please do not share this code with anyone for security reasons.\n\n"
+            "If you did not request this OTP, please ignore this email or contact the support team immediately.\n\n"
+            "Regards,\n"
+            "TrueMeasure Support Team"
+        ),
     )
 
 
 @router.post("/api/signup/send-otp", tags=["Signup"])
 def send_signup_otp(payload: Dict[str, Any] = Body(...)):
     email = str((payload or {}).get("email") or "").strip().lower()
+    name = str((payload or {}).get("name") or "").strip()
     if not email or not re.match(EMAIL_REGEX, email):
         raise HTTPException(status_code=400, detail="Valid email is required")
 
     otp = f"{random.randint(0, 999999):06d}"
     expires_at = utc_now() + timedelta(minutes=10)
 
-    _send_signup_otp_email(email, otp)
+    _send_signup_otp_email(email, otp, name)
     _signup_otp_store[email] = {"otp": otp, "expires_at": expires_at}
     return {"message": "OTP sent successfully"}
 
@@ -1598,22 +1607,20 @@ def approve_signup_request(
     db.add(signup_req)
     db.commit()
 
-    app_url = env_application_url()
     _send_email(
         to_email=email,
-        subject="Your account has been approved",
+        subject="TrueMeasure Account Activation Details",
         body=(
             f"Hi {target_user.name or 'User'},\n\n"
-            + (
-                "Your account has been reactivated and your signup approved.\n\n"
-                if reactivated
-                else "Your request has been approved.\n\n"
-            )
-            + f"Application URL: {app_url}/login\n"
+            "Your TrueMeasure account has been successfully activated, and your signup request has been approved.\n\n"
+            "Please find your login credentials below:\n\n"
+            "Application URL: https://autoanalyticsdemo.xerago.com/login\n"
             f"Username: {email}\n"
-            f"Password: {temp_password}\n\n"
-            "Please login and change your password immediately.\n\n"
-            f"Regards,\n{env_from_name()}"
+            f"Temporary Password: {temp_password}\n\n"
+            "For security reasons, we recommend changing your password immediately after your first login.\n\n"
+            "If you face any issues accessing the application, please contact the support team.\n\n"
+            "Regards,\n"
+            "TrueMeasure Support Team"
         ),
     )
 
@@ -1670,13 +1677,14 @@ def reject_signup_request(
 
     _send_email(
         to_email=email,
-        subject="Your signup request was not approved",
+        subject="TrueMeasure Signup Request Status",
         body=(
             f"Hi {applicant_name},\n\n"
-            "Thank you for your interest. After review, your signup request has not been approved.\n\n"
-            "You will not receive login access for this application. If you believe this is a mistake, "
-            "please contact your administrator.\n\n"
-            f"Regards,\n{env_from_name()}"
+            "Thank you for your interest in the TrueMeasure application.\n\n"
+            "After reviewing your signup request, we regret to inform you that your account request has not been approved at this time.\n\n"
+            "As a result, login access will not be provided for the application. If you believe this decision was made in error or require further clarification, please contact your administrator or support team.\n\n"
+            "Regards,\n"
+            "TrueMeasure Support Team"
         ),
     )
 
@@ -1760,12 +1768,9 @@ def change_password(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    current_password = str((payload or {}).get("current_password") or "").strip()
     new_password = str((payload or {}).get("new_password") or "").strip()
     if len(new_password) < 8:
         raise HTTPException(status_code=400, detail="Password must be at least 8 characters")
-    if current_password and not verify_password(current_password, getattr(current_user, "hashed_password", None)):
-        raise HTTPException(status_code=400, detail="Current password is incorrect")
 
     current_user.hashed_password = get_password_hash(new_password)
     db.add(current_user)
