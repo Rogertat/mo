@@ -260,7 +260,7 @@ const getCategoryImpact = (
   return CATEGORY_IMPACT[category] || DEFAULT_IMPACT;
 };
 
-type JohariFilter = "all" | "open" | "blind" | "hiddenUnknown"
+type JohariFilter = "all" | "open" | "blind" | "hiddenUnknown" | "orphan"
 
 export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
@@ -388,7 +388,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       const expected = isExpectedScenario(row)
       const status = String(row.status || "").toUpperCase()
       const observedPass = status === "PASS"
-      const observedNonPass = status === "FAIL" || status === "WARN" || status === "INFO" || status === "UNKNOWN"
+      const observedNonPass =
+        status === "FAIL" || status === "WARN" || status === "ORPHAN" || status === "INFO" || status === "UNKNOWN"
 
       // Johari mapping (first-pass heuristic)
       if (expected && observedPass) return "open"
@@ -622,7 +623,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     // Check if audit is already completed - if so, don't connect WebSocket
     const isAuditCompleted = (status: string | null | undefined): boolean => {
       if (!status) return false
-      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
+      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
       return completedStatuses.includes(status.toUpperCase())
     }
 
@@ -757,7 +758,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     // Check if audit is already completed - if so, don't retry
     const isAuditCompleted = (status: string | null | undefined): boolean => {
       if (!status) return false
-      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
+      const completedStatuses = ["COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR", "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED"]
       return completedStatuses.includes(status.toUpperCase())
     }
     
@@ -971,7 +972,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     // Check for completed status - use same logic as audit page
     const status = auditData?.overall_status?.toUpperCase()
     if (status === 'COMPLETED' || 
-        status === 'PASS' || status === 'WARN' || status === 'FAIL' || 
+        status === 'PASS' || status === 'WARN' || status === 'FAIL' || status === 'ORPHAN' ||
         status === 'POOR' || status === 'EXCELLENT' || status === 'GOOD' || 
         status === 'FAIR' || status === 'CRITICAL' || status === 'FAILED') {
       return {
@@ -1123,7 +1124,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       });
     });
 
-    const statusPriority: Record<string, number> = { FAIL: 3, WARN: 2, PASS: 1 };
+    const statusPriority: Record<string, number> = { ORPHAN: 4, FAIL: 3, WARN: 2, PASS: 1 };
 
     const groups = Object.entries(byCategory).map(([category, data]) => {
       const statuses = data.iterations.map(i => i.status || 'UNKNOWN');
@@ -1169,6 +1170,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         tag: g.category,
         issue: g.displayTitle,
         severity: (() => {
+          if (g.groupStatus === 'ORPHAN') return 'High'
           if (g.groupStatus === 'FAIL') return 'High'
           if (g.groupStatus === 'WARN') return 'Medium'
           return 'Low'
@@ -1211,7 +1213,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       byUrl[url].push(s);
     });
 
-    const statusPriority: Record<string, number> = { FAIL: 3, WARN: 2, PASS: 1 };
+    const statusPriority: Record<string, number> = { ORPHAN: 4, FAIL: 3, WARN: 2, PASS: 1 };
 
     // Helper: Extract interaction lines from aggregated details text
     const extractInteractionLines = (detailsText: string): string[] => {
@@ -1499,7 +1501,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         const normalizedCategory = normalizeCategoryName(cat.category);
         const issueCount = (cat.iterations || []).filter((it) => {
           const status = String(it?.status || "").toUpperCase();
-          return status === "FAIL" || status === "WARN";
+          return status === "FAIL" || status === "WARN" || status === "ORPHAN";
         }).length;
 
         if (issueCount > 0) {
@@ -1578,7 +1580,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       const issuesInGroup = (urlGroup.allCategories || []).reduce((categoryTotal, category) => {
         const issueRows = (category.iterations || []).filter((it: any) => {
           const status = String(it?.status || "").toUpperCase();
-          return status === "FAIL" || status === "WARN";
+          return status === "FAIL" || status === "WARN" || status === "ORPHAN";
         }).length;
         return categoryTotal + issueRows;
       }, 0);
@@ -1620,14 +1622,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       )
     )
 
-    const counts = { total: 0, open: 0, blind: 0, hiddenUnknown: 0 }
+    const counts = { total: 0, open: 0, blind: 0, hiddenUnknown: 0, orphan: 0 }
     allRows.forEach((r: any) => {
       const status = String(r.status || "").toUpperCase()
       if (status === "PASS") counts.open += 1
       else if (status === "WARN") counts.blind += 1
       else if (status === "FAIL") counts.hiddenUnknown += 1
+      else if (status === "ORPHAN") counts.orphan += 1
     })
-    counts.total = counts.open + counts.blind + counts.hiddenUnknown
+    counts.total = counts.open + counts.blind + counts.hiddenUnknown + counts.orphan
     return counts
   }, [urlGroups])
 
@@ -1719,7 +1722,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
                   onClick={() => {
                     const categoriesWithIssues = categoryGroups
-                      .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN')
+                      .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN' || group.groupStatus === 'ORPHAN')
                       .map(group => group.category)
 
                     if (categoriesWithIssues.length === 0) {
@@ -1962,12 +1965,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="rounded-lg border border-gray-200 bg-white p-3">
-            <div className="grid gap-3 md:grid-cols-4">
+            <div className="grid gap-3 md:grid-cols-5">
               {([
                 { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
                 { key: "open", title: "Accurate", icon: ThumbsUp, desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
                 { key: "blind", title: "Mistracked", icon: AlertTriangle, desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
                 { key: "hiddenUnknown", title: "Dark", icon: EyeOff, desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+                { key: "orphan", title: "Orphan", icon: AlertCircle, desc: "CTA exists but is disconnected—no real navigation and no valid tracking signal.", color: "bg-violet-50 border-violet-200", count: johariCounts.orphan },
               ] as const satisfies ReadonlyArray<{
                 key: JohariFilter
                 title: string
@@ -2064,6 +2068,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                           if (johariFilter === "open") return status === "PASS"
                           if (johariFilter === "blind") return status === "WARN"
                           if (johariFilter === "hiddenUnknown") return status === "FAIL"
+                          if (johariFilter === "orphan") return status === "ORPHAN"
                           return true
                         })
                   const totalScenarios = allRows.length
@@ -2073,14 +2078,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   const warnScenarios = allRows.filter(
                     (r: any) => String(r?.status || "").toUpperCase() === "WARN"
                   ).length
+                  const orphanScenarios = allRows.filter(
+                    (r: any) => String(r?.status || "").toUpperCase() === "ORPHAN"
+                  ).length
                   const parts = [`${totalScenarios} scenario(s)`]
                   if (johariFilter === "blind") {
                     parts.push(`${warnScenarios} mistracked`)
                   } else if (johariFilter === "hiddenUnknown") {
                     parts.push(`${failScenarios} dark`)
+                  } else if (johariFilter === "orphan") {
+                    parts.push(`${orphanScenarios} orphan`)
                   } else {
                     if (failScenarios > 0) parts.push(`${failScenarios} dark`)
                     if (warnScenarios > 0) parts.push(`${warnScenarios} mistracked`)
+                    if (orphanScenarios > 0) parts.push(`${orphanScenarios} orphan`)
                   }
                   return parts.join(" · ")
                 })()}
@@ -2136,6 +2147,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     if (johariFilter === "open") return status === "PASS"
                                     if (johariFilter === "blind") return status === "WARN"
                                     if (johariFilter === "hiddenUnknown") return status === "FAIL"
+                                    if (johariFilter === "orphan") return status === "ORPHAN"
                                     return true
                                   })
 
@@ -2158,7 +2170,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                               )
                               const status = String(row.status || '').toUpperCase()
                               const statusClass =
-                                status === 'FAIL'
+                                status === 'ORPHAN'
+                                  ? 'text-violet-600'
+                                  : status === 'FAIL'
                                   ? 'text-red-600'
                                   : status === 'WARN'
                                     ? 'text-yellow-600'

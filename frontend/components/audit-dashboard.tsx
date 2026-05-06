@@ -99,6 +99,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [currentPage, setCurrentPage] = useState<number>(1)
   const [pageSize, setPageSize] = useState<number>(10)
   const [showControllerDialog, setShowControllerDialog] = useState<boolean>(false)
+  const [showSchedulerLockedDialog, setShowSchedulerLockedDialog] = useState<boolean>(false)
+  const [isSchedulerLockedForUser, setIsSchedulerLockedForUser] = useState<boolean>(false)
   const [controllerProject, setControllerProject] = useState<AuditProjectItem | null>(null)
   const [controllerSchedules, setControllerSchedules] = useState<Record<number, AuditSchedule[]>>({})
   const [isControllerLoading, setIsControllerLoading] = useState<boolean>(false)
@@ -216,6 +218,21 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     window.addEventListener("detected_audit_types_updated", loadFromStorage)
     return () => window.removeEventListener("detected_audit_types_updated", loadFromStorage)
   }, [projects])
+
+  useEffect(() => {
+    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+    if (!rawUser) {
+      setIsSchedulerLockedForUser(false)
+      return
+    }
+    try {
+      const parsed = JSON.parse(rawUser)
+      const role = String(parsed?.role || "").toLowerCase()
+      setIsSchedulerLockedForUser(role.length > 0 && role !== "admin")
+    } catch {
+      setIsSchedulerLockedForUser(false)
+    }
+  }, [])
 
   // Filter projects based on selected filters
   const getFilteredProjects = () => {
@@ -940,6 +957,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   // Helper function to render audit result button
   const renderAuditResultButton = (project: any): React.ReactElement | null => {
     const status = getResolvedProjectStatus(project)
+    if (status === "Cancelled" || status === "Canceled") {
+      return (
+        <div className="flex justify-center">
+          <span className="text-sm text-muted-foreground">--</span>
+        </div>
+      )
+    }
+
     const hasAudit =
       Boolean(project.latest_audit_session_id) ||
       (status !== "Yet to start" && Boolean(project.id))
@@ -1061,14 +1086,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <span className="truncate text-sm">{url}</span>
           </div>
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">
+        <TableCell className="text-center break-words">
           {getDetectedToolsLabel(project)}
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">
+        <TableCell className="text-center break-words">
           {getSelectedToolLabel(project)}
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
-        <TableCell className="whitespace-nowrap text-center">--</TableCell>
+        <TableCell className="text-center">{project.project_platform || 'Web'}</TableCell>
+        <TableCell className="text-center">--</TableCell>
         <TableCell className="text-center">--</TableCell>
         <TableCell className="text-center">
           <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
@@ -1076,7 +1101,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center">
           <span className="text-sm text-muted-foreground">--</span>
         </TableCell>
-        <TableCell className="text-center">
+        <TableCell className="text-center sticky right-0 bg-white z-10">
           <div className="flex gap-2 justify-center">
             <Button 
               size="sm" 
@@ -1133,14 +1158,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </button>
           </div>
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">
+        <TableCell className="text-center break-words">
           {getDetectedToolsLabel(project)}
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">
+        <TableCell className="text-center break-words">
           {getSelectedToolLabel(project)}
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
-        <TableCell className="whitespace-nowrap text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
+        <TableCell className="text-center">{project.project_platform || 'Web'}</TableCell>
+        <TableCell className="text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
         <TableCell className="text-center">
           {renderHealthScoreCell(project)}
         </TableCell>
@@ -1159,7 +1184,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center">
           {renderAuditResultButton(project)}
         </TableCell>
-        <TableCell className="text-center">
+        <TableCell className="text-center sticky right-0 bg-white z-10">
           <div className="flex gap-2 justify-center">
             <Button 
               size="sm" 
@@ -1185,9 +1210,23 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               size="sm"
               variant="outline"
               className="min-w-[120px] px-3 justify-center gap-1.5"
-              onClick={(e) => handleOpenControllerDialog(project, e)}
+              onClick={(e) => {
+                if (isSchedulerLockedForUser) {
+                  e.stopPropagation()
+                  setShowSchedulerLockedDialog(true)
+                  return
+                }
+                handleOpenControllerDialog(project, e)
+              }}
               disabled={noAnalytics}
-              title={noAnalytics ? "No analytics implementation detected for this site" : "Scheduler"}
+              title={
+                noAnalytics
+                  ? "No analytics implementation detected for this site"
+                  : isSchedulerLockedForUser
+                    ? "Available under licensed plans"
+                    : "Scheduler"
+              }
+              aria-disabled={noAnalytics}
             >
               <SlidersHorizontal className="h-4 w-4 mr-1" />
               Scheduler
@@ -1450,7 +1489,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
           <div className="space-y-1">
             <h3 className="text-lg font-semibold tracking-tight">
-              Projects Audit Results
+              Website Audit Results
             </h3>
             
           </div>
@@ -1568,15 +1607,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </div>
         </div>
         <div className="rounded-md border border-gray-200">
-          <Table>
+          <Table className="table-fixed">
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[200px] text-center">Website Name</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Detected Tools</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Selected Tool</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Platform</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Created On</TableHead>
-              <TableHead className="text-center">
+                <TableHead className="w-[16%] text-center">Website Name</TableHead>
+                <TableHead className="w-[14%] text-center">Detected Tools</TableHead>
+                <TableHead className="w-[14%] text-center">Selected Tool</TableHead>
+                <TableHead className="w-[8%] text-center">Platform</TableHead>
+                <TableHead className="w-[10%] text-center">Created On</TableHead>
+              <TableHead className="w-[10%] text-center">
                 <button
                   type="button"
                   className="inline-flex items-center gap-1 mx-auto"
@@ -1595,9 +1634,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   )}
                 </button>
               </TableHead>
-                <TableHead className="text-center">Audit Status</TableHead>
-                <TableHead className="text-center">Result</TableHead>
-                <TableHead className="text-center">Actions</TableHead>
+                <TableHead className="w-[10%] text-center">Audit Status</TableHead>
+                <TableHead className="w-[8%] text-center">Result</TableHead>
+                <TableHead className="w-[20%] text-center sticky right-0 bg-gray-50 z-20">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -1683,6 +1722,22 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               className="bg-red-600 hover:bg-red-700"
             >
               Stop Audit
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog open={showSchedulerLockedDialog} onOpenChange={setShowSchedulerLockedDialog}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Licensed Feature</AlertDialogTitle>
+            <AlertDialogDescription>
+              This feature is available under licensed plans. Please contact administrator (truemeasure.support@xerago.com) to activate access.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogAction onClick={() => setShowSchedulerLockedDialog(false)}>
+              OK
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

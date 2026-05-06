@@ -1357,8 +1357,12 @@ export default function Dashboard() {
                         </label>
                         <input
                           id="domainUrl"
+                          name="domainUrl"
                           type="text"
                           placeholder="https://example.com"
+                          autoComplete="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
                           value={domainUrl}
                           onChange={(e) => setDomainUrl(e.target.value)}
                           disabled={isScanning || isCreatingProject}
@@ -1434,11 +1438,12 @@ export default function Dashboard() {
         {/* Recent Projects Summary - Full width second row */}
         <div className="col-span-12">
           <Suspense fallback={<LoadingFallback />}>
-            <BentoGridItem className="min-h-[400px]">
+            <BentoGridItem>
               <RecentProjectsSummary 
                 projects={projects} 
                 isLoading={isProjectsLoading}
                 onViewProject={handleViewProject}
+                isAdminUser={isAdminUser}
               />
             </BentoGridItem>
           </Suspense>

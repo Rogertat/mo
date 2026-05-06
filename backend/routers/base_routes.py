@@ -1416,25 +1416,34 @@ def update_project_status(
         raise HTTPException(status_code=500, detail=f"Error updating project status: {str(e)}")
 
 # User Management endpoints
-def _send_signup_otp_email(email: str, otp: str) -> None:
-    from_name = env_from_name()
+def _send_signup_otp_email(email: str, otp: str, name: str) -> None:
+    safe_name = str(name or "").strip() or "User"
     _send_email(
         to_email=email,
-        subject="Your OTP for signup form submission",
-        body=f"Hi,\n\nYour OTP is: {otp}\n\nThis OTP is valid for 10 minutes.\n\nRegards,\n{from_name}",
+        subject="TrueMeasure - Your One-Time Password (OTP) for Verification",
+        body=(
+            f"Hi {safe_name},\n\n"
+            "Your One-Time Password (OTP) for verification is:\n\n"
+            f"{otp}\n\n"
+            "This OTP is valid for the next 10 minutes. Please do not share this code with anyone for security reasons.\n\n"
+            "If you did not request this OTP, please ignore this email or contact the support team immediately.\n\n"
+            "Regards,\n"
+            "TrueMeasure Support Team"
+        ),
     )
 
 
 @router.post("/api/signup/send-otp", tags=["Signup"])
 def send_signup_otp(payload: Dict[str, Any] = Body(...)):
     email = str((payload or {}).get("email") or "").strip().lower()
+    name = str((payload or {}).get("name") or "").strip()
     if not email or not re.match(EMAIL_REGEX, email):
         raise HTTPException(status_code=400, detail="Valid email is required")
 
     otp = f"{random.randint(0, 999999):06d}"
     expires_at = utc_now() + timedelta(minutes=10)
 
-    _send_signup_otp_email(email, otp)
+    _send_signup_otp_email(email, otp, name)
     _signup_otp_store[email] = {"otp": otp, "expires_at": expires_at}
     return {"message": "OTP sent successfully"}
 
@@ -1471,16 +1480,29 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
         raise HTTPException(status_code=400, detail="Invalid OTP")
 
     _ensure_signup_request_schema(db)
-    existing_signup = db.exec(
+    pending_signup = db.exec(
         select(SignupRequestDB).where(
             func.lower(SignupRequestDB.email) == email,
             SignupRequestDB.mobile_number == mobile_number,
-            SignupRequestDB.status.in_(("pending", "approved")),
+            SignupRequestDB.status == "pending",
         )
     ).first()
-    if existing_signup:
+    if pending_signup:
         _signup_otp_store.pop(email, None)
-        raise HTTPException(status_code=400, detail="Already registered with this email and mobile number")
+        raise HTTPException(
+            status_code=400,
+            detail="A signup request is already pending for this email and mobile number",
+        )
+
+    active_user = db.exec(
+        select(UserDB).where(
+            func.lower(UserDB.email) == email,
+            UserDB.is_active == True,
+        )
+    ).first()
+    if active_user:
+        _signup_otp_store.pop(email, None)
+        raise HTTPException(status_code=400, detail="An active account already exists for this email")
 
     _signup_otp_store.pop(email, None)
     signup_req = SignupRequestDB(
@@ -1543,45 +1565,62 @@ def approve_signup_request(
 
     email = str(signup_req.email or "").strip().lower()
     existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
-    if existing:
-        raise HTTPException(status_code=400, detail="User already exists for this email")
-
     temp_password = _generate_temp_password()
-    new_user = create_user(
-        db,
-        UserCreate(
-            name=str(signup_req.name or "").strip(),
-            email=email,
-            password=temp_password,
-            role="viewer",
-        ),
-    )
-    new_user.is_active = True
-    new_user.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
-    db.add(new_user)
-    db.commit()
-    db.refresh(new_user)
+    reactivated = False
 
-    _must_change_password_users[new_user.id] = True
+    if existing:
+        if getattr(existing, "is_active", True):
+            raise HTTPException(status_code=400, detail="User already exists for this email")
+        reactivated = True
+        existing.name = str(signup_req.name or "").strip() or existing.name
+        existing.hashed_password = get_password_hash(temp_password)
+        existing.is_active = True
+        existing.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
+        if not str(getattr(existing, "role", "") or "").strip():
+            existing.role = "viewer"
+        db.add(existing)
+        db.commit()
+        db.refresh(existing)
+        target_user = existing
+    else:
+        new_user = create_user(
+            db,
+            UserCreate(
+                name=str(signup_req.name or "").strip(),
+                email=email,
+                password=temp_password,
+                role="viewer",
+            ),
+        )
+        new_user.is_active = True
+        new_user.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
+        db.add(new_user)
+        db.commit()
+        db.refresh(new_user)
+        target_user = new_user
+
+    _must_change_password_users[target_user.id] = True
     signup_req.status = "approved"
     signup_req.approved_at = utc_now()
     signup_req.approved_by = current_user.email
-    signup_req.created_user_id = new_user.id
+    signup_req.created_user_id = target_user.id
     db.add(signup_req)
     db.commit()
 
-    app_url = env_application_url()
     _send_email(
         to_email=email,
-        subject="Your account has been approved",
+        subject="TrueMeasure Account Activation Details",
         body=(
-            f"Hi {new_user.name or 'User'},\n\n"
-            "Your request has been approved.\n\n"
-            f"Application URL: {app_url}/login\n"
+            f"Hi {target_user.name or 'User'},\n\n"
+            "Your TrueMeasure account has been successfully activated, and your signup request has been approved.\n\n"
+            "Please find your login credentials below:\n\n"
+            "Application URL: https://autoanalyticsdemo.xerago.com/login\n"
             f"Username: {email}\n"
-            f"Password: {temp_password}\n\n"
-            "Please login and change your password immediately.\n\n"
-            f"Regards,\n{env_from_name()}"
+            f"Temporary Password: {temp_password}\n\n"
+            "For security reasons, we recommend changing your password immediately after your first login.\n\n"
+            "If you face any issues accessing the application, please contact the support team.\n\n"
+            "Regards,\n"
+            "TrueMeasure Support Team"
         ),
     )
 
@@ -1590,10 +1629,25 @@ def approve_signup_request(
         actor=current_user,
         category="user",
         action="SIGNUP_REQUEST_APPROVED",
-        description=f"Approved signup request for {email}",
-        details={"request_id": request_id, "created_user_id": new_user.id, "email": email},
+        description=(
+            f"Approved signup request for {email} (reactivated user)"
+            if reactivated
+            else f"Approved signup request for {email}"
+        ),
+        details={
+            "request_id": request_id,
+            "created_user_id": target_user.id,
+            "email": email,
+            "reactivated": reactivated,
+        },
     )
-    return {"message": "Request approved and user credentials sent successfully."}
+    return {
+        "message": (
+            "Request approved; user was reactivated and credentials sent."
+            if reactivated
+            else "Request approved and user credentials sent successfully."
+        )
+    }
 
 
 @router.post("/api/signup/requests/{request_id}/reject", tags=["Signup"])
@@ -1623,13 +1677,14 @@ def reject_signup_request(
 
     _send_email(
         to_email=email,
-        subject="Your signup request was not approved",
+        subject="TrueMeasure Signup Request Status",
         body=(
             f"Hi {applicant_name},\n\n"
-            "Thank you for your interest. After review, your signup request has not been approved.\n\n"
-            "You will not receive login access for this application. If you believe this is a mistake, "
-            "please contact your administrator.\n\n"
-            f"Regards,\n{env_from_name()}"
+            "Thank you for your interest in the TrueMeasure application.\n\n"
+            "After reviewing your signup request, we regret to inform you that your account request has not been approved at this time.\n\n"
+            "As a result, login access will not be provided for the application. If you believe this decision was made in error or require further clarification, please contact your administrator or support team.\n\n"
+            "Regards,\n"
+            "TrueMeasure Support Team"
         ),
     )
 

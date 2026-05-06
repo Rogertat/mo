@@ -7,12 +7,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network } from "lucide-react"
+import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect } from "react"
 import {
   addUser,
+  changeOwnPassword,
   deleteUser,
   getUsers,
   setUserStatus,
@@ -28,8 +29,9 @@ import { SettingsActivityLog } from "@/components/settings-activity-log"
 import { ProjectPagination } from "@/components/project-pagination"
 
 export default function SettingsPage() {
-  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity">("integrations")
+  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity" | "password">("integrations")
   const [currentUserRole, setCurrentUserRole] = useState<string>("")
+  const [currentUserId, setCurrentUserId] = useState<string | number | null>(null)
   const [users, setUsers] = useState<User[]>([])
   const [addUserState, setAddUserState] = useState<{ success?: boolean; message?: string } | null>(null)
   const [isAddingUser, setIsAddingUser] = useState(false)
@@ -54,6 +56,8 @@ export default function SettingsPage() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [deletingUser, setDeletingUser] = useState<User | null>(null)
   const [isDeletingUser, setIsDeletingUser] = useState(false)
+  const [bulkDeleteOpen, setBulkDeleteOpen] = useState(false)
+  const [isBulkDeleting, setIsBulkDeleting] = useState(false)
 
   const [activeIntegration, setActiveIntegration] = useState<"sso" | "web_proxy" | null>(null)
   const [ssoBasicOpen, setSsoBasicOpen] = useState(true)
@@ -69,6 +73,10 @@ export default function SettingsPage() {
   const [webProxyUpdatedBy, setWebProxyUpdatedBy] = useState<string | null>(null)
   const [isWebProxyLoading, setIsWebProxyLoading] = useState(false)
   const [isWebProxySaving, setIsWebProxySaving] = useState(false)
+  const [currentPasswordInput, setCurrentPasswordInput] = useState("")
+  const [newPasswordInput, setNewPasswordInput] = useState("")
+  const [confirmNewPasswordInput, setConfirmNewPasswordInput] = useState("")
+  const [isChangingPassword, setIsChangingPassword] = useState(false)
 
   useEffect(() => {
     const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
@@ -76,8 +84,10 @@ export default function SettingsPage() {
     try {
       const parsed = JSON.parse(rawUser)
       setCurrentUserRole(String(parsed?.role || "").toLowerCase())
+      setCurrentUserId(parsed?.id != null ? parsed.id : null)
     } catch {
       setCurrentUserRole("")
+      setCurrentUserId(null)
     }
   }, [])
 
@@ -209,6 +219,33 @@ export default function SettingsPage() {
     return true
   }
 
+  const handleSelfPasswordChange = async (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault()
+    if (!currentPasswordInput.trim()) {
+      toast({ title: "Missing current password", description: "Please enter your current password.", variant: "destructive" })
+      return
+    }
+    if (newPasswordInput.trim().length < 8) {
+      toast({ title: "Invalid password", description: "New password must be at least 8 characters.", variant: "destructive" })
+      return
+    }
+    if (newPasswordInput !== confirmNewPasswordInput) {
+      toast({ title: "Passwords do not match", description: "Confirm password should match new password.", variant: "destructive" })
+      return
+    }
+    setIsChangingPassword(true)
+    const result = await changeOwnPassword(currentPasswordInput, newPasswordInput)
+    setIsChangingPassword(false)
+    if (!result.success) {
+      toast({ title: "Unable to change password", description: result.message || "Please try again.", variant: "destructive" })
+      return
+    }
+    setCurrentPasswordInput("")
+    setNewPasswordInput("")
+    setConfirmNewPasswordInput("")
+    toast({ title: "Password changed", description: result.message || "Password changed successfully.", variant: "default" })
+  }
+
   const normalizeId = (id: User["id"]) => String(id)
 
   const getInitials = (name: string) => {
@@ -236,6 +273,10 @@ export default function SettingsPage() {
     const matchesStatus = statusFilter === "all" ? true : u.status === statusFilter
     const matchesRole = roleFilter === "all" ? true : u.role === roleFilter
     return matchesQuery && matchesStatus && matchesRole
+  }).sort((a, b) => {
+    const aTime = new Date((a as any).created_date ?? (a as any).createdAt ?? 0).getTime()
+    const bTime = new Date((b as any).created_date ?? (b as any).createdAt ?? 0).getTime()
+    return bTime - aTime
   })
 
   const usersTotalPages = Math.max(1, Math.ceil(filteredUsers.length / usersPageSize))
@@ -260,6 +301,18 @@ export default function SettingsPage() {
     }
     setSelectedIds(next)
   }
+
+  const selectedIdList = Object.entries(selectedIds)
+    .filter(([, v]) => v)
+    .map(([id]) => id)
+  const selectedCount = selectedIdList.length
+  const selfIdNormalized = currentUserId != null ? String(currentUserId) : null
+  const bulkDeletableIds = selfIdNormalized
+    ? selectedIdList.filter((id) => id !== selfIdNormalized)
+    : selectedIdList
+  const bulkDeleteSkipsSelf = selectedCount > bulkDeletableIds.length
+
+  const clearUserSelection = () => setSelectedIds({})
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
@@ -314,6 +367,22 @@ export default function SettingsPage() {
               <ScrollText className="h-4 w-4" />
               Activity
             </button>
+
+            {!isAdmin && (
+              <button
+                type="button"
+                onClick={() => setSettingsTab("password")}
+                className={[
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  settingsTab === "password"
+                    ? "bg-green-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground",
+                ].join(" ")}
+              >
+                <KeyRound className="h-4 w-4" />
+                Password Change
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -391,6 +460,29 @@ export default function SettingsPage() {
                     </Select>
                   </div>
                 </div>
+
+                {selectedCount > 0 && (
+                  <div className="flex flex-col gap-3 rounded-md border bg-muted/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                    <p className="text-sm font-medium text-foreground">
+                      {selectedCount} user{selectedCount === 1 ? "" : "s"} selected
+                    </p>
+                    <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+                      <Button type="button" variant="link" className="h-auto p-0 text-foreground" onClick={clearUserSelection}>
+                        Clear selection
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        className="gap-2"
+                        onClick={() => setBulkDeleteOpen(true)}
+                      >
+                        <Trash2 className="h-4 w-4" />
+                        Delete selected
+                      </Button>
+                    </div>
+                  </div>
+                )}
 
                 <div className="rounded-md border">
                   <Table>
@@ -821,6 +913,86 @@ export default function SettingsPage() {
                 >
                   {isDeletingUser ? "Deleting..." : "Delete"}
                 </Button>
+                </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog
+            open={bulkDeleteOpen}
+            onOpenChange={(open) => {
+              setBulkDeleteOpen(open)
+            }}
+          >
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Delete selected users</DialogTitle>
+                <DialogDescription>
+                  {bulkDeletableIds.length === 0 ? (
+                    <>You cannot delete your own account. Clear selection or choose other users.</>
+                  ) : (
+                    <>
+                      Permanently delete {bulkDeletableIds.length} user
+                      {bulkDeletableIds.length === 1 ? "" : "s"}? This cannot be undone.
+                      {bulkDeleteSkipsSelf ? (
+                        <span className="mt-2 block text-muted-foreground">
+                          Your account will be skipped and remain active.
+                        </span>
+                      ) : null}
+                    </>
+                  )}
+                </DialogDescription>
+              </DialogHeader>
+
+              <DialogFooter>
+                <Button type="button" variant="outline" onClick={() => setBulkDeleteOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  disabled={bulkDeletableIds.length === 0 || isBulkDeleting}
+                  onClick={async () => {
+                    if (bulkDeletableIds.length === 0) {
+                      toast({
+                        title: "Nothing to delete",
+                        description: "You cannot delete your own account.",
+                        variant: "destructive",
+                      })
+                      return
+                    }
+                    setIsBulkDeleting(true)
+                    try {
+                      for (const idStr of bulkDeletableIds) {
+                        const res = await deleteUser(idStr)
+                        if (!res.success) {
+                          toast({
+                            title: "Error",
+                            description: res.message || `Failed to delete user ${idStr}`,
+                            variant: "destructive",
+                          })
+                          setIsBulkDeleting(false)
+                          return
+                        }
+                      }
+                      const fetched = await getUsers()
+                      setUsers(fetched)
+                      clearUserSelection()
+                      setBulkDeleteOpen(false)
+                      toast({
+                        title: "Deleted",
+                        description:
+                          bulkDeletableIds.length === 1
+                            ? "1 user deleted successfully."
+                            : `${bulkDeletableIds.length} users deleted successfully.`,
+                        variant: "default",
+                      })
+                    } finally {
+                      setIsBulkDeleting(false)
+                    }
+                  }}
+                >
+                  {isBulkDeleting ? "Deleting..." : "Delete selected"}
+                </Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>
@@ -1162,6 +1334,60 @@ export default function SettingsPage() {
               )}
             </div>
           )}
+        </div>
+      )}
+
+      {!isAdmin && settingsTab === "password" && (
+        <div className="space-y-6">
+          <div className="rounded-2xl border bg-white/60 shadow-sm p-6 space-y-4">
+            <div>
+              <h3 className="text-xl font-semibold tracking-tight">Change Password</h3>
+              <p className="text-sm text-muted-foreground">Update your password using your current password.</p>
+            </div>
+            <form className="grid grid-cols-1 md:grid-cols-2 gap-4" onSubmit={handleSelfPasswordChange}>
+              <div className="space-y-2 md:col-span-2">
+                <Label htmlFor="currentPasswordInput">Current Password</Label>
+                <Input
+                  id="currentPasswordInput"
+                  type="password"
+                  value={currentPasswordInput}
+                  onChange={(e) => setCurrentPasswordInput(e.target.value)}
+                  placeholder="Enter current password"
+                  autoComplete="current-password"
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="newPasswordInput">New Password</Label>
+                <Input
+                  id="newPasswordInput"
+                  type="password"
+                  value={newPasswordInput}
+                  onChange={(e) => setNewPasswordInput(e.target.value)}
+                  placeholder="Enter new password"
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="confirmNewPasswordInput">Confirm New Password</Label>
+                <Input
+                  id="confirmNewPasswordInput"
+                  type="password"
+                  value={confirmNewPasswordInput}
+                  onChange={(e) => setConfirmNewPasswordInput(e.target.value)}
+                  placeholder="Confirm new password"
+                  autoComplete="new-password"
+                  required
+                />
+              </div>
+              <div className="md:col-span-2 flex justify-end">
+                <Button type="submit" className="bg-green-600 hover:bg-green-700" disabled={isChangingPassword}>
+                  {isChangingPassword ? "Updating..." : "Change Password"}
+                </Button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
     </div>

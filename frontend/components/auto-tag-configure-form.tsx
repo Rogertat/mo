@@ -1529,25 +1529,25 @@ export function AutoTagConfigureForm({
           {isDeployLockedForUser && (
             <Card className="border-amber-300 bg-amber-50">
               <CardContent className="pt-6">
-                <p className="text-sm text-amber-900 font-medium">
-                  Deploy is available as a paid feature for this user account. You can review and fill details, but submit/save/implement actions are locked until payment unlock.
+                <p className="text-sm text-amber-900 font-medium text-center leading-relaxed break-words">
+                  This feature is available under licensed plans. Please contact administrator (truemeasure.support@xerago.com) to activate access.
                 </p>
               </CardContent>
             </Card>
           )}
 
-          {/* Project Summary */}
+          {/* Website Summary */}
           {project && (
             <>
               <Card>
                 <CardHeader>
-                  <CardTitle>Project Summary</CardTitle>
-                  <CardDescription>Overview of the selected project for tag configuration.</CardDescription>
+                  <CardTitle>Website Summary</CardTitle>
+                  <CardDescription>Overview of the selected website for tag configuration.</CardDescription>
                 </CardHeader>
                 <CardContent>
                   <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
                     <div>
-                      <p className="text-sm text-muted-foreground">Project Name</p>
+                      <p className="text-sm text-muted-foreground">Website Name</p>
                       <p className="font-medium">{project.name}</p>
                     </div>
                     <div>
@@ -2433,7 +2433,7 @@ export function AutoTagConfigureForm({
           position="floating"
           showDontShowAgain={true}
         >
-          Connect your analytics platform and configure tag properties for this project. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.
+          Connect your analytics platform and configure tag properties for this website. You'll only need to do this once, as this setup is a one-time task. The setup happens once, but you're free to make updates later from the Settings menu.
         </TipCard>
       )}
     </div>

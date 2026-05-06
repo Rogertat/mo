@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import {
   Dialog,
   DialogContent,
@@ -27,9 +27,13 @@ export function AuditDepthDialog({ open, onClose, onConfirm, projectName, defaul
   const [selectedDepth, setSelectedDepth] = useState("single")
   const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "adobe_launch")
   const [isAdminUser, setIsAdminUser] = useState<boolean>(false)
-  const resolvedAllowedAuditTypes = (Array.isArray(allowedAuditTypes) && allowedAuditTypes.length > 0)
-    ? Array.from(new Set(allowedAuditTypes))
-    : ["adobe_launch", "aep_websdk", "gtm"]
+  const resolvedAllowedAuditTypes = useMemo(
+    () =>
+      (Array.isArray(allowedAuditTypes) && allowedAuditTypes.length > 0)
+        ? Array.from(new Set(allowedAuditTypes))
+        : ["adobe_launch", "aep_websdk", "gtm"],
+    [allowedAuditTypes]
+  )
   const isPlatformLocked = resolvedAllowedAuditTypes.length === 1
 
   useEffect(() => {
