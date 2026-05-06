@@ -402,6 +402,71 @@ class ComprehensiveAuditService:
                     urls_to_process = urls_to_process[:url_limit]
                     audit_logger.info(f"Limited explicit URL list to {url_limit} URLs as per audit depth")
 
+                # If the explicit list is smaller than the requested depth, expand via crawling.
+                # This is important for "re-audit": the previous audit's stored requested_urls
+                # might be short (e.g., only the start URL), so the UI expects depth (10/25)
+                # to result in more pages scanned.
+                if audit_depth_normalized != "single" and len(urls_to_process) < url_limit:
+                    audit_logger.info(
+                        f"Explicit URL list ({len(urls_to_process)}) smaller than requested depth cap ({url_limit}); attempting expansion via crawling."
+                    )
+                    if crawl_page is not None:
+                        try:
+                            await websocket_manager.send_audit_status_update(audit_session_id, {
+                                "status": "RUNNING",
+                                "progress_percentage": 0,
+                                "current_activity": "Expanding URL list for requested page depth...",
+                                "url": url,
+                            })
+
+                            # Ensure URL has protocol for crawling
+                            crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
+
+                            discovery_limit = (
+                                5000
+                                if audit_depth_normalized == "all"
+                                else max(url_limit * 10, 200)
+                            )
+
+                            audit_logger.info(
+                                f"Crawling {crawl_url} to discover additional URLs (discovery_limit={discovery_limit}, cap={url_limit})"
+                            )
+                            discovered_urls = await crawl_page(
+                                crawl_url,
+                                audit_logger=audit_logger,
+                                max_links=discovery_limit,
+                            )
+                            normalized_discovered = [self._normalize_url(u) for u in discovered_urls]
+
+                            candidate_list = list(OrderedDict.fromkeys(urls_to_process + normalized_discovered))
+
+                            try:
+                                urls_after_reachability = await _filter_deduped_urls_by_reachability(
+                                    candidate_list,
+                                    url_limit,
+                                    audit_logger,
+                                )
+                            except Exception as reachability_error:
+                                audit_logger.error(
+                                    "Expansion reachability filter failed; using candidates without filter. error=%s",
+                                    reachability_error,
+                                )
+                                urls_after_reachability = candidate_list
+
+                            urls_to_process = (
+                                urls_after_reachability[:url_limit]
+                                if len(urls_after_reachability) > url_limit
+                                else urls_after_reachability
+                            )
+
+                            audit_logger.info(
+                                f"Expanded URL list size: {len(urls_to_process)} (requested cap={url_limit})"
+                            )
+                        except Exception as expand_error:
+                            audit_logger.error(f"URL expansion via crawling failed: {str(expand_error)}. Keeping explicit list.")
+                    else:
+                        audit_logger.warning("URL crawler dependency unavailable; cannot expand explicit URL list.")
+
                 audit_logger.info(
                     f"Will process {len(urls_to_process)} explicit URL(s): "
                     f"{[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}"
