@@ -1069,14 +1069,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <span className="truncate text-sm">{url}</span>
           </div>
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">
+        <TableCell className="text-center break-words">
           {getDetectedToolsLabel(project)}
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">
+        <TableCell className="text-center break-words">
           {getSelectedToolLabel(project)}
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
-        <TableCell className="whitespace-nowrap text-center">--</TableCell>
+        <TableCell className="text-center">{project.project_platform || 'Web'}</TableCell>
+        <TableCell className="text-center">--</TableCell>
         <TableCell className="text-center">--</TableCell>
         <TableCell className="text-center">
           <Badge variant="secondary" className="bg-gray-100 text-gray-700">Yet to start</Badge>
@@ -1084,7 +1084,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center">
           <span className="text-sm text-muted-foreground">--</span>
         </TableCell>
-        <TableCell className="text-center">
+        <TableCell className="text-center sticky right-0 bg-white z-10 border-l">
           <div className="flex gap-2 justify-center">
             <Button 
               size="sm" 
@@ -1141,14 +1141,14 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </button>
           </div>
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">
+        <TableCell className="text-center break-words">
           {getDetectedToolsLabel(project)}
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">
+        <TableCell className="text-center break-words">
           {getSelectedToolLabel(project)}
         </TableCell>
-        <TableCell className="whitespace-nowrap text-center">{project.project_platform || 'Web'}</TableCell>
-        <TableCell className="whitespace-nowrap text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
+        <TableCell className="text-center">{project.project_platform || 'Web'}</TableCell>
+        <TableCell className="text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
         <TableCell className="text-center">
           {renderHealthScoreCell(project)}
         </TableCell>
@@ -1167,7 +1167,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center">
           {renderAuditResultButton(project)}
         </TableCell>
-        <TableCell className="text-center">
+        <TableCell className="text-center sticky right-0 bg-white z-10 border-l">
           <div className="flex gap-2 justify-center">
             <Button 
               size="sm" 
@@ -1576,15 +1576,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           </div>
         </div>
         <div className="rounded-md border border-gray-200">
-          <Table>
+          <Table className="table-fixed">
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[200px] text-center">Website Name</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Detected Tools</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Selected Tool</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Platform</TableHead>
-                <TableHead className="whitespace-nowrap text-center">Created On</TableHead>
-              <TableHead className="text-center">
+                <TableHead className="w-[16%] text-center">Website Name</TableHead>
+                <TableHead className="w-[14%] text-center">Detected Tools</TableHead>
+                <TableHead className="w-[14%] text-center">Selected Tool</TableHead>
+                <TableHead className="w-[8%] text-center">Platform</TableHead>
+                <TableHead className="w-[10%] text-center">Created On</TableHead>
+              <TableHead className="w-[10%] text-center">
                 <button
                   type="button"
                   className="inline-flex items-center gap-1 mx-auto"
@@ -1603,9 +1603,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   )}
                 </button>
               </TableHead>
-                <TableHead className="text-center">Audit Status</TableHead>
-                <TableHead className="text-center">Result</TableHead>
-                <TableHead className="text-center">Actions</TableHead>
+                <TableHead className="w-[10%] text-center">Audit Status</TableHead>
+                <TableHead className="w-[8%] text-center">Result</TableHead>
+                <TableHead className="w-[20%] text-center sticky right-0 bg-gray-50 z-20 border-l">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
