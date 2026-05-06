@@ -172,7 +172,8 @@ export default function SignupPage() {
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result.detail || "Form submission failed");
 
-      const successMessage = result.message || "Form submitted. Admin will verify and get back to you.";
+      const successMessage =
+        "The admin team will verify your request and share your login credentials to your registered email address once approved. Please wait.";
       setSuccessPopupMessage(successMessage);
       setSuccessPopupOpen(true);
     } catch (err: any) {

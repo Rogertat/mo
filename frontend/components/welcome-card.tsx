@@ -23,7 +23,7 @@ export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedC
   // Force render all cards - ensure they're always visible
   const cards = [
     { 
-      label: 'Active Projects', 
+      label: 'Active Websites',
       value: counts.total_projects, 
       icon: Activity, 
       bgColor: 'bg-blue-100', 
@@ -56,7 +56,7 @@ export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedC
     <div className="space-y-6 w-full">
       <div className="flex flex-col space-y-2">
         <p className="text-muted-foreground">
-          Overview of your projects and recent activities. Manage your entire data strategy from one unified dashboard.
+          Overview of your recent activities. Manage your entire data strategy from one unified dashboard.
         </p>
       </div>
 

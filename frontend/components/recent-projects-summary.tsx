@@ -226,7 +226,7 @@ export function RecentProjectsSummary({
     <div className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-lg font-semibold">Tracking Dashboard</h3>
+          <h3 className="text-lg font-semibold">Your Website List</h3>
           <p className="text-sm text-muted-foreground">
             Showing {paginatedProjects.length} of {filteredAndSortedProjects.length} projects
             {safeProjects.length !== filteredAndSortedProjects.length && (
