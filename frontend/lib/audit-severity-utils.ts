@@ -7,7 +7,7 @@ export function getDarkSeverityForCategory(
   status: string | undefined
 ): AuditSeverityLabel {
   const normalizedStatus = String(status || "").toUpperCase()
-  if (normalizedStatus !== "FAIL" && normalizedStatus !== "WARN") return "NA"
+  if (normalizedStatus !== "FAIL" && normalizedStatus !== "WARN" && normalizedStatus !== "ORPHAN") return "NA"
 
   const normalizedCategory = String(category || "").trim().toLowerCase()
   if (
