@@ -14,6 +14,7 @@ export interface Project {
   platform: string
   domain: string
   analyticsTool: string
+  detectedTools?: string
   stage: ProjectStage
   status: ProjectStatus
   xdrStatus: number
@@ -808,6 +809,7 @@ function transformApiProject(apiProject: any): Project {
     platform: apiProject.project_platform || apiProject.platform,
     domain: apiProject.project_domain_url || apiProject.domain,
     analyticsTool: apiProject.project_analytics_tool || apiProject.analyticsTool,
+    detectedTools: apiProject.project_detected_tools || apiProject.detectedTools,
     stage: mappedStage,
     status: mappedStatus,
     createdDate: apiProject.created_date || apiProject.createdDate,

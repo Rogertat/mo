@@ -8,7 +8,6 @@ import {
   AlertCircle,
   XCircle,
   ArrowLeft,
-  FileDown,
   ScrollText,
   Code2,
   FormInput,
@@ -26,12 +25,6 @@ import {
   EyeOff,
 } from "lucide-react"
 import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu"
-import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
@@ -46,14 +39,6 @@ import {
   AnalyticsPresenceScenario,
   formatAuditDate
 } from "@/lib/audit-api"
-import {
-  transformAuditData,
-  generateCSVReport,
-  generateXLSXReport,
-  generatePDFReport,
-  downloadFile,
-  generateFilename,
-} from "@/lib/audit-export-utils"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
@@ -287,8 +272,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const ISSUE_LIST_PAGE_SIZE = 10
   const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
-  const downloadButtonRef = React.useRef<HTMLButtonElement>(null)
-  const [dropdownWidth, setDropdownWidth] = useState<number | undefined>(undefined)
   const [hasMultipleAudits, setHasMultipleAudits] = useState<boolean>(false)
 
   // Load Define Goals contract (if projectId present) for Johari classification
@@ -400,16 +383,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     [isExpectedScenario]
   )
 
-  // Helper: Find matching benefit for a recommendation
-  const findMatchingBenefit = (recLower: string, benefitMap: Record<string, string>, seenBenefits: Set<string>): string | null => {
-    for (const [key, benefit] of Object.entries(benefitMap)) {
-      if (recLower.includes(key) && !seenBenefits.has(benefit)) {
-        return benefit;
-      }
-    }
-    return null;
-  };
-
   const getScenarioImpact = (
     category: string,
     scenarioId: string | undefined,
@@ -440,17 +413,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const fallback = CATEGORY_IMPACT[category]
     return fallback || DEFAULT_IMPACT
   }
-
-  // Helper: Get default benefits when no matches found
-  const getDefaultBenefits = (recommendations: string[]): string[] => {
-    const benefits: string[] = [];
-    benefits.push('Implementing these recommendations will improve your analytics data quality');
-    benefits.push('Better analytics implementation leads to more accurate business insights');
-    if (recommendations.length > 3) {
-      benefits.push('Comprehensive improvements will enhance overall tracking reliability');
-    }
-    return benefits;
-  };
 
   // Transform recommendation text based on audit type
   const transformRecommendationForAuditType = (rec: string, auditType?: string): string => {
@@ -500,72 +462,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     
     return transformed;
   };
-
-  // Recommendation to Benefit mapping
-  const getBenefitsFromRecommendations = (recommendations: string[]): string[] => {
-    const benefitMap: Record<string, string> = {
-      // Analytics code presence
-      'analytics code': 'Improved data accuracy and comprehensive tracking across all pages',
-      'appmeasurement': 'Enhanced analytics coverage ensuring all user interactions are captured',
-      'launch': 'Better tag management with centralized control and easier updates',
-      'dtm': 'Streamlined tag deployment and reduced implementation errors',
-      
-      // 404 Error Tagging
-      '404': 'Better error tracking helps identify broken links and improve user experience',
-      'error page': 'Enhanced error monitoring enables faster issue resolution and reduced bounce rates',
-      'error tagging': 'Improved understanding of user pain points leading to better site navigation',
-      
-      // Multiple Report Suite
-      'report suite': 'Optimized data collection reduces redundancy and improves reporting efficiency',
-      'rsid': 'Better data organization enables more accurate cross-property analysis',
-      'multiple report': 'Consolidated reporting provides clearer insights and reduces data fragmentation',
-      
-      // Button Click Tracking
-      'button click': 'Enhanced conversion tracking helps optimize user journey and improve ROI',
-      'click tracking': 'Better understanding of user interactions enables data-driven design decisions',
-      'cta': 'Improved call-to-action performance measurement leads to higher conversion rates',
-      
-      // Scroll Depth
-      'scroll': 'Better content engagement metrics help optimize page layout and content placement',
-      'scroll depth': 'Enhanced user behavior insights enable content optimization and improved engagement',
-      
-      // Form Tracking
-      'form': 'Improved form analytics helps identify drop-off points and optimize conversion funnels',
-      'form tracking': 'Better form performance insights enable optimization of user experience',
-      'form complete': 'Enhanced conversion tracking helps measure and improve form completion rates',
-      'form error': 'Better error tracking enables faster issue resolution and improved user experience',
-      
-      // General recommendations
-      'health score': 'Improved analytics implementation leads to more reliable data and better business decisions',
-      'health needs improvement': 'Enhanced analytics setup provides better insights for strategic planning',
-      'optimize': 'Performance optimization reduces page load time and improves user experience',
-      'performance': 'Better performance leads to improved user satisfaction and higher conversion rates',
-      'error handling': 'Robust error handling ensures data reliability and prevents tracking gaps',
-      'gdpr': 'Compliance with data privacy regulations builds user trust and avoids legal issues',
-      'consent': 'Proper consent management ensures legal compliance and maintains user trust',
-      'monitoring': 'Regular monitoring helps catch issues early and maintain analytics accuracy',
-      'maintenance': 'Ongoing maintenance ensures analytics setup remains optimal and data quality stays high',
-    }
-
-    const benefits: string[] = []
-    const seenBenefits = new Set<string>()
-
-    recommendations.forEach((rec) => {
-      const recLower = rec.toLowerCase()
-      const benefit = findMatchingBenefit(recLower, benefitMap, seenBenefits)
-      if (benefit) {
-        benefits.push(benefit)
-        seenBenefits.add(benefit)
-      }
-    })
-
-    // If no specific matches found, add general benefits
-    if (benefits.length === 0 && recommendations.length > 0) {
-      return getDefaultBenefits(recommendations)
-    }
-
-    return benefits
-  }
 
   // Fetch audit data on mount
   useEffect(() => {
@@ -914,47 +810,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       return raw ?? '/';
     }
   };
-
-  const handleDownloadReport = async (format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
-    if (!auditData) {
-      alert('No audit data available to download');
-      return;
-    }
-
-    try {
-      // Transform audit data to unified format
-      const exportData = transformAuditData(
-        auditData,
-        scenariosForDisplay,
-        categoryIssues,
-        getSourceUrlForScenario,
-        auditMetrics.totalPagesScanned,
-        auditMetrics.totalIssuesFound
-      );
-
-      // Generate report based on format
-      let blob: Blob;
-      if (format === 'csv') {
-        blob = generateCSVReport(exportData);
-      } else if (format === 'xlsx') {
-        blob = generateXLSXReport(exportData);
-      } else {
-        // PDF
-        blob = await generatePDFReport(exportData);
-      }
-
-      // Generate filename
-      const filename = generateFilename(auditData.url || '', format);
-
-      // Download file
-      downloadFile(blob, filename);
-      
-      console.log(`${format.toUpperCase()} report downloaded successfully`);
-    } catch (error) {
-      console.error(`Error generating ${format.toUpperCase()} report:`, error);
-      alert(`Failed to download ${format.toUpperCase()} report`);
-    }
-  }
 
   // PRD-based scoring function with detailed interpretation
   const getScoreStatus = (score: number) => {
@@ -1440,14 +1295,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     setIssueListPage(1)
   }, [urlGroups.length]);
 
-  // Match dropdown width to button width
-  useEffect(() => {
-    if (downloadButtonRef.current) {
-      const width = downloadButtonRef.current.offsetWidth;
-      setDropdownWidth(width);
-    }
-  }, []);
-
   const issueListTotalPages = React.useMemo(() => {
     return Math.max(1, Math.ceil(urlGroups.length / ISSUE_LIST_PAGE_SIZE))
   }, [urlGroups.length])
@@ -1602,14 +1449,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     };
   }, [auditData, trackingIds, urlGroups]);
 
-  // Compute benefits from recommendations
-  const computedBenefits = React.useMemo(() => {
-    if (!auditData?.recommendations || auditData.recommendations.length === 0) {
-      return []
-    }
-    return getBenefitsFromRecommendations(auditData.recommendations)
-  }, [auditData?.recommendations])
-
   const johariCounts = React.useMemo(() => {
     const allRows = urlGroups.flatMap((ug: any) =>
       (ug.allCategories || []).flatMap((cat: any) =>
@@ -1696,9 +1535,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 </Button>
               ) : null}
             </div>
-            <p className="text-sm text-gray-600 mb-0">
-              Complete analysis of your website's analytics implementation
-            </p>
           </div>
         </div>
 
@@ -1711,7 +1547,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         </div>
       ) : null}
 
-      {/* Row 1: Analytic score, Audit Summary, Benefits (single row) + Fix Now */}
+      {/* Row 1: Analytic score and Audit Summary (single row) + Heal Now */}
       <div className="mb-4">
         <div className="mb-3 flex items-center justify-end">
           {overallScore !== null && overallScore <= 90 && (
@@ -1754,7 +1590,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     }
                   }}
                 >
-                  Fix Now
+                  Heal Now
                 </Button>
               ) : overallScore <= 50 ? (
                 <Button
@@ -1776,7 +1612,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
                   }}
                 >
-                  Design Now
+                  Heal Now
                 </Button>
               ) : null}
               <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none" />
@@ -1784,7 +1620,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           )}
         </div>
 
-        <div className="grid gap-3 xl:grid-cols-[220px_minmax(260px,1fr)_minmax(260px,1fr)] items-stretch">
+        <div className="grid gap-3 xl:grid-cols-[220px_minmax(260px,1fr)] items-stretch">
         {/* Analytic score */}
         <Card className="h-[200px] min-w-0">
           <CardContent className="px-4 pb-3 pt-2 h-full flex flex-col">
@@ -1827,11 +1663,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   {scoreStatus.label}
                 </Badge>
 
-                {scoreStatus.description && (
-                  <p className="mb-0 px-2 text-center text-[10px] leading-tight text-gray-600 break-words">
-                    {scoreStatus.description}
-                  </p>
-                )}
               </div>
             </div>
           </CardContent>
@@ -1852,79 +1683,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <span className="text-sm font-semibold text-red-600">{auditMetrics.totalIssuesFound}</span>
             </div>
             <div className="flex items-center justify-between">
-              <span className="text-sm text-gray-600">Last Audit</span>
+              <span className="text-sm text-gray-600">Audited On</span>
               <span className="text-xs font-semibold text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
             </div>
           </CardContent>
         </Card>
 
-        {/* Benefits */}
-        <Card className="h-[200px] flex flex-col min-w-0">
-          <CardHeader className="pb-3 pt-3">
-            <CardTitle className="text-base font-bold">Benefits</CardTitle>
-          </CardHeader>
-          <CardContent className="flex-1 overflow-hidden pt-0">
-            <div className="h-full overflow-y-auto space-y-2 pr-2 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-              {computedBenefits.length > 0 ? (
-                computedBenefits.map((benefit: string, idx: number) => (
-                  <div key={`benefit-${idx}-${benefit.substring(0, 20)}`} className="flex gap-2 rounded-lg border border-green-200 bg-green-50 p-2">
-                    <TrendingUp className="h-3.5 w-3.5 flex-shrink-0 text-green-600 mt-0.5" />
-                    <div className="text-xs text-green-700 leading-snug break-words min-w-0 flex-1">{benefit}</div>
-                  </div>
-                ))
-              ) : (
-                <div className="text-xs text-gray-500">No benefits available.</div>
-              )}
-            </div>
-          </CardContent>
-        </Card>
         </div>
       </div>
 
-      {/* Row 2: Analytical Issues by Category (full width) */}
-      <Card className="mb-4">
-        <CardContent className="p-2.5">
-          <div className="flex items-center justify-between mb-1">
-            <h2 className="text-sm font-bold text-gray-900">Analytical Issues by Category</h2>
-          </div>
-          <p className="mb-2 text-xs text-gray-600">Each card shows the number of issues found in that category.</p>
-          <div className="grid gap-2 md:grid-cols-3 auto-rows-auto items-stretch">
-            {dynamicIssueCategories.map((category) => {
-              const Icon = category.icon
-              return (
-                <Card
-                  key={category.name}
-                  className="cursor-pointer transition-shadow hover:shadow-md h-full min-h-[48px] max-h-[48px]"
-                >
-                  <CardContent className="px-2.5 py-1.5 h-full flex items-center">
-                    <div className="flex flex-row items-center gap-2 w-full">
-                      <div className={`flex h-6 w-6 items-center justify-center rounded-lg flex-shrink-0 ${category.color}`}>
-                        <Icon className="h-3.5 w-3.5" />
-                      </div>
-                      <div className="flex flex-col justify-center min-w-0 flex-1">
-                        <p className="text-[11px] font-medium text-gray-700 line-clamp-2 leading-tight">
-                          {category.name}
-                        </p>
-                        <div
-                          className="mt-0.5 flex items-baseline gap-1"
-                          title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}
-                        >
-                          <span className="text-xs font-semibold text-gray-900">{category.count}</span>
-                          <span className="text-[9px] text-gray-600">
-                            {category.count === 1 ? 'issue' : 'issues'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              )
-            })}
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Row 3: Issue List - Full Width with Lazy Loading */}
+      {/* Row 2: Issue List - Full Width with Lazy Loading */}
       <Card>
         <CardHeader>
           <div className="flex items-center justify-between">
@@ -1933,33 +1701,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               <Button variant="outline" size="sm" onClick={toggleAllUrls}>
                 {areAllExpanded ? "Collapse All" : "Expand All"}
               </Button>
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button ref={downloadButtonRef} size="sm" className="bg-green-600 hover:bg-green-700">
-                    <FileDown className="mr-2 h-4 w-4" />
-                    Download Report
-                    <ChevronDown className="ml-2 h-4 w-4" />
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent 
-                  align="end" 
-                  style={dropdownWidth ? { width: `${dropdownWidth}px` } : undefined}
-                  className="min-w-[var(--radix-dropdown-menu-trigger-width)]"
-                >
-                  <DropdownMenuItem onClick={() => handleDownloadReport('csv')}>
-                    <FileDown className="mr-2 h-4 w-4" />
-                    Download as CSV
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => handleDownloadReport('xlsx')}>
-                    <FileDown className="mr-2 h-4 w-4" />
-                    Download as Excel
-                  </DropdownMenuItem>
-                  <DropdownMenuItem onClick={() => handleDownloadReport('pdf')}>
-                    <FileDown className="mr-2 h-4 w-4" />
-                    Download as PDF
-                  </DropdownMenuItem>
-                </DropdownMenuContent>
-              </DropdownMenu>
             </div>
           </div>
         </CardHeader>
@@ -2113,8 +1854,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       <table className="w-full border-collapse">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[180px]">Category</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[140px]">Scenario ID</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[260px]">Scenario Title</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">Status</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[90px]">Severity</th>
@@ -2194,25 +1933,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                   className="border-b border-gray-100 hover:bg-gray-50"
                                 >
                                   <td className="px-4 py-3 align-top">
-                                    <Badge variant="outline" className="font-normal whitespace-nowrap">
-                                      {row.category}
-                                    </Badge>
-                                  </td>
-                                  <td className="px-4 py-3 align-top font-mono text-xs text-gray-700 whitespace-nowrap">
-                                    {row.scenario_id || '—'}
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <div className="text-[0.7rem] font-semibold text-gray-900 cursor-help">
+                                            {row.scenario_title || '—'}
+                                          </div>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-xs p-2 text-xs bg-gray-900 text-white z-50">
+                                          <p>Category: {row.category || 'N/A'}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
                                   </td>
                                   <td className="px-4 py-3 align-top">
-                                    <div className="text-sm font-semibold text-gray-900">
-                                      {row.scenario_title || '—'}
-                                    </div>
-                                  </td>
-                                  <td className="px-4 py-3 align-top">
-                                    <span className={`${statusClass} text-sm font-semibold whitespace-nowrap`}>
+                                    <span className={`${statusClass} text-[0.7rem] font-semibold whitespace-nowrap`}>
                                       {scenarioStatusDisplayLabel(row.status)}
                                     </span>
                                   </td>
                                   <td className="px-4 py-3 align-top">
-                                    <span className={`${severityClass} text-sm font-semibold whitespace-nowrap`}>
+                                    <span className={`${severityClass} text-[0.7rem] font-semibold whitespace-nowrap`}>
                                       {severity}
                                     </span>
                                   </td>
@@ -2220,7 +1960,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-sm text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
                                             {row.details || '—'}
                                           </div>
                                         </TooltipTrigger>
@@ -2234,7 +1974,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-sm text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
                                             {row.recommendation || '—'}
                                           </div>
                                         </TooltipTrigger>
@@ -2248,7 +1988,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-sm text-gray-700 line-clamp-3 cursor-help">
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help">
                                             {impact}
                                           </div>
                                         </TooltipTrigger>
@@ -2263,7 +2003,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={8} className="px-4 py-3">
+                                    <td colSpan={6} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios
@@ -2347,6 +2087,49 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               </div>
             </div>
           )}
+        </CardContent>
+      </Card>
+
+      {/* Row 3: Analytical Issues by Category (full width) */}
+      <Card className="mb-4">
+        <CardContent className="p-2.5">
+          <div className="flex items-center justify-between mb-1">
+            <h2 className="text-sm font-bold text-gray-900">Analytical Issues by Category</h2>
+          </div>
+          <p className="mb-2 text-xs text-gray-600">Each card shows the number of issues found in that category.</p>
+          <div className="grid gap-2 md:grid-cols-3 auto-rows-auto items-stretch">
+            {dynamicIssueCategories.map((category) => {
+              const Icon = category.icon
+              return (
+                <Card
+                  key={category.name}
+                  className="cursor-pointer transition-shadow hover:shadow-md h-full min-h-[48px] max-h-[48px]"
+                >
+                  <CardContent className="px-2.5 py-1.5 h-full flex items-center">
+                    <div className="flex flex-row items-center gap-2 w-full">
+                      <div className={`flex h-6 w-6 items-center justify-center rounded-lg flex-shrink-0 ${category.color}`}>
+                        <Icon className="h-3.5 w-3.5" />
+                      </div>
+                      <div className="flex flex-col justify-center min-w-0 flex-1">
+                        <p className="text-[11px] font-medium text-gray-700 line-clamp-2 leading-tight">
+                          {category.name}
+                        </p>
+                        <div
+                          className="mt-0.5 flex items-baseline gap-1"
+                          title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}
+                        >
+                          <span className="text-xs font-semibold text-gray-900">{category.count}</span>
+                          <span className="text-[9px] text-gray-600">
+                            {category.count === 1 ? 'issue' : 'issues'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  </CardContent>
+                </Card>
+              )
+            })}
+          </div>
         </CardContent>
       </Card>
 

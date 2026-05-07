@@ -671,7 +671,8 @@ export default function AuditPage() {
         `&auditId=${result.audit_id ?? ""}` +
         `&auditSessionId=${result.audit_session_id ?? ""}` +
         `&auditDepth=${encodeURIComponent(auditDepth)}` +
-        `&auditType=${encodeURIComponent(auditType)}`
+        `&auditType=${encodeURIComponent(auditType)}` +
+        `&manualUrlCount=${encodeURIComponent(String(urls.length))}`
       navigate(auditPageUrl)
     } catch (err) {
       console.error("Error running URL-list re-audit:", err)
@@ -892,8 +893,8 @@ export default function AuditPage() {
   }, [currentAuditId, handleCompletionNavigation, loadProjects])
 
   return (
-    <div className="flex h-screen overflow-hidden">
-      <main className="flex-1 overflow-x-hidden overflow-y-auto h-full">
+    <div className="flex min-h-full">
+      <main className="flex-1 overflow-x-hidden">
                {view === "dashboard" && (
                  <AuditDashboard 
                    onStartAudit={handleStartAudit} 

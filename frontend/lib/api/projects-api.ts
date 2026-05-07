@@ -20,6 +20,7 @@ export interface Project {
   project_qa_url?: string;  // QA URL
   project_environment: string;
   project_analytics_tool: string;
+  project_detected_tools?: string;
   has_details?: boolean;
   industry_name?: string;
   name?: string; // For grid view compatibility
@@ -32,6 +33,7 @@ export interface CreateProjectData {
   devUrl?: string;
   qaUrl?: string;
   analyticsTool?: string;
+  detectedTools?: string;
   description?: string;
   industry?: string;
   industryId?: number;
@@ -149,6 +151,9 @@ export class ProjectsApi {
     }
     if (projectData.analyticsTool !== undefined) {
       formattedData.project_analytics_tool = projectData.analyticsTool
+    }
+    if (projectData.detectedTools !== undefined) {
+      formattedData.project_detected_tools = projectData.detectedTools
     }
     if (projectData.description !== undefined) {
       formattedData.project_description = projectData.description

@@ -993,10 +993,51 @@ class ComprehensiveAuditService:
                     except Exception as cleanup_error:
                         audit_logger.error(f"Error during shared browser cleanup: {cleanup_error}")
             
-            # Check if audit was cancelled before saving - if so, skip all database updates
+            # Check if audit was cancelled before saving - if so, do NOT overwrite the CANCELLED
+            # status or scenario rows, but still persist any URL-level metadata we discovered
+            # (expanded crawl URLs, partial successful URLs, audit_type, etc.) so the Re-audit
+            # dialog and exports can rehydrate what the user actually requested.
             if self.is_audit_cancelled(audit_session_id):
-                audit_logger.info("Audit was cancelled - skipping database save to preserve CANCELLED status")
-                # Return early without saving anything
+                audit_logger.info("Audit was cancelled - preserving CANCELLED status; merging URL metadata only")
+                try:
+                    from sqlmodel import select
+                    with get_db_session() as cancel_db:
+                        cancel_stmt = select(AnalyticsPresenceAuditDB).where(
+                            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                        )
+                        cancel_audit = cancel_db.exec(cancel_stmt).first()
+                        if cancel_audit is not None:
+                            existing_td = dict(cancel_audit.technical_details or {})
+                            # Merge: prefer the richer (longer) requested_urls list to keep
+                            # whatever the user/crawl produced, never shrinking what was already saved.
+                            new_requested = list(technical_details.get("requested_urls") or [])
+                            old_requested = list(existing_td.get("requested_urls") or [])
+                            merged_requested = (
+                                new_requested if len(new_requested) >= len(old_requested) else old_requested
+                            )
+                            existing_td["requested_urls"] = merged_requested
+                            existing_td["multi_url_analysis"] = len(merged_requested) > 1
+                            if technical_details.get("audit_type"):
+                                existing_td["audit_type"] = technical_details["audit_type"]
+                            if technical_details.get("successful_urls"):
+                                existing_td["successful_urls"] = technical_details["successful_urls"]
+                            if technical_details.get("failed_urls"):
+                                existing_td["failed_urls"] = technical_details["failed_urls"]
+                            if technical_details.get("per_url_details"):
+                                existing_td["per_url_details"] = technical_details["per_url_details"]
+                            existing_td["cancelled_during_run"] = True
+                            cancel_audit.technical_details = existing_td
+                            cancel_db.add(cancel_audit)
+                            cancel_db.commit()
+                            audit_logger.info(
+                                "Cancelled audit metadata merged: %s requested URL(s) preserved",
+                                len(merged_requested),
+                            )
+                except Exception as cancel_persist_error:
+                    audit_logger.error(
+                        "Failed to merge URL metadata into cancelled audit row: %s",
+                        cancel_persist_error,
+                    )
                 return audit_data
             
             # Use retry mechanism for database operations

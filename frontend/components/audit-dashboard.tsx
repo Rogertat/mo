@@ -200,6 +200,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     if (Array.isArray(storedTypes) && storedTypes.length > 0) {
       return formatDetectedAuditTypesLabel(storedTypes)
     }
+    if (project?.project_detected_tools) {
+      return String(project.project_detected_tools)
+    }
     return project?.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : "Not specified"
   }
 
@@ -1260,12 +1263,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <div>
           <div className="flex items-center space-x-2">
             <h2 className="text-xl md:text-2xl font-bold tracking-tight">
-              Analytics Audit Dashboard
+               Audit Dashboard
             </h2>
           </div>
           <div className="flex items-center space-x-2 mt-1">
             <p className="text-sm text-muted-foreground">
-              Comprehensive Analytics presence detection and validation. Analyze, validate, and optimize your Analytics implementation across your website.
             </p>
           </div>
         </div>
@@ -1290,7 +1292,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <CardContent className="flex h-full flex-col p-5">
             <div className="flex items-center justify-between">
               <div className="text-h3 tracking-tight text-sm font-bold leading-5">
-                Completed
+                Audit Completed
               </div>
               <CheckCircle className="h-6 w-6 text-green-600" />
             </div>
@@ -1319,7 +1321,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <CardContent className="flex h-full flex-col p-5">
             <div className="flex items-center justify-between">
               <div className="text-h3 tracking-tight text-sm font-bold leading-5">
-                Yet to start
+                Audit Yet to Start
               </div>
               <Clock className="h-6 w-6 text-gray-600" />
             </div>
@@ -1348,7 +1350,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <CardContent className="flex h-full flex-col p-5">
             <div className="flex items-center justify-between">
               <div className="text-h3 tracking-tight text-sm font-bold leading-5">
-                Cancelled
+                Audit Cancelled
               </div>
               <XCircle className="h-6 w-6 text-orange-600" />
             </div>
@@ -1373,7 +1375,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <CardContent className="flex h-full flex-col p-5">
             <div className="flex items-center justify-between">
               <div className="text-h3 tracking-tight text-sm font-bold leading-5">
-                Action needed
+                Audit Action Needed
               </div>
               <AlertTriangle className="h-6 w-6 text-red-600" />
             </div>
@@ -1614,7 +1616,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <TableHead className="w-[14%] text-center">Detected Tools</TableHead>
                 <TableHead className="w-[14%] text-center">Selected Tool</TableHead>
                 <TableHead className="w-[8%] text-center">Platform</TableHead>
-                <TableHead className="w-[10%] text-center">Created On</TableHead>
+                <TableHead className="w-[10%] text-center">Audited On</TableHead>
               <TableHead className="w-[10%] text-center">
                 <button
                   type="button"
