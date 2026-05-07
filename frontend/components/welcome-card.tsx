@@ -56,7 +56,7 @@ export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedC
     <div className="space-y-6 w-full">
       <div className="flex flex-col space-y-2">
         <p className="text-muted-foreground">
-          Overview of your recent activities. Manage your entire data strategy from one unified dashboard.
+          Overview
         </p>
       </div>
 

@@ -13,7 +13,6 @@ import {
 } from "@/components/ui/table";
 import {
   CheckCircle,
-  AlertTriangle,
   Search,
   Filter,
   ArrowDownWideNarrow,
@@ -511,14 +510,13 @@ export default function AutoTagPage() {
           </div>
           <div className="flex items-center space-x-2 mt-1">
             <p className="text-sm text-muted-foreground">
-              Automate full-site analytics tagging with zero manual effort
             </p>
           </div>
         </div>
       </div>
 
       {/* Stats Summary */}
-      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-2">
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
             <CardTitle className="text-sm font-medium">
@@ -530,21 +528,6 @@ export default function AutoTagPage() {
             <StatCardValue
               isLoading={isStatsLoading}
               value={autotagStats.auto_tags_initiated}
-              className="text-xl font-bold"
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">
-              Integration Errors
-            </CardTitle>
-            <AlertTriangle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <StatCardValue
-              isLoading={isStatsLoading}
-              value={autotagStats.integration_errors}
               className="text-xl font-bold"
             />
           </CardContent>
