@@ -53,6 +53,7 @@ from env_defaults import env_application_url, env_from_name, env_smtp_settings
 logger = logging.getLogger(__name__)
 
 _signup_otp_store: Dict[str, Dict[str, Any]] = {}
+_login_otp_store: Dict[str, Dict[str, Any]] = {}
 _must_change_password_users: Dict[int, bool] = {}
 
 # Constants to eliminate duplication
@@ -66,10 +67,35 @@ KPI_NOT_FOUND = "KPI not found"
 EMAIL_REGEX = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 MOBILE_REGEX = r"^\+?[0-9]{10,15}$"
 DOMAIN_REGEX = r"^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$"
+DISALLOWED_FREE_EMAIL_DOMAINS = {
+    "gmail.com",
+    "yahoomail.com",
+    "yahoo.com",
+    "ymail.com",
+    "outlook.com",
+    "hotmail.com",
+    "live.com",
+    "protonmail.com",
+    "gmx.com",
+    "zohomail.com",
+}
 
 
 def _is_admin(user: Optional[UserDB]) -> bool:
     return str(getattr(user, "role", "")).strip().lower() == "admin"
+
+
+def _is_allowed_organization_email(email: str) -> bool:
+    normalized_email = str(email or "").strip().lower()
+    if "@" not in normalized_email:
+        return False
+    domain = normalized_email.rsplit("@", 1)[1]
+    if not domain:
+        return False
+    for blocked_domain in DISALLOWED_FREE_EMAIL_DOMAINS:
+        if domain == blocked_domain or domain.endswith(f".{blocked_domain}"):
+            return False
+    return True
 
 
 def _generate_temp_password(length: int = 12) -> str:
@@ -1045,6 +1071,21 @@ def create_project(
                 detail=f"Only domain '{allowed_domain}' is allowed for your account",
             )
 
+    # Non-admin users can create only one active project.
+    if not _is_admin(current_user):
+        existing_user_project = db.query(ProjectDB).filter(
+            func.lower(func.trim(ProjectDB.owner)) == owner_value.strip().lower(),
+            ProjectDB.is_active == True
+        ).first()
+        if existing_user_project is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Project already created for this user. "
+                    "Only one project is allowed."
+                ),
+            )
+
     # Enforce uniqueness by production domain URL (canonical host)
     # Note: normalize_url strips scheme + leading www; we additionally compare only by stored canonical value.
     if domain_url:
@@ -1439,12 +1480,34 @@ def _send_signup_otp_email(email: str, otp: str, name: str) -> None:
     )
 
 
+def _send_login_otp_email(email: str, otp: str, name: str) -> None:
+    safe_name = str(name or "").strip() or "User"
+    _send_email(
+        to_email=email,
+        subject="TrueMeasure - Your Login OTP",
+        body=(
+            f"Hi {safe_name},\n\n"
+            "Your One-Time Password (OTP) to login is:\n\n"
+            f"{otp}\n\n"
+            "This OTP is valid for the next 10 minutes. Please do not share this code with anyone.\n\n"
+            "If you did not request this OTP, please ignore this email or contact support.\n\n"
+            "Regards,\n"
+            "TrueMeasure Support Team"
+        ),
+    )
+
+
 @router.post("/api/signup/send-otp", tags=["Signup"])
 def send_signup_otp(payload: Dict[str, Any] = Body(...)):
     email = str((payload or {}).get("email") or "").strip().lower()
     name = str((payload or {}).get("name") or "").strip()
     if not email or not re.match(EMAIL_REGEX, email):
         raise HTTPException(status_code=400, detail="Valid email is required")
+    if not _is_allowed_organization_email(email):
+        raise HTTPException(
+            status_code=400,
+            detail="Please use your organization email. Personal/free email providers are not allowed.",
+        )
 
     otp = f"{random.randint(0, 999999):06d}"
     expires_at = utc_now() + timedelta(minutes=10)
@@ -1454,12 +1517,11 @@ def send_signup_otp(payload: Dict[str, Any] = Body(...)):
     return {"message": "OTP sent successfully"}
 
 
-@router.post("/api/signup/submit", tags=["Signup"])
+@router.post("/api/signup/submit", response_model=TokenResponse, tags=["Signup"])
 def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
     data = payload or {}
     name = str(data.get("name") or "").strip()
     domain_name = _normalize_domain_like_input(str(data.get("domain_name") or "").strip()) or ""
-    mobile_number = str(data.get("mobile_number") or "").strip()
     email = str(data.get("email") or "").strip().lower()
     otp = str(data.get("otp") or "").strip()
 
@@ -1467,10 +1529,13 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
         raise HTTPException(status_code=400, detail="Name is required")
     if not domain_name or not re.match(DOMAIN_REGEX, domain_name):
         raise HTTPException(status_code=400, detail="Valid domain name is required")
-    if not mobile_number or not re.match(MOBILE_REGEX, mobile_number):
-        raise HTTPException(status_code=400, detail="Valid mobile number is required")
     if not email or not re.match(EMAIL_REGEX, email):
         raise HTTPException(status_code=400, detail="Valid email is required")
+    if not _is_allowed_organization_email(email):
+        raise HTTPException(
+            status_code=400,
+            detail="Please use your organization email. Personal/free email providers are not allowed.",
+        )
     if not otp or not re.match(r"^\d{6}$", otp):
         raise HTTPException(status_code=400, detail="Valid 6-digit OTP is required")
 
@@ -1485,44 +1550,117 @@ def submit_signup_form(payload: Dict[str, Any] = Body(...), db: Session = Depend
     if otp_record["otp"] != otp:
         raise HTTPException(status_code=400, detail="Invalid OTP")
 
-    _ensure_signup_request_schema(db)
-    pending_signup = db.exec(
-        select(SignupRequestDB).where(
-            func.lower(SignupRequestDB.email) == email,
-            SignupRequestDB.mobile_number == mobile_number,
-            SignupRequestDB.status == "pending",
-        )
+    existing_user = db.exec(
+        select(UserDB).where(func.lower(UserDB.email) == email)
     ).first()
-    if pending_signup:
-        _signup_otp_store.pop(email, None)
-        raise HTTPException(
-            status_code=400,
-            detail="A signup request is already pending for this email and mobile number",
-        )
-
-    active_user = db.exec(
-        select(UserDB).where(
-            func.lower(UserDB.email) == email,
-            UserDB.is_active == True,
-        )
-    ).first()
-    if active_user:
+    if existing_user and getattr(existing_user, "is_active", True):
         _signup_otp_store.pop(email, None)
         raise HTTPException(status_code=400, detail="An active account already exists for this email")
 
     _signup_otp_store.pop(email, None)
-    signup_req = SignupRequestDB(
-        name=name,
-        domain_name=domain_name,
-        mobile_number=mobile_number,
-        email=email,
-        status="pending",
+    auto_password = _generate_temp_password()
+    if existing_user:
+        existing_user.name = name
+        existing_user.allowed_domain = domain_name
+        existing_user.hashed_password = get_password_hash(auto_password)
+        existing_user.is_active = True
+        if not str(getattr(existing_user, "role", "") or "").strip():
+            existing_user.role = "viewer"
+        db.add(existing_user)
+        db.commit()
+        db.refresh(existing_user)
+        target_user = existing_user
+    else:
+        new_user = create_user(
+            db,
+            UserCreate(
+                name=name,
+                email=email,
+                password=auto_password,
+                role="viewer",
+            ),
+        )
+        new_user.is_active = True
+        new_user.allowed_domain = domain_name
+        db.add(new_user)
+        db.commit()
+        db.refresh(new_user)
+        target_user = new_user
+
+    token = create_access_token(sub=str(target_user.id))
+    log_activity(
+        db,
+        actor=target_user,
+        category="auth",
+        action="SIGNUP_AUTO_LOGIN",
+        description=f"{(target_user.name or target_user.email or 'User')} signed up and logged in",
+        details={"email": target_user.email, "allowed_domain": domain_name},
     )
-    db.add(signup_req)
-    db.commit()
-    db.refresh(signup_req)
-    logger.info(f"Signup request created id={signup_req.id} email={email}")
-    return {"message": "Form submitted. Admin will verify and get back to you."}
+    return TokenResponse(access_token=token, user=target_user, must_change_password=False)
+
+
+@router.post("/api/login/send-otp", tags=["Users"])
+def send_login_otp(payload: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
+    email = str((payload or {}).get("email") or "").strip().lower()
+    if not email or not re.match(EMAIL_REGEX, email):
+        raise HTTPException(status_code=400, detail="Valid email is required")
+
+    user = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if getattr(user, "is_active", True) is not True:
+        raise HTTPException(status_code=401, detail="User is inactive")
+    if str(getattr(user, "role", "")).strip().lower() == "admin":
+        raise HTTPException(status_code=403, detail="Admin users must login with password")
+
+    otp = f"{random.randint(0, 999999):06d}"
+    expires_at = utc_now() + timedelta(minutes=10)
+    _send_login_otp_email(email, otp, getattr(user, "name", "User"))
+    _login_otp_store[email] = {"otp": otp, "expires_at": expires_at}
+    return {"message": "OTP sent successfully"}
+
+
+@router.post("/api/login/verify-otp", response_model=TokenResponse, tags=["Users"])
+def verify_login_otp(payload: Dict[str, Any] = Body(...), db: Session = Depends(get_db)):
+    email = str((payload or {}).get("email") or "").strip().lower()
+    otp = str((payload or {}).get("otp") or "").strip()
+    if not email or not re.match(EMAIL_REGEX, email):
+        raise HTTPException(status_code=400, detail="Valid email is required")
+    if not otp or not re.match(r"^\d{6}$", otp):
+        raise HTTPException(status_code=400, detail="Valid 6-digit OTP is required")
+
+    otp_record = _login_otp_store.get(email)
+    if not otp_record:
+        raise HTTPException(status_code=400, detail="OTP not requested for this email")
+    if utc_now() > otp_record["expires_at"]:
+        _login_otp_store.pop(email, None)
+        raise HTTPException(status_code=400, detail="OTP expired")
+    if otp_record["otp"] != otp:
+        raise HTTPException(status_code=400, detail="Invalid OTP")
+
+    user = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
+    if not user:
+        _login_otp_store.pop(email, None)
+        raise HTTPException(status_code=404, detail="User not found")
+    if getattr(user, "is_active", True) is not True:
+        _login_otp_store.pop(email, None)
+        raise HTTPException(status_code=401, detail="User is inactive")
+    if str(getattr(user, "role", "")).strip().lower() == "admin":
+        _login_otp_store.pop(email, None)
+        raise HTTPException(status_code=403, detail="Admin users must login with password")
+
+    _login_otp_store.pop(email, None)
+    token = create_access_token(sub=str(user.id))
+    log_activity(
+        db,
+        actor=user,
+        category="auth",
+        action="AUTH_LOGIN_OTP",
+        description=f"{(user.name or user.email or 'User')} logged in using OTP",
+        details={"email": user.email, "role": getattr(user, "role", None)},
+    )
+    must_change_password = bool(_must_change_password_users.get(int(user.id), False))
+    return TokenResponse(access_token=token, user=user, must_change_password=must_change_password)
 
 
 @router.get("/api/signup/requests", tags=["Signup"])
@@ -1530,26 +1668,7 @@ def list_signup_requests(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    if not _is_admin(current_user):
-        raise HTTPException(status_code=403, detail="Admin access required")
-    _ensure_signup_request_schema(db)
-    rows = db.exec(select(SignupRequestDB).order_by(desc(SignupRequestDB.id))).all()
-    items = [
-        {
-            "id": r.id,
-            "name": r.name,
-            "domain_name": r.domain_name,
-            "mobile_number": r.mobile_number,
-            "email": r.email,
-            "status": r.status,
-            "submitted_at": r.submitted_at.isoformat() if r.submitted_at else None,
-            "approved_at": r.approved_at.isoformat() if r.approved_at else None,
-            "approved_by": r.approved_by,
-            "created_user_id": r.created_user_id,
-        }
-        for r in rows
-    ]
-    return {"count": len(items), "requests": items}
+    raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
 
 
 @router.post("/api/signup/requests/{request_id}/approve", tags=["Signup"])
@@ -1559,101 +1678,7 @@ def approve_signup_request(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    if not _is_admin(current_user):
-        raise HTTPException(status_code=403, detail="Admin access required")
-    _ensure_user_domain_schema(db)
-    _ensure_signup_request_schema(db)
-    signup_req = db.get(SignupRequestDB, request_id)
-    if not signup_req:
-        raise HTTPException(status_code=404, detail="Request not found")
-    if signup_req.status != "pending":
-        raise HTTPException(status_code=400, detail="Request is already processed")
-
-    email = str(signup_req.email or "").strip().lower()
-    existing = db.exec(select(UserDB).where(func.lower(UserDB.email) == email)).first()
-    temp_password = _generate_temp_password()
-    reactivated = False
-
-    if existing:
-        if getattr(existing, "is_active", True):
-            raise HTTPException(status_code=400, detail="User already exists for this email")
-        reactivated = True
-        existing.name = str(signup_req.name or "").strip() or existing.name
-        existing.hashed_password = get_password_hash(temp_password)
-        existing.is_active = True
-        existing.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
-        if not str(getattr(existing, "role", "") or "").strip():
-            existing.role = "viewer"
-        db.add(existing)
-        db.commit()
-        db.refresh(existing)
-        target_user = existing
-    else:
-        new_user = create_user(
-            db,
-            UserCreate(
-                name=str(signup_req.name or "").strip(),
-                email=email,
-                password=temp_password,
-                role="viewer",
-            ),
-        )
-        new_user.is_active = True
-        new_user.allowed_domain = _normalize_domain_like_input(signup_req.domain_name)
-        db.add(new_user)
-        db.commit()
-        db.refresh(new_user)
-        target_user = new_user
-
-    _must_change_password_users[target_user.id] = True
-    signup_req.status = "approved"
-    signup_req.approved_at = utc_now()
-    signup_req.approved_by = current_user.email
-    signup_req.created_user_id = target_user.id
-    db.add(signup_req)
-    db.commit()
-
-    _send_email(
-        to_email=email,
-        subject="TrueMeasure Account Activation Details",
-        body=(
-            f"Hi {target_user.name or 'User'},\n\n"
-            "Your TrueMeasure account has been successfully activated, and your signup request has been approved.\n\n"
-            "Please find your login credentials below:\n\n"
-            "Application URL: https://autoanalyticsdemo.xerago.com/login\n"
-            f"Username: {email}\n"
-            f"Temporary Password: {temp_password}\n\n"
-            "For security reasons, we recommend changing your password immediately after your first login.\n\n"
-            "If you face any issues accessing the application, please contact the support team.\n\n"
-            "Regards,\n"
-            "TrueMeasure Support Team"
-        ),
-    )
-
-    log_activity(
-        db,
-        actor=current_user,
-        category="user",
-        action="SIGNUP_REQUEST_APPROVED",
-        description=(
-            f"Approved signup request for {email} (reactivated user)"
-            if reactivated
-            else f"Approved signup request for {email}"
-        ),
-        details={
-            "request_id": request_id,
-            "created_user_id": target_user.id,
-            "email": email,
-            "reactivated": reactivated,
-        },
-    )
-    return {
-        "message": (
-            "Request approved; user was reactivated and credentials sent."
-            if reactivated
-            else "Request approved and user credentials sent successfully."
-        )
-    }
+    raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
 
 
 @router.post("/api/signup/requests/{request_id}/reject", tags=["Signup"])
@@ -1662,47 +1687,7 @@ def reject_signup_request(
     db: Session = Depends(get_db),
     current_user: UserDB = Depends(get_current_user),
 ):
-    if not _is_admin(current_user):
-        raise HTTPException(status_code=403, detail="Admin access required")
-    _ensure_signup_request_schema(db)
-    signup_req = db.get(SignupRequestDB, request_id)
-    if not signup_req:
-        raise HTTPException(status_code=404, detail="Request not found")
-    if signup_req.status != "pending":
-        raise HTTPException(status_code=400, detail="Request is already processed")
-
-    email = str(signup_req.email or "").strip().lower()
-    applicant_name = str(signup_req.name or "").strip() or "User"
-
-    signup_req.status = "rejected"
-    signup_req.approved_at = utc_now()
-    signup_req.approved_by = current_user.email
-    signup_req.created_user_id = None
-    db.add(signup_req)
-    db.commit()
-
-    _send_email(
-        to_email=email,
-        subject="TrueMeasure Signup Request Status",
-        body=(
-            f"Hi {applicant_name},\n\n"
-            "Thank you for your interest in the TrueMeasure application.\n\n"
-            "After reviewing your signup request, we regret to inform you that your account request has not been approved at this time.\n\n"
-            "As a result, login access will not be provided for the application. If you believe this decision was made in error or require further clarification, please contact your administrator or support team.\n\n"
-            "Regards,\n"
-            "TrueMeasure Support Team"
-        ),
-    )
-
-    log_activity(
-        db,
-        actor=current_user,
-        category="user",
-        action="SIGNUP_REQUEST_REJECTED",
-        description=f"Rejected signup request for {email}",
-        details={"request_id": request_id, "email": email},
-    )
-    return {"message": "Request rejected and notification email sent."}
+    raise HTTPException(status_code=410, detail="Signup request admin flow has been decommissioned")
 
 
 @router.post("/api/register", response_model=User, tags=["Users"])

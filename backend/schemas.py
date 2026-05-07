@@ -19,6 +19,7 @@ class User(UserBase):
     id: int
     created_date: datetime
     is_active: bool = True
+    allowed_domain: Optional[str] = None
 
     class Config:
         from_attributes = True

@@ -108,12 +108,9 @@ const getApiUrl = (): string => {
   const hostname = window.location.hostname.toLowerCase();
   if (hostname === 'localhost' || hostname === '127.0.0.1') {
     return `http://localhost:${port}/api`;
-  } else if (hostname.includes('tagkpitest')) {
-    return 'https://tagkpitest-api.xerago.com/api';
-  } else if (hostname.includes('tagkpidev')) {
-    return 'https://tagkpidev-api.xerago.com/api';
   }
-  return 'https://tagkpitest-api.xerago.com/api';
+  // Use same-origin API in non-local environments unless explicitly configured.
+  return `${window.location.origin}/api`;
 };
 
 // SSO URL detection
@@ -181,6 +178,12 @@ const NewLogin = () => {
   const [rememberMe, setRememberMe] = useState(false);
   const [privacyPolicyAccepted, setPrivacyPolicyAccepted] = useState(false);
   const [privacyPolicyError, setPrivacyPolicyError] = useState('');
+  const [otpModalOpen, setOtpModalOpen] = useState(false);
+  const [otpStep, setOtpStep] = useState<'email' | 'sent' | 'verify'>('email');
+  const [otpEmail, setOtpEmail] = useState('');
+  const [otpCode, setOtpCode] = useState('');
+  const [otpError, setOtpError] = useState('');
+  const [otpLoading, setOtpLoading] = useState(false);
   const [ssoProviders, setSsoProviders] = useState<Array<{
     id: string;
     name: string;
@@ -193,6 +196,45 @@ const NewLogin = () => {
   }>>([]);
   const ssoSectionRef = useRef<HTMLDivElement>(null);
   const hasLoadedSSO = useRef(false);
+
+  const persistAuthSession = useCallback((authResponse: any) => {
+    const accessToken = authResponse?.access_token as string | undefined;
+    const userData = authResponse?.user ?? authResponse;
+    if (!accessToken) {
+      throw new Error('Login succeeded but no access token was returned.');
+    }
+
+    sessionStorage.setItem('authToken', accessToken);
+    sessionStorage.setItem('user', JSON.stringify({
+      id: userData.id,
+      name: userData.name,
+      email: userData.email,
+      role: userData.role,
+      allowed_domain: userData.allowed_domain
+    }));
+    sessionStorage.setItem('loginTime', new Date().toISOString());
+
+    const expiryTime = new Date();
+    expiryTime.setHours(expiryTime.getHours() + 8);
+    sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
+
+    if (rememberMe) {
+      localStorage.setItem('authToken', accessToken);
+      localStorage.setItem('user', JSON.stringify({
+        id: userData.id,
+        name: userData.name,
+        email: userData.email,
+        role: userData.role,
+        allowed_domain: userData.allowed_domain
+      }));
+    }
+    const mustChangePassword = Boolean(authResponse?.must_change_password);
+    if (mustChangePassword) {
+      sessionStorage.setItem('mustChangePassword', 'true');
+    } else {
+      sessionStorage.removeItem('mustChangePassword');
+    }
+  }, [rememberMe]);
 
   // Check if already logged in
   useEffect(() => {
@@ -232,7 +274,8 @@ const NewLogin = () => {
           id: userData.id,
           name: userData.name,
           email: userData.email,
-          role: userData.role
+          role: userData.role,
+          allowed_domain: userData.allowed_domain
         }));
         sessionStorage.setItem('loginTime', new Date().toISOString());
         
@@ -414,44 +457,7 @@ const NewLogin = () => {
 
       if (response.ok) {
         const authResponse = await response.json();
-        // Backend returns { access_token, token_type, user }
-        const accessToken = authResponse?.access_token as string | undefined;
-        const userData = authResponse?.user ?? authResponse;
-
-        if (!accessToken) {
-          setSubmitError('Login succeeded but no access token was returned.');
-          return;
-        }
-
-        sessionStorage.setItem('authToken', accessToken);
-        sessionStorage.setItem('user', JSON.stringify({
-          id: userData.id,
-          name: userData.name,
-          email: userData.email,
-          role: userData.role
-        }));
-        sessionStorage.setItem('loginTime', new Date().toISOString());
-        
-        const expiryTime = new Date();
-        expiryTime.setHours(expiryTime.getHours() + 8);
-        sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
-        
-        if (rememberMe) {
-          localStorage.setItem('authToken', accessToken);
-          localStorage.setItem('user', JSON.stringify({
-            id: userData.id,
-            name: userData.name,
-            email: userData.email,
-            role: userData.role
-          }));
-        }
-        const mustChangePassword = Boolean(authResponse?.must_change_password);
-        if (mustChangePassword) {
-          sessionStorage.setItem('mustChangePassword', 'true');
-        } else {
-          sessionStorage.removeItem('mustChangePassword');
-        }
-        
+        persistAuthSession(authResponse);
         navigate('/');
       } else {
         const errorData = await response.json().catch(() => ({}));
@@ -461,6 +467,69 @@ const NewLogin = () => {
       setSubmitError('Login failed. Please try again.');
     } finally {
       setIsSubmitting(false);
+    }
+  };
+
+  const openOtpLoginModal = () => {
+    setOtpModalOpen(true);
+    setOtpStep('email');
+    setOtpEmail(values.email || '');
+    setOtpCode('');
+    setOtpError('');
+  };
+
+  const sendOtpForDemoUser = async () => {
+    const email = otpEmail.trim().toLowerCase();
+    const validation = validateEmailInline(email);
+    if (!validation.isValid) {
+      setOtpError(validation.message || 'Please enter a valid email address');
+      return;
+    }
+    setOtpError('');
+    setOtpLoading(true);
+    try {
+      const apiUrl = getApiUrl();
+      const response = await fetch(`${apiUrl}/login/send-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.detail || 'Failed to send OTP');
+      setOtpStep('sent');
+      setOtpCode('');
+      setOtpError('');
+    } catch (error: any) {
+      setOtpError(error?.message || 'Failed to send OTP');
+    } finally {
+      setOtpLoading(false);
+    }
+  };
+
+  const verifyOtpAndLogin = async () => {
+    const email = otpEmail.trim().toLowerCase();
+    if (!/^\d{6}$/.test(otpCode.trim())) {
+      setOtpError('Please enter a valid 6-digit OTP');
+      return;
+    }
+    setOtpError('');
+    setOtpLoading(true);
+    try {
+      const apiUrl = getApiUrl();
+      const response = await fetch(`${apiUrl}/login/verify-otp`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, otp: otpCode.trim() }),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result?.detail || 'OTP verification failed');
+      persistAuthSession(result);
+      setOtpModalOpen(false);
+      navigate('/');
+    } catch (error: any) {
+      setOtpError(error?.message || 'OTP verification failed');
+    } finally {
+      setOtpLoading(false);
     }
   };
 
@@ -981,6 +1050,24 @@ const NewLogin = () => {
                       Sign in with SSO
                     </button>
                   )}
+                  <button
+                    type="button"
+                    onClick={openOtpLoginModal}
+                    className="inline-flex items-center justify-center whitespace-nowrap rounded-xl border border-[#E5E7EB] ring-offset-background transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#111827] focus-visible:ring-offset-0"
+                    style={{
+                      fontFamily: 'Inter, sans-serif',
+                      backgroundColor: '#FFFFFF',
+                      color: '#0D0D0D',
+                      fontSize: '14.4px',
+                      fontWeight: 500,
+                      width: '400px',
+                      height: '46.93px',
+                      padding: '12px 24px'
+                    }}
+                    title="Login for non-admin users with OTP"
+                  >
+                    Demo User Login OTP
+                  </button>
                 </div>
               </div>
             </div>
@@ -988,6 +1075,101 @@ const NewLogin = () => {
           </div>
         </div>
       </div>
+
+      {otpModalOpen && (
+        <div className="fixed inset-0 z-50 bg-black/40 flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-white rounded-xl p-5 shadow-xl">
+            <h3 className="text-lg font-semibold mb-2">Demo User Login OTP</h3>
+
+            {otpStep === 'email' && (
+              <>
+                <p className="text-sm text-gray-600 mb-3">Enter your registered email address.</p>
+                <input
+                  type="email"
+                  className="w-full border rounded-lg p-3"
+                  placeholder="you@company.com"
+                  value={otpEmail}
+                  onChange={(e) => setOtpEmail(e.target.value)}
+                  disabled={otpLoading}
+                />
+              </>
+            )}
+
+            {otpStep === 'sent' && (
+              <>
+                <p className="text-sm text-gray-600 mb-3">OTP sent to <span className="font-medium">{otpEmail}</span>.</p>
+                <div className="rounded-md border border-green-200 bg-green-50 text-green-700 text-sm px-3 py-2">
+                  OTP sent successfully.
+                </div>
+              </>
+            )}
+
+            {otpStep === 'verify' && (
+              <>
+                <p className="text-sm text-gray-600 mb-3">Enter the 6-digit OTP sent to <span className="font-medium">{otpEmail}</span>.</p>
+                <input
+                  type="text"
+                  className="w-full border rounded-lg p-3"
+                  placeholder="Enter OTP"
+                  value={otpCode}
+                  onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  disabled={otpLoading}
+                />
+              </>
+            )}
+
+            {otpError && (
+              <div className="mt-3 rounded-md border border-red-200 bg-red-50 text-red-700 text-sm px-3 py-2">
+                {otpError}
+              </div>
+            )}
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                className="px-3 py-2 border rounded"
+                onClick={() => setOtpModalOpen(false)}
+                disabled={otpLoading}
+              >
+                Cancel
+              </button>
+
+              {otpStep === 'email' && (
+                <button
+                  type="button"
+                  className="px-4 py-2 rounded bg-emerald-600 text-white disabled:opacity-70"
+                  onClick={sendOtpForDemoUser}
+                  disabled={otpLoading}
+                >
+                  {otpLoading ? 'Sending...' : 'Continue'}
+                </button>
+              )}
+
+              {otpStep === 'sent' && (
+                <button
+                  type="button"
+                  className="px-4 py-2 rounded bg-emerald-600 text-white disabled:opacity-70"
+                  onClick={() => setOtpStep('verify')}
+                  disabled={otpLoading}
+                >
+                  Enter OTP
+                </button>
+              )}
+
+              {otpStep === 'verify' && (
+                <button
+                  type="button"
+                  className="px-4 py-2 rounded bg-emerald-600 text-white disabled:opacity-70"
+                  onClick={verifyOtpAndLogin}
+                  disabled={otpLoading}
+                >
+                  {otpLoading ? 'Verifying...' : 'Verify & Login'}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
