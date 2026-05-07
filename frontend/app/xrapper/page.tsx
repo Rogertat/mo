@@ -418,16 +418,8 @@ export default function XrapperPage() {
           <div>
             <h2 className="text-xl md:text-2xl font-bold tracking-tight">Validate Dashboard</h2>
           </div>
-          {pythonServiceConnected !== null && (
-            <div className="flex items-center space-x-2">
-              <div className={`w-2 h-2 rounded-full ${pythonServiceConnected ? 'bg-green-500' : 'bg-red-500'}`}></div>
-              <span className="text-sm text-muted-foreground">
-                Validation: {pythonServiceConnected ? 'Activated' : 'Deactivated'}
-              </span>
-            </div>
-          )}
         </div>
-        <p className="text-sm text-muted-foreground">Ensure all tags fire correctly for clean, reliable data</p>
+        <p className="text-sm text-muted-foreground"></p>
         </div>
       </div>
 

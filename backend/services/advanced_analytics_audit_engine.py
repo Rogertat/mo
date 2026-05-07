@@ -24,7 +24,8 @@ logger = logging.getLogger(__name__)
 # GA4 hits can go to regional hosts like region1.google-analytics.com and can use
 # /collect (v=2), /g/collect, or /mp/collect
 GA4_HOSTS_EXACT = {"www.google-analytics.com", "analytics.google.com"}
-GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net")
+# Some sites send GA4 /g/collect through google.com (still GA4 payloads).
+GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
 BUSINESS_EVENTS = {"purchase", "add_to_cart", "form_submit"}
 
@@ -50,6 +51,9 @@ class AdvancedAnalyticsAuditEngine:
         self.owns_browser = shared_browser is None  # Flag to track if we need to close browser
         # GA4 hit storage per page
         self.ga4_hits: List[Dict[str, Any]] = []
+        # GTM network evidence per page
+        self.gtm_script_requests: List[str] = []
+        self.gtm_script_loaded: bool = False
         # GTM / GA4 console issues (errors & warnings)
         self.gtm_console_issues: List[Dict[str, Any]] = []
         self.audit_type = (audit_type or "launch").strip().lower()
@@ -427,21 +431,25 @@ class AdvancedAnalyticsAuditEngine:
             if self.audit_type == "gtm":
                 # Reset GA4 and console state for this run
                 self.ga4_hits = []
+                self.gtm_script_requests = []
+                self.gtm_script_loaded = False
                 self.gtm_console_issues = []
                 await self._collect_ga4_hits_only(url)
+                # Validate GTM presence/runtime immediately after initial page load.
+                # Later interaction phases may alter page context and cause false negatives.
+                tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
+                library_validation_scenarios = await self._run_gtm_library_validation(url)
 
-                # Core GA4 behavior scenarios (page_view, business events, duplicates, etc.)
-                ga4_core_scenarios = self._generate_ga4_scenarios(self.ga4_hits, url)
                 # GTM interaction scenarios (CTA & forms)
                 cta_scenarios = await self._run_gtm_cta_checks(url)
                 form_scenarios = await self._run_gtm_form_checks(url)
                 # Scroll depth analysis (shared analyzer)
                 scroll_results = await self._run_scroll_depth_analysis(url)
-                # GTM config scenarios (snippet presence, library validation)
-                tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
-                library_validation_scenarios = await self._run_gtm_library_validation(url)
                 # Error detection based on console output
                 error_scenarios = self._generate_gtm_error_detection_scenarios(url)
+                # Core GA4 behavior scenarios should use all hits captured across
+                # the full audit flow (initial navigation + CTA/form interactions).
+                ga4_core_scenarios = self._generate_ga4_scenarios(self.ga4_hits, url)
 
                 scenario_results = (
                     ga4_core_scenarios
@@ -929,6 +937,10 @@ class AdvancedAnalyticsAuditEngine:
             try:
                 url_str = request.url
                 parsed = urlparse(url_str)
+                req_url = (url_str or "").lower()
+                if "googletagmanager.com/gtm.js" in req_url:
+                    self.gtm_script_loaded = True
+                    self.gtm_script_requests.append(url_str)
                 if self._is_ga4_collect(parsed.hostname or "", parsed.path):
                     try:
                         post_data = ""
@@ -1136,10 +1148,14 @@ class AdvancedAnalyticsAuditEngine:
 
         script_in_head = bool(result.get("scriptInHead"))
         any_script = bool(result.get("anyScript"))
+        network_gtm_loaded = bool(getattr(self, "gtm_script_loaded", False))
 
         if any_script:
             status = "PASS"
             details = "GTM gtm.js script tag detected in the DOM."
+        elif network_gtm_loaded:
+            status = "PASS"
+            details = "GTM gtm.js was observed loading via network requests during this audit run."
         else:
             status = "FAIL"
             details = "No GTM gtm.js script was detected in the DOM."
@@ -1149,6 +1165,12 @@ class AdvancedAnalyticsAuditEngine:
             evidence.append("GTM script found in <head>.")
         elif any_script:
             evidence.append("GTM script found outside <head> (e.g., in <body>).")
+        elif network_gtm_loaded:
+            script_requests = list(getattr(self, "gtm_script_requests", []) or [])
+            if script_requests:
+                evidence.append(f'Observed network request: {script_requests[0]}')
+            else:
+                evidence.append("Observed network request to googletagmanager.com/gtm.js during audit.")
         else:
             evidence.append("No <script src=\"https://www.googletagmanager.com/gtm.js?id=GTM-XXXX\"> found.")
 
@@ -1220,16 +1242,29 @@ class AdvancedAnalyticsAuditEngine:
         dl_len = int(result.get("dataLayerLength") or 0)
         has_gtm = bool(result.get("hasGoogleTagManager"))
         containers = result.get("gtmContainerIds") or []
+        network_gtm_loaded = bool(getattr(self, "gtm_script_loaded", False))
 
         # Decide status
         if has_dl and dl_is_array and dl_len > 0 and has_gtm:
             status = "PASS"
             details = "dataLayer is initialized as an Array with at least one entry and GTM container is loaded."
+        elif has_dl and dl_is_array and network_gtm_loaded:
+            status = "PASS"
+            details = (
+                "dataLayer is initialized and GTM script load was confirmed on network. "
+                "window.google_tag_manager was not exposed at evaluation time, which can occur in deferred/dynamic runtimes."
+            )
         elif has_dl and dl_is_array and has_gtm:
             status = "WARN"
             details = (
                 "dataLayer exists and GTM is loaded, but no pushes were observed during the audit window. "
                 "Minimal implementations may only push a small number of events; verify base config/pageload pushes."
+            )
+        elif network_gtm_loaded:
+            status = "WARN"
+            details = (
+                "GTM script was observed loading via network, but runtime objects were not both available at "
+                "evaluation time. This can happen with delayed initialization or dynamic page states."
             )
         else:
             status = "FAIL"
@@ -1244,6 +1279,7 @@ class AdvancedAnalyticsAuditEngine:
             f"dataLayerLength={dl_len}",
             f"hasGoogleTagManager={has_gtm}",
             f"gtmContainerIds={containers}",
+            f"gtmScriptLoadedFromNetwork={network_gtm_loaded}",
         ]
 
         scenarios.append(
@@ -3805,7 +3841,9 @@ class AdvancedAnalyticsAuditEngine:
         def _normalize(u: str) -> str:
             try:
                 parsed = urlparse(u)
-                host = (parsed.hostname or "").lower().lstrip("www.")
+                host = (parsed.hostname or "").lower()
+                if host.startswith("www."):
+                    host = host[4:]
                 path = parsed.path or "/"
                 if path != "/" and path.endswith("/"):
                     path = path[:-1]
