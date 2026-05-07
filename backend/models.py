@@ -128,6 +128,7 @@ class ProjectDB(SQLModel, table=True):
     project_qa_url: Optional[str] = Field(default=None, max_length=255)  # QA URL
     project_environment: Optional[str] = Field(default=None, max_length=50)  # Deprecated - kept for backward compatibility
     project_analytics_tool: Optional[str] = Field(default=None, max_length=100)
+    project_detected_tools: Optional[str] = Field(default=None, max_length=255)
     project_industry_id: Optional[int] = Field(default=None, foreign_key="industries.id")
     tag_management_type: Optional[str] = Field(default="Manual", max_length=100)
     is_active: bool = Field(default=True)

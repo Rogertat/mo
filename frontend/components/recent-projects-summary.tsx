@@ -14,6 +14,7 @@ interface Project {
   readonly platform: string;
   readonly domain: string;
   readonly analyticsTool?: string;
+  readonly detectedTools?: string;
   readonly stage: string;
   readonly status: string;
   readonly createdDate: string;
@@ -131,6 +132,8 @@ export function RecentProjectsSummary({
     if (normalized.includes("adobe_launch")) labels.push("Adobe Launch");
     if (normalized.includes("aep_websdk")) labels.push("AEP Web SDK");
     if (labels.length > 0) return labels.join(" + ");
+    const detectedFallback = String(project.detectedTools ?? "").trim();
+    if (detectedFallback) return detectedFallback;
     const fallback = String(project.analyticsTool ?? "").trim();
     if (fallback) return displayAnalyticsToolLabel(fallback);
     return "Not specified";

@@ -200,6 +200,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     if (Array.isArray(storedTypes) && storedTypes.length > 0) {
       return formatDetectedAuditTypesLabel(storedTypes)
     }
+    if (project?.project_detected_tools) {
+      return String(project.project_detected_tools)
+    }
     return project?.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : "Not specified"
   }
 
