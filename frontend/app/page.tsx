@@ -843,7 +843,11 @@ export default function Dashboard() {
     setShowUrlListAuditDialog(true);
   };
 
-  const handleUrlListAuditConfirm = async (urls: string[]) => {
+  const handleUrlListAuditConfirm = async (
+    urls: string[],
+    selectedAuditType?: "adobe_launch" | "aep_websdk" | "gtm",
+    selectedAuditDepth?: "single" | "10" | "25"
+  ) => {
     if (!createdProject) {
       toast({
         title: "Error",
@@ -862,12 +866,17 @@ export default function Dashboard() {
       return;
     }
 
+    // Honor the dialog's selection when present; fall back to the auto-detected
+    // platform only when the dialog did not surface a choice.
+    const resolvedAuditType = selectedAuditType ?? detectedAuditType;
     const cleanAuditType =
-      detectedAuditType === "aep_websdk"
+      resolvedAuditType === "aep_websdk"
         ? "aep_websdk"
-        : detectedAuditType === "gtm"
+        : resolvedAuditType === "gtm"
           ? "gtm"
           : "launch";
+
+    const resolvedAuditDepth = selectedAuditDepth ?? "single";
 
     try {
       let auditUrl = createdProject.url;
@@ -881,7 +890,7 @@ export default function Dashboard() {
         urls,
         enable_proxy_rotation: true,
         max_concurrent: 3,
-        audit_depth: "single",
+        audit_depth: resolvedAuditDepth,
         audit_type: cleanAuditType,
       });
 
@@ -895,13 +904,13 @@ export default function Dashboard() {
           auditSessionId: result.audit_session_id,
           auditId: result.audit_id ?? null,
           projectId: createdProject.id,
-          auditDepth: "single",
+          auditDepth: resolvedAuditDepth,
           auditType: String(cleanAuditType),
         });
       }
 
       setTimeout(() => {
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent("single")}&auditType=${encodeURIComponent(cleanAuditType)}`;
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(resolvedAuditDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;
         navigate(auditPageUrl);
       }, 500);
     } catch (error: any) {

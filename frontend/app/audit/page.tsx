@@ -671,7 +671,8 @@ export default function AuditPage() {
         `&auditId=${result.audit_id ?? ""}` +
         `&auditSessionId=${result.audit_session_id ?? ""}` +
         `&auditDepth=${encodeURIComponent(auditDepth)}` +
-        `&auditType=${encodeURIComponent(auditType)}`
+        `&auditType=${encodeURIComponent(auditType)}` +
+        `&manualUrlCount=${encodeURIComponent(String(urls.length))}`
       navigate(auditPageUrl)
     } catch (err) {
       console.error("Error running URL-list re-audit:", err)
