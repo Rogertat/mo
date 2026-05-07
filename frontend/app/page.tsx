@@ -195,6 +195,21 @@ export default function Dashboard() {
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
   const [isAdminUser, setIsAdminUser] = useState(false);
+
+  useEffect(() => {
+    if (domainUrl.trim()) return;
+    const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
+    if (!rawUser) return;
+    try {
+      const parsed = JSON.parse(rawUser) as { allowed_domain?: string };
+      const allowedDomain = String(parsed?.allowed_domain || "").trim();
+      if (allowedDomain) {
+        setDomainUrl(allowedDomain);
+      }
+    } catch {
+      // Ignore bad storage payloads and keep manual entry behavior.
+    }
+  }, [domainUrl]);
   
   // Form schema for project creation
   const projectFormSchema = z.object({
