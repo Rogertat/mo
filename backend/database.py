@@ -1,7 +1,7 @@
 import logging
 import warnings
 from sqlmodel import SQLModel, create_engine, Session
-from sqlalchemy import text
+from sqlalchemy import text, inspect
 from sqlalchemy.exc import OperationalError, DisconnectionError
 from fastapi import HTTPException
 import time
@@ -343,6 +343,24 @@ def create_db_and_tables():
             logger.info(f"📊 Database tables created: {len(tables)}")
             logger.info(f"Tables found: {', '.join(tables)}")
             logger.info(f" Table verification completed. (Took {time.time() - verify_tables_start:.2f}s)")
+
+        # Backward-compatible schema fix: ensure projects.project_detected_tools exists.
+        ensure_detected_tools_start = time.time()
+        with engine.connect() as connection:
+            inspector = inspect(connection)
+            project_columns = {col.get("name") for col in inspector.get_columns("projects")}
+            if "project_detected_tools" not in project_columns:
+                dialect = connection.dialect.name
+                if dialect == "sqlite":
+                    connection.execute(text("ALTER TABLE projects ADD COLUMN project_detected_tools VARCHAR(255)"))
+                else:
+                    connection.execute(text("ALTER TABLE projects ADD COLUMN project_detected_tools VARCHAR(255) NULL"))
+                connection.commit()
+                logger.info(" Added missing column projects.project_detected_tools")
+        logger.info(
+            f" projects.project_detected_tools schema check completed. "
+            f"(Took {time.time() - ensure_detected_tools_start:.2f}s)"
+        )
         
         end_time = time.time()
         logger.info(f" Database initialization completed successfully in {end_time - start_time:.2f} seconds!")

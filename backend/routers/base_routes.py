@@ -894,6 +894,7 @@ def format_project_dict(project: ProjectDB, industry_name: Optional[str] = None)
         'project_qa_url': project.project_qa_url,
         'project_environment': project.project_environment,
         'project_analytics_tool': project.project_analytics_tool,
+        'project_detected_tools': project.project_detected_tools,
         'tag_management_type': project.tag_management_type,
         "has_details": False,  # Simplified - avoid relationship loading
         "project_industry_id": project.project_industry_id,
@@ -978,6 +979,7 @@ def get_project(
         'project_qa_url': project.project_qa_url,
         'project_environment': project.project_environment,
         'project_analytics_tool': project.project_analytics_tool,
+        'project_detected_tools': project.project_detected_tools,
         'tag_management_type': project.tag_management_type
     }
 
@@ -1081,6 +1083,7 @@ def create_project(
         project_qa_url=qa_url,
         project_environment=project.project_environment,
         project_analytics_tool=project.project_analytics_tool,
+        project_detected_tools=project.project_detected_tools,
         tag_management_type=project.tag_management_type,
         project_industry_id=project.project_industry_id,
         is_active=project.is_active
@@ -1121,6 +1124,7 @@ def create_project(
         'project_qa_url': db_project.project_qa_url,
         'project_environment': db_project.project_environment,
         'project_analytics_tool': db_project.project_analytics_tool,
+        'project_detected_tools': db_project.project_detected_tools,
         'tag_management_type': db_project.tag_management_type,
         "industry_id": db_project.project_industry_id,
         "industry_name": db_project.industry.name if db_project.industry else None
@@ -1158,6 +1162,7 @@ def update_project_fields(db_project: ProjectDB, project_update: ProjectUpdate):
         ('project_qa_url', 'project_qa_url'),
         ('project_environment', 'project_environment'),
         ('project_analytics_tool', 'project_analytics_tool'),
+        ('project_detected_tools', 'project_detected_tools'),
         ('tag_management_type', 'tag_management_type'),
         ('is_active', 'is_active'),
     ]
@@ -1253,6 +1258,7 @@ def update_project(
         'project_qa_url': db_project.project_qa_url,
         'project_environment': db_project.project_environment,
         'project_analytics_tool': db_project.project_analytics_tool,
+        'project_detected_tools': db_project.project_detected_tools,
         'tag_management_type': db_project.tag_management_type
     }
 

@@ -200,6 +200,7 @@ class ProjectBase(BaseModel):
     project_qa_url: Optional[str] = None  # QA URL
     project_environment: Optional[str] = None  # Deprecated - kept for backward compatibility
     project_analytics_tool: Optional[str] = None
+    project_detected_tools: Optional[str] = None
     tag_management_type: Optional[str] = "Manual"
     is_active: Optional[bool] = None
 
@@ -224,6 +225,7 @@ class ProjectUpdate(BaseModel):
     project_qa_url: Optional[str] = None  # QA URL
     project_environment: Optional[str] = None  # Deprecated - kept for backward compatibility
     project_analytics_tool: Optional[str] = None
+    project_detected_tools: Optional[str] = None
     tag_management_type: Optional[str] = None
     is_active: Optional[bool] = None
     xdr_excel_json: Optional[Dict] = None

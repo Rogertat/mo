@@ -674,13 +674,17 @@ app = FastAPI(
 @app.on_event("startup")
 async def startup_scheduler_event():
     """Start server-side audit scheduler loop."""
+    if database_available:
+        try:
+            # Always run schema bootstrap on service startup (including additive column fixes).
+            create_db_and_tables()
+        except Exception as e:
+            logger.exception(f"Database bootstrap failed during startup: {e}")
+
     if not audit_scheduler_available:
         logger.warning("Audit scheduler is unavailable; scheduled audits will not run.")
         return
     try:
-        if database_available:
-            # Ensure newly introduced tables (e.g., audit_schedules) exist.
-            create_db_and_tables()
         stop_event = asyncio.Event()
         app.state.audit_scheduler_stop_event = stop_event
         app.state.audit_scheduler_task = asyncio.create_task(scheduler_loop(stop_event))

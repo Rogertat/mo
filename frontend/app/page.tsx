@@ -72,6 +72,7 @@ interface Project {
   platform: string;
   domain: string;
   analyticsTool: string;
+  detectedTools?: string;
   stage: ProjectStage;
   status: ProjectStatus;
   createdDate: string;
@@ -181,7 +182,7 @@ export default function Dashboard() {
   // State for dynamic container
   const [containerStep, setContainerStep] = useState<1 | 2>(1);
   const [domainUrl, setDomainUrl] = useState("");
-  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string } | null>(null);
+  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string; detectedTools?: string } | null>(null);
   const [selectedAnalyticsType, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
   const [detectedAuditType, setDetectedAuditType] = useState<"adobe_launch" | "aep_websdk" | "gtm">("adobe_launch");
   const [scanResults, setScanResults] = useState<any>(null);
@@ -478,6 +479,7 @@ export default function Dashboard() {
         // Do not default analytics tool while detection is in progress.
         // It will be persisted after scan completes (or user selects tool if multiple detected).
         analyticsTool: project.project_analytics_tool,
+        detectedTools: project.project_detected_tools,
       });
 
       // Refresh projects list
@@ -560,9 +562,18 @@ export default function Dashboard() {
             const hasAnyAnalytics = isWebSdk || hasAdobe || !!results?.tealium_detected;
 
             const detectedTools = getDetectedTools(results);
+            const resolvedDetectedTools = detectedTools.count > 0
+              ? detectedTools.tools.map((tool) => tool.value).join(", ")
+              : "No analytics implemented";
             // Multiple stacks: do not persist a "selected" tool until the user picks one in ScanResultStep.
             if (detectedTools.count > 1) {
-              // Intentionally skip ProjectsApi.updateProject for project_analytics_tool here.
+              try {
+                await ProjectsApi.updateProject(projectId, {
+                  detectedTools: resolvedDetectedTools,
+                });
+              } catch (toolUpdateError) {
+                console.warn("Failed to persist detected analytics tools:", toolUpdateError);
+              }
             } else {
               const resolvedAnalyticsTool =
                 detectedTools.count === 1 && detectedTools.tools[0]?.value
@@ -587,13 +598,22 @@ export default function Dashboard() {
               try {
                 await ProjectsApi.updateProject(projectId, {
                   analyticsTool: resolvedAnalyticsTool,
+                  detectedTools: resolvedDetectedTools,
                 });
                 setCreatedProject((prev) =>
-                  prev ? { ...prev, analyticsTool: resolvedAnalyticsTool } : prev
+                  prev
+                    ? {
+                        ...prev,
+                        analyticsTool: resolvedAnalyticsTool,
+                        detectedTools: resolvedDetectedTools,
+                      }
+                    : prev
                 );
                 setProjects((prev) =>
                   prev.map((p) =>
-                    p.id === projectId ? { ...p, analyticsTool: resolvedAnalyticsTool } : p
+                    p.id === projectId
+                      ? { ...p, analyticsTool: resolvedAnalyticsTool, detectedTools: resolvedDetectedTools }
+                      : p
                   )
                 );
               } catch (toolUpdateError) {

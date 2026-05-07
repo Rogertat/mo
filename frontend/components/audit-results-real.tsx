@@ -1776,7 +1776,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
                   }}
                 >
-                  Design Now
+                  Fix Now
                 </Button>
               ) : null}
               <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none" />
