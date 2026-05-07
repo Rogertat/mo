@@ -23,3 +23,13 @@ def test_ga4_batched_ep_params_do_not_smear_across_events():
     assert scroll["eventName"] == "Scroll"
     assert banner.get("parameters", {}).get("ep.event_details") == "Book a Discovery Call"
     assert "ep.event_details" not in (scroll.get("parameters") or {})
+
+
+def test_ga4_collect_detection_accepts_google_host_g_collect():
+    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    assert engine._is_ga4_collect("www.google.com", "/g/collect") is True
+
+
+def test_ga4_collect_detection_rejects_google_ccm_collect_path():
+    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    assert engine._is_ga4_collect("www.google.com", "/ccm/collect") is False

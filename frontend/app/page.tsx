@@ -1347,7 +1347,7 @@ export default function Dashboard() {
           />
         </div>
         <p className="text-muted-foreground">
-          Automate and Optimize Digital Analytics Implementation
+        Automate and Optimize Digital Assurance Platform
         </p>
       </div>
 
@@ -1371,18 +1371,12 @@ export default function Dashboard() {
                 </div>
               ) : (
                 <>
-                  {/* Step 1: Domain URL Input - Always visible */}
+                  {/* Step 1: Enter URL Input - Always visible */}
                   <div className="flex flex-col">
-                    <div className="mb-4">
-                      <h2 className="text-2xl font-semibold mb-2">{getStepHeading(1).title}</h2>
-                      <p className="text-sm text-muted-foreground">
-                        {getStepHeading(1).description}
-                      </p>
-                    </div>
                     <div className="flex items-end gap-4">
                       <div className="flex-1">
                         <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
-                          Domain URL
+                          Enter URL
                         </label>
                         <input
                           id="domainUrl"
