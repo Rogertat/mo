@@ -3808,7 +3808,34 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         logger.info("=" * 60)
         # Generate session ID immediately
         audit_session_id = f"audit_{uuid.uuid4()}"
-        
+
+        # Resolve the originally requested URL list NOW so it can be persisted up-front.
+        # This guarantees the Re-audit dialog can rehydrate the user's chosen URLs even
+        # if the audit is cancelled, crashes, or the browser is closed mid-run.
+        audit_type_for_record = (getattr(request, "audit_type", "launch") or "launch").strip().lower()
+        raw_requested_urls = getattr(request, "urls", None) or []
+        normalized_requested_urls: List[str] = []
+        seen_requested: set = set()
+        for raw_url in raw_requested_urls:
+            if not isinstance(raw_url, str):
+                continue
+            candidate = raw_url.strip()
+            if not candidate:
+                continue
+            normalized_candidate = ensure_https_www(candidate)
+            if normalized_candidate not in seen_requested:
+                seen_requested.add(normalized_candidate)
+                normalized_requested_urls.append(normalized_candidate)
+        # Always include the base URL so we never persist an empty list.
+        if not normalized_requested_urls:
+            normalized_requested_urls = [normalized_url]
+        initial_technical_details = {
+            "requested_urls": normalized_requested_urls,
+            "audit_type": audit_type_for_record,
+            "multi_url_analysis": len(normalized_requested_urls) > 1,
+            "audit_depth_requested": getattr(request, "audit_depth", "single") or "single",
+        }
+
         # Create audit record immediately in database
         from models import AnalyticsPresenceAuditDB
         audit_record = AnalyticsPresenceAuditDB(
@@ -3821,7 +3848,8 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
             passed_scenarios=0,
             failed_scenarios=0,
             warning_scenarios=0,
-            recommendations=["Audit in progress..."]
+            recommendations=["Audit in progress..."],
+            technical_details=initial_technical_details,
         )
         db.add(audit_record)
         db.commit()
@@ -3837,7 +3865,7 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         )
         # Start audit in background in a thread with its own event loop (ProactorEventLoop on Windows)
         # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.
-        audit_type = getattr(request, "audit_type", "adobe_launch") or "adobe_launch"
+        audit_type = audit_type_for_record or "adobe_launch"
         req_with_normalized = request.model_copy(update={"url": normalized_url, "audit_type": audit_type})
         loop = asyncio.get_event_loop()
         loop.run_in_executor(None, _run_audit_in_thread, req_with_normalized, audit_session_id, audit_record.id)

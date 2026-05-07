@@ -1,6 +1,7 @@
 "use client"
 
-import { useState, useEffect, useRef } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
+import { useSearchParams } from "react-router-dom"
 import { Card } from "@/components/ui/card"
 import { CheckCircle, Loader2, Square } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -273,15 +274,26 @@ function initialTotalUrlsFromDepth(d: string): number {
 }
 
 export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType = "adobe_launch" }: AuditLoadingProps) {
+  const [searchParams] = useSearchParams()
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
     new Date(d ?? Date.now()).toLocaleTimeString(undefined, { hour12: true})
   const depthKey = depth ?? "10"
   const isSinglePageScope = depthKey === "single"
+  const manualUrlCount = useMemo(() => {
+    const raw = searchParams.get("manualUrlCount")
+    if (!raw) return null
+    const parsed = Number(raw)
+    if (!Number.isFinite(parsed) || parsed <= 0) return null
+    return Math.floor(parsed)
+  }, [searchParams])
+  const hasManualMultiUrlInput = (manualUrlCount ?? 0) > 1
   const [logs, setLogs] = useState<string[]>([])
   const [progress, setProgress] = useState<number>(0)
   const [activity, setActivity] = useState<string>("Auditing")
-  const [totalUrls, setTotalUrls] = useState<number>(() => initialTotalUrlsFromDepth(depthKey))
+  const [totalUrls, setTotalUrls] = useState<number>(() =>
+    hasManualMultiUrlInput ? Math.max(1, manualUrlCount ?? 1) : initialTotalUrlsFromDepth(depthKey)
+  )
   const [plannedTotalResolved, setPlannedTotalResolved] = useState<boolean>(false)
   const [completedUrls, setCompletedUrls] = useState<number>(0)
   const [inProgressUrls, setInProgressUrls] = useState<number>(0)
@@ -304,6 +316,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
   const progressStorageKey = auditSessionId
     ? `xelera:audit-loading-progress:${auditSessionId}`
     : null
+  const shouldClampToSinglePage = (resolvedTotal?: number) => {
+    if (!isSinglePageScope) return false
+    if (hasManualMultiUrlInput) return false
+    if (resolvedTotal != null && Number.isFinite(resolvedTotal) && resolvedTotal > 1) return false
+    return true
+  }
 
   const getSmoothedProgress = (targetProgress: number) => {
     const current = currentProgressRef.current
@@ -396,7 +414,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     delayedLogTimersRef.current.forEach((timerId) => clearTimeout(timerId))
     delayedLogTimersRef.current = []
 
-    const isMultiUrl = depth !== "single"
+    const isMultiUrl = depth !== "single" || hasManualMultiUrlInput
     const auditMode = isMultiUrl ? 'multi-URL' : 'single-page'
     const pageCount = isMultiUrl ? ` (${depth} pages)` : ''
     const startingMessage = `[${fmtUtc()}] Starting ${auditMode} audit${pageCount}`
@@ -430,15 +448,23 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
         )
         if (Number.isFinite(Number(saved.totalUrls)) && Number(saved.totalUrls) > 0) {
           const restoredTotal = Math.floor(Number(saved.totalUrls))
-          setTotalUrls(isSinglePageScope ? 1 : restoredTotal)
+          setTotalUrls(shouldClampToSinglePage(restoredTotal) ? 1 : restoredTotal)
         }
         if (Number.isFinite(Number(saved.completedUrls)) && Number(saved.completedUrls) >= 0) {
           const restoredCompleted = Math.floor(Number(saved.completedUrls))
-          setCompletedUrls(isSinglePageScope ? Math.min(1, Math.max(0, restoredCompleted)) : restoredCompleted)
+          setCompletedUrls(
+            shouldClampToSinglePage()
+              ? Math.min(1, Math.max(0, restoredCompleted))
+              : restoredCompleted
+          )
         }
         if (Number.isFinite(Number(saved.inProgressUrls)) && Number(saved.inProgressUrls) >= 0) {
           const restoredInProgress = Math.floor(Number(saved.inProgressUrls))
-          setInProgressUrls(isSinglePageScope ? Math.min(1, Math.max(0, restoredInProgress)) : restoredInProgress)
+          setInProgressUrls(
+            shouldClampToSinglePage()
+              ? Math.min(1, Math.max(0, restoredInProgress))
+              : restoredInProgress
+          )
         }
         if (Number.isFinite(Number(saved.currentUrlIndex)) && Number(saved.currentUrlIndex) >= 0) {
           setCurrentUrlIndex(Math.floor(Number(saved.currentUrlIndex)))
@@ -457,8 +483,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       setProgress(5)
       setActivity("Auditing")
     }
-    const plannedPages =
-      isSinglePageScope ? 1 : Math.max(1, Number.parseInt(String(depth), 10) || 10)
+    const plannedPages = hasManualMultiUrlInput
+      ? Math.max(1, manualUrlCount ?? 1)
+      : isSinglePageScope
+      ? 1
+      : Math.max(1, Number.parseInt(String(depth), 10) || 10)
     if (!restored) {
       setTotalUrls(plannedPages)
       setCompletedUrls(0)
@@ -468,7 +497,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       setCurrentUrlIndex(0)
     }
     console.log('🔍 Audit depth:', depth, '| Multi-URL:', isMultiUrl)
-  }, [depth, auditSessionId, progressStorageKey, isSinglePageScope])
+  }, [depth, auditSessionId, progressStorageKey, isSinglePageScope, hasManualMultiUrlInput, manualUrlCount])
 
   // Persist progress so navigation/remount can resume from real state.
   useEffect(() => {
@@ -628,19 +657,21 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
         const currentIdxNext = fromData.currentUrlIndex ?? fromText.currentUrlIndex
 
         if (totalNext !== undefined) {
-          setTotalUrls(isSinglePageScope ? 1 : totalNext)
+          setTotalUrls(shouldClampToSinglePage(totalNext) ? 1 : totalNext)
           setPlannedTotalResolved(true)
         }
         if (completedNext !== undefined) {
+          const clampSingle = shouldClampToSinglePage(totalNext)
           setCompletedUrls(
-            isSinglePageScope
+            clampSingle
               ? Math.min(1, Math.max(0, completedNext))
               : completedNext
           )
         }
         if (currentIdxNext !== undefined) setCurrentUrlIndex(currentIdxNext)
+        const clampSingle = shouldClampToSinglePage(totalNext)
         setInProgressUrls(
-          isSinglePageScope
+          clampSingle
             ? Math.min(1, Math.max(0, fromParallel.inProgressCount))
             : fromParallel.inProgressCount
         )
@@ -967,7 +998,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       const v = Number(statusData.total_urls)
       if (Number.isFinite(v) && v > 0) {
         const nextTotal = Math.floor(v)
-        setTotalUrls(isSinglePageScope ? 1 : nextTotal)
+        setTotalUrls(shouldClampToSinglePage(nextTotal) ? 1 : nextTotal)
         setPlannedTotalResolved(true)
       }
     }
@@ -979,7 +1010,11 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
       const v = Number(statusData.completed_urls)
       if (Number.isFinite(v) && v >= 0) {
         const nextCompleted = Math.floor(v)
-        setCompletedUrls(isSinglePageScope ? Math.min(1, Math.max(0, nextCompleted)) : nextCompleted)
+        setCompletedUrls(
+          shouldClampToSinglePage(Number(statusData.total_urls))
+            ? Math.min(1, Math.max(0, nextCompleted))
+            : nextCompleted
+        )
       }
     }
   }
@@ -1077,7 +1112,13 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     }
   }, [logs])
 
-  const totalPagesSafe = isSinglePageScope
+  const enforceSinglePageCounters =
+    isSinglePageScope &&
+    !hasManualMultiUrlInput &&
+    Math.max(1, totalUrls) <= 1 &&
+    Math.max(0, completedUrls) <= 1 &&
+    Math.max(0, inProgressUrls) <= 1
+  const totalPagesSafe = enforceSinglePageCounters
     ? 1
     : plannedTotalResolved
     ? Math.max(1, totalUrls)
@@ -1100,7 +1141,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
           </p>
           <div className="mt-2 space-y-1">
             <p className="text-sm text-gray-500">
-              {isSinglePageScope
+              {enforceSinglePageCounters
                 ? "Audit Depth: 1 page (single)"
                 : `Audit Scope: URL List (${Math.max(1, totalUrls)} pages)`}
             </p>
