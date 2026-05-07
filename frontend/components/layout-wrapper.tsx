@@ -144,7 +144,7 @@ export function LayoutWrapper({ children }: LayoutWrapperProps) {
     <TipsProvider>
       <SidebarProvider defaultOpen={false}>
         <AppSidebar />
-        <main className="relative flex-1 overflow-x-hidden max-w-full h-screen overflow-y-auto">
+        <main className="relative flex-1 overflow-x-hidden max-w-full overflow-y-auto">
           {isAdmin && !isLoginPage && (
             <div className="absolute top-4 right-4 z-40 flex flex-col items-end md:right-8">
             <button
