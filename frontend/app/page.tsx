@@ -385,9 +385,9 @@ export default function Dashboard() {
       // Capitalize first letter of each part
       const parts = domain.split('.');
       const mainPart = parts[0] || domain;
-      return mainPart.charAt(0).toUpperCase() + mainPart.slice(1) + " Project";
+      return mainPart.charAt(0).toUpperCase() + mainPart.slice(1);
     } catch {
-      return "New Project";
+      return "New";
     }
   };
 
@@ -1351,21 +1351,6 @@ export default function Dashboard() {
 
   return (
     <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
-      {/* Welcome Text Section - Above Container */}
-      <div className="flex flex-col space-y-2 mb-6">
-        <div className="flex items-end gap-2">
-          <span className="text-2xl font-bold tracking-tight leading-none">Welcome to</span>
-          <img
-            src={TRUE_MEASURE_LOGO_URL}
-            alt="TrueMeasure"
-            className="h-8 w-auto max-w-[220px] object-contain relative top-[1px]"
-          />
-        </div>
-        <p className="text-muted-foreground">
-        Automate and Optimize Digital Assurance Platform
-        </p>
-      </div>
-
       {/* Bento Grid Layout */}
       <div className="grid grid-cols-12 gap-6">
         {/* Combined Container: Project Setup */}
@@ -1388,16 +1373,21 @@ export default function Dashboard() {
                 <>
                   {/* Step 1: Enter URL Input - Always visible */}
                   <div className="flex flex-col">
+                    <div className="flex items-end gap-2 mb-4">
+                      <span className="text-2xl font-bold tracking-tight leading-none">Welcome to</span>
+                      <img
+                        src={TRUE_MEASURE_LOGO_URL}
+                        alt="TrueMeasure"
+                        className="h-8 w-auto max-w-[220px] object-contain relative top-[1px]"
+                      />
+                    </div>
                     <div className="flex items-end gap-4">
                       <div className="flex-1">
-                        <label htmlFor="domainUrl" className="block text-sm font-medium text-gray-900 mb-2">
-                          Enter URL
-                        </label>
                         <input
                           id="domainUrl"
                           name="domainUrl"
                           type="text"
-                          placeholder="https://example.com"
+                          placeholder="Enter URL"
                           autoComplete="off"
                           autoCapitalize="none"
                           spellCheck={false}
@@ -1460,7 +1450,7 @@ export default function Dashboard() {
         {/* Stats Section - Metrics Cards */}
         {dashboardCounts.total_projects > 0 && (
           <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
-            <div className="px-4 pt-4 pb-4">
+            <div className="px-6 pb-6 pt-6">
               <Suspense fallback={<LoadingFallback />}>
                 <WelcomeCard 
                   dashboardCounts={dashboardCounts}
@@ -1474,17 +1464,17 @@ export default function Dashboard() {
         )}
 
         {/* Recent Projects Summary - Full width second row */}
-        <div className="col-span-12">
-          <Suspense fallback={<LoadingFallback />}>
-            <BentoGridItem>
+        <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
+          <div className="px-6 pb-6 pt-6">
+            <Suspense fallback={<LoadingFallback />}>
               <RecentProjectsSummary 
                 projects={projects} 
                 isLoading={isProjectsLoading}
                 onViewProject={handleViewProject}
                 isAdminUser={isAdminUser}
               />
-            </BentoGridItem>
-          </Suspense>
+            </Suspense>
+          </div>
         </div>
       </div>
 

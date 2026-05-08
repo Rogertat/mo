@@ -231,7 +231,7 @@ export function RecentProjectsSummary({
         <div>
           <h3 className="text-lg font-semibold">Your Website List</h3>
           <p className="text-sm text-muted-foreground">
-            Showing {paginatedProjects.length} of {filteredAndSortedProjects.length} projects
+            Showing {paginatedProjects.length} of {filteredAndSortedProjects.length}
             {safeProjects.length !== filteredAndSortedProjects.length && (
               <span> (filtered from {safeProjects.length} total)</span>
             )}
@@ -252,7 +252,7 @@ export function RecentProjectsSummary({
             <div className="relative flex-1">
               <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
-                placeholder="Search by project name or domain..."
+                placeholder="Search"
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value);
