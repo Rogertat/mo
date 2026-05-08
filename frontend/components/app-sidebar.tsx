@@ -182,7 +182,7 @@ export function AppSidebar() {
               <img
                 src={TRUE_MEASURE_LOGO_URL}
                 alt="true measure logo"
-                className="h-8 w-auto max-w-[160px] rounded-lg object-contain"
+                className="w-[140px] h-auto rounded-lg object-contain object-left"
               />
             </Link>
           </div>
