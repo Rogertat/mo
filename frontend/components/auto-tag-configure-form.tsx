@@ -1713,6 +1713,11 @@ export function AutoTagConfigureForm({
                         <Label htmlFor="gtmClientId">Client ID</Label>
                         <Input
                           id="gtmClientId"
+                          name="gtm_client_id"
+                          autoComplete="off"
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
                           placeholder="Google OAuth Client ID"
                           value={gtmClientId}
                           onChange={(e) => {
@@ -1727,7 +1732,12 @@ export function AutoTagConfigureForm({
                         <Label htmlFor="gtmClientSecret">Client Secret</Label>
                         <Input
                           id="gtmClientSecret"
+                          name="gtm_client_secret"
                           type="password"
+                          autoComplete="new-password"
+                          autoCorrect="off"
+                          autoCapitalize="none"
+                          spellCheck={false}
                           placeholder="Google OAuth Client Secret"
                           value={gtmClientSecret}
                           onChange={(e) => {
@@ -1763,7 +1773,11 @@ export function AutoTagConfigureForm({
                       <Label htmlFor="clientId">Client ID</Label>
                       <Input
                         id="clientId"
-                        name="clientId"
+                        name="adobe_client_id"
+                        autoComplete="off"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
                         placeholder="Enter your Adobe Client ID"
                         value={clientId}
                         onChange={(e) => setClientId(e.target.value)}
@@ -1776,8 +1790,12 @@ export function AutoTagConfigureForm({
                       <Label htmlFor="clientSecret">Client Secret</Label>
                       <Input
                         id="clientSecret"
-                        name="clientSecret"
+                        name="adobe_client_secret"
                         type="password"
+                        autoComplete="new-password"
+                        autoCorrect="off"
+                        autoCapitalize="none"
+                        spellCheck={false}
                         placeholder="Enter your Adobe Client Secret"
                         value={clientSecret}
                         onChange={(e) => setClientSecret(e.target.value)}

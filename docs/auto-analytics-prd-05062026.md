@@ -1,3 +1,11 @@
+## Product Requirements Document (PRD) — Accelerator XDR
+
+**Version:** v1.0  
+**Last Updated:** 2026-05-06  
+**BMAD Metadata:** { "process": "BMAD", "doc_type": "PRD", "system": "Accelerator XDR", "source_of_truth": true }  
+
+---
+
 ## 1. Executive Summary
 
 This Product Requirements Document reflects the current Accelerator XDR
@@ -76,6 +84,8 @@ Provide a unified system to:
 - Deployment configuration and execution workflows (Adobe + GTM).
 - Deploy request queue with review and controlled execution endpoints.
 - Real-time progress updates via WebSocket for long-running operations.
+- Optional admin interface for operations and data inspection.
+- Optional remote browser execution support for GUI-based validation via a web-accessible VNC/noVNC surface (non-Windows deployments).
 
 ---
 
@@ -111,6 +121,7 @@ Provide a unified system to:
 
 - Adobe flow: OAuth, property/extension orchestration, implementation
   state tracking.
+- Adobe Experience Platform (AEP) integration surface for AEP-related connectivity and health (where enabled).
 - GTM flow: OAuth start/exchange, account/container/client discovery,
   configuration persistence.
 - Support for client/server GTM deployment inputs and credential
@@ -130,6 +141,7 @@ Provide a unified system to:
 - XRapper and validation endpoints for requirements-vs-observed checks.
 - GTM/GA4 validation service compatibility output (pass/fail summary +
   issue logs).
+- Validation operational endpoints to retrieve run logs, results artifacts, and status.
 - Comprehensive audit with depth controls and URL discovery.
 - Engines for form tracking, CTA tracking, scroll analysis, and 404
   detection.
@@ -141,8 +153,24 @@ Provide a unified system to:
 - WebSocket routes for live progress/log updates.
 - Authentication/session-based access with role-aware endpoints.
 - Admin/status and health endpoints for operations diagnostics.
+- Optional SQLAdmin-based `/admin` panel (environment-dependent).
 - Activity logging and integration settings (including web proxy
   settings for scan/audit).
+
+### 5.8 Authentication Options (Current Implementation)
+
+- Password-based login for users.
+- OTP-based signup verification (email OTP send + OTP verify).
+- OTP-based login (email OTP send + OTP verify) for environments that require step-up authentication.
+- Optional SSO UI discovery endpoints:
+  - Public provider listing for the login UI to decide whether to show SSO.
+  - Token verification endpoint (may be unconfigured in some deployments).
+
+### 5.9 Remote Execution & Diagnostics (Current Implementation)
+
+- noVNC/VNC management endpoints for server-side GUI execution (non-Windows only):
+  - Start/stop/restart/status/info/connect for the remote desktop surface.
+- Analytics testing endpoints that can run in GUI mode (where supported) and expose job status, results, downloads, and logs/streaming for long-running runs.
 
 ---
 
@@ -224,3 +252,7 @@ Provide a unified system to:
   validations/audits.
 - Improved stakeholder confidence through persistent evidence and status
   traceability.
+
+---
+
+**BMAD Footer / Signature:** XERAGO · BMAD Governed Document · PRD v1.0 · 2026-05-06
