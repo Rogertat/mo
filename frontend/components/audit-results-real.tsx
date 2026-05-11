@@ -1587,7 +1587,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         }
                       }}
                     >
-                      Heal Now
+                      Auto Heal Now
                     </Button>
                   ) : overallScore <= 50 ? (
                     <Button
@@ -1609,7 +1609,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
                       }}
                     >
-                      Heal Now
+                      Auto Heal Now
                     </Button>
                   ) : null}
                   <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none" />
@@ -1854,6 +1854,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Details</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[240px]">Recommendation</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Impact</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[100px]">Auto Heal Now</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -1921,6 +1922,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     : severity === "Low"
                                       ? "text-blue-600"
                                       : "text-gray-400"
+                              const showHealNow = status === "FAIL" || status === "WARN"
                               return (
                                 <tr
                                   key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
@@ -1992,12 +1994,50 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
+                                  <td className="px-4 py-3 align-top">
+                                    {showHealNow ? (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        variant="outline"
+                                        className="h-7 text-[0.65rem] px-2 whitespace-nowrap"
+                                        disabled={!projectId}
+                                        title={
+                                          projectId
+                                            ? `Open goals for this issue category: ${row.category || "—"}`
+                                            : "Project is required"
+                                        }
+                                        onClick={() => {
+                                          if (!projectId) return
+                                          const params = new URLSearchParams({
+                                            autoSelect: "true",
+                                            auditCategories: row.category || "",
+                                            healNow: "true",
+                                          })
+                                          if (auditSessionId) params.append("auditSessionId", auditSessionId)
+                                          if (auditId) params.append("auditId", auditId.toString())
+                                          const queryString = params.toString()
+                                          if (isNonAdminUser) {
+                                            navigate(`/deploy${queryString ? `?${queryString}` : ""}`)
+                                            return
+                                          }
+                                          navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ""}`)
+                                        }}
+                                      >
+                                        Auto Heal Now
+                                      </Button>
+                                    ) : (
+                                      <span className="text-[0.7rem] text-gray-400 whitespace-nowrap">
+                                        Not applicable
+                                      </span>
+                                    )}
+                                  </td>
                                 </tr>
                               )
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={6} className="px-4 py-3">
+                                    <td colSpan={7} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios
