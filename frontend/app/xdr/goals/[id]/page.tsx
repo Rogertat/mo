@@ -19,7 +19,7 @@ import {
   Loader2,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Input } from "@/components/ui/input";
 import {
   Dialog,
@@ -1478,6 +1478,16 @@ export default function GoalDefinition() {
 
   const { setCurrentMainStep, setCurrentSubStep } = useProgress();
 
+  /** Audit "Heal Now" pipeline: preview → save; user opens deploy (configure modal) via Step 2 – Deploy. */
+  const healPreviewCompletedRef = useRef(false);
+  const healSaveCompletedRef = useRef(false);
+  /** Full-screen overlay so goal auto-select / preview / save never flashes on screen. */
+  const [healBlockingLoader, setHealBlockingLoader] = useState(() => {
+    if (typeof window === "undefined") return false;
+    const q = new URLSearchParams(window.location.search);
+    return q.get("healNow") === "true" && q.get("autoSelect") === "true";
+  });
+  const lastAutoSelectKeyRef = useRef<string>("");
 
   useEffect(() => {
     if (showStepTip) {
@@ -1497,6 +1507,16 @@ export default function GoalDefinition() {
     setSelectedGoals([]);
     setSelectedMappings([]);
     setSelectedKpis([]);
+    healPreviewCompletedRef.current = false;
+    healSaveCompletedRef.current = false;
+    if (typeof window !== "undefined") {
+      const q = new URLSearchParams(window.location.search);
+      setHealBlockingLoader(
+        q.get("healNow") === "true" && q.get("autoSelect") === "true"
+      );
+    } else {
+      setHealBlockingLoader(false);
+    }
   }, [projectId]);
 
   // Keep local "effective" analytics tool in sync with project.
@@ -1653,6 +1673,23 @@ export default function GoalDefinition() {
       auditCategoriesParam && 
       goals.length > 0
     ) {
+      const autoSelectKey = `${projectId}::${auditCategoriesParam}`;
+      if (lastAutoSelectKeyRef.current !== autoSelectKey) {
+        lastAutoSelectKeyRef.current = autoSelectKey;
+        // Hard reset so each Auto Heal attempt starts clean (prevents previous goal sticking).
+        setCurrentMainStep("xdr");
+        setCurrentSubStep("preview"); // we jump to preview later when ready
+        setCurrentStep(1);
+        setCompleteDetails(null);
+        setSavedCategoryGoalPairs([]);
+        setSelectedGoals([]);
+        setSelectedMappings([]);
+        setSelectedKpis([]);
+        setKpiRelationships({});
+        setIsInitialized(true);
+        setIsGoalSaved(false);
+      }
+
       const auditCategories = auditCategoriesParam.split(',').map(cat => cat.trim());
       const goalNames = getGoalNamesFromAuditCategories(auditCategories);
       
@@ -1911,8 +1948,8 @@ export default function GoalDefinition() {
     );
   };
 
-  const handleSave = async () => {
-    if (!project) return;
+  const handleSave = async (): Promise<boolean> => {
+    if (!project) return false;
 
     setIsSaving(true);
 
@@ -2000,6 +2037,7 @@ export default function GoalDefinition() {
           duration: 5000,
           className: "border-blue-200 bg-blue-50 text-blue-800",
         });
+        return true;
       } else {
         toast({
           variant: "destructive",
@@ -2010,6 +2048,7 @@ export default function GoalDefinition() {
           duration: 6000,
           className: "border-red-200 bg-red-50 text-red-800",
         });
+        return false;
       }
     } catch (error) {
       console.error("Failed to save project details:", error);
@@ -2021,6 +2060,7 @@ export default function GoalDefinition() {
         duration: 6000,
         className: "border-orange-200 bg-orange-50 text-orange-800",
       });
+      return false;
     } finally {
       setIsSaving(false);
     }
@@ -2638,6 +2678,137 @@ export default function GoalDefinition() {
     setCurrentSubStep("preview");
   };
 
+  useEffect(() => {
+    const healActive =
+      searchParams.get("healNow") === "true" &&
+      searchParams.get("autoSelect") === "true";
+    setHealBlockingLoader(healActive);
+    if (!healActive) {
+      healPreviewCompletedRef.current = false;
+      healSaveCompletedRef.current = false;
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (searchParams.get("healNow") !== "true") return;
+    if (searchParams.get("autoSelect") !== "true") return;
+    if (!project || goals.length === 0) return;
+
+    const auditCategoriesParam = searchParams.get("auditCategories");
+    if (!auditCategoriesParam?.trim()) return;
+
+    const auditCategories = auditCategoriesParam
+      .split(",")
+      .map((c) => c.trim())
+      .filter(Boolean);
+    const goalNames = getGoalNamesFromAuditCategories(auditCategories);
+    const matchingGoalIds = goals
+      .filter((g) => goalNames.includes(g.name))
+      .map((g) => g.id);
+
+    if (goalNames.length === 0 || matchingGoalIds.length === 0) {
+      if (!healPreviewCompletedRef.current) {
+        healPreviewCompletedRef.current = true;
+        healSaveCompletedRef.current = true;
+        toast({
+          variant: "destructive",
+          title: "Heal Now unavailable",
+          description:
+            "No goals match this audit category for your industry. Open Define Goals and pick goals manually.",
+          duration: 6000,
+        });
+        navigate(`/define-goal/goals/${projectId}`, { replace: true });
+      }
+    }
+  }, [searchParams, goals, project, projectId, navigate, toast]);
+
+  useEffect(() => {
+    if (searchParams.get("healNow") !== "true") return;
+    if (searchParams.get("autoSelect") !== "true") return;
+    if (healPreviewCompletedRef.current) return;
+    if (currentStep !== 1) return;
+    if (!project || goals.length === 0) return;
+    if (selectedGoals.length === 0 || selectedMappings.length === 0 || selectedKpis.length === 0)
+      return;
+
+    if (selectedGoals.length > 0 && kpiCategories.length === 0) return;
+    if (selectedMappings.length > 0 && kpis.length === 0) return;
+
+    const allHaveRel = selectedKpis.every((id) => kpiRelationships[id]);
+    if (!allHaveRel) return;
+
+    const visibleCategories = kpiCategories.filter((cat) =>
+      selectedGoals.includes(cat.associated_goal_id)
+    );
+    const visibleKpis = kpis.filter((kpi) =>
+      selectedMappings.some((mappingId) =>
+        kpiBelongsToMapping(kpi, mappingId, kpiCategories)
+      )
+    );
+    const unselectedCategories = visibleCategories.filter(
+      (cat) => !selectedMappings.includes(cat.mapping_id)
+    );
+    const unselectedKpis = visibleKpis.filter(
+      (kpi) => !selectedKpis.includes(kpi.kpi_id)
+    );
+
+    if (unselectedCategories.length > 0 || unselectedKpis.length > 0) {
+      healPreviewCompletedRef.current = true;
+      healSaveCompletedRef.current = true;
+      toast({
+        variant: "destructive",
+        title: "Cannot complete Heal Now",
+        description:
+          "Some KPI categories or KPIs are still unselected. Complete selections on Step 1 or try again.",
+        duration: 6000,
+      });
+      navigate(`/define-goal/goals/${projectId}`, { replace: true });
+      return;
+    }
+
+    healPreviewCompletedRef.current = true;
+    setCurrentMainStep("xdr");
+    setCurrentSubStep("preview");
+    setCurrentStep(2);
+  }, [
+    searchParams,
+    currentStep,
+    project,
+    goals.length,
+    selectedGoals,
+    selectedMappings,
+    selectedKpis,
+    kpiRelationships,
+    kpiCategories,
+    kpis,
+    projectId,
+    navigate,
+    toast,
+  ]);
+
+  useEffect(() => {
+    if (searchParams.get("healNow") !== "true") return;
+    if (searchParams.get("autoSelect") !== "true") return;
+    if (currentStep !== 2) return;
+    if (healSaveCompletedRef.current) return;
+    if (previewKpisData.length === 0) return;
+    if (!project) return;
+
+    healSaveCompletedRef.current = true;
+
+    void (async () => {
+      await handleSave();
+      navigate(`/define-goal/goals/${projectId}`, { replace: true });
+    })();
+  }, [
+    searchParams,
+    currentStep,
+    previewKpisData.length,
+    project,
+    projectId,
+    navigate,
+  ]);
+
   const handleGoalChecked = (goalId: number) => {
     setSelectedGoals((prev) => [...prev, goalId]);
   };
@@ -2688,15 +2859,27 @@ export default function GoalDefinition() {
     setSelectedGoals((prev) => prev.filter((gid) => gid !== goalId));
   };
 
-  if (loadingProject)
+  if (loadingProject) {
+    const healPrep =
+      searchParams.get("healNow") === "true" &&
+      searchParams.get("autoSelect") === "true";
     return (
       <div className="flex-1 flex items-center justify-center p-8 overflow-x-hidden max-w-full">
-        <div className="text-center">
-          <div className="mx-auto h-10 w-10 animate-spin rounded-full border-4 border-green-600 border-t-transparent" />
-          <p className="mt-4 text-sm text-gray-600">Loading project...</p>
+        <div className="text-center max-w-md">
+          <Loader2 className="mx-auto h-10 w-10 animate-spin text-green-600" />
+          <p className="mt-4 text-sm font-medium text-gray-800">
+            {healPrep ? "Applying heal recommendations…" : "Loading project…"}
+          </p>
+          {healPrep ? (
+            <p className="mt-2 text-xs text-gray-500">
+              Selecting goals, building preview, and saving in the background. You will
+              see Step 2 when this finishes.
+            </p>
+          ) : null}
         </div>
       </div>
     );
+  }
   if (projectError)
     return <div className="flex-1 p-8 text-red-500 overflow-x-hidden max-w-full">{projectError}</div>;
   if (!project)
@@ -2710,7 +2893,8 @@ export default function GoalDefinition() {
   const showAepFieldsColumn = isAepAnalyticsTool(effectiveAnalyticsTool || project.analyticsTool);
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
+    <>
+      <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
       <div className="flex items-center space-x-2">
         <Link to="/define-goal">
           <Button variant="ghost" size="sm">
@@ -3508,6 +3692,27 @@ export default function GoalDefinition() {
         </div>
       )}
     </div>
+
+      {healBlockingLoader ? (
+        <div
+          className="fixed inset-0 z-[200] flex items-center justify-center bg-background/95 backdrop-blur-sm"
+          role="status"
+          aria-live="polite"
+          aria-busy="true"
+        >
+          <div className="flex max-w-md flex-col items-center gap-3 rounded-lg border bg-card px-8 py-10 text-center shadow-lg">
+            <Loader2 className="h-10 w-10 shrink-0 animate-spin text-green-600" />
+            <p className="text-sm font-semibold text-foreground">
+              Applying heal recommendations…
+            </p>
+            <p className="text-xs text-muted-foreground">
+              Selecting goals, preparing preview, and saving in the background.
+              Step 2 appears when this finishes.
+            </p>
+          </div>
+        </div>
+      ) : null}
+    </>
   );
 }
 
