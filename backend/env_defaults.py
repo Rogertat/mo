@@ -25,7 +25,7 @@ def _first_non_blank(*values: Optional[str]) -> str:
 _DEFAULT_AEP_SANDBOX_NAME = "xerago3"
 _DEFAULT_SMTP_HOST = "xmail.xerago.com"
 _DEFAULT_SMTP_PORT = 465
-_DEFAULT_SMTP_USERNAME = "truemeasure.support@xerago.com"
+_DEFAULT_SMTP_USERNAME = "xeragotruemeasure@xerago.com"
 _DEFAULT_SMTP_PASSWORD = "Xmail$531"
 _DEFAULT_FROM_EMAIL = "truemeasure.support@xerago.com"
 _DEFAULT_FROM_NAME = "TrueMeasure Support Team"

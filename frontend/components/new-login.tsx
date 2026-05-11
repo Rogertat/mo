@@ -13,7 +13,7 @@ import image121Logo from '../image 121.png';
 import image124Logo from '../image 124.png';
 import owaspLogo from '../OWASP_black_logo 1.png';
 import leftPanelBg from '../image 1.png';
-import { TrueMeasureBrandLockup } from '@/components/true-measure-brand-lockup';
+import trueMeasureLoginPanelLogo from '../TrueMeasure LOGO V1 (1).png';
 
 // Validation functions
 const validateEmailInline = (email: string): { isValid: boolean; message?: string } => {
@@ -567,8 +567,14 @@ const NewLogin = () => {
         <div className="text-center relative z-10">
           <div className="relative z-20">
             {/* true measure logo */}
-            <div className="mb-4 mx-auto flex justify-center">
-              <TrueMeasureBrandLockup variant="hero" />
+            <div className="mb-4 mx-auto flex max-w-full justify-center px-2">
+              <img
+                src={trueMeasureLoginPanelLogo}
+                alt="TrueMeasure by Xerago — Digital measurement assurance"
+                className="h-auto w-full max-w-[min(100%,22rem)] object-contain"
+                loading="eager"
+                decoding="async"
+              />
             </div>
             {/* Welcome message */}
             <div className="mt-2 flex justify-center">

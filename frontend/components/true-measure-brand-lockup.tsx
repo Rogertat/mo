@@ -1,4 +1,5 @@
 import trueMeasureWordmarkSvgUrl from "@/src/assets/truemeasure-logo-v1.svg"
+import trueMeasureMarkIconSvgUrl from "@/src/assets/truemeasure-mark-icon.svg"
 import { cn } from "@/lib/utils"
 
 const TAGLINE = "Digital measurement assurance"
@@ -23,7 +24,7 @@ export function TrueMeasureBrandLockup({ variant, className }: TrueMeasureBrandL
   if (variant === "sidebar-collapsed") {
     return (
       <img
-        src={trueMeasureWordmarkSvgUrl}
+        src={trueMeasureMarkIconSvgUrl}
         alt="TrueMeasure"
         className={cn("h-6 w-6 object-contain object-center", className)}
       />

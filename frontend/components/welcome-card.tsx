@@ -55,9 +55,9 @@ export function WelcomeCard({ dashboardCounts, deployStatusCount = 0, validatedC
   return (
     <div className="space-y-6 w-full">
       <div className="flex flex-col space-y-2">
-        <p className="text-muted-foreground">
+        <h3 className="text-lg font-semibold">
           Overview
-        </p>
+        </h3>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 w-full">

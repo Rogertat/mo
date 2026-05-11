@@ -1081,7 +1081,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return (
       <TableRow 
         key={`${project.id}-${urlType}`}
-        className={`hover:bg-gray-50 ${bgColor}`}
+        className={`group ${bgColor}`}
       >
         <TableCell className="font-medium max-w-[200px] pl-8">
           <div className="flex items-center gap-1.5">
@@ -1104,7 +1104,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center">
           <span className="text-sm text-muted-foreground">--</span>
         </TableCell>
-        <TableCell className="text-center sticky right-0 bg-white z-10">
+        <TableCell className="text-center sticky right-0 bg-inherit z-10">
           <div className="flex gap-2 justify-center">
             <Button 
               size="sm" 
@@ -1147,7 +1147,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return (
       <TableRow 
         key={project.audit_row_id || `${project.id || "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
-        className="hover:bg-gray-50"
+        className="group hover:bg-gray-50"
       >
         <TableCell className="font-medium max-w-[200px]">
           <div className="flex items-center gap-1.5">
@@ -1187,7 +1187,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center">
           {renderAuditResultButton(project)}
         </TableCell>
-        <TableCell className="text-center sticky right-0 bg-white z-10">
+        <TableCell className="text-center sticky right-0 bg-inherit z-10">
           <div className="flex gap-2 justify-center">
             <Button 
               size="sm" 
