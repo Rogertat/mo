@@ -1487,6 +1487,7 @@ export default function GoalDefinition() {
     const q = new URLSearchParams(window.location.search);
     return q.get("healNow") === "true" && q.get("autoSelect") === "true";
   });
+  const lastAutoSelectKeyRef = useRef<string>("");
 
   useEffect(() => {
     if (showStepTip) {
@@ -1662,21 +1663,6 @@ export default function GoalDefinition() {
   useEffect(() => {
     const autoSelect = searchParams.get('autoSelect');
     const auditCategoriesParam = searchParams.get('auditCategories');
-
-    // When a new Heal/Auto-select request arrives, reset all dependent state first.
-    // Otherwise, stale mappings/KPIs from a previous run can remain visible until async fetches complete.
-    if (autoSelect === 'true' && auditCategoriesParam) {
-      setCurrentStep(1);
-      setCurrentMainStep("xdr");
-      setCurrentSubStep("define-goals");
-      setSelectedGoals([]);
-      setSelectedMappings([]);
-      setSelectedKpis([]);
-      setKpiRelationships({});
-      setSavedCategoryGoalPairs([]);
-      setIsInitialized(false);
-      setIsGoalSaved(false);
-    }
     
     // Only run if:
     // 1. autoSelect is true (set by Fix Now button)
@@ -1687,6 +1673,23 @@ export default function GoalDefinition() {
       auditCategoriesParam && 
       goals.length > 0
     ) {
+      const autoSelectKey = `${projectId}::${auditCategoriesParam}`;
+      if (lastAutoSelectKeyRef.current !== autoSelectKey) {
+        lastAutoSelectKeyRef.current = autoSelectKey;
+        // Hard reset so each Auto Heal attempt starts clean (prevents previous goal sticking).
+        setCurrentMainStep("xdr");
+        setCurrentSubStep("preview"); // we jump to preview later when ready
+        setCurrentStep(1);
+        setCompleteDetails(null);
+        setSavedCategoryGoalPairs([]);
+        setSelectedGoals([]);
+        setSelectedMappings([]);
+        setSelectedKpis([]);
+        setKpiRelationships({});
+        setIsInitialized(true);
+        setIsGoalSaved(false);
+      }
+
       const auditCategories = auditCategoriesParam.split(',').map(cat => cat.trim());
       const goalNames = getGoalNamesFromAuditCategories(auditCategories);
       
