@@ -52,6 +52,7 @@ import {
 import { ProjectPagination } from "@/components/project-pagination"
 import { StatCardValue } from "@/components/stat-card-value"
 import { useToast } from "@/components/ui/use-toast"
+import { cn } from "@/lib/utils"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
 interface AuditProjectItem {
@@ -1144,6 +1145,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         : `At ${formatControllerDateTime(activeSchedules[0].next_run_at || activeSchedules[0].run_at)}`
       : null
     const projectStatus = getResolvedProjectStatus(project)
+    const showCancel = project.latest_status === "In Progress"
     return (
       <TableRow 
         key={project.audit_row_id || `${project.id || "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
@@ -1187,12 +1189,17 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center">
           {renderAuditResultButton(project)}
         </TableCell>
-        <TableCell className="text-center sticky right-0 bg-inherit z-10">
-          <div className="flex gap-2 justify-center">
-            <Button 
-              size="sm" 
-              variant="outline" 
-              className="w-[95px] justify-center"
+        <TableCell className="max-w-full min-w-0 text-center sticky right-0 bg-inherit z-10">
+          <div
+            className={cn(
+              "flex items-center justify-center",
+              showCancel ? "gap-1" : "gap-2"
+            )}
+          >
+            <Button
+              size={showCancel ? "icon-sm" : "sm"}
+              variant="outline"
+              className={cn(!showCancel && "w-[95px] justify-center", showCancel && "shrink-0 gap-0")}
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, project.project_domain_url)
@@ -1200,19 +1207,22 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               disabled={auditDisabled}
               title={
                 noAnalytics
-                  ? 'No analytics implementation detected for this site'
+                  ? "No analytics implementation detected for this site"
                   : isProjectInProgress(project)
-                    ? 'This audit is already in progress.'
-                    : 'Audit'
+                    ? "This audit is already in progress."
+                    : "Audit"
               }
             >
-              <FileSearch className="h-4 w-4 mr-1" />
-              Audit
+              <FileSearch className={cn("h-4 w-4", !showCancel && "mr-1")} aria-hidden />
+              {!showCancel ? "Audit" : <span className="sr-only">Audit</span>}
             </Button>
             <Button
-              size="sm"
+              size={showCancel ? "icon-sm" : "sm"}
               variant="outline"
-              className="min-w-[120px] px-3 justify-center gap-1.5"
+              className={cn(
+                !showCancel && "min-w-[120px] justify-center gap-1.5 px-3",
+                showCancel && "shrink-0 gap-0"
+              )}
               onClick={(e) => {
                 if (isSchedulerLockedForUser) {
                   e.stopPropagation()
@@ -1231,23 +1241,24 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               }
               aria-disabled={noAnalytics}
             >
-              <SlidersHorizontal className="h-4 w-4 mr-1" />
-              Scheduler
+              <SlidersHorizontal className={cn("h-4 w-4", !showCancel && "mr-1")} aria-hidden />
+              {!showCancel ? "Scheduler" : <span className="sr-only">Scheduler</span>}
             </Button>
-            {project.latest_status === 'In Progress' && (
+            {showCancel && (
               <Button
-                size="sm"
+                size="icon-sm"
                 variant="destructive"
-                className="w-[40px] h-[32px] p-0 justify-center"
+                className="shrink-0 gap-0"
                 onClick={(e) => handleCancelAuditClick(project, e)}
                 disabled={cancellingAudit === project.latest_audit_session_id}
                 title="Cancel audit"
               >
                 {cancellingAudit === project.latest_audit_session_id ? (
-                  <RefreshCw className="h-4 w-4 animate-spin" />
+                  <RefreshCw className="animate-spin" aria-hidden />
                 ) : (
-                  <X className="h-4 w-4" />
+                  <X aria-hidden />
                 )}
+                <span className="sr-only">Cancel audit</span>
               </Button>
             )}
           </div>
