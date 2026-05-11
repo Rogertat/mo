@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { TRUE_MEASURE_LOGO_URL } from "@/lib/true-measure-logo";
+import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup";
 
 const getApiUrl = (): string => {
   if (typeof window === "undefined") return "/api";
@@ -156,7 +156,7 @@ export default function SignupPage() {
     <div className="min-h-screen flex items-center justify-center bg-white px-4">
       <div className="w-full max-w-lg border border-gray-200 rounded-xl p-6 shadow-sm">
         <div className="mb-4 flex justify-center">
-          <img src={TRUE_MEASURE_LOGO_URL} alt="TrueMeasure logo" className="h-12 w-auto" />
+          <TrueMeasureBrandLockup variant="compact" className="items-center text-center" />
         </div>
         <h1 className="text-2xl font-semibold mb-1">Sign up</h1>
         <p className="text-sm text-gray-600 mb-6">Fill the form and verify OTP to submit.</p>
