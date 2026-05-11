@@ -207,6 +207,15 @@ class AdvancedAnalyticsAuditEngine:
                         pass
 
                 # Form-encoded payload (merge into query-string params)
+                # GA4 can batch multiple events in one POST using CR/LF + space between segments
+                # (DevTools shows one payload block). parse_qs expects '&' separators — normalize first.
+                try:
+                    if "\r" in body or "\n" in body:
+                        body = re.sub(r"[\r\n]+\s*", "&", body)
+                        body = re.sub(r"&{2,}", "&", body).strip()
+                except Exception:
+                    pass
+
                 try:
                     qs_body = parse_qs(body)
                     for k, v in qs_body.items():
@@ -440,9 +449,10 @@ class AdvancedAnalyticsAuditEngine:
                 tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
                 library_validation_scenarios = await self._run_gtm_library_validation(url)
 
-                # GTM interaction scenarios (CTA & forms)
-                cta_scenarios = await self._run_gtm_cta_checks(url)
+                # GTM interaction scenarios: forms first on the loaded URL, then CTAs (may navigate away).
+                # Ensures form_start beacons are captured before CTA noise or page changes.
                 form_scenarios = await self._run_gtm_form_checks(url)
+                cta_scenarios = await self._run_gtm_cta_checks(url)
                 # Scroll depth analysis (shared analyzer)
                 scroll_results = await self._run_scroll_depth_analysis(url)
                 # Error detection based on console output
@@ -453,8 +463,8 @@ class AdvancedAnalyticsAuditEngine:
 
                 scenario_results = (
                     ga4_core_scenarios
-                    + cta_scenarios
                     + form_scenarios
+                    + cta_scenarios
                     + tag_presence_scenarios
                     + library_validation_scenarios
                     + error_scenarios
@@ -1596,6 +1606,35 @@ class AdvancedAnalyticsAuditEngine:
                     return True
             return False
 
+        def _looks_like_combined_cta_text(text_lower: str) -> bool:
+            """
+            Exclude merged CTA labels from grouped/overlay DOM text (e.g., "get started learn more").
+            These are not a single clickable CTA and cause false-negative audit rows.
+            """
+            try:
+                normalized = re.sub(r"\s+", " ", (text_lower or "").strip().lower())
+                if not normalized:
+                    return False
+
+                # Known bad merge observed on xerabank hero CTA blocks.
+                if "get started learn more" in normalized:
+                    return True
+
+                phrases = (
+                    "get started",
+                    "learn more",
+                    "talk to us",
+                    "open account",
+                    "view plans",
+                    "explore business",
+                )
+                hits = sum(1 for p in phrases if p in normalized)
+                if hits >= 2 and len(normalized.split()) >= 4:
+                    return True
+            except Exception:
+                return False
+            return False
+
         def _cta_score(text_lower: str, tag: str, role: str, type_attr: str, href: str, class_lower: str, data_cta: str) -> int:
             score = 0
             if tag in {"button"}:
@@ -1885,6 +1924,10 @@ class AdvancedAnalyticsAuditEngine:
 
             text_lower = button_text.strip().lower()
             if is_number_only(button_text):
+                continue
+            if _looks_like_combined_cta_text(text_lower):
+                skipped_duplicate += 1
+                audit_log.info(f"Skipped merged CTA text node: '{button_text}'")
                 continue
 
             class_lower = (facts.get("cls") or "").lower()
@@ -2672,28 +2715,8 @@ class AdvancedAnalyticsAuditEngine:
         # After simulating first-field interaction, wait for debounced/batched GA4 form_start hits.
         FORM_START_GA4_WAIT_MS = 10000
 
-        # Best-effort: open common lead-form popups/modals so their forms become visible to the scanner.
-        # Many modern sites keep the lead form hidden behind a CTA (e.g., "Talk to Us", "Book a Discovery Call").
-        try:
-            openers = [
-                'text=/\\bTalk\\s*to\\s*Us\\b/i',
-                'text=/\\bContact\\s*Us\\b/i',
-                'text=/\\bBook\\s*a\\s*Discovery\\s*Call\\b/i',
-                'text=/\\bStart\\s*the\\s*Conversation\\b/i',
-                'text=/\\bDiscovery\\s*Call\\b/i',
-            ]
-            for sel in openers:
-                try:
-                    el = page.locator(sel).first
-                    if await el.is_visible(timeout=800):
-                        await el.click(timeout=2500, force=True)
-                        await page.wait_for_timeout(1500)
-                        # Don't spam clicks; one opener is usually enough
-                        break
-                except Exception:
-                    continue
-        except Exception:
-            pass
+        # Do not click CTAs to open modals before form detection: single-page audits should only
+        # evaluate forms already visible in the DOM (avoids false form_start rows for modal-only flows).
 
         # Prefer real <form> tags. Fall back to broader detection only when no visible <form> is found.
         # Also: number forms based on the visible forms we actually test (avoids confusing "Form #6" when
@@ -2890,6 +2913,35 @@ class AdvancedAnalyticsAuditEngine:
                         # Best-effort only — if interaction fails, proceed with wait and detection.
                         pass
 
+                    # Some multi-field forms (e.g. contact pages) only emit GA4 formStart after a second
+                    # field receives focus/input, not solely from the first control.
+                    try:
+                        fields = form.locator(
+                            "input:not([type='hidden']):not([type='submit']):not([type='button']), "
+                            "textarea, select"
+                        )
+                        if await fields.count() >= 2:
+                            fld2 = fields.nth(1)
+                            if await fld2.is_visible(timeout=800) and not await fld2.is_disabled():
+                                await fld2.click(timeout=2000)
+                                t2 = ((await fld2.get_attribute("type")) or "").lower()
+                                tag2 = ((await fld2.evaluate("el => el.tagName")) or "").lower()
+                                if tag2 == "select":
+                                    try:
+                                        await fld2.select_option(index=1)
+                                    except Exception:
+                                        await fld2.select_option(index=0)
+                                elif t2 in {"checkbox", "radio"}:
+                                    try:
+                                        if not await fld2.is_checked():
+                                            await fld2.check()
+                                    except Exception:
+                                        await fld2.click()
+                                else:
+                                    await fld2.type("audit@example.com", delay=60)
+                    except Exception:
+                        pass
+
                     # Wait for debounced/batched GA4 beacons
                     await page.wait_for_timeout(FORM_START_GA4_WAIT_MS)
                     try:
@@ -2905,7 +2957,10 @@ class AdvancedAnalyticsAuditEngine:
                     
                     # Check for form start related events
                     for event in start_events:
-                        event_name = (event.get("eventName") or "").lower()
+                        event_name_raw = (event.get("eventName") or "").strip()
+                        event_name = event_name_raw.lower()
+                        # GA4 often uses camelCase (formStart); strip separators for robust matching.
+                        en_compact = re.sub(r"[\s_-]+", "", event_name)
                         if any(
                             keyword in event_name
                             for keyword in [
@@ -2918,10 +2973,10 @@ class AdvancedAnalyticsAuditEngine:
                                 "form_interact",
                                 "form interact",
                             ]
-                        ):
+                        ) or ("formstart" in en_compact and len(en_compact) <= 48):
                             form_start_detected = True
                             detected_label = _extract_ga4_form_label(event)
-                            detected_event_name = (event.get("eventName") or "").strip()
+                            detected_event_name = event_name_raw
                             break
 
                         # Fallback: some implementations send a generic GA4 event name but store "Form Start"
@@ -2931,14 +2986,27 @@ class AdvancedAnalyticsAuditEngine:
                             ev_action = (params.get("ep.event_action") or "").lower()
                             ev_name = (params.get("ep.event_name") or "").lower()
                             ev_cat = (params.get("ep.event_category") or "").lower()
+                            fc_l = str(
+                                params.get("ep.formCategory")
+                                or params.get("ep.form_category")
+                                or ""
+                            ).strip().lower()
+                            fn = str(
+                                params.get("ep.formName")
+                                or params.get("ep.form_name")
+                                or ""
+                            ).strip()
                             if (
                                 "form start" in ev_action
                                 or "form start" in ev_name
                                 or ("lead form" in ev_cat and "start" in ev_action)
+                                or (fc_l in ("start", "started", "begin") and bool(fn))
                             ):
                                 form_start_detected = True
                                 detected_label = _extract_ga4_form_label(event)
-                                detected_event_name = (event.get("eventName") or "").strip()
+                                detected_event_name = event_name_raw or (
+                                    (event.get("eventName") or "").strip()
+                                )
                                 break
                         except Exception:
                             pass
