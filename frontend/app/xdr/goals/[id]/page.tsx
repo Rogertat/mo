@@ -1662,6 +1662,21 @@ export default function GoalDefinition() {
   useEffect(() => {
     const autoSelect = searchParams.get('autoSelect');
     const auditCategoriesParam = searchParams.get('auditCategories');
+
+    // When a new Heal/Auto-select request arrives, reset all dependent state first.
+    // Otherwise, stale mappings/KPIs from a previous run can remain visible until async fetches complete.
+    if (autoSelect === 'true' && auditCategoriesParam) {
+      setCurrentStep(1);
+      setCurrentMainStep("xdr");
+      setCurrentSubStep("define-goals");
+      setSelectedGoals([]);
+      setSelectedMappings([]);
+      setSelectedKpis([]);
+      setKpiRelationships({});
+      setSavedCategoryGoalPairs([]);
+      setIsInitialized(false);
+      setIsGoalSaved(false);
+    }
     
     // Only run if:
     // 1. autoSelect is true (set by Fix Now button)
