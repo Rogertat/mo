@@ -207,7 +207,21 @@ export function UrlListAuditDialog({
   const handleConfirm = () => {
     const validUrls = normalizeAndValidate(urls)
     if (!validUrls) return
-    onConfirm(validUrls, selectedAuditType, selectedAuditDepth === "manual_entry" ? "single" : selectedAuditDepth)
+
+    const auditDepthForApi: "single" | "10" | "25" =
+      selectedAuditDepth === "manual_entry" ? "single" : selectedAuditDepth
+
+    let urlsToSubmit = validUrls
+    if (selectedAuditDepth === "single") {
+      urlsToSubmit = validUrls.slice(0, 1)
+    } else if (selectedAuditDepth === "10") {
+      urlsToSubmit = validUrls.slice(0, 10)
+    } else if (selectedAuditDepth === "25") {
+      urlsToSubmit = validUrls.slice(0, 25)
+    }
+    // manual_entry: keep full URL list; API still uses audit_depth "single" for backward compatibility.
+
+    onConfirm(urlsToSubmit, selectedAuditType, auditDepthForApi)
     handleClose()
   }
 
@@ -277,6 +291,12 @@ export function UrlListAuditDialog({
               <option value="25">25 Page Audit</option>
               <option value="manual_entry">Manual URL Entry</option>
             </select>
+            {selectedAuditDepth === "single" &&
+              urls.filter((u) => String(u || "").trim().length > 0).length > 1 && (
+                <p className="text-xs text-muted-foreground pt-1">
+                  Only the first URL in the list will be audited.
+                </p>
+              )}
           </div>
         </DialogHeader>
 
