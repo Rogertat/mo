@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/sidebar"
 import { Button } from "@/components/ui/button"
 import Logout from "@/components/logout" // Import your Logout component
-import { TRUE_MEASURE_LOGO_URL } from "@/lib/true-measure-logo"
+import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup"
 
 interface User {
   name: string
@@ -163,11 +163,7 @@ export function AppSidebar() {
           // Collapsed state - centered logo as toggle button
           <div className="flex items-center justify-center py-3 border-b border-border/40">
             <Button variant="ghost" size="icon" onClick={toggleSidebar} className="h-8 w-8 hover:bg-accent p-1">
-              <img
-                src={TRUE_MEASURE_LOGO_URL}
-                alt="true measure logo"
-                className="h-6 w-6 rounded object-contain"
-              />
+              <TrueMeasureBrandLockup variant="sidebar-collapsed" className="rounded" />
               <span className="sr-only">Toggle Sidebar</span>
             </Button>
           </div>
@@ -178,12 +174,11 @@ export function AppSidebar() {
               <Menu className="h-4 w-4" />
               <span className="sr-only">Toggle Sidebar</span>
             </Button>
-            <Link to="/" className="flex items-center gap-2 hover:opacity-80 transition-opacity cursor-pointer">
-              <img
-                src={TRUE_MEASURE_LOGO_URL}
-                alt="true measure logo"
-                className="w-[140px] h-auto rounded-lg object-contain object-left"
-              />
+            <Link
+              to="/"
+              className="flex min-w-0 flex-1 items-center hover:opacity-80 transition-opacity cursor-pointer"
+            >
+              <TrueMeasureBrandLockup variant="sidebar-expanded" className="max-w-[160px]" />
             </Link>
           </div>
         )}

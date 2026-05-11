@@ -41,7 +41,7 @@ import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
 import { useToast } from "@/components/ui/use-toast";
 import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
-import { TRUE_MEASURE_LOGO_URL } from "@/lib/true-measure-logo";
+import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup";
 import { ScanResultStep } from "@/components/scan-result-step";
 import { AuditDepthDialog } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
@@ -1375,11 +1375,9 @@ export default function Dashboard() {
                   <div className="flex flex-col">
                     <div className="flex items-end gap-2 mb-4">
                       <span className="text-2xl font-bold tracking-tight leading-none">Welcome to</span>
-                      <img
-                        src={TRUE_MEASURE_LOGO_URL}
-                        alt="TrueMeasure"
-                        className="h-8 w-auto max-w-[220px] object-contain relative top-[1px]"
-                      />
+                      <div className="relative top-[1px] min-w-0">
+                        <TrueMeasureBrandLockup variant="welcome-inline" />
+                      </div>
                     </div>
                     <div className="flex items-end gap-4">
                       <div className="flex-1">
@@ -1539,13 +1537,9 @@ export default function Dashboard() {
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
             <DialogTitle className="flex items-center justify-between text-xl font-semibold">
-              <div className="flex items-center gap-2">
+              <div className="flex items-end gap-2">
                 <span>Welcome to</span>
-                <img
-                  src={TRUE_MEASURE_LOGO_URL}
-                  alt="TrueMeasure"
-                  className="h-8 w-auto max-w-[220px] object-contain"
-                />
+                <TrueMeasureBrandLockup variant="welcome-inline" className="max-w-[220px]" />
               </div>
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">

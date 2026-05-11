@@ -13,7 +13,7 @@ import image121Logo from '../image 121.png';
 import image124Logo from '../image 124.png';
 import owaspLogo from '../OWASP_black_logo 1.png';
 import leftPanelBg from '../image 1.png';
-import { TRUE_MEASURE_LOGO_URL } from '@/lib/true-measure-logo';
+import trueMeasureLoginPanelLogo from '../TrueMeasure LOGO V1 (1).png';
 
 // Validation functions
 const validateEmailInline = (email: string): { isValid: boolean; message?: string } => {
@@ -473,7 +473,7 @@ const NewLogin = () => {
   const openOtpLoginModal = () => {
     setOtpModalOpen(true);
     setOtpStep('email');
-    setOtpEmail(values.email || '');
+    setOtpEmail('');
     setOtpCode('');
     setOtpError('');
   };
@@ -567,16 +567,13 @@ const NewLogin = () => {
         <div className="text-center relative z-10">
           <div className="relative z-20">
             {/* true measure logo */}
-            <div className="h-16 w-auto mb-4 mx-auto flex items-center justify-center">
+            <div className="mb-4 mx-auto flex max-w-full justify-center px-2">
               <img
-                src={TRUE_MEASURE_LOGO_URL}
-                alt="true measure logo"
-                className="h-16 w-auto"
-                width="64"
-                height="64"
+                src={trueMeasureLoginPanelLogo}
+                alt="TrueMeasure by Xerago — Digital measurement assurance"
+                className="h-auto w-full max-w-[min(100%,22rem)] object-contain"
                 loading="eager"
                 decoding="async"
-                style={{ contentVisibility: 'auto' }}
               />
             </div>
             {/* Welcome message */}
@@ -1086,6 +1083,8 @@ const NewLogin = () => {
                 <p className="text-sm text-gray-600 mb-3">Enter your registered email address.</p>
                 <input
                   type="email"
+                  name="demo_otp_email"
+                  autoComplete="off"
                   className="w-full border rounded-lg p-3"
                   placeholder="you@company.com"
                   value={otpEmail}
