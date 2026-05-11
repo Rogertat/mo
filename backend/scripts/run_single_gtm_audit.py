@@ -38,6 +38,7 @@ async def main() -> None:
     print("\n--- Form-related scenarios ---")
     for s in res.get("scenario_results", []):
         if s.get("scenario_id") in (
+            "gtm_form_start",
             "gtm_form_start_missing",
             "gtm_form_tracking",
             "gtm_form_submit_missing",

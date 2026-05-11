@@ -673,13 +673,63 @@ class AsyncAnalyticsCollector:
                     add_job_log(self.job_id, "WARNING", f"Screenshot failed: {str(exc)}")
 
     # ---------------- GA4 / GTM helpers ----------------
-    def _parse_ga4_hit(self, url: str) -> dict | None:
+    def _parse_ga4_hit(self, url: str, post_data: Optional[str] = None) -> dict | None:
         """Parse a GA4 collect hit into a normalized event dict."""
         parsed = urlparse(url)
         if parsed.hostname not in GA4_HOSTS or parsed.path != GA4_PATH:
             return None
 
         qs = parse_qs(parsed.query)
+
+        # GA4 can send payload fields in request body for /g/collect.
+        # Merge x-www-form-urlencoded body params into query params before parsing.
+        if isinstance(post_data, str) and post_data.strip():
+            body = post_data.strip()
+            if body.startswith("{"):
+                try:
+                    payload = json.loads(body)
+                    if isinstance(payload, dict) and isinstance(payload.get("events"), list):
+                        event = next((ev for ev in payload["events"] if isinstance(ev, dict)), None)
+                        if isinstance(event, dict):
+                            event_name = str(event.get("name") or "").strip() or "unknown_event"
+                            params_obj = event.get("params") if isinstance(event.get("params"), dict) else {}
+                            params: dict[str, str] = {}
+                            for k, v in params_obj.items():
+                                if k is None or v is None:
+                                    continue
+                                key = str(k)
+                                if not key.startswith("ep."):
+                                    key = f"ep.{key}"
+                                params[key] = str(v)
+
+                            measurement_id = (
+                                (qs.get("tid") or [""])[0]
+                                or (qs.get("measurement_id") or [""])[0]
+                                or "unknown"
+                            )
+                            page_url = str(params_obj.get("page_location") or "").strip() or (qs.get("dl") or [""])[0]
+                            protocol_version = (qs.get("v") or [""])[0]
+                            return {
+                                "eventName": event_name,
+                                "measurementId": measurement_id,
+                                "pageUrl": page_url,
+                                "parameters": params,
+                                "timestamp": datetime.utcnow().isoformat() + "Z",
+                                "v": protocol_version,
+                                "count": 1,
+                            }
+                except (json.JSONDecodeError, TypeError, ValueError):
+                    pass
+
+            try:
+                qs_body = parse_qs(body)
+                for k, v in qs_body.items():
+                    if isinstance(v, list):
+                        qs.setdefault(k, []).extend(v)
+                    else:
+                        qs.setdefault(k, []).append(v)  # type: ignore[arg-type]
+            except Exception:
+                pass
 
         def first(key: str, default: str = "") -> str:
             return qs.get(key, [default])[0]
@@ -746,7 +796,15 @@ class AsyncAnalyticsCollector:
                 # Existing Adobe logging
                 self.log_adobe_request_sync(request)
                 # GA4 logging
-                ga4_hit = self._parse_ga4_hit(url1)
+                request_post_data = None
+                try:
+                    request_post_data = getattr(request, "post_data", None)
+                    if callable(request_post_data):
+                        request_post_data = request_post_data()
+                except Exception:
+                    request_post_data = None
+
+                ga4_hit = self._parse_ga4_hit(url1, request_post_data)
                 if ga4_hit:
                     if not ga4_hit.get("pageUrl"):
                         ga4_hit["pageUrl"] = self.url_url
