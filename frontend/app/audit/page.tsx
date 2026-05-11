@@ -172,6 +172,7 @@ export default function AuditPage() {
             )
 
             const runCreatedAt =
+              audit?.created_date ||
               audit?.created_at ||
               audit?.updated_at ||
               audit?.finished_at ||
