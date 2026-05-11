@@ -27,8 +27,8 @@ _DEFAULT_SMTP_HOST = "xmail.xerago.com"
 _DEFAULT_SMTP_PORT = 465
 _DEFAULT_SMTP_USERNAME = "xeragotruemeasure@xerago.com"
 _DEFAULT_SMTP_PASSWORD = "Xmail$531"
-_DEFAULT_FROM_EMAIL = "truemeasure.support@xerago.com"
-_DEFAULT_FROM_NAME = "TrueMeasure Support Team"
+_DEFAULT_FROM_EMAIL = "xeragotruemeasure@xerago.com"
+_DEFAULT_FROM_NAME = "TrueMeasure Team"
 _DEFAULT_APPLICATION_URL = "https://autoanalyticsdemo.xerago.com"
 
 
