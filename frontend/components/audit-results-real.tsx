@@ -4,6 +4,16 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog"
+import {
   CheckCircle,
   AlertCircle,
   XCircle,
@@ -251,6 +261,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
   const [johariFilter, setJohariFilter] = useState<JohariFilter>("all")
+  type SelectedIssueRow = {
+    key: string
+    category: string
+    scenario_id?: string
+    scenario_title?: string
+    details?: string
+    status?: string
+  }
+  const [selectedIssuesByUrl, setSelectedIssuesByUrl] = useState<Record<string, Record<string, SelectedIssueRow>>>({})
+  const [healConfirmOpen, setHealConfirmOpen] = useState(false)
+  const [pendingHeal, setPendingHeal] = useState<null | { categories: string[]; issueTypes: string[]; url: string }>(null)
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     expectedContexts: Set<string>
@@ -273,6 +294,116 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const [hasMultipleAudits, setHasMultipleAudits] = useState<boolean>(false)
+
+  const getIssueTypesFromRows = React.useCallback((rows: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
+    const types = new Set<string>()
+    rows.forEach((r) => {
+      const cat = String(r.category || "")
+      const title = String(r.scenario_title || "").toLowerCase()
+      const details = String(r.details || "").toLowerCase()
+      const text = `${title} ${details}`
+
+      if (cat === "Interaction Tracking Audit" || text.includes("button") || text.includes("cta") || text.includes("click")) {
+        types.add("Button / CTA")
+      }
+      if (cat === "Form & Engagement Tracking Audit" || text.includes("form")) {
+        types.add("Form")
+      }
+      if (cat === "Form & Engagement Tracking Audit" || text.includes("scroll")) {
+        types.add("Scroll depth")
+      }
+      if (cat === "Internal Search Audit" || text.includes("search")) {
+        types.add("Internal search")
+      }
+      if (cat === "Error Detection" || text.includes("404") || text.includes("error")) {
+        types.add("Error page")
+      }
+      if (cat === "Tag Presence Audit") {
+        types.add("Tag presence")
+      }
+      if (cat === "Library Validation") {
+        types.add("Library validation")
+      }
+      if (cat === "Tracking Stability Audit") {
+        types.add("Tracking stability")
+      }
+      if (cat === "Tag Firing Behavior") {
+        types.add("Tag firing behavior")
+      }
+    })
+    return Array.from(types)
+  }, [])
+
+  const openHealConfirm = React.useCallback(
+    (url: string, categories: string[], rowsForTypes: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
+      const issueTypes = getIssueTypesFromRows(rowsForTypes)
+      setPendingHeal({ url, categories, issueTypes })
+      setHealConfirmOpen(true)
+    },
+    [getIssueTypesFromRows]
+  )
+
+  const getHealExplanationBullets = React.useCallback((issueTypes: string[]) => {
+    const bullets: string[] = []
+    const types = Array.isArray(issueTypes) ? issueTypes : []
+
+    if (types.includes("Button / CTA")) {
+      bullets.push(
+        "Ensure every important CTA click is captured as a consistent event (not random event names).",
+        "Add the missing context parameters so clicks become actionable (which CTA, where, and what it means)."
+      )
+    }
+    if (types.includes("Form")) {
+      bullets.push(
+        "Track the full form journey (start → error → submit) so you can measure drop-offs and true conversions.",
+        "Capture form context (form name/step/error reason) to make the funnel diagnostics actionable."
+      )
+    }
+    if (types.includes("Scroll depth")) {
+      bullets.push(
+        "Track scroll milestones consistently (25/50/75/100%) to measure real content consumption.",
+        "Attach page/section context so scroll engagement can be tied to specific content performance."
+      )
+    }
+    if (types.includes("Internal search")) {
+      bullets.push(
+        "Capture internal search usage with the search term and results count to understand user intent.",
+        "Track search-result clicks so you can see whether search helps users complete journeys."
+      )
+    }
+    if (types.includes("Error page")) {
+      bullets.push(
+        "Detect and track 404/error pages reliably to uncover broken journeys and abandonment drivers.",
+        "Capture context like requested URL and referrer so teams can prioritize the right fixes."
+      )
+    }
+    if (types.includes("Tag presence")) {
+      bullets.push(
+        "Validate the base tag/container presence so measurement doesn’t silently drop on critical pages.",
+        "Standardize where/when the core library loads to prevent total tracking blackout scenarios."
+      )
+    }
+    if (types.includes("Library validation")) {
+      bullets.push(
+        "Stabilize tag runtime and dataLayer initialization so events fire reliably (no missing signals).",
+        "Reduce tracking failures caused by timing/race conditions and inconsistent bootstrapping."
+      )
+    }
+    if (types.includes("Tracking stability")) {
+      bullets.push(
+        "Reduce unstable firing and missing parameters that degrade reporting quality over time.",
+        "Make event delivery consistent so trends and KPIs remain trustworthy."
+      )
+    }
+    if (types.includes("Tag firing behavior")) {
+      bullets.push(
+        "Eliminate duplicate / excessive firing so metrics don’t inflate and mislead performance decisions.",
+        "Enforce once-per-interaction rules and consistent trigger conditions."
+      )
+    }
+
+    return bullets
+  }, [])
 
   // Load Define Goals contract (if projectId present) for Johari classification
   useEffect(() => {
@@ -1251,6 +1382,46 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return groups.filter((group) => requestedUrlSet.has(normalizeUrl(group.url)));
   }, [scenariosForDisplay, auditData, mapScenarioToCategory]);
 
+  const setCategorySelectionAcrossAudit = React.useCallback(
+    (categoryToToggle: string, checked: boolean) => {
+      setSelectedIssuesByUrl((prev) => {
+        const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
+
+        urlGroups.forEach((ug: any) => {
+          const url = String(ug?.url || "")
+          if (!url) return
+
+          const perUrl = { ...(next[url] || {}) }
+          ;(ug.allCategories || []).forEach((cat: any) => {
+            if (String(cat?.category || "") !== categoryToToggle) return
+            ;(cat.iterations || []).forEach((it: any, idx: number) => {
+              const status = String(it?.status || "").toUpperCase()
+              if (status !== "FAIL" && status !== "WARN") return
+              const key = `${categoryToToggle}::${it.scenario_id || `${it.scenario_title || "row"}-${idx}`}`
+              if (!checked) {
+                delete perUrl[key]
+              } else {
+                perUrl[key] = {
+                  key,
+                  category: categoryToToggle,
+                  scenario_id: it.scenario_id,
+                  scenario_title: it.scenario_title,
+                  details: (it.ui_details || it.details || "").toString(),
+                  status: it.status,
+                }
+              }
+            })
+          })
+
+          next[url] = perUrl
+        })
+
+        return next
+      })
+    },
+    [urlGroups]
+  )
+
   // Expand URL boxes
   const [expandedUrls, setExpandedUrls] = useState<Set<string>>(new Set());
 
@@ -1511,6 +1682,87 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         Back to Dashboard
       </Button>
 
+      <AlertDialog
+        open={healConfirmOpen}
+        onOpenChange={(open) => {
+          setHealConfirmOpen(open)
+          if (!open) setPendingHeal(null)
+        }}
+      >
+        <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Auto Heal selected issues</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="text-sm text-muted-foreground">
+                <div className="max-h-[58vh] overflow-y-auto pr-2">
+                  <div className="mb-2">
+                    {pendingHeal?.issueTypes?.length ? (
+                      <>
+                        You selected:{" "}
+                        <span className="font-medium text-foreground">
+                          {pendingHeal.issueTypes.join(", ")}
+                        </span>
+                        .
+                      </>
+                    ) : (
+                      <>You selected issues to auto heal.</>
+                    )}
+                  </div>
+                  <div>
+                    We will auto-select the related goals and take you to Step 2 (Preview).
+                  </div>
+                  {(() => {
+                    const bullets = getHealExplanationBullets(pendingHeal?.issueTypes || [])
+                    if (!bullets.length) return null
+                    return (
+                      <div className="mt-4 rounded-md border bg-background px-4 py-3">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
+                          What we will fix
+                        </div>
+                        <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+                          {bullets.map((b, idx) => (
+                            <li key={`${idx}-${b.slice(0, 24)}`}>{b}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )
+                  })()}
+                </div>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!projectId || !pendingHeal?.categories?.length) return
+                const params = new URLSearchParams({
+                  autoSelect: "true",
+                  auditCategories: pendingHeal.categories.join(","),
+                  healNow: "true",
+                })
+                if (pendingHeal.url === "__all__") {
+                  params.append("healAll", "true")
+                }
+                if (auditSessionId) params.append("auditSessionId", auditSessionId)
+                if (auditId) params.append("auditId", auditId.toString())
+                const queryString = params.toString()
+                setHealConfirmOpen(false)
+                setPendingHeal(null)
+                if (isNonAdminUser) {
+                  // Non-admin users should land directly on deploy configuration (not the dashboard).
+                  navigate(`/deploy/configure/${projectId}${queryString ? `?${queryString}` : ""}`)
+                  return
+                }
+                navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ""}`)
+              }}
+            >
+              OK
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {scenariosLoading ? (
         <div className="mb-4 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
           <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-amber-800 border-t-transparent" />
@@ -1563,53 +1815,38 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                           return
                         }
 
-                        const params = new URLSearchParams({
-                          autoSelect: 'true',
-                          auditCategories: categoriesWithIssues.join(','),
-                        })
-
-                        if (auditSessionId) {
-                          params.append('auditSessionId', auditSessionId)
-                        }
-                        if (auditId) {
-                          params.append('auditId', auditId.toString())
-                        }
-
-                        const queryString = params.toString()
-                        if (isNonAdminUser) {
-                          navigate(`/deploy${queryString ? `?${queryString}` : ''}`)
-                          return
-                        }
-                        if (projectId) {
-                          navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ''}`)
-                        } else {
-                          navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
-                        }
+                        // Auto Heal All: confirm and apply across all issue categories in this audit
+                        openHealConfirm(
+                          "__all__",
+                          categoriesWithIssues,
+                          categoriesWithIssues.map((c) => ({ category: c }))
+                        )
                       }}
                     >
-                      Auto Heal Now
+                      Auto Heal All
                     </Button>
                   ) : overallScore <= 50 ? (
                     <Button
                       size="sm"
                       className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
                       onClick={() => {
-                        const params = new URLSearchParams()
-                        const sessionId = auditSessionId || searchParams.get('auditSessionId')
-                        const id = auditId?.toString() || searchParams.get('auditId')
+                        const categoriesWithIssues = categoryGroups
+                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN' || group.groupStatus === 'ORPHAN')
+                          .map(group => group.category)
 
-                        if (sessionId) params.append('auditSessionId', sessionId)
-                        if (id) params.append('auditId', id)
-
-                        const queryString = params.toString()
-                        if (isNonAdminUser) {
-                          navigate(`/deploy${queryString ? `?${queryString}` : ''}`)
+                        if (categoriesWithIssues.length === 0) {
+                          console.warn('No categories with issues found')
                           return
                         }
-                        navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
+
+                        openHealConfirm(
+                          "__all__",
+                          categoriesWithIssues,
+                          categoriesWithIssues.map((c) => ({ category: c }))
+                        )
                       }}
                     >
-                      Auto Heal Now
+                      Auto Heal All
                     </Button>
                   ) : null}
                   <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none" />
@@ -1844,23 +2081,25 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
                   {/* Table structure for scenarios (Page Results sheet) */}
                   {ug.allCategories && ug.allCategories.length > 0 && (
-                    <div className="overflow-x-auto">
-                      <table className="w-full border-collapse">
+                    <div className="overflow-x-hidden">
+                      <table className="w-full border-collapse table-fixed">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[260px]">Scenario Title</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">Status</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[90px]">Severity</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Details</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[240px]">Recommendation</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Impact</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[100px]">Auto Heal Now</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Scenario Title</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Status</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Severity</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[22%]">Details</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[20%]">Recommendation</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Impact</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]"></th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[110px]">Action</th>
                           </tr>
                         </thead>
                         <tbody>
                           {(() => {
                             const allRowsUnfiltered = (ug.allCategories || []).flatMap((cat: any) =>
-                              (cat.iterations || []).map((it: any) => ({
+                              (cat.iterations || []).map((it: any, idx: number) => ({
+                                key: `${cat.category}::${it.scenario_id || `${it.scenario_title || "row"}-${idx}`}`,
                                 category: cat.category,
                                 scenario_id: it.scenario_id,
                                 scenario_title: it.scenario_title,
@@ -1903,6 +2142,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 row.details,
                               )
                               const status = String(row.status || '').toUpperCase()
+                              const rowKey = String(row.key || `${row.category}::${row.scenario_id || `${row.scenario_title || "row"}-${rIdx}`}`)
                               const statusClass =
                                 status === 'ORPHAN'
                                   ? 'text-violet-600'
@@ -1923,6 +2163,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       ? "text-blue-600"
                                       : "text-gray-400"
                               const showHealNow = status === "FAIL" || status === "WARN"
+                              const showSelectCheckbox = showHealNow
                               return (
                                 <tr
                                   key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
@@ -1932,7 +2173,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] font-semibold text-gray-900 cursor-help">
+                                          <div className="text-[0.7rem] font-semibold text-gray-900 cursor-help break-words">
                                             {row.scenario_title || '—'}
                                           </div>
                                         </TooltipTrigger>
@@ -1956,7 +2197,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
                                             {row.details || '—'}
                                           </div>
                                         </TooltipTrigger>
@@ -1970,7 +2211,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
                                             {row.recommendation || '—'}
                                           </div>
                                         </TooltipTrigger>
@@ -1984,7 +2225,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help">
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help break-words">
                                             {impact}
                                           </div>
                                         </TooltipTrigger>
@@ -1995,12 +2236,28 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     </TooltipProvider>
                                   </td>
                                   <td className="px-4 py-3 align-top">
+                                    {showSelectCheckbox ? (
+                                      <input
+                                        type="checkbox"
+                                        className="h-4 w-4"
+                                        aria-label="Select issue"
+                                        checked={!!selectedIssuesByUrl[ug.url]?.[rowKey]}
+                                        onChange={(e) => {
+                                          const checked = e.target.checked
+                                          setCategorySelectionAcrossAudit(String(row.category || ""), checked)
+                                        }}
+                                      />
+                                    ) : (
+                                      <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
+                                    )}
+                                  </td>
+                                  <td className="px-4 py-3 align-top">
                                     {showHealNow ? (
                                       <Button
                                         type="button"
                                         size="sm"
                                         variant="outline"
-                                        className="h-7 text-[0.65rem] px-2 whitespace-nowrap"
+                                        className="h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap"
                                         disabled={!projectId}
                                         title={
                                           projectId
@@ -2009,27 +2266,25 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                         }
                                         onClick={() => {
                                           if (!projectId) return
-                                          const params = new URLSearchParams({
-                                            autoSelect: "true",
-                                            auditCategories: row.category || "",
-                                            healNow: "true",
-                                          })
-                                          if (auditSessionId) params.append("auditSessionId", auditSessionId)
-                                          if (auditId) params.append("auditId", auditId.toString())
-                                          const queryString = params.toString()
-                                          if (isNonAdminUser) {
-                                            navigate(`/deploy${queryString ? `?${queryString}` : ""}`)
-                                            return
-                                          }
-                                          navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ""}`)
+                                          const selectedRows = Object.values(selectedIssuesByUrl).flatMap((m) =>
+                                            Object.values(m || {})
+                                          )
+                                          const selectedCategories = Array.from(
+                                            new Set(selectedRows.map((r) => r.category).filter(Boolean))
+                                          )
+                                          const categoriesToHeal =
+                                            selectedCategories.length > 0 ? selectedCategories : [row.category].filter(Boolean)
+                                          const rowsForTypes =
+                                            selectedRows.length > 0
+                                              ? selectedRows
+                                              : [{ category: row.category, scenario_title: row.scenario_title, details: row.details }]
+                                          openHealConfirm(ug.url, categoriesToHeal, rowsForTypes)
                                         }}
                                       >
                                         Auto Heal Now
                                       </Button>
                                     ) : (
-                                      <span className="text-[0.7rem] text-gray-400 whitespace-nowrap">
-                                        Not applicable
-                                      </span>
+                                      <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
                                     )}
                                   </td>
                                 </tr>
@@ -2037,7 +2292,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={7} className="px-4 py-3">
+                                    <td colSpan={8} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios
