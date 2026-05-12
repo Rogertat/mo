@@ -47,6 +47,7 @@ import { AuditDepthDialog } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
 import { AuditApiService } from "@/lib/audit-api";
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
+import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types";
 import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
 import { useNavigate } from "react-router-dom";
@@ -812,24 +813,21 @@ export default function Dashboard() {
     }
   }, []);
 
+  /** Scan results in localStorage + project tool — drives Select Audit Depth / URL list platform options */
+  const dashboardAuditDialogResolution = useMemo(() => {
+    if (!createdProject) {
+      return {
+        alignedReAuditType: "adobe_launch" as const,
+        resolvedAllowedTypes: ["adobe_launch", "aep_websdk", "gtm"] as const,
+      };
+    }
+    return resolveReAuditDialogTypesFromProject({
+      id: createdProject.id,
+      project_analytics_tool: createdProject.analyticsTool,
+    });
+  }, [createdProject, containerStep, scanResults]);
+
   // Handle Run Full Audit (Step 2 -> Show Dialog)
-  const getDefaultAuditTypeFromProject = useCallback((): "adobe_launch" | "aep_websdk" | "gtm" => {
-    const tool = (createdProject?.analyticsTool || "").toLowerCase();
-    const isWebSdk =
-      selectedAnalyticsType === "aep_websdk" ||
-      tool.includes("web sdk") ||
-      tool.includes("aep websdk") ||
-      tool.includes("aep_websdk");
-    const isGtm =
-      tool.includes("google tag manager") ||
-      tool.includes("gtm") ||
-      tool.includes("google analytics");
-
-    if (isGtm) return "gtm";
-    if (isWebSdk) return "aep_websdk";
-    return "adobe_launch";
-  }, [createdProject, selectedAnalyticsType]);
-
   const handleRunAudit = () => {
     if (!createdProject) {
       toast({
@@ -840,7 +838,7 @@ export default function Dashboard() {
       return;
     }
 
-    setDetectedAuditType(getDefaultAuditTypeFromProject());
+    setDetectedAuditType(dashboardAuditDialogResolution.alignedReAuditType);
 
     setShowAuditDepthDialog(true);
   };
@@ -854,7 +852,7 @@ export default function Dashboard() {
       });
       return;
     }
-    setDetectedAuditType(getDefaultAuditTypeFromProject());
+    setDetectedAuditType(dashboardAuditDialogResolution.alignedReAuditType);
     setShowUrlListAuditDialog(true);
   };
 
@@ -1640,6 +1638,7 @@ export default function Dashboard() {
         onConfirm={handleAuditDepthConfirm}
         projectName={createdProject?.name}
         defaultAuditType={detectedAuditType}
+        allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
       />
 
       <UrlListAuditDialog
@@ -1648,6 +1647,9 @@ export default function Dashboard() {
         onConfirm={handleUrlListAuditConfirm}
         baseUrl={createdProject?.url || domainUrl}
         maxUrls={25}
+        allowAuditTypeSelection={dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1}
+        defaultAuditType={detectedAuditType}
+        allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
       />
 
     </div>
