@@ -1185,7 +1185,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center overflow-visible px-2 sticky right-0 bg-inherit z-10">
           <div
             className={cn(
-              "mx-auto flex w-max max-w-full flex-nowrap items-center justify-center",
+              "mx-auto inline-flex w-max flex-nowrap items-center justify-center",
               showCancel ? "gap-1" : "gap-1.5"
             )}
           >
@@ -1624,7 +1624,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 <TableHead className="w-[11%] text-center">Selected Tool</TableHead>
                 <TableHead className="w-[8%] text-center">Platform</TableHead>
                 <TableHead className="w-[9%] text-center">Audited On</TableHead>
-              <TableHead className="w-[10%] text-center">
+              <TableHead className="w-[9%] text-center">
                 <button
                   type="button"
                   className="inline-flex items-center gap-1 mx-auto"
@@ -1643,9 +1643,9 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   )}
                 </button>
               </TableHead>
-                <TableHead className="w-[10%] text-center">Audit Status</TableHead>
-                <TableHead className="w-[9%] text-center">Result</TableHead>
-                <TableHead className="w-[25%] text-center sticky right-0 bg-gray-50 z-20">Actions</TableHead>
+                <TableHead className="w-[9%] text-center">Audit Status</TableHead>
+                <TableHead className="w-[7%] text-center">Result</TableHead>
+                <TableHead className="w-[24%] text-center sticky right-0 bg-gray-50 z-20">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
