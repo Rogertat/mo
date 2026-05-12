@@ -1537,7 +1537,7 @@ export default function Dashboard() {
             <DialogTitle className="flex items-center justify-between text-xl font-semibold">
               <div className="flex items-end gap-2">
                 <span>Welcome to</span>
-                <TrueMeasureBrandLockup variant="welcome-inline" className="max-w-[220px]" />
+                <TrueMeasureBrandLockup variant="welcome-inline" className="max-w-[min(100%,20rem)]" />
               </div>
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
