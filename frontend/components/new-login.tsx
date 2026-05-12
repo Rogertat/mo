@@ -179,7 +179,7 @@ const NewLogin = () => {
   const [privacyPolicyAccepted, setPrivacyPolicyAccepted] = useState(false);
   const [privacyPolicyError, setPrivacyPolicyError] = useState('');
   const [otpModalOpen, setOtpModalOpen] = useState(false);
-  const [otpStep, setOtpStep] = useState<'email' | 'sent' | 'verify'>('email');
+  const [otpStep, setOtpStep] = useState<'email' | 'verify'>('email');
   const [otpEmail, setOtpEmail] = useState('');
   const [otpCode, setOtpCode] = useState('');
   const [otpError, setOtpError] = useState('');
@@ -496,7 +496,7 @@ const NewLogin = () => {
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result?.detail || 'Failed to send OTP');
-      setOtpStep('sent');
+      setOtpStep('verify');
       setOtpCode('');
       setOtpError('');
     } catch (error: any) {
@@ -1094,18 +1094,14 @@ const NewLogin = () => {
               </>
             )}
 
-            {otpStep === 'sent' && (
-              <>
-                <p className="text-sm text-gray-600 mb-3">OTP sent to <span className="font-medium">{otpEmail}</span>.</p>
-                <div className="rounded-md border border-green-200 bg-green-50 text-green-700 text-sm px-3 py-2">
-                  OTP sent successfully.
-                </div>
-              </>
-            )}
-
             {otpStep === 'verify' && (
               <>
-                <p className="text-sm text-gray-600 mb-3">Enter the 6-digit OTP sent to <span className="font-medium">{otpEmail}</span>.</p>
+                <p className="text-sm text-gray-600 mb-3">
+                  Enter the 6-digit OTP sent to <span className="font-medium">{otpEmail}</span>.
+                </p>
+                <div className="rounded-md border border-green-200 bg-green-50 text-green-700 text-sm px-3 py-2 mb-3">
+                  OTP sent successfully.
+                </div>
                 <input
                   type="text"
                   className="w-full border rounded-lg p-3"
@@ -1113,6 +1109,9 @@ const NewLogin = () => {
                   value={otpCode}
                   onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
                   disabled={otpLoading}
+                  autoFocus
+                  inputMode="numeric"
+                  autoComplete="one-time-code"
                 />
               </>
             )}
@@ -1141,17 +1140,6 @@ const NewLogin = () => {
                   disabled={otpLoading}
                 >
                   {otpLoading ? 'Sending...' : 'Continue'}
-                </button>
-              )}
-
-              {otpStep === 'sent' && (
-                <button
-                  type="button"
-                  className="px-4 py-2 rounded bg-emerald-600 text-white disabled:opacity-70"
-                  onClick={() => setOtpStep('verify')}
-                  disabled={otpLoading}
-                >
-                  Enter OTP
                 </button>
               )}
 
