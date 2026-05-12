@@ -226,7 +226,7 @@ export function RecentProjectsSummary({
   const totalPages = Math.ceil(filteredAndSortedProjects.length / pageSize) || 1;
 
   return (
-    <div className="space-y-4">
+    <div className="min-w-0 space-y-4">
       <div className="flex items-center justify-between">
         <div>
           <h3 className="text-lg font-semibold">Your Website List</h3>
@@ -368,73 +368,73 @@ export function RecentProjectsSummary({
         </div>
       ) : (
         <>
-          <div className="rounded-lg border border-border/50 bg-card shadow-sm overflow-hidden">
-            <Table>
+          <div className="max-w-full rounded-lg border border-border/50 bg-card shadow-sm overflow-hidden">
+            <Table className="table-fixed w-full">
               <TableHeader>
                 <TableRow className="border-b border-border/50">
-                  <TableHead className="pl-11 min-w-[200px] w-[25%]">Name</TableHead>
-                  <TableHead className="text-center min-w-[120px] w-[15%]">Industry</TableHead>
-                  <TableHead className="text-center min-w-[100px] w-[12%]">Platform</TableHead>
-                  <TableHead className="text-center min-w-[170px] w-[20%]">Detected Tools</TableHead>
-                  <TableHead className="text-center min-w-[140px] w-[18%]">Selected Tool</TableHead>
-                  <TableHead className="text-center min-w-[110px] w-[12%]">Status</TableHead>
-                  <TableHead className="text-center min-w-[110px] w-[12%]">Stage</TableHead>
-                  <TableHead className="text-center min-w-[140px] w-[15%]">Actions</TableHead>
+                  <TableHead className="w-[17%] min-w-0">Name</TableHead>
+                  <TableHead className="w-[10%] min-w-0 text-center">Industry</TableHead>
+                  <TableHead className="w-[8%] min-w-0 text-center">Platform</TableHead>
+                  <TableHead className="w-[21%] min-w-0 text-center">Detected Tools</TableHead>
+                  <TableHead className="w-[16%] min-w-0 text-center">Selected Tool</TableHead>
+                  <TableHead className="w-[11%] min-w-0 text-center">Status</TableHead>
+                  <TableHead className="w-[9%] min-w-0 text-center">Stage</TableHead>
+                  <TableHead className="w-[8%] min-w-0 text-center">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {paginatedProjects.map((project) => (
                   <TableRow key={project.id} className="border-b border-border/30">
-                    <TableCell className="font-medium pl-11 min-w-[200px] w-[25%]">
-                      <div>
-                        <div className="truncate max-w-[200px]">{project.name}</div>
+                    <TableCell className="min-w-0 w-[17%] font-medium">
+                      <div className="min-w-0">
+                        <div className="truncate">{project.name}</div>
                         {project.domain && (
-                          <div className="text-xs text-muted-foreground truncate max-w-[200px]">
+                          <div className="truncate text-xs text-muted-foreground">
                             {project.domain}
                           </div>
                         )}
                       </div>
                     </TableCell>
-                    <TableCell className="text-center min-w-[120px] w-[15%]">
-                      <div className="text-sm">
+                    <TableCell className="w-[10%] min-w-0 text-center">
+                      <div className="break-words text-sm">
                         {project.industry || "Not specified"}
                       </div>
                     </TableCell>
-                    <TableCell className="text-center min-w-[100px] w-[12%]">
-                      <div className="text-sm">
+                    <TableCell className="w-[8%] min-w-0 text-center">
+                      <div className="break-words text-sm">
                         {project.platform}
                       </div>
                     </TableCell>
-                    <TableCell className="text-center min-w-[170px] w-[20%]">
-                      <div className="text-sm">
+                    <TableCell className="w-[21%] min-w-0 text-center">
+                      <div className="break-words text-sm">
                         {formatDetectedToolsLabel(project)}
                       </div>
                     </TableCell>
-                    <TableCell className="text-center min-w-[140px] w-[18%]">
-                      <div className="text-sm">
+                    <TableCell className="w-[16%] min-w-0 text-center">
+                      <div className="break-words text-sm">
                         {project.analyticsTool?.trim() ? project.analyticsTool : "Not specified"}
                       </div>
                     </TableCell>
-                    <TableCell className="text-center min-w-[110px] w-[12%]">
+                    <TableCell className="w-[11%] min-w-0 text-center">
                       <Badge className={`${getStatusColor(getDashboardStatus(project.stage))} whitespace-nowrap`}>
                         {getDashboardStatus(project.stage)}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-center min-w-[110px] w-[12%]">
-                      <Badge className={getStageColor(project.stage)}>
+                    <TableCell className="w-[9%] min-w-0 text-center">
+                      <Badge className={`${getStageColor(project.stage)} whitespace-normal break-words text-center`}>
                         {project.stage}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-center min-w-[140px] w-[15%]">
+                    <TableCell className="w-[8%] min-w-0 text-center">
                       <div className="flex justify-center">
                         <Button 
                           variant="ghost" 
                           size="sm"
                           onClick={() => onViewProject?.(project.id)}
-                          className="h-8 whitespace-nowrap"
+                          className="h-8 w-8 p-0"
+                          title="View Details"
                         >
-                          <Eye className="mr-2 h-4 w-4" />
-                          View Details
+                          <Eye className="h-4 w-4" />
                         </Button>
                       </div>
                     </TableCell>

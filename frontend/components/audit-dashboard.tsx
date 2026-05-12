@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { Badge } from "@/components/ui/badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Input } from "@/components/ui/input"
-import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Plus, Eye, Filter, ArrowDownWideNarrow, SlidersHorizontal, FileSearch } from "lucide-react"
+import { Tag, AlertTriangle, TrendingUp, RefreshCw, FileDown, Search, CheckCircle, Clock, XCircle, ArrowUpDown, ArrowUp, ArrowDown, X, Eye, Filter, ArrowDownWideNarrow, CalendarDays, FileSearch } from "lucide-react"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1154,13 +1154,6 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="font-medium max-w-[200px]">
           <div className="flex items-center gap-1.5">
             <span className="truncate flex-1">{project.title || project.project_name}</span>
-            <button
-              onClick={(e) => handleAddDevTestUrlsClick(project, e)}
-              className="p-0.5 hover:bg-gray-200 rounded flex-shrink-0 ml-auto"
-              title="Add/Edit Dev & Test URLs"
-            >
-              <Plus className="h-3.5 w-3.5 text-gray-600" />
-            </button>
           </div>
         </TableCell>
         <TableCell className="text-center break-words">
@@ -1189,17 +1182,17 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <TableCell className="text-center">
           {renderAuditResultButton(project)}
         </TableCell>
-        <TableCell className="max-w-full min-w-0 text-center sticky right-0 bg-inherit z-10">
+        <TableCell className="text-center overflow-visible px-2 sticky right-0 bg-inherit z-10">
           <div
             className={cn(
-              "flex items-center justify-center",
-              showCancel ? "gap-1" : "gap-2"
+              "mx-auto flex w-max max-w-full flex-nowrap items-center justify-center",
+              showCancel ? "gap-1" : "gap-1.5"
             )}
           >
             <Button
               size={showCancel ? "icon-sm" : "sm"}
               variant="outline"
-              className={cn(!showCancel && "w-[95px] justify-center", showCancel && "shrink-0 gap-0")}
+              className={cn(!showCancel && "w-[95px] shrink-0 justify-center", showCancel && "shrink-0 gap-0")}
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, project.project_domain_url)
@@ -1217,10 +1210,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               {!showCancel ? "Audit" : <span className="sr-only">Audit</span>}
             </Button>
             <Button
-              size={showCancel ? "icon-sm" : "sm"}
+              size={showCancel ? "icon-sm" : "xsmall"}
               variant="outline"
               className={cn(
-                !showCancel && "min-w-[120px] justify-center gap-1.5 px-3",
+                !showCancel && "shrink-0 justify-center gap-1 px-2.5 whitespace-nowrap",
                 showCancel && "shrink-0 gap-0"
               )}
               onClick={(e) => {
@@ -1241,7 +1234,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               }
               aria-disabled={noAnalytics}
             >
-              <SlidersHorizontal className={cn("h-4 w-4", !showCancel && "mr-1")} aria-hidden />
+              <CalendarDays
+                className={cn("shrink-0", showCancel ? "h-4 w-4" : "h-3.5 w-3.5")}
+                aria-hidden
+              />
               {!showCancel ? "Scheduler" : <span className="sr-only">Scheduler</span>}
             </Button>
             {showCancel && (
@@ -1623,11 +1619,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <Table className="table-fixed">
             <TableHeader>
               <TableRow>
-                <TableHead className="w-[16%] text-center">Website Name</TableHead>
-                <TableHead className="w-[14%] text-center">Detected Tools</TableHead>
-                <TableHead className="w-[14%] text-center">Selected Tool</TableHead>
+                <TableHead className="w-[12%] text-center">Website Name</TableHead>
+                <TableHead className="w-[11%] text-center">Detected Tools</TableHead>
+                <TableHead className="w-[11%] text-center">Selected Tool</TableHead>
                 <TableHead className="w-[8%] text-center">Platform</TableHead>
-                <TableHead className="w-[10%] text-center">Audited On</TableHead>
+                <TableHead className="w-[9%] text-center">Audited On</TableHead>
               <TableHead className="w-[10%] text-center">
                 <button
                   type="button"
@@ -1648,8 +1644,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 </button>
               </TableHead>
                 <TableHead className="w-[10%] text-center">Audit Status</TableHead>
-                <TableHead className="w-[8%] text-center">Result</TableHead>
-                <TableHead className="w-[20%] text-center sticky right-0 bg-gray-50 z-20">Actions</TableHead>
+                <TableHead className="w-[9%] text-center">Result</TableHead>
+                <TableHead className="w-[25%] text-center sticky right-0 bg-gray-50 z-20">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
