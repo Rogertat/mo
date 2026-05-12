@@ -1475,7 +1475,7 @@ def _send_signup_otp_email(email: str, otp: str, name: str) -> None:
             "This OTP is valid for the next 10 minutes. Please do not share this code with anyone for security reasons.\n\n"
             "If you did not request this OTP, please ignore this email or contact the support team immediately.\n\n"
             "Regards,\n"
-            "TrueMeasure Support Team"
+            "TrueMeasure Team"
         ),
     )
 
@@ -1492,7 +1492,7 @@ def _send_login_otp_email(email: str, otp: str, name: str) -> None:
             "This OTP is valid for the next 10 minutes. Please do not share this code with anyone.\n\n"
             "If you did not request this OTP, please ignore this email or contact support.\n\n"
             "Regards,\n"
-            "TrueMeasure Support Team"
+            "TrueMeasure Team"
         ),
     )
 
