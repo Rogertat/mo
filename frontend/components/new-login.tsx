@@ -13,7 +13,7 @@ import image121Logo from '../image 121.png';
 import image124Logo from '../image 124.png';
 import owaspLogo from '../OWASP_black_logo 1.png';
 import leftPanelBg from '../image 1.png';
-import trueMeasureLoginPanelLogo from '../TrueMeasure LOGO V1 (1).png';
+import trueMeasureLoginPanelLogo from '@/src/assets/truemeasure-lockup-v1.png';
 
 // Validation functions
 const validateEmailInline = (email: string): { isValid: boolean; message?: string } => {
