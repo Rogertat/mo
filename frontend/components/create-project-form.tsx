@@ -203,8 +203,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       return
     }
     
-    // Move to step 4 (Audit Depth Selection)
-    setCurrentStep(4)
+    // Directly start focused audit (25 pages)
+    void handleAuditDepthConfirm("25")
   }
 
   const handleAuditDepthConfirm = async (depth: string) => {
@@ -292,14 +292,6 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const handleAuditDepthCancel = () => {
     // Go back to step 3
     setCurrentStep(3)
-  }
-
-  const handleStartKPIs = () => {
-    // Navigate to Design page (XDR)
-    // Close modal first
-    onSuccess()
-    // Redirect to Design page
-    navigate('/define-goal')
   }
 
   const handleUrlListAudit = () => {
@@ -469,7 +461,6 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         <ScanResultStep 
           scanResults={scanResults}
           onRunAudit={handleRunAudit}
-          onStartKPIs={handleStartKPIs}
           onUrlListAudit={handleUrlListAudit}
           hideUrlListAudit={true}
         />
