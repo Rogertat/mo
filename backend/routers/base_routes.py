@@ -1490,7 +1490,6 @@ def _send_login_otp_email(email: str, otp: str, name: str) -> None:
             "Your One-Time Password (OTP) to login is:\n\n"
             f"{otp}\n\n"
             "This OTP is valid for the next 10 minutes. Please do not share this code with anyone.\n\n"
-            "If you did not request this OTP, please ignore this email or contact support.\n\n"
             "Regards,\n"
             "TrueMeasure Team"
         ),
