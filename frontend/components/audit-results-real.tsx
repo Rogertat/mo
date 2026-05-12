@@ -1689,43 +1689,45 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           if (!open) setPendingHeal(null)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
           <AlertDialogHeader>
             <AlertDialogTitle>Auto Heal selected issues</AlertDialogTitle>
             <AlertDialogDescription asChild>
               <div className="text-sm text-muted-foreground">
-                <div className="mb-2">
-                  {pendingHeal?.issueTypes?.length ? (
-                    <>
-                      You selected:{" "}
-                      <span className="font-medium text-foreground">
-                        {pendingHeal.issueTypes.join(", ")}
-                      </span>
-                      .
-                    </>
-                  ) : (
-                    <>You selected issues to auto heal.</>
-                  )}
-                </div>
-                <div>
-                  We will auto-select the related goals and take you to Step 2 (Preview).
-                </div>
-                {(() => {
-                  const bullets = getHealExplanationBullets(pendingHeal?.issueTypes || [])
-                  if (!bullets.length) return null
-                  return (
-                    <div className="mt-4 rounded-md border bg-background px-4 py-3">
-                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
-                        What we will fix
+                <div className="max-h-[58vh] overflow-y-auto pr-2">
+                  <div className="mb-2">
+                    {pendingHeal?.issueTypes?.length ? (
+                      <>
+                        You selected:{" "}
+                        <span className="font-medium text-foreground">
+                          {pendingHeal.issueTypes.join(", ")}
+                        </span>
+                        .
+                      </>
+                    ) : (
+                      <>You selected issues to auto heal.</>
+                    )}
+                  </div>
+                  <div>
+                    We will auto-select the related goals and take you to Step 2 (Preview).
+                  </div>
+                  {(() => {
+                    const bullets = getHealExplanationBullets(pendingHeal?.issueTypes || [])
+                    if (!bullets.length) return null
+                    return (
+                      <div className="mt-4 rounded-md border bg-background px-4 py-3">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
+                          What we will fix
+                        </div>
+                        <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+                          {bullets.map((b, idx) => (
+                            <li key={`${idx}-${b.slice(0, 24)}`}>{b}</li>
+                          ))}
+                        </ul>
                       </div>
-                      <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
-                        {bullets.map((b, idx) => (
-                          <li key={`${idx}-${b.slice(0, 24)}`}>{b}</li>
-                        ))}
-                      </ul>
-                    </div>
-                  )
-                })()}
+                    )
+                  })()}
+                </div>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -1739,13 +1741,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   auditCategories: pendingHeal.categories.join(","),
                   healNow: "true",
                 })
+                if (pendingHeal.url === "__all__") {
+                  params.append("healAll", "true")
+                }
                 if (auditSessionId) params.append("auditSessionId", auditSessionId)
                 if (auditId) params.append("auditId", auditId.toString())
                 const queryString = params.toString()
                 setHealConfirmOpen(false)
                 setPendingHeal(null)
                 if (isNonAdminUser) {
-                  navigate(`/deploy${queryString ? `?${queryString}` : ""}`)
+                  // Non-admin users should land directly on deploy configuration (not the dashboard).
+                  navigate(`/deploy/configure/${projectId}${queryString ? `?${queryString}` : ""}`)
                   return
                 }
                 navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ""}`)
@@ -1809,53 +1815,38 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                           return
                         }
 
-                        const params = new URLSearchParams({
-                          autoSelect: 'true',
-                          auditCategories: categoriesWithIssues.join(','),
-                        })
-
-                        if (auditSessionId) {
-                          params.append('auditSessionId', auditSessionId)
-                        }
-                        if (auditId) {
-                          params.append('auditId', auditId.toString())
-                        }
-
-                        const queryString = params.toString()
-                        if (isNonAdminUser) {
-                          navigate(`/deploy${queryString ? `?${queryString}` : ''}`)
-                          return
-                        }
-                        if (projectId) {
-                          navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ''}`)
-                        } else {
-                          navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
-                        }
+                        // Auto Heal All: confirm and apply across all issue categories in this audit
+                        openHealConfirm(
+                          "__all__",
+                          categoriesWithIssues,
+                          categoriesWithIssues.map((c) => ({ category: c }))
+                        )
                       }}
                     >
-                      Auto Heal Now
+                      Auto Heal All
                     </Button>
                   ) : overallScore <= 50 ? (
                     <Button
                       size="sm"
                       className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
                       onClick={() => {
-                        const params = new URLSearchParams()
-                        const sessionId = auditSessionId || searchParams.get('auditSessionId')
-                        const id = auditId?.toString() || searchParams.get('auditId')
+                        const categoriesWithIssues = categoryGroups
+                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN' || group.groupStatus === 'ORPHAN')
+                          .map(group => group.category)
 
-                        if (sessionId) params.append('auditSessionId', sessionId)
-                        if (id) params.append('auditId', id)
-
-                        const queryString = params.toString()
-                        if (isNonAdminUser) {
-                          navigate(`/deploy${queryString ? `?${queryString}` : ''}`)
+                        if (categoriesWithIssues.length === 0) {
+                          console.warn('No categories with issues found')
                           return
                         }
-                        navigate(`/define-goal${queryString ? `?${queryString}` : ''}`)
+
+                        openHealConfirm(
+                          "__all__",
+                          categoriesWithIssues,
+                          categoriesWithIssues.map((c) => ({ category: c }))
+                        )
                       }}
                     >
-                      Auto Heal Now
+                      Auto Heal All
                     </Button>
                   ) : null}
                   <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none" />
@@ -2090,77 +2081,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
                   {/* Table structure for scenarios (Page Results sheet) */}
                   {ug.allCategories && ug.allCategories.length > 0 && (
-                    <div className="overflow-x-auto">
-                      <table className="w-full border-collapse">
+                    <div className="overflow-x-hidden">
+                      <table className="w-full border-collapse table-fixed">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[260px]">Scenario Title</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[80px]">Status</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[90px]">Severity</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Details</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[240px]">Recommendation</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 min-w-[260px]">Impact</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">
-                              <input
-                                type="checkbox"
-                                className="h-4 w-4 align-middle"
-                                aria-label="Select all issues"
-                                checked={(() => {
-                                  const selected = selectedIssuesByUrl[ug.url] || {}
-                                  const selectedCount = Object.keys(selected).length
-                                  if (selectedCount === 0) return false
-                                  const allRowsUnfiltered = (ug.allCategories || []).flatMap((cat: any) =>
-                                    (cat.iterations || []).map((it: any, idx: number) => ({
-                                      key: `${cat.category}::${it.scenario_id || `${it.scenario_title || "row"}-${idx}`}`,
-                                      status: it.status,
-                                    }))
-                                  )
-                                  const allRowsNoInfo = allRowsUnfiltered.filter((r: any) => {
-                                    const s = String(r?.status || "").toUpperCase()
-                                    return s !== "INFO" && (s === "FAIL" || s === "WARN")
-                                  })
-                                  return allRowsNoInfo.length > 0 && allRowsNoInfo.every((r: any) => !!selected[r.key])
-                                })()}
-                                onChange={(e) => {
-                                  const checked = e.target.checked
-                                  const allRowsUnfiltered = (ug.allCategories || []).flatMap((cat: any) =>
-                                    (cat.iterations || []).map((it: any, idx: number) => ({
-                                      key: `${cat.category}::${it.scenario_id || `${it.scenario_title || "row"}-${idx}`}`,
-                                      category: cat.category,
-                                      scenario_id: it.scenario_id,
-                                      scenario_title: it.scenario_title,
-                                      details: (it.ui_details || it.details || "").toString(),
-                                      status: it.status,
-                                    }))
-                                  )
-                                  const allRowsNoInfo = allRowsUnfiltered.filter((r: any) => {
-                                    const s = String(r?.status || "").toUpperCase()
-                                    return s !== "INFO" && (s === "FAIL" || s === "WARN")
-                                  })
-                                  setSelectedIssuesByUrl((prev) => {
-                                    const next = { ...prev }
-                                    if (!checked) {
-                                      next[ug.url] = {}
-                                      return next
-                                    }
-                                    const map: Record<string, SelectedIssueRow> = {}
-                                    allRowsNoInfo.forEach((r: any) => {
-                                      map[r.key] = {
-                                        key: r.key,
-                                        category: r.category,
-                                        scenario_id: r.scenario_id,
-                                        scenario_title: r.scenario_title,
-                                        details: r.details,
-                                        status: r.status,
-                                      }
-                                    })
-                                    next[ug.url] = map
-                                    return next
-                                  })
-                                }}
-                              />
-                            </th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[100px]">Action</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Scenario Title</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Status</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Severity</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[22%]">Details</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[20%]">Recommendation</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Impact</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]"></th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[110px]">Action</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -2241,7 +2173,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] font-semibold text-gray-900 cursor-help">
+                                          <div className="text-[0.7rem] font-semibold text-gray-900 cursor-help break-words">
                                             {row.scenario_title || '—'}
                                           </div>
                                         </TooltipTrigger>
@@ -2265,7 +2197,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
                                             {row.details || '—'}
                                           </div>
                                         </TooltipTrigger>
@@ -2279,7 +2211,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line">
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
                                             {row.recommendation || '—'}
                                           </div>
                                         </TooltipTrigger>
@@ -2293,7 +2225,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help">
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help break-words">
                                             {impact}
                                           </div>
                                         </TooltipTrigger>
@@ -2325,7 +2257,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                         type="button"
                                         size="sm"
                                         variant="outline"
-                                        className="h-7 text-[0.65rem] px-2 whitespace-nowrap"
+                                        className="h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap"
                                         disabled={!projectId}
                                         title={
                                           projectId

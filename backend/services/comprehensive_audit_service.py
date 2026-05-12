@@ -385,9 +385,10 @@ class ComprehensiveAuditService:
             normalized_base_url = self._normalize_url(url)
             
             # Decide URL set:
-            # - If an explicit list is provided (urls[]), audit exactly those pages (deduped/normalized),
-            #   optionally capped by audit_depth (10/50/100/all). If audit_depth is "single", we still
-            #   honor the explicit list because the user intentionally selected multiple pages.
+            # - If an explicit list is provided (urls[]), audit those pages (deduped/normalized),
+            #   optionally capped by audit_depth (10/50/100/all). For depth "single", the web UI
+            #   submits a single URL; other API clients may still send multiple URLs with depth
+            #   "single" (e.g. manual URL entry), in which case we honor the full explicit list.
             # - Otherwise, use crawl/discovery based on audit_depth.
             urls_to_process = [normalized_base_url]  # default
             explicit_urls = [u for u in (urls or []) if isinstance(u, str) and u.strip()]
@@ -397,7 +398,7 @@ class ComprehensiveAuditService:
                 urls_to_process = list(OrderedDict.fromkeys(normalized_explicit))
 
                 # Apply depth cap only when it meaningfully restricts (10/50/100/all).
-                # If depth was "single" but user provided multiple explicit URLs, do NOT collapse to 1.
+                # Depth "single" does not slice an explicit list (supports manual multi-URL flows).
                 if audit_depth_normalized != "single" and len(urls_to_process) > url_limit:
                     urls_to_process = urls_to_process[:url_limit]
                     audit_logger.info(f"Limited explicit URL list to {url_limit} URLs as per audit depth")
