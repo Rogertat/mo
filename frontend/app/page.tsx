@@ -1462,8 +1462,8 @@ export default function Dashboard() {
         )}
 
         {/* Recent Projects Summary - Full width second row */}
-        <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
-          <div className="px-6 pb-6 pt-6">
+        <div className="col-span-12 min-w-0 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
+          <div className="min-w-0 px-6 pb-6 pt-6">
             <Suspense fallback={<LoadingFallback />}>
               <RecentProjectsSummary 
                 projects={projects} 
