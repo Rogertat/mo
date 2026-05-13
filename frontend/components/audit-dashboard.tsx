@@ -1741,7 +1741,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
           <AlertDialogHeader>
             <AlertDialogTitle>Licensed Feature</AlertDialogTitle>
             <AlertDialogDescription>
-              This feature is available under licensed plans. Please contact administrator (truemeasure.support@xerago.com) to activate access.
+            Auto heal is available only for product pack Conqure. Please contact email to activate
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -12,7 +12,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Badge } from "@/components/ui/badge";
 import { ArrowRight, Database, Settings } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui/use-toast";
@@ -51,22 +50,6 @@ interface AutotagFormData {
   report_suite_prod?: string;
 }
 
-const getStageColor = (stage: string) => {
-  switch (stage) {
-    case "Complete":
-      return "bg-green-100 text-green-800";
-    case "Auto-Tag":
-      return "bg-blue-100 text-blue-800";
-    case "Xrapper":
-      return "bg-purple-100 text-purple-800";
-    case "XDR":
-      return "bg-orange-100 text-orange-800";
-    default:
-      return "bg-gray-100 text-gray-800";
-  }
-};
-
-// Function to generate property name using new naming convention
 const generatePropertyName = (domain: string, platform: string): string => {
   // Remove protocol if present
   let cleanDomain = domain.replace(/^https?:\/\//, '');
@@ -1530,93 +1513,58 @@ export function AutoTagConfigureForm({
             <Card className="border-amber-300 bg-amber-50">
               <CardContent className="pt-6">
                 <p className="text-sm text-amber-900 font-medium text-center leading-relaxed break-words">
-                  This feature is available under licensed plans. Please contact administrator (truemeasure.support@xerago.com) to activate access.
+                Auto heal is available only for product pack Conqure. Please contact truemeasure.support@xerago.com to activate
                 </p>
               </CardContent>
             </Card>
           )}
 
-          {/* Website Summary */}
           {project && (
-            <>
-              <Card>
-                <CardHeader>
-                  <CardTitle>Website Summary</CardTitle>
-                  <CardDescription>Overview of the selected website for tag configuration.</CardDescription>
-                </CardHeader>
-                <CardContent>
-                  <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
-                    <div>
-                      <p className="text-sm text-muted-foreground">Website Name</p>
-                      <p className="font-medium">{project.name}</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-muted-foreground">Website Domain</p>
-                      <p className="font-medium break-all whitespace-normal">{project.domain || "Not specified"}</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-muted-foreground">Analytics Tool</p>
-                      <p className="font-medium">{project.analyticsTool}</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-muted-foreground">Platform</p>
-                      <p className="font-medium">{project.platform}</p>
-                    </div>
-                    <div>
-                      <p className="text-sm text-muted-foreground">Industry</p>
-                      <p className="font-medium">{project.industry || "N/A"}</p>
-                    </div>
-                  </div>
-                  <div className="mt-4 flex items-center flex-wrap gap-2">
-                    <Badge className={getStageColor(project.stage)}>Stage: {project.stage}</Badge>
-                    <span className="text-sm text-muted-foreground">Created: {project.createdDate}</span>
-                  </div>
+            <Card className="w-full max-w-md border-t-2 border-t-primary/40 shadow-sm">
+              <CardHeader className="space-y-0.5 px-4 py-3 pb-2">
+                <CardTitle className="text-base font-semibold">Integration:</CardTitle>
+                <CardDescription className="text-xs leading-snug">
 
-                  <div className="mt-4 border-t pt-4">
-                    <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-                      <span className="text-lg font-semibold text-foreground">
-                        Integration
-                      </span>
-                      <div className="w-full sm:w-auto sm:min-w-[280px]">
-                        <Label
-                          htmlFor="analytical-platform-select"
-                          className="text-sm text-muted-foreground mb-2 block"
-                        >
-                          Analytical Platform
-                        </Label>
-                        <Select
-                          value={deployOption}
-                          onValueChange={(value) => {
-                            setDeployOptionTouched(true);
-                            const v = value as "adobe" | "websdk" | "tealium" | "gtm";
-                            const prev = deployOption;
-                            if (prev === "gtm" && v !== "gtm") {
-                              setGtmWebContainerPublicId("");
-                              setGtmServerTaggingUrl("");
-                            }
-                            if (v === "gtm" && prev !== "gtm") {
-                              setGtmDeploySide("client");
-                            }
-                            setDeployOption(v);
-                          }}
-                          disabled={step !== 1}
-                        >
-                          <SelectTrigger id="analytical-platform-select" className="w-full">
-                            <SelectValue placeholder="Select platform" />
-                          </SelectTrigger>
-                          <SelectContent>
-                            <SelectItem value="adobe">Adobe Analytics</SelectItem>
-                            <SelectItem value="websdk">AEP</SelectItem>
-                            <SelectItem value="tealium">Tealium</SelectItem>
-                            <SelectItem value="gtm">Google Tag Manager (GTM)</SelectItem>
-                          </SelectContent>
-                        </Select>
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </>
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="px-4 pb-3 pt-0">
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="analytical-platform-select"
+                    className="text-xs text-muted-foreground"
+                  >
+                    Analytical Platform
+                  </Label>
+                  <Select
+                    value={deployOption}
+                    onValueChange={(value) => {
+                      setDeployOptionTouched(true);
+                      const v = value as "adobe" | "websdk" | "tealium" | "gtm";
+                      const prev = deployOption;
+                      if (prev === "gtm" && v !== "gtm") {
+                        setGtmWebContainerPublicId("");
+                        setGtmServerTaggingUrl("");
+                      }
+                      if (v === "gtm" && prev !== "gtm") {
+                        setGtmDeploySide("client");
+                      }
+                      setDeployOption(v);
+                    }}
+                    disabled={step !== 1}
+                  >
+                    <SelectTrigger id="analytical-platform-select" className="h-9 w-full text-sm">
+                      <SelectValue placeholder="Select platform" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="adobe">Adobe Analytics</SelectItem>
+                      <SelectItem value="websdk">AEP</SelectItem>
+                      <SelectItem value="tealium">Tealium</SelectItem>
+                      <SelectItem value="gtm">Google Tag Manager (GTM)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              </CardContent>
+            </Card>
           )}
 
           {/* Step 1: Credentials */}

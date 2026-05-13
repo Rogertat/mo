@@ -168,6 +168,8 @@ const LEFT_PANEL_FOOTER_LOGOS = [
   { src: imgUrl(owaspLogo), alt: 'OWASP badge' },
 ] as const;
 
+const SHOW_COMPLIANCE_FOOTER = import.meta.env.VITE_SHOW_COMPLIANCE_FOOTER === 'true';
+
 const NewLogin = () => {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -591,46 +593,46 @@ const NewLogin = () => {
                   textAlign: 'center'
                 }}
               >
-                Intelligent Analytics Automation
               </p>
             </div>
           </div>
         </div>
 
-        {/* Footer marquee */}
-        <div className="absolute bottom-0 left-0 right-0 z-20">
-          <div className="bg-transparent py-2">
-            <div
-              className="px-4"
-              style={{
-                fontFamily: 'Inter, sans-serif',
-                fontSize: '0.7rem',
-                fontWeight: 600,
-                letterSpacing: '0.08em',
-                textTransform: 'uppercase',
-                color: 'rgba(26, 107, 67, 0.65)',
-                marginBottom: '10px',
-                textAlign: 'center'
-              }}
-            >
-              Built on Trust, Backed by Compliance
-            </div>
-            <div className="login-left-footer-marquee px-4" aria-label="Compliance and security badges">
-              <div className="login-left-footer-marquee__track">
-                {[...LEFT_PANEL_FOOTER_LOGOS, ...LEFT_PANEL_FOOTER_LOGOS].map((logo, idx) => (
-                  <img
-                    key={`${logo.src}-${idx}`}
-                    src={logo.src}
-                    alt={logo.alt}
-                    className="h-7 w-auto shrink-0 object-contain"
-                    loading="lazy"
-                    decoding="async"
-                  />
-                ))}
+        {SHOW_COMPLIANCE_FOOTER && (
+          <div className="absolute bottom-0 left-0 right-0 z-20">
+            <div className="bg-transparent py-2">
+              <div
+                className="px-4"
+                style={{
+                  fontFamily: 'Inter, sans-serif',
+                  fontSize: '0.7rem',
+                  fontWeight: 600,
+                  letterSpacing: '0.08em',
+                  textTransform: 'uppercase',
+                  color: 'rgba(26, 107, 67, 0.65)',
+                  marginBottom: '10px',
+                  textAlign: 'center'
+                }}
+              >
+                Built on Trust, Backed by Compliance
+              </div>
+              <div className="login-left-footer-marquee px-4" aria-label="Compliance and security badges">
+                <div className="login-left-footer-marquee__track">
+                  {[...LEFT_PANEL_FOOTER_LOGOS, ...LEFT_PANEL_FOOTER_LOGOS].map((logo, idx) => (
+                    <img
+                      key={`${logo.src}-${idx}`}
+                      src={logo.src}
+                      alt={logo.alt}
+                      className="h-7 w-auto shrink-0 object-contain"
+                      loading="lazy"
+                      decoding="async"
+                    />
+                  ))}
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Right Side - Login Form */}

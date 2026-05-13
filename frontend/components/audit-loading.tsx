@@ -19,15 +19,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
-
-type AuditType = "adobe_launch" | "gtm" | "aep_websdk" | "launch"
-
-const AUDIT_TYPE_LABELS: Record<string, string> = {
-  adobe_launch: "Adobe Launch",
-  gtm: "Google Tag Manager (GTM)",
-  aep_websdk: "AEP",
-  launch: "Adobe Launch",
-}
+import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup"
 
 /** Latest URL counters from audit log rows (engine writes these in `data`). */
 function extractLatestUrlStatsFromRawLogs(serverLogs: unknown[]): {
@@ -264,7 +256,6 @@ interface AuditLoadingProps {
   readonly depth?: string
   readonly auditSessionId?: string
   readonly auditId?: number
-  readonly auditType?: AuditType | string
 }
 
 function initialTotalUrlsFromDepth(d: string): number {
@@ -273,7 +264,7 @@ function initialTotalUrlsFromDepth(d: string): number {
   return Number.isFinite(n) && n > 0 ? n : 1
 }
 
-export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType = "adobe_launch" }: AuditLoadingProps) {
+export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoadingProps) {
   const [searchParams] = useSearchParams()
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
@@ -1134,18 +1125,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, auditType 
     <div className="flex min-h-screen items-center justify-center p-8">
       <Card className="w-full max-w-3xl p-8">
         <div className="mb-8 text-center">
-          <h1 className="mb-2 text-3xl font-bold text-gray-900">Website Audit in Progress</h1>
-          <p className="text-gray-600">Please wait while we analyze your website...</p>
-          <p className="mt-2 text-sm font-medium text-blue-600">
-            Auditing with: {AUDIT_TYPE_LABELS[auditType ?? "launch"] ?? "Adobe Launch"}
-          </p>
-          <div className="mt-2 space-y-1">
-            <p className="text-sm text-gray-500">
-              {enforceSinglePageCounters
-                ? "Audit Depth: 1 page (single)"
-                : `Audit Scope: URL List (${Math.max(1, totalUrls)} pages)`}
-            </p>
-          </div>
+          <TrueMeasureBrandLockup variant="hero" className="mb-5" />
+          <h1 className="mb-6 text-3xl font-bold text-gray-900">Diagnosis in Progress</h1>
 
           <AuditPageProgressGrid
             totalPlannedPages={Math.max(1, totalUrls)}

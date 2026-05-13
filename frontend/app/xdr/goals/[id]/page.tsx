@@ -3621,7 +3621,7 @@ export default function GoalDefinition() {
                 <DialogContent className="sm:max-w-[900px]">
                   <DialogHeader>
                     <DialogTitle>
-                      Configure Deploy: {project?.name}
+                      Buy Product Pack Conquer:
                     </DialogTitle>
                     <DialogDescription>
                       Configure the settings for automatically tagging your
