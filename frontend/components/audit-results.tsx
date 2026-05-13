@@ -836,7 +836,7 @@ export function AuditResults({ onBack, auditId, projectId }: AuditResultsProps) 
         </Button>
         <div className="flex items-center justify-between">
           <div>
-            <h1 className="mb-2 text-3xl font-bold text-gray-900">Audit Results</h1>
+            <h1 className="mb-2 text-3xl font-bold text-gray-900">Diagnostic</h1>
             <p className="text-gray-600">Complete analysis of your website's analytics implementation</p>
           </div>
           <div className="flex gap-3">

@@ -106,6 +106,17 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const [industries, setIndustries] = useState<SelectOption[]>([])
   const [platforms, setPlatforms] = useState<SelectOption[]>([])
   const [analyticsTools, setAnalyticsTools] = useState<SelectOption[]>([])
+  const [isAdminUser, setIsAdminUser] = useState(false)
+
+  useEffect(() => {
+    try {
+      const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+      const parsed = rawUser ? (JSON.parse(rawUser) as { role?: string }) : null
+      setIsAdminUser(String(parsed?.role || "").toLowerCase() === "admin")
+    } catch {
+      setIsAdminUser(false)
+    }
+  }, [])
 
   useEffect(() => {
     const fetchDropdownData = async () => {
@@ -203,8 +214,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       return
     }
     
-    // Move to step 4 (Audit Depth Selection)
-    setCurrentStep(4)
+    // Directly start focused audit (25 pages)
+    void handleAuditDepthConfirm("25")
   }
 
   const handleAuditDepthConfirm = async (depth: string) => {
@@ -294,19 +305,24 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     setCurrentStep(3)
   }
 
-  const handleStartKPIs = () => {
-    // Navigate to Design page (XDR)
-    // Close modal first
-    onSuccess()
-    // Redirect to Design page
-    navigate('/define-goal')
-  }
-
   const handleUrlListAudit = () => {
     // URL-list audit is not supported in this modal flow yet.
     // Keep API compatibility with ScanResultStep and use standard audit flow.
     handleRunAudit()
   }
+
+  const handleStartWithKpi = useCallback(() => {
+    if (!createdProject?.id) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      })
+      return
+    }
+    onSuccess()
+    navigate(`/define-goal/goals/${createdProject.id}`)
+  }, [createdProject, navigate, onSuccess, toast])
 
   return (
     <div className="flex h-full overflow-hidden">
@@ -469,9 +485,10 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         <ScanResultStep 
           scanResults={scanResults}
           onRunAudit={handleRunAudit}
-          onStartKPIs={handleStartKPIs}
           onUrlListAudit={handleUrlListAudit}
           hideUrlListAudit={true}
+          isAdminUser={isAdminUser}
+          onStartWithKpi={handleStartWithKpi}
         />
       )}
       {currentStep === 4 && createdProject && (

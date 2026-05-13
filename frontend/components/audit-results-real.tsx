@@ -257,6 +257,84 @@ const getCategoryImpact = (
 
 type JohariFilter = "all" | "open" | "blind" | "hiddenUnknown" | "orphan"
 
+function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
+  const status = String(rawStatus || "").toUpperCase()
+  if (status === "INFO") return false
+  if (johariFilter === "all") return true
+  if (johariFilter === "open") return status === "PASS"
+  if (johariFilter === "blind") return status === "WARN"
+  if (johariFilter === "hiddenUnknown") return status === "FAIL"
+  if (johariFilter === "orphan") return status === "ORPHAN"
+  return true
+}
+
+function isHealableAuditStatus(rawStatus: string): boolean {
+  const u = String(rawStatus || "").toUpperCase()
+  return u === "FAIL" || u === "WARN"
+}
+
+/** Rows that can be selected for heal (FAIL/WARN), respecting the active Johari filter. */
+function collectHealableIssueEntries(
+  urlGroups: ReadonlyArray<{ url?: string; allCategories?: unknown[] }>,
+  johariFilter: JohariFilter,
+): ReadonlyArray<{
+  url: string
+  key: string
+  row: {
+    key: string
+    category: string
+    scenario_id?: string
+    scenario_title?: string
+    details?: string
+    status?: string
+  }
+}> {
+  const entries: Array<{
+    url: string
+    key: string
+    row: {
+      key: string
+      category: string
+      scenario_id?: string
+      scenario_title?: string
+      details?: string
+      status?: string
+    }
+  }> = []
+
+  urlGroups.forEach((ug) => {
+    const url = String(ug?.url || "")
+    if (!url) return
+    const cats = ug.allCategories as Array<{ category?: string; iterations?: unknown[] }> | undefined
+    ;(cats || []).forEach((cat) => {
+      const catName = String(cat?.category || "")
+      const iterations = (cat.iterations || []) as Array<Record<string, unknown>>
+      iterations.forEach((it, idx) => {
+        const status = String(it?.status ?? "")
+        if (!iterationMatchesJohariFilter(status, johariFilter)) return
+        if (!isHealableAuditStatus(status)) return
+        const scenarioId = it.scenario_id as string | undefined
+        const scenarioTitle = (it.scenario_title as string | undefined) || "row"
+        const key = `${catName}::${scenarioId || `${scenarioTitle}-${idx}`}`
+        entries.push({
+          url,
+          key,
+          row: {
+            key,
+            category: catName,
+            scenario_id: scenarioId,
+            scenario_title: it.scenario_title as string | undefined,
+            details: String((it.ui_details as string | undefined) || (it.details as string | undefined) || ""),
+            status: status,
+          },
+        })
+      })
+    })
+  })
+
+  return entries
+}
+
 export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
@@ -620,7 +698,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return () => clearTimeout(timer)
   }, [error])
 
-  // Only show Periodic Analysis if the project has 2+ audits
+  // Periodic Analysis button: admins only, when project has 2+ audits
   useEffect(() => {
     let cancelled = false
     const load = async () => {
@@ -1041,6 +1119,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     }
   })()
   const isNonAdminUser = userRole.length > 0 && userRole !== "admin"
+  const isAdminUser = userRole === "admin"
   // Preserve null/undefined for cancelled audits - don't default to 0
   // If health_score is null/undefined, it means there was no previous score (should show "--" equivalent)
   const overallScore = auditData?.health_score ?? null
@@ -1461,6 +1540,54 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return allUrls.length > 0 && allUrls.every((url) => expandedUrls.has(url));
   }, [urlGroups, expandedUrls]);
 
+  const healableIssueEntries = React.useMemo(
+    () => collectHealableIssueEntries(urlGroups, johariFilter),
+    [urlGroups, johariFilter],
+  )
+
+  const allHealableRowsSelected = React.useMemo(() => {
+    if (healableIssueEntries.length === 0) return false
+    for (const e of healableIssueEntries) {
+      if (!selectedIssuesByUrl[e.url]?.[e.key]) return false
+    }
+    return true
+  }, [healableIssueEntries, selectedIssuesByUrl])
+
+  const selectAllHealableIssues = React.useCallback(() => {
+    setSelectedIssuesByUrl((prev) => {
+      const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
+      healableIssueEntries.forEach(({ url, key, row }) => {
+        const perUrl = { ...(next[url] || {}) }
+        perUrl[key] = row
+        next[url] = perUrl
+      })
+      return next
+    })
+  }, [healableIssueEntries])
+
+  const clearAllHealableSelections = React.useCallback(() => {
+    setSelectedIssuesByUrl((prev) => {
+      const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
+      healableIssueEntries.forEach(({ url, key }) => {
+        const perUrl = { ...(next[url] || {}) }
+        delete perUrl[key]
+        next[url] = perUrl
+      })
+      return next
+    })
+  }, [healableIssueEntries])
+
+  const handleToolbarHealNow = React.useCallback(() => {
+    const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m || {}))
+    if (rows.length === 0 || !projectId) return
+    const categoriesToHeal = Array.from(new Set(rows.map((r) => r.category).filter(Boolean)))
+    const urlsWithSelection = Object.entries(selectedIssuesByUrl)
+      .filter(([, m]) => Object.keys(m || {}).length > 0)
+      .map(([u]) => u)
+    const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] || "__all__"
+    openHealConfirm(healUrl, categoriesToHeal, rows)
+  }, [selectedIssuesByUrl, projectId, openHealConfirm])
+
   // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
     setIssueListPage(1)
@@ -1778,12 +1905,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <CardTitle className="text-3xl font-bold text-gray-900 flex items-center gap-2">
-                  Audit Results
+                  Diagnostic
                   {auditData?.technical_details?.audit_type === "aep_websdk" && (
                     <Badge variant="secondary" className="text-xs">AEP</Badge>
                   )}
                 </CardTitle>
-                {hasMultipleAudits && projectId ? (
+                {isAdminUser && hasMultipleAudits && projectId ? (
                   <Button
                     size="sm"
                     variant="outline"
@@ -1798,60 +1925,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   </Button>
                 ) : null}
               </div>
-
-              {overallScore !== null && overallScore <= 90 ? (
-                <div className="relative overflow-hidden rounded-md animate-button-bounce">
-                  {overallScore > 50 && overallScore <= 90 ? (
-                    <Button
-                      size="sm"
-                      className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
-                      onClick={() => {
-                        const categoriesWithIssues = categoryGroups
-                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN' || group.groupStatus === 'ORPHAN')
-                          .map(group => group.category)
-
-                        if (categoriesWithIssues.length === 0) {
-                          console.warn('No categories with issues found')
-                          return
-                        }
-
-                        // Auto Heal All: confirm and apply across all issue categories in this audit
-                        openHealConfirm(
-                          "__all__",
-                          categoriesWithIssues,
-                          categoriesWithIssues.map((c) => ({ category: c }))
-                        )
-                      }}
-                    >
-                      Auto Heal All
-                    </Button>
-                  ) : overallScore <= 50 ? (
-                    <Button
-                      size="sm"
-                      className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform"
-                      onClick={() => {
-                        const categoriesWithIssues = categoryGroups
-                          .filter(group => group.groupStatus === 'FAIL' || group.groupStatus === 'WARN' || group.groupStatus === 'ORPHAN')
-                          .map(group => group.category)
-
-                        if (categoriesWithIssues.length === 0) {
-                          console.warn('No categories with issues found')
-                          return
-                        }
-
-                        openHealConfirm(
-                          "__all__",
-                          categoriesWithIssues,
-                          categoriesWithIssues.map((c) => ({ category: c }))
-                        )
-                      }}
-                    >
-                      Auto Heal All
-                    </Button>
-                  ) : null}
-                  <div className="absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer pointer-events-none" />
-                </div>
-              ) : null}
             </div>
           </CardHeader>
 
@@ -1913,7 +1986,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     <span className="text-sm font-semibold text-red-600">{auditMetrics.totalIssuesFound}</span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-sm text-gray-600">Audited On</span>
+                    <span className="text-sm text-gray-600">Diagnosis on</span>
                     <span className="text-xs font-semibold text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
                   </div>
                 </div>
@@ -1926,24 +1999,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       {/* Row 2: Issue List - Full Width with Lazy Loading */}
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
-            <CardTitle className="text-lg">Issue List</CardTitle>
-            <div className="flex items-center gap-2">
-              <Button variant="outline" size="sm" onClick={toggleAllUrls}>
-                {areAllExpanded ? "Collapse All" : "Expand All"}
-              </Button>
-            </div>
-          </div>
+          <CardTitle className="text-lg">Issue List</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="rounded-lg border border-gray-200 bg-white p-3">
             <div className="grid gap-3 md:grid-cols-5">
               {([
                 { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
-                { key: "open", title: "Accurate", icon: ThumbsUp, desc: "Planned + implemented correctly—working as expected.", color: "bg-green-50 border-green-200", count: johariCounts.open },
-                { key: "blind", title: "Mistracked", icon: AlertTriangle, desc: "Planned, but only partially implemented—results are inconsistent.", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-                { key: "hiddenUnknown", title: "Dark", icon: EyeOff, desc: "Unplanned + not implemented—not working as expected.", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
-                { key: "orphan", title: "Orphan", icon: AlertCircle, desc: "An orphan tag is a tracking event that captures clicks without leading to a successful user action or destination.", color: "bg-violet-50 border-violet-200", count: johariCounts.orphan },
+                { key: "open", title: "Accurate", icon: ThumbsUp, desc: "Target accurate?->yes\nin analytics?->yes", color: "bg-green-50 border-green-200", count: johariCounts.open },
+                { key: "blind", title: "Mistracked", icon: AlertTriangle, desc: "Target accurate?->no\nin analytics?->yes", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+                { key: "hiddenUnknown", title: "Dark", icon: EyeOff, desc: "Target accurate?->no\nin analytics?->no", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+                { key: "orphan", title: "Unutilized", icon: AlertCircle, desc: "Target accurate?->yes\nin analytics?->no", color: "bg-violet-50 border-violet-200", count: johariCounts.orphan },
               ] as const satisfies ReadonlyArray<{
                 key: JohariFilter
                 title: string
@@ -1969,11 +2035,40 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                     </div>
                     <div className="text-lg font-bold text-gray-900">{q.count}</div>
                   </div>
-                  <div className="mt-1 text-xs text-gray-600">{q.desc}</div>
+                  <div className="mt-1 text-xs text-gray-600 whitespace-pre-line leading-snug">{q.desc}</div>
                 </button>
                 )
               })}
             </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
+            <Button variant="outline" size="sm" onClick={toggleAllUrls}>
+              {areAllExpanded ? "Collapse All" : "Expand All"}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={healableIssueEntries.length === 0}
+              onClick={allHealableRowsSelected ? clearAllHealableSelections : selectAllHealableIssues}
+            >
+              {allHealableRowsSelected ? "Deselect All" : "Select All"}
+            </Button>
+            {allHealableRowsSelected ? (
+              <div className="relative overflow-hidden rounded-md animate-button-bounce">
+                <Button
+                  type="button"
+                  size="sm"
+                  className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform disabled:opacity-50 disabled:pointer-events-none"
+                  disabled={!projectId}
+                  title={projectId ? "Open auto-heal for selected issues" : "Project is required"}
+                  onClick={handleToolbarHealNow}
+                >
+                  Auto Heal Now
+                </Button>
+                <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
+              </div>
+            ) : null}
           </div>
 
           {urlGroups.length === 0 && (
@@ -2059,11 +2154,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   } else if (johariFilter === "hiddenUnknown") {
                     parts.push(`${failScenarios} dark`)
                   } else if (johariFilter === "orphan") {
-                    parts.push(`${orphanScenarios} orphan`)
+                    parts.push(`${orphanScenarios} unutilized`)
                   } else {
                     if (failScenarios > 0) parts.push(`${failScenarios} dark`)
                     if (warnScenarios > 0) parts.push(`${warnScenarios} mistracked`)
-                    if (orphanScenarios > 0) parts.push(`${orphanScenarios} orphan`)
+                    if (orphanScenarios > 0) parts.push(`${orphanScenarios} unutilized`)
                   }
                   return parts.join(" · ")
                 })()}
@@ -2091,7 +2186,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[22%]">Details</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[20%]">Recommendation</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Impact</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]"></th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[72px]">Select</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[110px]">Action</th>
                           </tr>
                         </thead>
@@ -2258,14 +2353,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                         size="sm"
                                         variant="outline"
                                         className="h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap"
-                                        disabled={!projectId}
+                                        disabled={
+                                          !projectId ||
+                                          !selectedIssuesByUrl[ug.url]?.[rowKey]
+                                        }
                                         title={
-                                          projectId
-                                            ? `Open goals for this issue category: ${row.category || "—"}`
-                                            : "Project is required"
+                                          !projectId
+                                            ? "Project is required"
+                                            : !selectedIssuesByUrl[ug.url]?.[rowKey]
+                                              ? "Select the checkbox in this row to enable Auto Heal Now"
+                                              : `Open goals for this issue category: ${row.category || "—"}`
                                         }
                                         onClick={() => {
-                                          if (!projectId) return
+                                          if (
+                                            !projectId ||
+                                            !selectedIssuesByUrl[ug.url]?.[rowKey]
+                                          ) {
+                                            return
+                                          }
                                           const selectedRows = Object.values(selectedIssuesByUrl).flatMap((m) =>
                                             Object.values(m || {})
                                           )

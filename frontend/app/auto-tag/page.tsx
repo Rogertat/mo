@@ -809,10 +809,9 @@ export default function AutoTagPage() {
         <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              Configure Deploy: {selectedProjectForConfigure?.name}
+              Buy Product Pack Conquer:
             </DialogTitle>
             <DialogDescription>
-              Set up the tag configuration for this project.
             </DialogDescription>
           </DialogHeader>
           {selectedProjectForConfigure && (

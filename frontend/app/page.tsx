@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Import icons individually for better tree-shaking
-import { Tag, Target, Trash2, CheckCircle, Plus } from "lucide-react";
+import { Tag, Target, Trash2, CheckCircle } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import {
@@ -501,13 +501,6 @@ export default function Dashboard() {
       // Refresh projects list
       await refreshProjectsList();
 
-      toast({
-        title: "Project Created!",
-        description: suggestedIndustry 
-          ? `Project "${suggestedName}" created with industry "${industryName}" detected from your website. Starting scan...`
-          : `Project "${suggestedName}" created. Starting scan...`,
-      });
-
       // Start scanning immediately
       setIsScanning(true);
       setScanProgress(0);
@@ -827,7 +820,7 @@ export default function Dashboard() {
     });
   }, [createdProject, containerStep, scanResults]);
 
-  // Handle Run Full Audit (Step 2 -> Show Dialog)
+  // Open audit depth dialog (single / 10 / 25 / …; admins also see 50 / 100 / all)
   const handleRunAudit = () => {
     if (!createdProject) {
       toast({
@@ -838,8 +831,8 @@ export default function Dashboard() {
       return;
     }
 
-    setDetectedAuditType(dashboardAuditDialogResolution.alignedReAuditType);
-
+    const resolvedType = dashboardAuditDialogResolution.alignedReAuditType;
+    setDetectedAuditType(resolvedType);
     setShowAuditDepthDialog(true);
   };
 
@@ -855,6 +848,18 @@ export default function Dashboard() {
     setDetectedAuditType(dashboardAuditDialogResolution.alignedReAuditType);
     setShowUrlListAuditDialog(true);
   };
+
+  const handleStartWithKpi = useCallback(() => {
+    if (!createdProject?.id) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      });
+      return;
+    }
+    navigate(`/define-goal/goals/${createdProject.id}`);
+  }, [createdProject, navigate, toast]);
 
   const handleUrlListAuditConfirm = async (
     urls: string[],
@@ -1012,12 +1017,6 @@ export default function Dashboard() {
     }
   };
 
-  // Handle Start with KPIs
-  const handleStartKPIs = () => {
-    navigate('/define-goal');
-  };
-
-
   // Handle create new project button (Step 2 -> Reset to Step 1)
   const handleCreateNewProject = () => {
     setContainerStep(1);
@@ -1039,7 +1038,7 @@ export default function Dashboard() {
           description: "Enter your website details to begin with analytics detection",
         };
       case 2:
-        return { title: "Scan Result", description: "Review your scan results and choose how to proceed." };
+        return { title: "Diagnostic Report" };
       default:
         return { title: "Project Setup", description: "" };
     }
@@ -1123,11 +1122,6 @@ export default function Dashboard() {
       setTimeout(async () => {
         await refreshProjectsList();
       }, 500);
-
-      toast({
-        title: "Tool Selected",
-        description: `Project updated to use ${toolValue}`,
-      });
     } catch (error: any) {
       console.error("Failed to update project:", error);
       await refreshProjectsList();
@@ -1407,8 +1401,7 @@ export default function Dashboard() {
                           disabled={!domainUrl.trim() || isCreatingProject || isScanning}
                           className="px-6 py-2.5 h-10 rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          <Plus className="mr-1 h-4 w-4" />
-                          {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Get Started"}
+                          {isCreatingProject ? "Diagnosing..." : isScanning ? "Scanning..." : "Diagnose"}
                         </Button>
                       </div>
                     </div>
@@ -1426,9 +1419,10 @@ export default function Dashboard() {
                       <ScanResultStep 
                         scanResults={scanResults}
                         onRunAudit={handleRunAudit}
-                        onStartKPIs={handleStartKPIs}
                         onUrlListAudit={handleOpenUrlListAudit}
                         hideUrlListAudit={isAdminUser}
+                        isAdminUser={isAdminUser}
+                        onStartWithKpi={handleStartWithKpi}
                         analyticsImplementationType={
                           scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
                         }
@@ -1459,19 +1453,21 @@ export default function Dashboard() {
           </div>
         )}
 
-        {/* Recent Projects Summary - Full width second row */}
-        <div className="col-span-12 min-w-0 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
-          <div className="min-w-0 px-6 pb-6 pt-6">
-            <Suspense fallback={<LoadingFallback />}>
-              <RecentProjectsSummary 
-                projects={projects} 
-                isLoading={isProjectsLoading}
-                onViewProject={handleViewProject}
-                isAdminUser={isAdminUser}
-              />
-            </Suspense>
+        {/* Recent Projects Summary — only after at least one project exists */}
+        {dashboardCounts.total_projects > 0 && (
+          <div className="col-span-12 min-w-0 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
+            <div className="min-w-0 px-6 pb-6 pt-6">
+              <Suspense fallback={<LoadingFallback />}>
+                <RecentProjectsSummary 
+                  projects={projects} 
+                  isLoading={isProjectsLoading}
+                  onViewProject={handleViewProject}
+                  isAdminUser={isAdminUser}
+                />
+              </Suspense>
+            </div>
           </div>
-        </div>
+        )}
       </div>
 
       {/* Hidden Create Project Modal */}
@@ -1537,7 +1533,7 @@ export default function Dashboard() {
             <DialogTitle className="flex items-center justify-between text-xl font-semibold">
               <div className="flex items-end gap-2">
                 <span>Welcome to</span>
-                <TrueMeasureBrandLockup variant="welcome-inline" className="max-w-[220px]" />
+                <TrueMeasureBrandLockup variant="welcome-inline" className="max-w-[min(100%,20rem)]" />
               </div>
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
@@ -1650,6 +1646,7 @@ export default function Dashboard() {
         allowAuditTypeSelection={dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1}
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
+        manualEntryOnly={!isAdminUser}
       />
 
     </div>

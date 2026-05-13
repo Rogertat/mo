@@ -9,9 +9,11 @@ import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
 interface ScanResultStepProps {
   readonly scanResults: QuickScanResponse | null
   readonly onRunAudit: () => void
-  readonly onStartKPIs: () => void
   readonly onUrlListAudit: () => void
   readonly hideUrlListAudit?: boolean
+  /** When true, shows KPI entry in addition to audit options; URL-list audit still follows hideUrlListAudit. */
+  readonly isAdminUser?: boolean
+  readonly onStartWithKpi?: () => void
   readonly analyticsImplementationType?: "adobe_analytics" | "aep_websdk"
   readonly projectId?: number
   readonly onToolSelected?: (tool: string) => Promise<void>
@@ -217,9 +219,10 @@ function getImplementationLabel(scanResults: QuickScanResponse) {
 export function ScanResultStep({
   scanResults,
   onRunAudit,
-  onStartKPIs,
   onUrlListAudit,
   hideUrlListAudit = false,
+  isAdminUser = false,
+  onStartWithKpi,
   analyticsImplementationType,
   projectId,
   onToolSelected,
@@ -281,7 +284,7 @@ export function ScanResultStep({
     return (
       <div className="flex-1 bg-white p-8 overflow-hidden">
         <div className="max-w-3xl mx-auto">
-          <h2 className="text-2xl font-semibold mb-2">Scan Result</h2>
+          <h2 className="text-2xl font-semibold mb-2">Diagnostic Report</h2>
           <p className="text-gray-600">No scan results available.</p>
         </div>
       </div>
@@ -365,7 +368,7 @@ export function ScanResultStep({
         {needsSelection && (
           <div className="p-4 bg-blue-50 border border-blue-200 rounded-lg mb-4">
             <h3 className="text-base font-semibold mb-3 text-gray-900">
-              Multiple analytics tools detected. Please select which one you want to proceed with:
+              Select which one you want to proceed with:
             </h3>
             <div className="space-y-2">
               {detectedTools.tools.map((tool) => (
@@ -396,99 +399,161 @@ export function ScanResultStep({
         {!needsSelection && (
           <div className="flex-shrink-0">
           {scanStatus === 'FAIL' ? (
-            // FAIL status: Show "We recommend" with single Design option
+            // FAIL: non-admin — single audit CTA; admin — KPI + full audit
             <>
               <h3 className="text-base font-semibold mb-3">We recommend</h3>
               <div className="space-y-3">
-                <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="flex-1">
-                      <p className="text-sm text-gray-700 leading-relaxed">
-                        Start new implementation and choose the business KPIs you want to track and measure.
-                      </p>
+                {isAdminUser ? (
+                  <>
+                    <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                        <p className="text-sm text-gray-700 leading-relaxed flex-1">
+                          Run a full audit to review the current implementation and identify gaps.
+                        </p>
+                        <Button
+                          type="button"
+                          onClick={onRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 sm:self-center"
+                        >
+                          Run full audit
+                        </Button>
+                      </div>
+                    </Card>
+                    <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
+                      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                        <p className="text-sm text-gray-700 leading-relaxed flex-1">
+                          If you prefer to manually capture business goals and KPIs and have the analytics implementation done through the system, choose this option.
+                        </p>
+                        <Button
+                          type="button"
+                          onClick={() => onStartWithKpi?.()}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 sm:self-center"
+                        >
+                          Start with KPI
+                        </Button>
+                      </div>
+                    </Card>
+                  </>
+                ) : (
+                  <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="flex-1">
+                        <p className="text-sm text-gray-700 leading-relaxed">
+                          Run a full audit to review the current implementation and identify gaps.
+                        </p>
+                      </div>
+                      <Button
+                        type="button"
+                        onClick={onRunAudit}
+                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0"
+                      >
+                        Run Audit of any 25 url
+                      </Button>
                     </div>
-                    <Button
-                      onClick={onStartKPIs}
-                      className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-6 py-2 h-10 text-sm rounded-lg shadow-sm transition-colors flex-shrink-0"
-                    >
-                      Design
-                    </Button>
-                  </div>
-                </Card>
+                  </Card>
+                )}
               </div>
             </>
           ) : (
             // PASS or PARTIALLY PASSED status: Show existing two options
             <>
               <h3 className="text-base font-semibold mb-4">How would you like to proceed?</h3>
-              <div className={`grid grid-cols-1 ${hideUrlListAudit ? "md:grid-cols-2" : "md:grid-cols-3"} gap-4`}>
-                {/* Option 1: Run Full Audit */}
-                <Card 
-                  className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col"
-                  onClick={(e) => {
-                    // Prevent card click from interfering with button
-                    e.stopPropagation()
-                  }}
-                >
-                  <div className="flex flex-col flex-1 gap-4">
-                    <div className="flex-1">
-                      <p className="text-sm text-gray-700 leading-relaxed">
-                        {hideUrlListAudit
-                          ? "If you're confident about the current implementation and want to use our algorithmically identified goals, choose this option to receive a full audit, including gap analysis, recommendations, and fixes."
-                          : "You can run a full audit for up to 25 URLs to view gap analysis and recommendations. Fixes are available after payment."}
-                      </p>
-                    </div>
-                    <Button
+              <div
+                className={
+                  !isAdminUser && hideUrlListAudit
+                    ? "grid w-full max-w-2xl grid-cols-1 gap-4 md:mx-auto"
+                    : "mx-auto grid w-full max-w-5xl grid-cols-1 gap-4 md:grid-cols-2"
+                }
+              >
+                {isAdminUser ? (
+                  <>
+                    <Card
+                      className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col"
                       onClick={(e) => {
-                        e.preventDefault()
                         e.stopPropagation()
-                        onRunAudit()
                       }}
-                      type="button"
-                      className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-6 py-2 h-10 text-sm rounded-lg shadow-sm transition-colors w-full"
                     >
-                      {hideUrlListAudit ? "Run Full Audit" : "Run Full Audit (Up to 25 URLs)"}
-                    </Button>
-                  </div>
-                </Card>
+                      <div className="flex flex-col flex-1 gap-4">
+                        <p className="text-sm text-gray-700 leading-relaxed">
+                          If you&apos;re confident about the current implementation and want to use our algorithmically identified goals, choose this option to receive a full audit, including gap analysis, recommendations, and fixes....
+                        </p>
+                        <Button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            onRunAudit()
+                          }}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                        >
+                          Run full audit
+                        </Button>
+                      </div>
+                    </Card>
+                    <Card
+                      className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col"
+                      onClick={(e) => {
+                        e.stopPropagation()
+                      }}
+                    >
+                      <div className="flex flex-col flex-1 gap-4">
+                        <p className="text-sm text-gray-700 leading-relaxed">
+                          If you prefer to manually capture business goals and KPIs and have the analytics implementation done through the system, choose this option.
+                        </p>
+                        <Button
+                          type="button"
+                          onClick={(e) => {
+                            e.preventDefault()
+                            e.stopPropagation()
+                            onStartWithKpi?.()
+                          }}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                        >
+                          Start with KPI
+                        </Button>
+                      </div>
+                    </Card>
+                  </>
+                ) : (
+                  <Card 
+                    className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col"
+                    onClick={(e) => {
+                      // Prevent card click from interfering with button
+                      e.stopPropagation()
+                    }}
+                  >
+                    <div className="flex flex-col flex-1 gap-4">
+                      <Button
+                        onClick={(e) => {
+                          e.preventDefault()
+                          e.stopPropagation()
+                          onRunAudit()
+                        }}
+                        type="button"
+                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                      >
+                        Run Audit of any 25 url
+                      </Button>
+                    </div>
+                  </Card>
+                )}
 
                 {!hideUrlListAudit && (
                   <>
                     {/* Option 2: URL List Audit */}
                     <Card className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col">
                       <div className="flex flex-col flex-1 gap-4">
-                        <div className="flex-1">
-                          <p className="text-sm text-gray-700 leading-relaxed">
-                            Upload or enter up to 25 page URLs from this detected domain and run a focused audit on those pages.
-                          </p>
-                        </div>
                         <Button
                           onClick={onUrlListAudit}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-6 py-2 h-10 text-sm rounded-lg shadow-sm transition-colors w-full"
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
                         >
-                          URL List Audit
+                          Choose and run Specific 25 URLs
                         </Button>
                       </div>
                     </Card>
                   </>
                 )}
 
-                {/* Option 3: Start with KPIs */}
-                <Card className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col">
-                  <div className="flex flex-col flex-1 gap-4">
-                    <div className="flex-1">
-                      <p className="text-sm text-gray-700 leading-relaxed">
-                        If you prefer to manually capture business goals and KPIs and have the analytics implementation done through the system, choose this option.
-                      </p>
-                    </div>
-                    <Button
-                      onClick={onStartKPIs}
-                      className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-6 py-2 h-10 text-sm rounded-lg shadow-sm transition-colors w-full"
-                    >
-                      Start with KPIs
-                    </Button>
-                  </div>
-                </Card>
               </div>
             </>
           )}
