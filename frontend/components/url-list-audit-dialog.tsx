@@ -32,6 +32,7 @@ interface UrlListAuditDialogProps {
   readonly allowedAuditTypes?: Array<"adobe_launch" | "aep_websdk" | "gtm">
   /** `initial` = first audit from production URL (dashboard); `reaudit` = prior audit URL list */
   readonly listContext?: "reaudit" | "initial"
+  readonly manualEntryOnly?: boolean
 }
 
 export function UrlListAuditDialog({
@@ -47,6 +48,7 @@ export function UrlListAuditDialog({
   defaultAuditType = "adobe_launch",
   allowedAuditTypes,
   listContext = "reaudit",
+  manualEntryOnly = false,
 }: UrlListAuditDialogProps) {
   const [urls, setUrls] = useState<string[]>([""])
   const [bulkMode, setBulkMode] = useState(false)
@@ -92,8 +94,8 @@ export function UrlListAuditDialog({
         ? defaultAuditType
         : resolvedAllowedAuditTypes[0] || "adobe_launch"
     )
-    setSelectedAuditDepth("single")
-  }, [open, maxUrls, initialUrls?.length, Array.isArray(initialUrls) ? initialUrls.join("|") : "", defaultAuditType, resolvedAllowedAuditTypes])
+    setSelectedAuditDepth(manualEntryOnly ? "manual_entry" : "single")
+  }, [open, maxUrls, initialUrls?.length, Array.isArray(initialUrls) ? initialUrls.join("|") : "", defaultAuditType, resolvedAllowedAuditTypes, manualEntryOnly])
 
   const totalPages = Math.max(1, Math.ceil(urls.length / urlsPerPage))
   const startIndex = (currentPage - 1) * urlsPerPage
@@ -247,14 +249,14 @@ export function UrlListAuditDialog({
           </DialogDescription>
           {auditTypeLabel ? (
             <p className="text-xs text-muted-foreground pt-1">
-              {listContext === "initial" ? "Platform" : "Re-audit Platform"}:{" "}
+              {listContext === "initial" ? "Platform" : "Platform for audit"}:{" "}
               <span className="font-medium">{auditTypeLabel}</span>
             </p>
           ) : null}
           {allowAuditTypeSelection ? (
             <div className="pt-2">
               <Label className="text-xs text-muted-foreground mb-1 block">
-                {listContext === "initial" ? "Select Platform" : "Select Platform for Re-audit"}
+                {listContext === "initial" ? "Select Platform" : "Select Platform for audit"}
               </Label>
               <select
                 className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
@@ -273,31 +275,33 @@ export function UrlListAuditDialog({
               </select>
             </div>
           ) : null}
-          <div className="pt-2">
-            <Label className="text-xs text-muted-foreground mb-1 block">Page Depth</Label>
-            <select
-              className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-              value={selectedAuditDepth}
-              onChange={(e) => {
-                const value = e.target.value as "single" | "10" | "25" | "manual_entry"
-                setSelectedAuditDepth(value)
-                if (value !== "manual_entry") {
-                  setBulkMode(false)
-                }
-              }}
-            >
-              <option value="single">Single Page Audit</option>
-              <option value="10">10 Page Audit</option>
-              <option value="25">25 Page Audit</option>
-              <option value="manual_entry">Manual URL Entry</option>
-            </select>
-            {selectedAuditDepth === "single" &&
-              urls.filter((u) => String(u || "").trim().length > 0).length > 1 && (
-                <p className="text-xs text-muted-foreground pt-1">
-                  Only the first URL in the list will be audited.
-                </p>
-              )}
-          </div>
+          {!manualEntryOnly && (
+            <div className="pt-2">
+              <Label className="text-xs text-muted-foreground mb-1 block">Page Depth</Label>
+              <select
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                value={selectedAuditDepth}
+                onChange={(e) => {
+                  const value = e.target.value as "single" | "10" | "25" | "manual_entry"
+                  setSelectedAuditDepth(value)
+                  if (value !== "manual_entry") {
+                    setBulkMode(false)
+                  }
+                }}
+              >
+                <option value="single">Single Page Audit</option>
+                <option value="10">10 Page Audit</option>
+                <option value="25">25 Page Audit</option>
+                <option value="manual_entry">Manual URL Entry</option>
+              </select>
+              {selectedAuditDepth === "single" &&
+                urls.filter((u) => String(u || "").trim().length > 0).length > 1 && (
+                  <p className="text-xs text-muted-foreground pt-1">
+                    Only the first URL in the list will be audited.
+                  </p>
+                )}
+            </div>
+          )}
         </DialogHeader>
 
         <div className="py-4 space-y-4">

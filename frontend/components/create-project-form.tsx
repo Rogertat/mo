@@ -106,6 +106,17 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const [industries, setIndustries] = useState<SelectOption[]>([])
   const [platforms, setPlatforms] = useState<SelectOption[]>([])
   const [analyticsTools, setAnalyticsTools] = useState<SelectOption[]>([])
+  const [isAdminUser, setIsAdminUser] = useState(false)
+
+  useEffect(() => {
+    try {
+      const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user")
+      const parsed = rawUser ? (JSON.parse(rawUser) as { role?: string }) : null
+      setIsAdminUser(String(parsed?.role || "").toLowerCase() === "admin")
+    } catch {
+      setIsAdminUser(false)
+    }
+  }, [])
 
   useEffect(() => {
     const fetchDropdownData = async () => {
@@ -300,6 +311,19 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     handleRunAudit()
   }
 
+  const handleStartWithKpi = useCallback(() => {
+    if (!createdProject?.id) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      })
+      return
+    }
+    onSuccess()
+    navigate(`/define-goal/goals/${createdProject.id}`)
+  }, [createdProject, navigate, onSuccess, toast])
+
   return (
     <div className="flex h-full overflow-hidden">
       <div className="w-80 flex-shrink-0 border-r border-border">
@@ -463,6 +487,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           onRunAudit={handleRunAudit}
           onUrlListAudit={handleUrlListAudit}
           hideUrlListAudit={true}
+          isAdminUser={isAdminUser}
+          onStartWithKpi={handleStartWithKpi}
         />
       )}
       {currentStep === 4 && createdProject && (

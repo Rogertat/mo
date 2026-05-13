@@ -501,13 +501,6 @@ export default function Dashboard() {
       // Refresh projects list
       await refreshProjectsList();
 
-      toast({
-        title: "Project Created!",
-        description: suggestedIndustry 
-          ? `Project "${suggestedName}" created with industry "${industryName}" detected from your website. Starting scan...`
-          : `Project "${suggestedName}" created. Starting scan...`,
-      });
-
       // Start scanning immediately
       setIsScanning(true);
       setScanProgress(0);
@@ -827,7 +820,7 @@ export default function Dashboard() {
     });
   }, [createdProject, containerStep, scanResults]);
 
-  // Handle Run Audit of any 25 url (skip depth dialog)
+  // Open audit depth dialog (single / 10 / 25 / …; admins also see 50 / 100 / all)
   const handleRunAudit = () => {
     if (!createdProject) {
       toast({
@@ -840,10 +833,7 @@ export default function Dashboard() {
 
     const resolvedType = dashboardAuditDialogResolution.alignedReAuditType;
     setDetectedAuditType(resolvedType);
-    setShowAuditDepthDialog(false);
-
-    // Directly start focused audit (25 pages)
-    void handleAuditDepthConfirm("25", resolvedType);
+    setShowAuditDepthDialog(true);
   };
 
   const handleOpenUrlListAudit = () => {
@@ -858,6 +848,18 @@ export default function Dashboard() {
     setDetectedAuditType(dashboardAuditDialogResolution.alignedReAuditType);
     setShowUrlListAuditDialog(true);
   };
+
+  const handleStartWithKpi = useCallback(() => {
+    if (!createdProject?.id) {
+      toast({
+        title: "Error",
+        description: "Project information is missing. Please try again.",
+        variant: "destructive",
+      });
+      return;
+    }
+    navigate(`/define-goal/goals/${createdProject.id}`);
+  }, [createdProject, navigate, toast]);
 
   const handleUrlListAuditConfirm = async (
     urls: string[],
@@ -1036,7 +1038,7 @@ export default function Dashboard() {
           description: "Enter your website details to begin with analytics detection",
         };
       case 2:
-        return { title: "Scan Result", description: "Review your scan results and choose how to proceed." };
+        return { title: "Diagnostic Report" };
       default:
         return { title: "Project Setup", description: "" };
     }
@@ -1120,11 +1122,6 @@ export default function Dashboard() {
       setTimeout(async () => {
         await refreshProjectsList();
       }, 500);
-
-      toast({
-        title: "Tool Selected",
-        description: `Project updated to use ${toolValue}`,
-      });
     } catch (error: any) {
       console.error("Failed to update project:", error);
       await refreshProjectsList();
@@ -1404,7 +1401,7 @@ export default function Dashboard() {
                           disabled={!domainUrl.trim() || isCreatingProject || isScanning}
                           className="px-6 py-2.5 h-10 rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                         >
-                          {isCreatingProject ? "Creating..." : isScanning ? "Scanning..." : "Diagnose"}
+                          {isCreatingProject ? "Diagnosing..." : isScanning ? "Scanning..." : "Diagnose"}
                         </Button>
                       </div>
                     </div>
@@ -1424,6 +1421,8 @@ export default function Dashboard() {
                         onRunAudit={handleRunAudit}
                         onUrlListAudit={handleOpenUrlListAudit}
                         hideUrlListAudit={isAdminUser}
+                        isAdminUser={isAdminUser}
+                        onStartWithKpi={handleStartWithKpi}
                         analyticsImplementationType={
                           scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
                         }
@@ -1647,6 +1646,7 @@ export default function Dashboard() {
         allowAuditTypeSelection={dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1}
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
+        manualEntryOnly={!isAdminUser}
       />
 
     </div>

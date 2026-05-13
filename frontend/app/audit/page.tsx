@@ -919,7 +919,6 @@ export default function AuditPage() {
             depth={auditDepth}
             auditSessionId={currentAuditSessionId || undefined}
             auditId={currentAuditId || undefined}
-            auditType={(searchParams.get("auditType") as AuditType) || chosenAuditType}
           />
         )}
         {view === "results" && (
