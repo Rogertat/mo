@@ -79,7 +79,7 @@ export default function AutoTagConfigurePage() {
           </Button>
         </Link>
         <h2 className="text-3xl font-bold tracking-tight">
-          Buy Product Pack Conquer{projectName ? `: ${projectName}` : ""}
+          Buy Product Pack Conqure{projectName ? `: ${projectName}` : ""}
         </h2>
       </div>
 
