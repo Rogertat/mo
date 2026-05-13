@@ -1858,34 +1858,45 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
-          <AlertDialogFooter>
-            <AlertDialogCancel>Cancel</AlertDialogCancel>
-            <AlertDialogAction
-              onClick={() => {
-                if (!projectId || !pendingHeal?.categories?.length) return
-                const params = new URLSearchParams({
-                  autoSelect: "true",
-                  auditCategories: pendingHeal.categories.join(","),
-                  healNow: "true",
-                })
-                if (pendingHeal.url === "__all__") {
-                  params.append("healAll", "true")
-                }
-                if (auditSessionId) params.append("auditSessionId", auditSessionId)
-                if (auditId) params.append("auditId", auditId.toString())
-                const queryString = params.toString()
-                setHealConfirmOpen(false)
-                setPendingHeal(null)
-                if (isNonAdminUser) {
-                  // Non-admin users should land directly on deploy configuration (not the dashboard).
-                  navigate(`/deploy/configure/${projectId}${queryString ? `?${queryString}` : ""}`)
-                  return
-                }
-                navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ""}`)
-              }}
+          <AlertDialogFooter className="flex flex-col-reverse gap-3 sm:flex-row sm:items-center sm:justify-between sm:space-x-0">
+            <Button
+              type="button"
+              variant="outline"
+              disabled
+              className="mt-0 w-full self-start sm:w-auto"
+              title="Coming soon"
             >
-              OK
-            </AlertDialogAction>
+              Show technical fix
+            </Button>
+            <div className="flex w-full flex-row flex-wrap justify-end gap-2 sm:mt-0 sm:w-auto">
+              <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                onClick={() => {
+                  if (!projectId || !pendingHeal?.categories?.length) return
+                  const params = new URLSearchParams({
+                    autoSelect: "true",
+                    auditCategories: pendingHeal.categories.join(","),
+                    healNow: "true",
+                  })
+                  if (pendingHeal.url === "__all__") {
+                    params.append("healAll", "true")
+                  }
+                  if (auditSessionId) params.append("auditSessionId", auditSessionId)
+                  if (auditId) params.append("auditId", auditId.toString())
+                  const queryString = params.toString()
+                  setHealConfirmOpen(false)
+                  setPendingHeal(null)
+                  if (isNonAdminUser) {
+                    // Non-admin users should land directly on deploy configuration (not the dashboard).
+                    navigate(`/deploy/configure/${projectId}${queryString ? `?${queryString}` : ""}`)
+                    return
+                  }
+                  navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ""}`)
+                }}
+              >
+                Proceed
+              </AlertDialogAction>
+            </div>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
@@ -2008,7 +2019,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                 { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
                 { key: "open", title: "Accurate", icon: ThumbsUp, desc: "Target accurate?->yes\nin analytics?->yes", color: "bg-green-50 border-green-200", count: johariCounts.open },
                 { key: "blind", title: "Mistracked", icon: AlertTriangle, desc: "Target accurate?->no\nin analytics?->yes", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-                { key: "hiddenUnknown", title: "Dark", icon: EyeOff, desc: "Target accurate?->no\nin analytics?->no", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+                { key: "hiddenUnknown", title: "Dark Data", icon: EyeOff, desc: "Target accurate?->no\nin analytics?->no", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
                 { key: "orphan", title: "Unutilized", icon: AlertCircle, desc: "Target accurate?->yes\nin analytics?->no", color: "bg-violet-50 border-violet-200", count: johariCounts.orphan },
               ] as const satisfies ReadonlyArray<{
                 key: JohariFilter
@@ -2152,11 +2163,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   if (johariFilter === "blind") {
                     parts.push(`${warnScenarios} mistracked`)
                   } else if (johariFilter === "hiddenUnknown") {
-                    parts.push(`${failScenarios} dark`)
+                    parts.push(`${failScenarios} dark data`)
                   } else if (johariFilter === "orphan") {
                     parts.push(`${orphanScenarios} unutilized`)
                   } else {
-                    if (failScenarios > 0) parts.push(`${failScenarios} dark`)
+                    if (failScenarios > 0) parts.push(`${failScenarios} dark data`)
                     if (warnScenarios > 0) parts.push(`${warnScenarios} mistracked`)
                     if (orphanScenarios > 0) parts.push(`${orphanScenarios} unutilized`)
                   }
