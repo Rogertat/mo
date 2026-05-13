@@ -809,7 +809,7 @@ export default function AutoTagPage() {
         <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>
-              Buy Product Pack Conquer:
+              Buy Product Pack Conqure:
             </DialogTitle>
             <DialogDescription>
             </DialogDescription>
