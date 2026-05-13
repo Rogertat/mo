@@ -642,10 +642,10 @@ export function generateCSVReport(data: AuditExportData): Blob {
     );
     if (exportPages.length > 0) {
       csvData.push(`--- URL ${urlIndex + 1}: ${q(urlGroup.url)} ---`);
-      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Severity,Details,Recommendation,Impact');
+      csvData.push('Page URL,Scenario ID,Scenario Title,Status,Severity,Details,Impact,Recommendation');
       exportPages.forEach((page) => {
         csvData.push(
-          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(getExportStatusLabel(page.status))},${q(page.severity)},${q(page.details)},${q(page.recommendation)},${q(page.impact)}`
+          `${q(page.url)},${q(page.scenarioId)},${q(page.scenarioTitle)},${q(getExportStatusLabel(page.status))},${q(page.severity)},${q(page.details)},${q(page.impact)},${q(page.recommendation)}`
         );
       });
       csvData.push('');
@@ -700,7 +700,7 @@ export function generateXLSXReport(data: AuditExportData): Blob {
   const urlGroups = groupDataByUrl(data);
 
   // Sheet 2: Page-Based Results - All URLs grouped
-  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Recommendation', 'Impact']];
+  const pageData: any[][] = [['Page URL', 'Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Impact', 'Recommendation']];
   urlGroups.forEach((urlGroup, urlIndex) => {
     const excelPages = urlGroup.pages.filter(
       (page) => String(page.status || '').toUpperCase() !== 'INFO'
@@ -715,8 +715,8 @@ export function generateXLSXReport(data: AuditExportData): Blob {
           getExportStatusLabel(page.status),
           page.severity,
           page.details,
-          page.recommendation,
           page.impact,
+          page.recommendation,
         ]);
       });
       pageData.push([]); // Empty row separator
@@ -833,7 +833,7 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
       checkNewPage(20);
       addSubsectionHeader(`URL ${urlIndex + 1}: ${urlGroup.url}`);
       const pageTableData = [
-        ['Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Recommendation', 'Impact'],
+        ['Scenario ID', 'Scenario Title', 'Status', 'Severity', 'Details', 'Impact', 'Recommendation'],
       ];
       exportPages.forEach((page) => {
         const recommendation = page.recommendation || '';
@@ -845,8 +845,8 @@ export async function generatePDFReport(data: AuditExportData): Promise<Blob> {
           getExportStatusLabel(page.status),
           sev,
           page.details.substring(0, 30) + (page.details.length > 30 ? '...' : ''),
-          recommendation.substring(0, 40) + (recommendation.length > 40 ? '...' : ''),
           impact.substring(0, 35) + (impact.length > 35 ? '...' : ''),
+          recommendation.substring(0, 40) + (recommendation.length > 40 ? '...' : ''),
         ]);
       });
 

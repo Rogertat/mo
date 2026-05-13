@@ -2195,8 +2195,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Status</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Severity</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[22%]">Details</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[20%]">Recommendation</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Impact</th>
+                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[20%]">Recommendation</th>
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[72px]">Select</th>
                             <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[110px]">Action</th>
                           </tr>
@@ -2317,12 +2317,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
-                                            {row.recommendation || '—'}
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help break-words">
+                                            {impact}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
-                                          <p className="whitespace-pre-line">{row.recommendation || '—'}</p>
+                                          <p className="whitespace-normal">{impact}</p>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
@@ -2331,12 +2331,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help break-words">
-                                            {impact}
+                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
+                                            {row.recommendation || '—'}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
-                                          <p className="whitespace-normal">{impact}</p>
+                                          <p className="whitespace-pre-line">{row.recommendation || '—'}</p>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
