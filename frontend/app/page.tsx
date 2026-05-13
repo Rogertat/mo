@@ -1384,7 +1384,7 @@ export default function Dashboard() {
                           value={domainUrl}
                           onChange={(e) => setDomainUrl(e.target.value)}
                           disabled={isScanning || isCreatingProject}
-                          className="w-full px-4 py-2.5 rounded-md border border-gray-200 bg-white hover:border-gray-300 focus:outline-none focus:ring-2 focus:ring-primary/15 focus:ring-offset-2 focus:border-primary disabled:bg-gray-50 disabled:cursor-not-allowed"
+                          className="w-full px-4 py-2.5 rounded-md border border-gray-400 bg-white shadow-sm hover:border-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:ring-offset-2 focus:border-primary disabled:bg-gray-50 disabled:cursor-not-allowed"
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
                               handleStartSmartScan();

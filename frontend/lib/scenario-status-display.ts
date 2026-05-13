@@ -2,7 +2,7 @@
 const SCENARIO_STATUS_JOHARI_LABEL: Record<string, string> = {
   PASS: "Accurate",
   WARN: "Mistracked",
-  FAIL: "Dark",
+  FAIL: "Dark Data",
   ORPHAN: "Unutilized",
 }
 

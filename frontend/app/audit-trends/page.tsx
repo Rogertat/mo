@@ -621,7 +621,7 @@ export default function AuditTrendsPage() {
         <Card className={metricCardClass}>
           <CardContent className="flex h-full flex-col justify-between p-2.5 pt-2">
             <div className="flex items-start justify-between gap-2">
-              <CardTitle className="text-[13px] font-bold leading-tight text-black">Dark</CardTitle>
+              <CardTitle className="text-[13px] font-bold leading-tight text-black">Dark Data</CardTitle>
               <div
                 className={cn(
                   "flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 bg-white",
@@ -776,7 +776,7 @@ export default function AuditTrendsPage() {
                     stroke="#dc2626"
                     strokeWidth={2}
                     dot
-                    name="Dark"
+                    name="Dark Data"
                   />
                 </LineChart>
               </ResponsiveContainer>
