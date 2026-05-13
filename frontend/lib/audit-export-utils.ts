@@ -81,7 +81,7 @@ const AEP_CTA_DUPLICATE_WARN_IMPACT =
 const EXPORT_STATUS_LABELS: Record<string, string> = {
   PASS: 'Accurate',
   WARN: 'Mistracked',
-  FAIL: 'Dark',
+  FAIL: 'Dark Data',
 };
 
 /** Summary sheet row labels (aligned with scenario status display names). */

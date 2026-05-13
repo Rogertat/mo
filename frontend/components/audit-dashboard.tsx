@@ -1740,8 +1740,15 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>Licensed Feature</AlertDialogTitle>
-            <AlertDialogDescription>
-            Auto heal is available only for product pack Conqure. Please contact email to activate
+            <AlertDialogDescription asChild>
+              <div className="space-y-1 text-sm text-muted-foreground">
+                <p className="m-0">
+                  Scheduler is available only for product pack.
+                </p>
+                <p className="m-0">
+                  Please contact truemeasure.support@xerago.com to activate.
+                </p>
+              </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

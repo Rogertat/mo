@@ -1512,9 +1512,14 @@ export function AutoTagConfigureForm({
           {isDeployLockedForUser && (
             <Card className="border-amber-300 bg-amber-50">
               <CardContent className="pt-6">
-                <p className="text-sm text-amber-900 font-medium text-center leading-relaxed break-words">
-                Auto heal is available only for product pack Conqure. Please contact truemeasure.support@xerago.com to activate
-                </p>
+                <div className="text-sm text-amber-900 font-medium text-center leading-relaxed break-words space-y-1">
+                  <p className="m-0">
+                    Auto heal is available only for product pack Conqure.
+                  </p>
+                  <p className="m-0">
+                    Please contact truemeasure.support@xerago.com to activate.
+                  </p>
+                </div>
               </CardContent>
             </Card>
           )}
