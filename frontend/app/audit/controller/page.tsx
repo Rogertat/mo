@@ -9,6 +9,10 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useToast } from "@/components/ui/use-toast"
 import { AuditApiService, AuditSchedule } from "@/lib/audit-api"
+import {
+  resolveReAuditDialogTypesFromProject,
+  scheduleAuditTypeSelectOptions,
+} from "@/lib/audit-reaudit-dialog-types"
 import { CalendarDays, Clock, XCircle, CheckCircle, ArrowLeft } from "lucide-react"
 
 type ScheduleFilter = "all" | "active" | "inactive"
@@ -112,8 +116,34 @@ export default function AuditControllerPage() {
   const [totalCount, setTotalCount] = useState<number>(0)
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [isSaving, setIsSaving] = useState<boolean>(false)
+  const [detectedTypesRevision, setDetectedTypesRevision] = useState(0)
 
   const invalidProject = !Number.isFinite(projectId) || projectId <= 0
+
+  const scheduleAuditTypeOptions = useMemo(() => {
+    if (invalidProject) {
+      return scheduleAuditTypeSelectOptions(["adobe_launch", "aep_websdk", "gtm"])
+    }
+    const { resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
+      id: projectId,
+      project_analytics_tool: analyticsTool,
+    })
+    return scheduleAuditTypeSelectOptions(resolvedAllowedTypes)
+  }, [invalidProject, projectId, analyticsTool, detectedTypesRevision])
+
+  useEffect(() => {
+    const onDetectedUpdate = () => setDetectedTypesRevision((n) => n + 1)
+    window.addEventListener("detected_audit_types_updated", onDetectedUpdate)
+    return () => window.removeEventListener("detected_audit_types_updated", onDetectedUpdate)
+  }, [])
+
+  useEffect(() => {
+    const allowedValues = scheduleAuditTypeOptions.map((o) => o.value)
+    if (allowedValues.length === 0) return
+    if (!allowedValues.includes(auditType)) {
+      setAuditType(allowedValues[0])
+    }
+  }, [scheduleAuditTypeOptions, auditType])
 
   const disableCreate = useMemo(() => noAnalytics || invalidProject || isSaving, [noAnalytics, invalidProject, isSaving])
 
@@ -480,10 +510,16 @@ export default function AuditControllerPage() {
             </div>
             <div className="space-y-1">
               <label className="text-sm font-medium">Audit Type</label>
-              <select className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm" value={auditType} onChange={(e) => setAuditType(e.target.value)}>
-                <option value="launch">Launch</option>
-                <option value="aep_websdk">AEP Web SDK</option>
-                <option value="gtm">GTM</option>
+              <select
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
+                value={auditType}
+                onChange={(e) => setAuditType(e.target.value)}
+              >
+                {scheduleAuditTypeOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="space-y-1 md:col-span-2">
