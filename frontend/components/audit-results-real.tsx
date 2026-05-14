@@ -1912,72 +1912,72 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
       <div className="mb-4">
         <Card className="min-w-0">
-          <CardHeader className="pb-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <CardTitle className="text-3xl font-bold text-gray-900 flex items-center gap-2">
+          {isAdminUser && hasMultipleAudits && projectId ? (
+            <CardHeader className="pb-2 pt-4">
+              <div className="flex justify-end">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8"
+                  onClick={() => {
+                    navigate(`/audit-trends/${projectId}`)
+                  }}
+                  title="Open periodic analysis for this project"
+                >
+                  <FileBarChart className="mr-2 h-4 w-4" />
+                  Periodic Analysis
+                </Button>
+              </div>
+            </CardHeader>
+          ) : null}
+
+          <CardContent className="p-0">
+            <div className="grid gap-0 xl:grid-cols-[minmax(200px,280px)_minmax(260px,1fr)] items-stretch">
+              {/* Diagnostic title + Score (centered as one column) */}
+              <div className="min-w-0 border-b xl:border-b-0 xl:border-r border-gray-100 px-4 pb-4 pt-4 xl:pt-3 flex flex-col items-center">
+                <CardTitle className="text-3xl font-bold text-gray-900 flex flex-wrap items-center justify-center gap-2 text-center">
                   Diagnostic
                   {auditData?.technical_details?.audit_type === "aep_websdk" && (
                     <Badge variant="secondary" className="text-xs">AEP</Badge>
                   )}
                 </CardTitle>
-                {isAdminUser && hasMultipleAudits && projectId ? (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="h-8"
-                    onClick={() => {
-                      navigate(`/audit-trends/${projectId}`)
-                    }}
-                    title="Open periodic analysis for this project"
-                  >
-                    <FileBarChart className="mr-2 h-4 w-4" />
-                    Periodic Analysis
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          </CardHeader>
 
-          <CardContent className="p-0">
-            <div className="grid gap-0 xl:grid-cols-[220px_minmax(260px,1fr)] items-stretch">
-              {/* Score */}
-              <div className="min-w-0 border-b xl:border-b-0 xl:border-r border-gray-100 px-4 pb-4 pt-3">
-                <div className="mb-2">
-                  <h2 className="text-lg font-bold leading-none text-gray-900 text-center">Score</h2>
-                </div>
+                <div className="mt-5 w-full max-w-[220px]">
+                  <div className="mb-2">
+                    <h2 className="text-lg font-bold leading-none text-gray-900 text-center">Score</h2>
+                  </div>
 
-                <div className="flex items-center justify-center">
-                  <div className="flex flex-col items-center w-full">
-                    <div className="relative w-full flex justify-center">
-                      <svg width="160" height="80" viewBox="0 0 240 120" className="overflow-visible">
-                        <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
+                  <div className="flex items-center justify-center">
+                    <div className="flex flex-col items-center w-full">
+                      <div className="relative w-full flex justify-center">
+                        <svg width="160" height="80" viewBox="0 0 240 120" className="overflow-visible">
+                          <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
 
-                        {overallScore !== null && (
-                          <path
-                            d={getArcPath(0, scoreAngle)}
-                            fill="none"
-                            stroke={
-                              overallScore >= 90 ? "#22c55e" :
-                              overallScore >= 75 ? "#84cc16" :
-                              overallScore >= 60 ? "#eab308" :
-                              overallScore >= 40 ? "#f97316" :
-                              "#ef4444"
-                            }
-                            strokeWidth="20"
-                            strokeLinecap="round"
-                          />
-                        )}
+                          {overallScore !== null && (
+                            <path
+                              d={getArcPath(0, scoreAngle)}
+                              fill="none"
+                              stroke={
+                                overallScore >= 90 ? "#22c55e" :
+                                overallScore >= 75 ? "#84cc16" :
+                                overallScore >= 60 ? "#eab308" :
+                                overallScore >= 40 ? "#f97316" :
+                                "#ef4444"
+                              }
+                              strokeWidth="20"
+                              strokeLinecap="round"
+                            />
+                          )}
 
-                        <text x="120" y="82" textAnchor="middle" className="text-4xl font-bold" fill="#1f2937">
-                          {overallScore !== null ? overallScore : '--'}
-                        </text>
-                        <text x="120" y="100" textAnchor="middle" className="text-sm" fill="#6b7280">
-                          {overallScore !== null ? 'out of 100' : ''}
-                        </text>
-                      </svg>
+                          <text x="120" y="82" textAnchor="middle" className="text-4xl font-bold" fill="#1f2937">
+                            {overallScore !== null ? overallScore : '--'}
+                          </text>
+                          <text x="120" y="100" textAnchor="middle" className="text-sm" fill="#6b7280">
+                            {overallScore !== null ? 'out of 100' : ''}
+                          </text>
+                        </svg>
+                      </div>
                     </div>
-
                   </div>
                 </div>
               </div>
