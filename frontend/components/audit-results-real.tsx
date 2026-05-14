@@ -1461,6 +1461,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     return groups.filter((group) => requestedUrlSet.has(normalizeUrl(group.url)));
   }, [scenariosForDisplay, auditData, mapScenarioToCategory]);
 
+  /** Stable fingerprint so we expand all rows when audit/issue URLs change, not on unrelated re-renders */
+  const urlGroupsExpandKey = React.useMemo(
+    () => urlGroups.map((g) => String(g.url || "").trim()).filter(Boolean).join("|"),
+    [urlGroups],
+  );
+
   const setCategorySelectionAcrossAudit = React.useCallback(
     (categoryToToggle: string, checked: boolean) => {
       setSelectedIssuesByUrl((prev) => {
@@ -1503,6 +1509,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
   // Expand URL boxes
   const [expandedUrls, setExpandedUrls] = useState<Set<string>>(new Set());
+
+  // Default: expand every URL section when the issue list loads or the URL set changes
+  useEffect(() => {
+    if (urlGroups.length === 0) {
+      setExpandedUrls(new Set());
+      return;
+    }
+    setExpandedUrls(new Set(urlGroups.map((g) => String(g.url || "").trim()).filter(Boolean)));
+  }, [urlGroupsExpandKey, urlGroups]);
 
   const toggleUrl = (url: string) => {
     setExpandedUrls(prev => {
@@ -2017,10 +2032,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <div className="grid gap-3 md:grid-cols-5">
               {([
                 { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
-                { key: "open", title: "Accurate", icon: ThumbsUp, desc: "Target accurate?->yes\nin analytics?->yes", color: "bg-green-50 border-green-200", count: johariCounts.open },
-                { key: "blind", title: "Mistracked", icon: AlertTriangle, desc: "Target accurate?->no\nin analytics?->yes", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-                { key: "hiddenUnknown", title: "Dark Data", icon: EyeOff, desc: "Target accurate?->no\nin analytics?->no", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
-                { key: "orphan", title: "Unutilized", icon: AlertCircle, desc: "Target accurate?->yes\nin analytics?->no", color: "bg-violet-50 border-violet-200", count: johariCounts.orphan },
+                { key: "open", title: "Accurate", icon: ThumbsUp, desc: "Tagged accurate?->yes\nIn digital analytics?->yes", color: "bg-green-50 border-green-200", count: johariCounts.open },
+                { key: "blind", title: "Mistracked", icon: AlertTriangle, desc: "Tagged accurate?->no\nIn digital analytics?->yes", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
+                { key: "hiddenUnknown", title: "Dark Data", icon: EyeOff, desc: "Tagged accurate?->no\nIn digital analytics?->no", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
+                { key: "orphan", title: "Unutilized", icon: AlertCircle, desc: "Tagged accurate?->yes\nIn digital analytics?->no", color: "bg-violet-50 border-violet-200", count: johariCounts.orphan },
               ] as const satisfies ReadonlyArray<{
                 key: JohariFilter
                 title: string

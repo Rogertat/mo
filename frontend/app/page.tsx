@@ -1386,8 +1386,8 @@ export default function Dashboard() {
                         <TrueMeasureBrandLockup variant="welcome-inline" />
                       </div>
                     </div>
-                    <div className="flex items-end gap-4">
-                      <div className="flex-1">
+                    <div className="flex flex-wrap items-center gap-3 sm:gap-4">
+                      <div className="min-w-0 flex-1">
                         <input
                           id="domainUrl"
                           name="domainUrl"
@@ -1399,7 +1399,7 @@ export default function Dashboard() {
                           value={domainUrl}
                           onChange={(e) => setDomainUrl(e.target.value)}
                           disabled={isScanning || isCreatingProject}
-                          className="w-full px-4 py-2.5 rounded-md border border-gray-400 bg-white shadow-sm hover:border-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:ring-offset-2 focus:border-primary disabled:bg-gray-50 disabled:cursor-not-allowed"
+                          className="h-10 w-full box-border px-4 text-sm leading-none rounded-md border border-gray-400 bg-white shadow-sm hover:border-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:ring-offset-2 focus:border-primary disabled:bg-gray-50 disabled:cursor-not-allowed"
                           onKeyDown={(e) => {
                             if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
                               handleStartSmartScan();
@@ -1407,14 +1407,14 @@ export default function Dashboard() {
                           }}
                         />
                       </div>
-                      <div className="flex items-center gap-3">
+                      <div className="flex shrink-0 items-center gap-3">
                         {isScanning && (
                           <CircularProgress progress={scanProgress} size={40} />
                         )}
                         <Button 
                           onClick={handleStartSmartScan}
                           disabled={!domainUrl.trim() || isCreatingProject || isScanning}
-                          className="px-6 py-2.5 h-10 rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
+                          className="h-10 shrink-0 px-6 text-sm leading-none rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                           {isCreatingProject ? "Diagnosing..." : isScanning ? "Scanning..." : "Diagnose"}
                         </Button>
