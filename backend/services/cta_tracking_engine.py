@@ -18,7 +18,7 @@ CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [rol
 # ============================================================================
 NUM_WORKERS = 2  # Number of parallel browser instances
 MAX_ITERATIONS = 4  # Total iterations to distribute across workers
-QUEUE_JOIN_TIMEOUT_SECONDS = 420
+QUEUE_JOIN_TIMEOUT_SECONDS = 900
 
 # ============================================================================
 # DATA STRUCTURES
@@ -1196,7 +1196,6 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
     AEP_PATHS = ("/interact", "/ee")
     EXPECTED_EVENT_TYPE = "web.webinteraction.linkClicks"
     captured = []
-    MAX_BUTTONS = 10
     SAME_PAGE_MODE = True
     PAGE_LOAD_WAIT_SECS = 5.0
     BUTTON_CLICK_WINDOW_SECS = 3.0
@@ -1369,16 +1368,14 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
         buttons = await filter_clickable_elements(buttons)
         buttons = await filter_menu_elements(buttons, page)
         buttons = await filter_hashtag_style_links(buttons)
-        if len(buttons) > MAX_BUTTONS:
-            primary_buttons = []
-            secondary_buttons = []
-            for candidate in buttons:
-                if await _is_main_content_cta(candidate):
-                    primary_buttons.append(candidate)
-                else:
-                    secondary_buttons.append(candidate)
-            buttons = primary_buttons + secondary_buttons
-        buttons = buttons[:MAX_BUTTONS]
+        primary_buttons = []
+        secondary_buttons = []
+        for candidate in buttons:
+            if await _is_main_content_cta(candidate):
+                primary_buttons.append(candidate)
+            else:
+                secondary_buttons.append(candidate)
+        buttons = primary_buttons + secondary_buttons
         successful = 0
         with_payload = 0
         scenarios = []
