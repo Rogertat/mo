@@ -2072,10 +2072,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   size="sm"
                   className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform disabled:opacity-50 disabled:pointer-events-none"
                   disabled={!projectId}
-                  title={projectId ? "Open auto-heal for selected issues" : "Project is required"}
+                  title={projectId ? "Open auto-heal for all selected issues" : "Project is required"}
                   onClick={handleToolbarHealNow}
                 >
-                  Auto Heal Now
+                  Auto Heal All
                 </Button>
                 <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
               </div>
