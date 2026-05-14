@@ -56,3 +56,27 @@ export function resolveReAuditDialogTypesFromProject(project: {
     : (resolvedAllowedTypes[0] || inferred)
   return { alignedReAuditType, resolvedAllowedTypes }
 }
+
+/** Maps Johari / dialog audit types to values used by audit schedule API (`audit_type`). */
+const SCHEDULE_VALUE_BY_AUDIT_TYPE: Record<AuditType, string> = {
+  adobe_launch: "launch",
+  aep_websdk: "aep_websdk",
+  gtm: "gtm",
+}
+
+const SCHEDULE_LABEL_BY_AUDIT_TYPE: Record<AuditType, string> = {
+  adobe_launch: "Launch",
+  aep_websdk: "AEP Web SDK",
+  gtm: "GTM",
+}
+
+const AUDIT_TYPE_SCHEDULE_ORDER: AuditType[] = ["adobe_launch", "aep_websdk", "gtm"]
+
+/** Stable-order options for `<select>` when only a subset of platforms applies. */
+export function scheduleAuditTypeSelectOptions(allowed: AuditType[]): { value: string; label: string }[] {
+  const set = new Set(allowed)
+  return AUDIT_TYPE_SCHEDULE_ORDER.filter((t) => set.has(t)).map((t) => ({
+    value: SCHEDULE_VALUE_BY_AUDIT_TYPE[t],
+    label: SCHEDULE_LABEL_BY_AUDIT_TYPE[t],
+  }))
+}

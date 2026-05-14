@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect } from "react"
+import { useState, useEffect, useMemo } from "react"
 import { useNavigate } from "react-router-dom"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Button } from "@/components/ui/button"
@@ -53,6 +53,10 @@ import { ProjectPagination } from "@/components/project-pagination"
 import { StatCardValue } from "@/components/stat-card-value"
 import { useToast } from "@/components/ui/use-toast"
 import { cn } from "@/lib/utils"
+import {
+  resolveReAuditDialogTypesFromProject,
+  scheduleAuditTypeSelectOptions,
+} from "@/lib/audit-reaudit-dialog-types"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
 interface AuditProjectItem {
@@ -111,6 +115,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   const [controllerRunAt, setControllerRunAt] = useState<string>("")
   const [controllerIntervalDays, setControllerIntervalDays] = useState<number>(7)
   const [controllerAuditType, setControllerAuditType] = useState<string>("launch")
+  const [controllerDetectedTypesRev, setControllerDetectedTypesRev] = useState(0)
   const [controllerTargetUrlsText, setControllerTargetUrlsText] = useState<string>("")
   const [controllerRunAtError, setControllerRunAtError] = useState<string>("")
   const [controllerScheduleFilter, setControllerScheduleFilter] = useState<"all" | "active" | "inactive">("all")
@@ -410,6 +415,32 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     if (tool.includes("adobe analytics") || tool.includes("launch")) return "adobe_launch"
     return "adobe_launch"
   }
+
+  const controllerScheduleAuditTypeOptions = useMemo(() => {
+    if (!controllerProject?.id) {
+      return scheduleAuditTypeSelectOptions(["adobe_launch", "aep_websdk", "gtm"])
+    }
+    const tool = String((controllerProject as AuditProjectItem & { project_analytics_tool?: string }).project_analytics_tool ?? "").trim()
+    const { resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
+      id: controllerProject.id,
+      project_analytics_tool: tool,
+    })
+    return scheduleAuditTypeSelectOptions(resolvedAllowedTypes)
+  }, [controllerProject, controllerDetectedTypesRev])
+
+  useEffect(() => {
+    const onDetectedUpdate = () => setControllerDetectedTypesRev((n) => n + 1)
+    window.addEventListener("detected_audit_types_updated", onDetectedUpdate)
+    return () => window.removeEventListener("detected_audit_types_updated", onDetectedUpdate)
+  }, [])
+
+  useEffect(() => {
+    const allowed = controllerScheduleAuditTypeOptions.map((o) => o.value)
+    if (allowed.length === 0) return
+    if (!allowed.includes(controllerAuditType)) {
+      setControllerAuditType(allowed[0])
+    }
+  }, [controllerScheduleAuditTypeOptions, controllerAuditType])
 
   const handleOpenTrends = (project: any) => (e: React.MouseEvent) => {
     e.stopPropagation()
@@ -1845,9 +1876,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 value={controllerAuditType}
                 onChange={(e) => setControllerAuditType(e.target.value)}
               >
-                <option value="launch">Launch</option>
-                <option value="aep_websdk">AEP Web SDK</option>
-                <option value="gtm">GTM</option>
+                {controllerScheduleAuditTypeOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="space-y-1 md:col-span-2">

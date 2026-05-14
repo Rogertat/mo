@@ -820,7 +820,86 @@ export default function Dashboard() {
     });
   }, [createdProject, containerStep, scanResults]);
 
-  // Open audit depth dialog (single / 10 / 25 / …; admins also see 50 / 100 / all)
+  /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */
+  const runDashboardPresenceAudit = useCallback(
+    async (depth: string, auditType?: string): Promise<boolean> => {
+      if (!createdProject) {
+        toast({
+          title: "Error",
+          description: "Project information is missing. Please try again.",
+          variant: "destructive",
+        });
+        return false;
+      }
+
+      const cleanDepth = String(depth).trim();
+      if (!cleanDepth) {
+        toast({
+          title: "Error",
+          description: "Please select an audit depth.",
+          variant: "destructive",
+        });
+        return false;
+      }
+
+      const cleanAuditType =
+        auditType === "aep_websdk"
+          ? "aep_websdk"
+          : auditType === "gtm"
+            ? "gtm"
+            : "launch";
+
+      try {
+        let auditUrl = createdProject.url;
+        if (!auditUrl.startsWith("http://") && !auditUrl.startsWith("https://")) {
+          auditUrl = `https://${auditUrl}`;
+        }
+
+        const result = await AuditApiService.runAnalyticsPresenceAudit({
+          project_id: createdProject.id,
+          url: auditUrl,
+          enable_proxy_rotation: true,
+          max_concurrent: 3,
+          audit_depth: cleanDepth,
+          audit_type: cleanAuditType,
+        });
+
+        toast({
+          title: "Audit Started!",
+          description: "Your audit has been started successfully. Redirecting...",
+        });
+
+        if (result.audit_session_id) {
+          saveActiveAuditSession({
+            auditSessionId: result.audit_session_id,
+            auditId: result.audit_id ?? null,
+            projectId: createdProject.id,
+            auditDepth: cleanDepth,
+            auditType: String(cleanAuditType),
+          });
+        }
+
+        setTimeout(() => {
+          const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;
+          navigate(auditPageUrl);
+        }, 500);
+        return true;
+      } catch (error: unknown) {
+        console.error("Failed to start audit:", error);
+        const message = error instanceof Error ? error.message : "Unknown error";
+        toast({
+          title: "Error",
+          description: `Failed to start audit: ${message}. Please try again.`,
+          variant: "destructive",
+        });
+        return false;
+      }
+    },
+    [createdProject, navigate, toast],
+  );
+
+  // Open audit depth dialog (single / 10 / 25 / …; admins also see 50 / 100 / all).
+  // Non-admins skip the dialog and start a 25-page audit using the detected platform.
   const handleRunAudit = () => {
     if (!createdProject) {
       toast({
@@ -833,6 +912,10 @@ export default function Dashboard() {
 
     const resolvedType = dashboardAuditDialogResolution.alignedReAuditType;
     setDetectedAuditType(resolvedType);
+    if (!isAdminUser) {
+      void runDashboardPresenceAudit("25", resolvedType);
+      return;
+    }
     setShowAuditDepthDialog(true);
   };
 
@@ -943,77 +1026,9 @@ export default function Dashboard() {
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
   const handleAuditDepthConfirm = async (depth: string, auditType?: string) => {
-    if (!createdProject) {
-      toast({
-        title: "Error",
-        description: "Project information is missing. Please try again.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    const cleanDepth = String(depth).trim();
-    if (!cleanDepth) {
-      toast({
-        title: "Error",
-        description: "Please select an audit depth.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    // Map dialog auditType to backend audit_type
-    // - "adobe_launch" or undefined -> "launch"
-    // - "aep_websdk" -> "aep_websdk"
-    // - "gtm" -> "gtm"
-    const cleanAuditType =
-      auditType === "aep_websdk"
-        ? "aep_websdk"
-        : auditType === "gtm"
-          ? "gtm"
-          : "launch";
-
-    try {
-      let auditUrl = createdProject.url;
-      if (!auditUrl.startsWith('http://') && !auditUrl.startsWith('https://')) {
-        auditUrl = `https://${auditUrl}`;
-      }
-
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
-        project_id: createdProject.id,
-        url: auditUrl,
-        enable_proxy_rotation: true,
-        max_concurrent: 3,
-        audit_depth: cleanDepth,
-        audit_type: cleanAuditType,
-      });
-
-      toast({
-        title: "Audit Started!",
-        description: "Your audit has been started successfully. Redirecting...",
-      });
-
-      if (result.audit_session_id) {
-        saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
-          projectId: createdProject.id,
-          auditDepth: cleanDepth,
-          auditType: String(cleanAuditType),
-        })
-      }
-
-      setTimeout(() => {
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;
-        navigate(auditPageUrl);
-      }, 500);
-    } catch (error: any) {
-      console.error("Failed to start audit:", error);
-      toast({
-        title: "Error",
-        description: `Failed to start audit: ${error?.message || "Unknown error"}. Please try again.`,
-        variant: "destructive",
-      });
+    const ok = await runDashboardPresenceAudit(depth, auditType);
+    if (ok) {
+      setShowAuditDepthDialog(false);
     }
   };
 
