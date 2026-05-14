@@ -40,7 +40,7 @@ def _has_running_event_loop() -> bool:
 
 class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection."""
-    CTA_ANALYSIS_TIMEOUT_SECONDS = 360
+    CTA_ANALYSIS_TIMEOUT_SECONDS = 1200
     
     def __init__(self, db: Session, shared_browser=None, shared_context=None, audit_type: str = "launch"):
         self.db = db
@@ -1910,8 +1910,6 @@ class AdvancedAnalyticsAuditEngine:
         candidates: List[Dict[str, Any]] = []
         seen_keys: set = set()
 
-        MAX_CTA_CLICKS = 5  # keep GTM CTA audits focused on top 5 strongest candidates
-        
         for i in range(total):
             button = locator.nth(i)
             if not await button.is_visible():
@@ -2017,8 +2015,6 @@ class AdvancedAnalyticsAuditEngine:
             ),
             reverse=True,
         )
-        candidates = candidates[:MAX_CTA_CLICKS]
-
         audit_log.info("CTA candidate selection:")
         audit_log.info(f"  Total candidates in DOM: {total_found}")
         audit_log.info(f"  Skipped (nav/header/menu): {skipped_nav}")
