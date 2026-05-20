@@ -114,6 +114,20 @@ class AnalyticsPresenceService:
                 }
 
                 # Save results to database
+                _summary = report.get("audit_summary", {})
+                logger.info(
+                    "[ANALYTICS_PRESENCE] >>> SAVE_ENGINE_REPORT | project_id=%s session=%s url=%s "
+                    "status=%s health=%s total=%s pass=%s fail=%s warn=%s",
+                    project_id,
+                    audit_session_id,
+                    url,
+                    _summary.get("overall_status"),
+                    _summary.get("overall_health_score"),
+                    _summary.get("total_scenarios"),
+                    _summary.get("passed_scenarios"),
+                    _summary.get("failed_scenarios"),
+                    _summary.get("warning_scenarios"),
+                )
                 audit_id = await self._save_audit_results(
                     project_id=project_id,
                     audit_session_id=audit_session_id,
@@ -220,9 +234,26 @@ class AnalyticsPresenceService:
             for scenario_id, scenario_data in scenarios.items():
                 status = scenario_data.get("status", "UNKNOWN")
                 sid = (scenario_data.get("scenario_id", scenario_id) or "").strip()
-                
+                logger.info(
+                    "[ANALYTICS_PRESENCE] >>> SCENARIO_EVAL | audit_id=%s key=%s sid=%s status=%s "
+                    "will_persist=%s title=%s",
+                    audit.id,
+                    scenario_id,
+                    sid,
+                    status,
+                    status in ("FAIL", "WARN") or sid in always_persist_scenarios,
+                    (scenario_data.get("title") or "")[:80],
+                )
+
                 # Only save FAIL and WARN scenarios to database for UI display
                 if status in ['FAIL', 'WARN'] or sid in always_persist_scenarios:
+                    logger.info(
+                        "[ANALYTICS_PRESENCE] >>> SCENARIO_PERSIST | audit_id=%s sid=%s status=%s title=%s",
+                        audit.id,
+                        sid or scenario_id,
+                        status,
+                        (scenario_data.get("title") or "")[:80],
+                    )
                     scenario = AnalyticsPresenceScenarioDB(
                         audit_id=audit.id,
                         scenario_id=sid or scenario_id,
@@ -336,6 +367,20 @@ class AnalyticsPresenceService:
         }
         
         # Save mock results to database
+        _mock_summary = mock_report["audit_summary"]
+        logger.info(
+            "[ANALYTICS_PRESENCE] >>> SAVE_MOCK_REPORT | project_id=%s session=%s url=%s "
+            "status=%s health=%s total=%s pass=%s fail=%s warn=%s",
+            project_id,
+            audit_session_id,
+            url,
+            _mock_summary.get("overall_status"),
+            _mock_summary.get("overall_health_score"),
+            _mock_summary.get("total_scenarios"),
+            _mock_summary.get("passed_scenarios"),
+            _mock_summary.get("failed_scenarios"),
+            _mock_summary.get("warning_scenarios"),
+        )
         audit_id = await self._save_audit_results(
             project_id=project_id,
             audit_session_id=audit_session_id,
