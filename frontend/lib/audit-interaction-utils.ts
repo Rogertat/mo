@@ -476,6 +476,23 @@ function buildPropertiesFromMetric(
   return properties
 }
 
+const TECHNICAL_FIX_DEPLOYMENT_NOTE_GTM =
+  "Include this data layer snippet on the website (site template or GTM tag), then proceed with deployment: publish the GTM container and validate in Tag Assistant / network tab."
+
+const TECHNICAL_FIX_DEPLOYMENT_NOTE_ADOBE =
+  "Include this data layer snippet on the website (site code or Adobe Launch rule), then proceed with deployment: publish the Launch library / AppMeasurement build and validate in the debugger or network tab."
+
+/** Prefix deployment guidance before the data layer code block shown in Technical Fix column. */
+export function formatTechnicalFixWithDeploymentGuidance(
+  codeSnippet: string,
+  isGtm: boolean
+): string {
+  const code = String(codeSnippet || "").trim()
+  if (!code) return code
+  const note = isGtm ? TECHNICAL_FIX_DEPLOYMENT_NOTE_GTM : TECHNICAL_FIX_DEPLOYMENT_NOTE_ADOBE
+  return `${note}\n\n${code}`
+}
+
 export function buildTechnicalFixSnippet(
   metric: GoalMetricSpec | null,
   options: {
@@ -556,7 +573,11 @@ export function buildTechnicalFixSnippet(
     }
 
     const jsonString = JSON.stringify(obj, null, 2)
-    return { snippet: `${pushFn}(${jsonString});`, available: true }
+    const code = `${pushFn}(${jsonString});`
+    return {
+      snippet: formatTechnicalFixWithDeploymentGuidance(code, options.isGtm),
+      available: true,
+    }
   }
 
   if (!metric) {
@@ -606,8 +627,9 @@ export function buildTechnicalFixSnippet(
   }
 
   const jsonString = JSON.stringify(dataLayerObj, null, 2)
+  const code = `${pushFn}(${jsonString});`
   return {
-    snippet: `${pushFn}(${jsonString});`,
+    snippet: formatTechnicalFixWithDeploymentGuidance(code, options.isGtm),
     available: true,
   }
 }

@@ -5,6 +5,7 @@ import {
   parseInteractionLabel,
   buildClickMetadataSummary,
   buildTechnicalFixSnippet,
+  formatTechnicalFixWithDeploymentGuidance,
   findMatchingGoalMetric,
 } from "../../lib/audit-interaction-utils"
 
@@ -42,6 +43,14 @@ describe("audit-interaction-utils", () => {
     expect(enriched.interaction).toBe("Scroll Depth Tracking")
     expect(enriched.metadata).toBe("-")
     expect(enriched.technicalFix).toContain("dataLayer.push")
+    expect(enriched.technicalFix).toContain("Include this data layer snippet on the website")
+    expect(enriched.technicalFix).toContain("proceed with deployment")
+  })
+
+  it("prefixes deployment guidance on technical fix snippets", () => {
+    const out = formatTechnicalFixWithDeploymentGuidance('dataLayer.push({ "event": "formLoad" });', true)
+    expect(out).toMatch(/Include this data layer snippet on the website/i)
+    expect(out).toContain("dataLayer.push")
   })
 
   it("derives Click for gtm cta scenarios", () => {
@@ -125,6 +134,7 @@ describe("audit-interaction-utils", () => {
     expect(available).toBe(true)
     expect(snippet).toContain("dataLayer.push")
     expect(snippet).toContain("Talk to Us")
+    expect(snippet).toContain("proceed with deployment")
   })
 
   it("builds click metadata from section heading and CTA label", () => {

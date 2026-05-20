@@ -10,6 +10,11 @@ import 'jspdf-autotable';
 import type { AnalyticsPresenceAudit, AnalyticsPresenceScenario } from '@/lib/audit-api';
 import { getDarkSeverityForCategory } from '@/lib/audit-severity-utils';
 import { mapScenarioToCategory } from '@/lib/audit-scenario-category-utils';
+import {
+  getGtmAuditImpact,
+  getGtmAuditRecommendation,
+  isGtmAuditType,
+} from '@/lib/gtm-audit-playbook';
 
 /** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
@@ -242,7 +247,12 @@ export function transformAuditData(
     status: string,
     recommendation?: string,
     details?: string,
+    scenarioTitle?: string,
   ): string => {
+    if (isGtmAuditType(auditType)) {
+      const gtmImpact = getGtmAuditImpact(scenarioId, status, scenarioTitle);
+      if (gtmImpact) return gtmImpact;
+    }
     if (status === 'PASS') return PASS_IMPACT;
     const sid = (scenarioId || '').trim();
     const sidLower = sid.toLowerCase();
@@ -263,6 +273,19 @@ export function transformAuditData(
     return SCENARIO_BUSINESS_IMPACT[sid] ?? DEFAULT_IMPACT;
   };
 
+  const getRecommendation = (
+    scenarioId: string,
+    status: string,
+    backendRecommendation?: string,
+    scenarioTitle?: string,
+  ): string => {
+    if (isGtmAuditType(auditType)) {
+      const gtmRec = getGtmAuditRecommendation(scenarioId, status, scenarioTitle);
+      if (gtmRec) return gtmRec;
+    }
+    return backendRecommendation || '';
+  };
+
   // Transform pages/scenarios - only for the current audit platform
   const pages = filteredScenarios.map((scenario, index) => ({
     url: getUrl(scenario, index),
@@ -274,12 +297,18 @@ export function transformAuditData(
       scenario.status,
     ),
     details: scenario.details || '',
-    recommendation: scenario.recommendation || '',
+    recommendation: getRecommendation(
+      scenario.scenario_id || '',
+      scenario.status || 'UNKNOWN',
+      scenario.recommendation || '',
+      scenario.scenario_title || '',
+    ),
     impact: getImpact(
       scenario.scenario_id || '',
       scenario.status || 'UNKNOWN',
       scenario.recommendation || '',
       scenario.details || '',
+      scenario.scenario_title || '',
     ),
     evidenceCount: Array.isArray(scenario.evidence) ? scenario.evidence.length : 0,
   }));
