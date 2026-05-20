@@ -17,6 +17,30 @@ const getRuntimeApiUrl = (): string | undefined => {
   return runtimeEnv?.API_URL as string | undefined;
 };
 
+/** Normalize to `https://host/api` (no trailing slash). Handles `host/`, `host/api/`, etc. */
+export function normalizeApiBaseUrl(raw: string): string {
+  let url = String(raw || '').trim();
+  if (!url) return '/api';
+  url = url.replace(/\/+$/, '');
+  if (!url.endsWith('/api')) {
+    url = `${url}/api`;
+  }
+  return url;
+}
+
+/** Python/WebSocket root: scheme + host without `/api` suffix. */
+export function normalizePythonApiRoot(apiBase: string): string {
+  return normalizeApiBaseUrl(apiBase).replace(/\/api$/, '');
+}
+
+/** Join API base (`.../api`) with a path segment (`/projects` or `/public/...`). */
+export function joinApiPath(apiBase: string, path: string): string {
+  const base = normalizeApiBaseUrl(apiBase);
+  const segment = String(path || '').trim();
+  if (!segment) return base;
+  return `${base}${segment.startsWith('/') ? segment : `/${segment}`}`;
+}
+
 // Helper function to get default local port from environment or use 8000 as fallback
 const getDefaultLocalPort = (): string => {
   const apiUrl = import.meta.env.VITE_API_URL;
@@ -97,53 +121,36 @@ const getEnvironmentConfig = (): EnvironmentConfig => {
   return config;
 };
 
-// Get base URL with environment-specific overrides and SSR safety
-const getBaseUrl = (): string => {
+/** Resolve API base URL (`.../api`) for fetch clients and ApiClient. */
+export const resolveApiBaseUrl = (): string => {
   const runtimeApiUrl = getRuntimeApiUrl();
   if (runtimeApiUrl) {
-    return runtimeApiUrl;
+    return normalizeApiBaseUrl(runtimeApiUrl);
   }
 
   const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
   if (envApiUrl) {
-    return envApiUrl;
+    return normalizeApiBaseUrl(envApiUrl);
   }
-  
+
   if (typeof window === 'undefined') {
-    return `${getDefaultLocalPort()}/api`;
+    return normalizeApiBaseUrl(`${getDefaultLocalPort()}/api`);
   }
   const config = getEnvironmentConfig();
-  return config.apiUrl;
+  return normalizeApiBaseUrl(config.apiUrl);
 };
 
-// Get Python API URL derived strictly from VITE_API_URL (no separate Python env)
+// Get base URL with environment-specific overrides and SSR safety
+const getBaseUrl = (): string => resolveApiBaseUrl();
+
+// Get Python API URL derived from API base (no separate Python env)
 const getPythonApiUrl = (): string => {
-  const runtimeApiUrl = getRuntimeApiUrl();
-  if (runtimeApiUrl) {
-    const derivedPythonUrl = String(runtimeApiUrl).replace(/\/api$/, '');
-    if (typeof window !== 'undefined') {
-      console.log(`🐍 Derived Python API URL from env.js: ${derivedPythonUrl}`);
-    }
-    return derivedPythonUrl;
+  const pythonRoot = normalizePythonApiRoot(getBaseUrl());
+  if (typeof window !== 'undefined' && import.meta.env.DEV && import.meta.env.VITE_DEBUG_API) {
+    const source = getRuntimeApiUrl() ? 'env.js' : import.meta.env.VITE_API_URL ? 'VITE_API_URL' : 'environment config';
+    console.log(`🐍 Python API URL (${source}): ${pythonRoot}`);
   }
-
-  const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
-  if (envApiUrl) {
-    const derivedPythonUrl = String(envApiUrl).replace(/\/api$/, '');
-    if (typeof window !== 'undefined') {
-      console.log(`🐍 Derived Python API URL from VITE_API_URL: ${derivedPythonUrl}`);
-    }
-    return derivedPythonUrl;
-  }
-
-  // For server-side rendering, default to local development
-  if (typeof window === 'undefined') {
-    return getDefaultLocalPort();
-  }
-
-  // Use environment-specific configuration for client-side
-  const config = getEnvironmentConfig();
-  return config.pythonApiUrl;
+  return pythonRoot;
 };
 
 // Get Admin URL with environment-specific overrides and SSR safety
@@ -286,7 +293,7 @@ export class ApiClient {
     
     // Get fresh config for each request
     const config = getApiConfig();
-    const url = `${config.BASE_URL}${endpoint}`;
+    const url = joinApiPath(config.BASE_URL, endpoint);
     const timeoutMs = options.timeoutMs ?? config.TIMEOUT;
     const { timeoutMs: _omitTimeout, ...fetchOptions } = options;
     

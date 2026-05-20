@@ -3,18 +3,11 @@
 import React, { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup";
+import { joinApiPath, resolveApiBaseUrl } from "@/lib/api-config";
 
 const getApiUrl = (): string => {
   if (typeof window === "undefined") return "/api";
-
-  const runtimeApiUrl = (window as any).__ENV__?.API_URL as string | undefined;
-  if (runtimeApiUrl) return runtimeApiUrl.endsWith("/api") ? runtimeApiUrl : `${runtimeApiUrl}/api`;
-
-  const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
-  if (envApiUrl) return envApiUrl.endsWith("/api") ? envApiUrl : `${envApiUrl}/api`;
-
-  const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || "8000";
-  return `http://localhost:${port}/api`;
+  return resolveApiBaseUrl();
 };
 
 /** Strip scheme, path, query; align with backend `_normalize_domain_like_input`. */
@@ -92,7 +85,7 @@ export default function SignupPage() {
     }
     setIsSendingOtp(true);
     try {
-      const response = await fetch(`${getApiUrl()}/signup/send-otp`, {
+      const response = await fetch(joinApiPath(getApiUrl(), "/signup/send-otp"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: formData.email, name: formData.name }),
@@ -117,7 +110,7 @@ export default function SignupPage() {
     }
     setIsSubmitting(true);
     try {
-      const response = await fetch(`${getApiUrl()}/signup/submit`, {
+      const response = await fetch(joinApiPath(getApiUrl(), "/signup/submit"), {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({

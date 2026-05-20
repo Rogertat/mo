@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import time
+from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse, parse_qs
 
 logger = logging.getLogger(__name__)
@@ -459,11 +460,14 @@ def _ga4_qs_contains_scroll_event(qs: dict) -> bool:
         for epn in _all_qs_values(qs, "ep.event_name"):
             if _ga4_en_name_implies_scroll_depth(epn):
                 return True
-        for cat in _all_qs_values(qs, "ep.event_category"):
+        # ep.event_* (Launch/GTM templates) and ep.category / ep.action (common in GA4 debug)
+        cat_vals = list(_all_qs_values(qs, "ep.event_category")) + list(_all_qs_values(qs, "ep.category"))
+        act_vals = list(_all_qs_values(qs, "ep.event_action")) + list(_all_qs_values(qs, "ep.action"))
+        for cat in cat_vals:
             cl = str(cat or "").lower()
             if "scroll" not in cl:
                 continue
-            for act in _all_qs_values(qs, "ep.event_action"):
+            for act in act_vals:
                 if "scroll" in str(act or "").lower():
                     return True
     except Exception as ex:
@@ -607,6 +611,83 @@ def _is_ga4_scroll_hit(u: str, post_data: str = None, parsed: dict = None) -> bo
     if parsed and _is_ga4_scroll_event(parsed):
         return True
     return False
+
+
+def ga4_normalized_hit_to_merged_qs(hit: Optional[Dict[str, Any]]) -> dict:
+    """Combine engine-normalized GA4 hit dict into a parse_qs-shaped map for scroll heuristics."""
+    merged: dict = {}
+    if not hit or not isinstance(hit, dict):
+        return merged
+    en = hit.get("eventName")
+    if en is not None and str(en).strip():
+        merged.setdefault("en", []).append(str(en).strip())
+    params = hit.get("parameters") or {}
+    if not isinstance(params, dict):
+        return merged
+    for k, v in params.items():
+        key = str(k)
+        if not key:
+            continue
+        if isinstance(v, (list, tuple)):
+            for x in v:
+                merged.setdefault(key, []).append(str(x))
+        else:
+            merged.setdefault(key, []).append(str(v))
+    return merged
+
+
+def session_scroll_evidence_from_ga4_hits(
+    hits: Optional[List[Dict[str, Any]]],
+    *,
+    normalized_target: str,
+    normalize_url: Callable[[str], str],
+) -> Dict[str, Any]:
+    """
+    Summarize GA4 scroll-style hits already captured for this audit URL (GTM session).
+
+    Used to upgrade scroll-depth FAIL -> WARN when dedicated scroll automation missed beacons
+    but scroll events fired during load / forms / CTA phases for the same page.
+    """
+    out: Dict[str, Any] = {
+        "scroll_hit_count": 0,
+        "sample_event_names": [],
+        "ga4_session_scroll_percents": [],
+    }
+    out.update(_compute_ga4_scroll_milestones([]))
+    nt = (normalized_target or "").strip()
+    if not hits or not nt:
+        return out
+
+    all_percents: List[int] = []
+    samples: List[str] = []
+    for hit in hits:
+        if not isinstance(hit, dict):
+            continue
+        page = str(hit.get("pageUrl") or "").strip()
+        if not page:
+            continue
+        if normalize_url(page) != nt:
+            continue
+        merged = ga4_normalized_hit_to_merged_qs(hit)
+        if not _ga4_qs_contains_scroll_event(merged):
+            continue
+        out["scroll_hit_count"] = int(out["scroll_hit_count"]) + 1
+        plist = _collect_ga4_scroll_depth_percents_from_qs(merged)
+        for p in plist or []:
+            try:
+                all_percents.append(int(p))
+            except (TypeError, ValueError):
+                continue
+        name = str(hit.get("eventName") or "").strip()
+        if name and len(samples) < 5 and name not in samples:
+            samples.append(name)
+
+    out["sample_event_names"] = samples
+    uniq = sorted(set(all_percents))
+    out["ga4_session_scroll_percents"] = [str(x) for x in uniq]
+    out.update(_compute_ga4_scroll_milestones(uniq))
+    return out
+
 
 class ScrollDepthAnalyzer:
     def __init__(self, url):

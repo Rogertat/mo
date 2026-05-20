@@ -53,6 +53,11 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
+import {
+  enrichAuditRow,
+  extractGoalMetricsFromProject,
+  type GoalMetricSpec,
+} from "@/lib/audit-interaction-utils"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
 
@@ -350,12 +355,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [selectedIssuesByUrl, setSelectedIssuesByUrl] = useState<Record<string, Record<string, SelectedIssueRow>>>({})
   const [healConfirmOpen, setHealConfirmOpen] = useState(false)
   const [pendingHeal, setPendingHeal] = useState<null | { categories: string[]; issueTypes: string[]; url: string }>(null)
+  const [healTechnicalFixSnippets, setHealTechnicalFixSnippets] = useState<string[]>([])
+  const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     expectedContexts: Set<string>
     expectedEventNames: Set<string>
   }>({ loaded: false, expectedContexts: new Set(), expectedEventNames: new Set() })
-  
+  const [goalMetrics, setGoalMetrics] = useState<GoalMetricSpec[]>([])
+
   // Real API state
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
@@ -372,6 +380,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const [hasMultipleAudits, setHasMultipleAudits] = useState<boolean>(false)
+
+  const resolvedAuditType = React.useMemo(
+    () =>
+      String(
+        (auditData?.technical_details as { audit_type?: string } | undefined)?.audit_type || ""
+      ).toLowerCase(),
+    [auditData?.technical_details]
+  )
 
   const getIssueTypesFromRows = React.useCallback((rows: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
     const types = new Set<string>()
@@ -413,12 +429,46 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   }, [])
 
   const openHealConfirm = React.useCallback(
-    (url: string, categories: string[], rowsForTypes: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
+    (
+      url: string,
+      categories: string[],
+      rowsForTypes: Array<{
+        category?: string
+        scenario_id?: string
+        scenario_title?: string
+        details?: string
+        status?: string
+        evidence?: string[]
+        recommendation?: string
+      }>
+    ) => {
       const issueTypes = getIssueTypesFromRows(rowsForTypes)
+      const snippets = rowsForTypes
+        .map((r) =>
+          enrichAuditRow(
+            {
+              scenario_id: r.scenario_id,
+              scenario_title: r.scenario_title,
+              category: r.category,
+              status: r.status,
+              details: r.details,
+              evidence: r.evidence,
+              recommendation: r.recommendation,
+              source_url: url,
+            },
+            url,
+            goalMetrics,
+            resolvedAuditType,
+            ""
+          ).technicalFix
+        )
+        .filter((s, i, arr) => s && arr.indexOf(s) === i)
+      setHealTechnicalFixSnippets(snippets)
+      setShowHealTechnicalFix(false)
       setPendingHeal({ url, categories, issueTypes })
       setHealConfirmOpen(true)
     },
-    [getIssueTypesFromRows]
+    [getIssueTypesFromRows, goalMetrics, resolvedAuditType]
   )
 
   const getHealExplanationBullets = React.useCallback((issueTypes: string[]) => {
@@ -489,6 +539,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const load = async () => {
       if (!projectId) {
         setDefinedSignals({ loaded: true, expectedContexts: new Set(), expectedEventNames: new Set() })
+        setGoalMetrics([])
         return
       }
       try {
@@ -534,10 +585,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
         if (!cancelled) {
           setDefinedSignals({ loaded: true, expectedContexts, expectedEventNames })
+          setGoalMetrics(extractGoalMetricsFromProject(projectData))
         }
       } catch {
         if (!cancelled) {
           setDefinedSignals({ loaded: true, expectedContexts: new Set(), expectedEventNames: new Set() })
+          setGoalMetrics([])
         }
       }
     }
@@ -1828,7 +1881,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         open={healConfirmOpen}
         onOpenChange={(open) => {
           setHealConfirmOpen(open)
-          if (!open) setPendingHeal(null)
+          if (!open) {
+            setPendingHeal(null)
+            setHealTechnicalFixSnippets([])
+            setShowHealTechnicalFix(false)
+          }
         }}
       >
         <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
@@ -1869,6 +1926,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       </div>
                     )
                   })()}
+                  {showHealTechnicalFix && healTechnicalFixSnippets.length > 0 && (
+                    <div className="mt-4 rounded-md border border-slate-700 bg-slate-950 px-4 py-3">
+                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
+                        Technical fix (from Define Goals)
+                      </div>
+                      {healTechnicalFixSnippets.map((snippet, idx) => (
+                        <pre
+                          key={`heal-fix-${idx}`}
+                          className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-[0.65rem] leading-relaxed text-emerald-200"
+                        >
+                          {snippet}
+                        </pre>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </AlertDialogDescription>
@@ -1877,11 +1949,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <Button
               type="button"
               variant="outline"
-              disabled
+              disabled={healTechnicalFixSnippets.length === 0}
               className="mt-0 w-full self-start sm:w-auto"
-              title="Coming soon"
+              title={
+                healTechnicalFixSnippets.length === 0
+                  ? "Link a project with Define Goals to generate Technical Fix snippets"
+                  : "View data layer snippet from Define Goals"
+              }
+              onClick={() => setShowHealTechnicalFix((v) => !v)}
             >
-              Show technical fix
+              {showHealTechnicalFix ? "Hide technical fix" : "Show technical fix"}
             </Button>
             <div className="flex w-full flex-row flex-wrap justify-end gap-2 sm:mt-0 sm:w-auto">
               <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
@@ -2202,18 +2279,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
                   {/* Table structure for scenarios (Page Results sheet) */}
                   {ug.allCategories && ug.allCategories.length > 0 && (
-                    <div className="overflow-x-hidden">
-                      <table className="w-full border-collapse table-fixed">
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[1280px] border-collapse">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Scenario Title</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Status</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Severity</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[22%]">Details</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Impact</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[20%]">Recommendation</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[72px]">Select</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[110px]">Action</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Interaction Type</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Interaction</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Metadata</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Issue Type</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[160px]">Detail</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Impact</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Recommendation</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[180px]">Technical Fix</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">Select</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[96px]">Action</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -2226,6 +2305,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 scenario_title: it.scenario_title,
                                 status: it.status,
                                 details: (it.ui_details || it.details || '').toString(),
+                                raw_details: (it.details || '').toString(),
+                                evidence: Array.isArray(it.evidence) ? it.evidence : [],
                                 recommendation: (it.recommendation || '').toString(),
                               }))
                             )
@@ -2285,33 +2366,71 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       : "text-gray-400"
                               const showHealNow = status === "FAIL" || status === "WARN"
                               const showSelectCheckbox = showHealNow
+                              const issueTypeLabel = scenarioStatusDisplayLabel(row.status)
+                              const enriched = enrichAuditRow(
+                                {
+                                  scenario_id: row.scenario_id,
+                                  scenario_title: row.scenario_title,
+                                  category: row.category,
+                                  status: row.status,
+                                  details: row.raw_details || row.details,
+                                  ui_details: row.details,
+                                  evidence: row.evidence,
+                                  recommendation: row.recommendation,
+                                  source_url: ug.url,
+                                },
+                                ug.url,
+                                goalMetrics,
+                                resolvedAuditType,
+                                issueTypeLabel
+                              )
                               return (
                                 <tr
                                   key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
                                   className="border-b border-gray-100 hover:bg-gray-50"
                                 >
-                                  <td className="px-4 py-3 align-top">
+                                  <td className="px-2 py-3 align-top">
+                                    <div className="text-[0.65rem] font-medium text-gray-800 whitespace-nowrap">
+                                      {enriched.interactionType}
+                                    </div>
+                                  </td>
+                                  <td className="px-2 py-3 align-top">
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] font-semibold text-gray-900 cursor-help break-words">
-                                            {row.scenario_title || '—'}
+                                          <div className="text-[0.65rem] font-semibold text-gray-900 cursor-help break-words max-w-[100px]">
+                                            {enriched.interaction}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xs p-2 text-xs bg-gray-900 text-white z-50">
-                                          <p>Category: {row.category || 'N/A'}</p>
+                                          <p className="font-medium">{row.scenario_title || "—"}</p>
+                                          <p className="mt-1 text-gray-300">Category: {row.category || "N/A"}</p>
+                                          <p className="text-gray-400">Severity: {severity}</p>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-4 py-3 align-top">
-                                    <span className={`${statusClass} text-[0.7rem] font-semibold whitespace-nowrap`}>
-                                      {scenarioStatusDisplayLabel(row.status)}
-                                    </span>
+                                  <td className="px-2 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <div
+                                            className={`text-[0.65rem] text-gray-700 line-clamp-3 cursor-help break-words ${
+                                              String(enriched.metadata || "").trim() === "-" ? "text-center" : ""
+                                            }`}
+                                          >
+                                            {enriched.metadata}
+                                          </div>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
+                                          <p className="whitespace-normal">{enriched.metadata}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
                                   </td>
-                                  <td className="px-4 py-3 align-top">
-                                    <span className={`${severityClass} text-[0.7rem] font-semibold whitespace-nowrap`}>
-                                      {severity}
+                                  <td className="px-2 py-3 align-top">
+                                    <span className={`${statusClass} text-[0.65rem] font-semibold whitespace-nowrap`}>
+                                      {enriched.issueType}
                                     </span>
                                   </td>
                                   <td className="px-4 py-3 align-top">
@@ -2356,7 +2475,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-4 py-3 align-top">
+                                  <td className="px-2 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <pre
+                                            className={`text-[0.6rem] leading-snug line-clamp-4 cursor-help whitespace-pre-wrap break-all font-mono ${
+                                              enriched.technicalFixAvailable
+                                                ? "text-emerald-800"
+                                                : "text-gray-500 italic"
+                                            }`}
+                                          >
+                                            {enriched.technicalFix}
+                                          </pre>
+                                        </TooltipTrigger>
+                                        <TooltipContent
+                                          side="top"
+                                          className="max-w-2xl p-3 text-xs bg-gray-900 text-white z-50"
+                                        >
+                                          <pre className="whitespace-pre-wrap font-mono text-emerald-200">
+                                            {enriched.technicalFix}
+                                          </pre>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  </td>
+                                  <td className="px-2 py-3 align-top">
                                     {showSelectCheckbox ? (
                                       <input
                                         type="checkbox"
@@ -2408,7 +2552,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                           const rowsForTypes =
                                             selectedRows.length > 0
                                               ? selectedRows
-                                              : [{ category: row.category, scenario_title: row.scenario_title, details: row.details }]
+                                              : [
+                                                  {
+                                                    category: row.category,
+                                                    scenario_id: row.scenario_id,
+                                                    scenario_title: row.scenario_title,
+                                                    details: row.raw_details || row.details,
+                                                    status: row.status,
+                                                    evidence: row.evidence,
+                                                    recommendation: row.recommendation,
+                                                  },
+                                                ]
                                           openHealConfirm(ug.url, categoriesToHeal, rowsForTypes)
                                         }}
                                       >
@@ -2423,7 +2577,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={8} className="px-4 py-3">
+                                    <td colSpan={10} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios

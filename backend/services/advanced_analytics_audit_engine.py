@@ -469,7 +469,13 @@ class AdvancedAnalyticsAuditEngine:
                     + library_validation_scenarios
                     + error_scenarios
                 )
-                scenario_results.append(self._build_scroll_depth_scenario(scroll_results))
+                session_scroll_evidence = self._gtm_session_scroll_evidence_for_audit_url(url)
+                scenario_results.append(
+                    self._build_scroll_depth_scenario(
+                        scroll_results,
+                        session_ga4_scroll_evidence=session_scroll_evidence,
+                    )
+                )
 
                 # Check for cancellation after scroll depth analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1769,10 +1775,43 @@ class AdvancedAnalyticsAuditEngine:
                 sig = await btn.evaluate(
                     """(el) => {
                       const s = (x) => (typeof x === 'string' ? x : '');
+                      const cleanText = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+                      const findNearestHeading = (node) => {
+                        try {
+                          const headingSelector = 'h1,h2,h3,h4,h5,h6';
+                          let cur = node;
+                          while (cur) {
+                            if (cur.querySelector) {
+                              const h = cur.querySelector(headingSelector);
+                              const ht = h ? cleanText(h.innerText || h.textContent) : '';
+                              if (ht) return ht.substring(0, 120);
+                            }
+                            const parent = cur.parentElement;
+                            if (parent) {
+                              let sib = cur.previousElementSibling;
+                              while (sib) {
+                                if (sib.matches && sib.matches(headingSelector)) {
+                                  const t = cleanText(sib.innerText || sib.textContent);
+                                  if (t) return t.substring(0, 120);
+                                }
+                                if (sib.querySelector) {
+                                  const hs = sib.querySelector(headingSelector);
+                                  const st = hs ? cleanText(hs.innerText || hs.textContent) : '';
+                                  if (st) return st.substring(0, 120);
+                                }
+                                sib = sib.previousElementSibling;
+                              }
+                            }
+                            cur = parent;
+                          }
+                        } catch (e) {}
+                        return '';
+                      };
                       const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0 };
                       const href = s(el.getAttribute && el.getAttribute('href'));
                       const id = s(el.getAttribute && el.getAttribute('id'));
                       const cls = s(el.getAttribute && el.getAttribute('class'));
+                      const nearestHeading = findNearestHeading(el);
 
                       const closest = (sel) => (el.closest ? el.closest(sel) : null);
                       const slide =
@@ -1802,7 +1841,7 @@ class AdvancedAnalyticsAuditEngine:
                       })();
 
                       return {
-                        href, id, cls, slideIndex, slideCls, carouselCls, isVisible,
+                        href, id, cls, slideIndex, slideCls, carouselCls, isVisible, nearestHeading,
                         rect: {
                           x: Math.round(rect.x || 0),
                           y: Math.round(rect.y || 0),
@@ -1831,16 +1870,19 @@ class AdvancedAnalyticsAuditEngine:
             rect_s = f"({rect.get('x')},{rect.get('y')},{rect.get('w')},{rect.get('h')})"
             visible_s = "Yes" if bool(sig.get("isVisible")) else "No"
 
+            heading_v = _c(sig.get("nearestHeading"), 120)
             lines = [
                 f"Clicked element: href={href_v or 'N/A'} id={id_v or 'N/A'}",
                 f"Clicked element class: {cls_v or 'N/A'}",
                 f"Clicked element rect(x,y,w,h): {rect_s} visible={visible_s}",
             ]
+            if heading_v:
+                lines.append(f'Section: "{heading_v}"')
             if slide_idx or slide_cls:
                 lines.append(f"Slide: index={slide_idx or 'N/A'} class={slide_cls or 'N/A'}")
             if car_cls:
                 lines.append(f"Carousel/container class: {car_cls}")
-            return lines[:6]
+            return lines[:8]
 
         # GA4 hit name: prefer eventName, then en/event_name (align with gtm.py-style strict CTA proof).
         def _ga4_hit_event_norm(ev: Dict[str, Any]) -> str:
@@ -4244,16 +4286,49 @@ class AdvancedAnalyticsAuditEngine:
         if cta_results:
             # Create a summary scenario for Button Click Tracking
             success_rate = (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
+            summary_evidence = [
+                f"Total interactions: {cta_results['total_interactions']}",
+                f"Successful interactions: {cta_results['successful_interactions']}",
+                f"Success rate: {success_rate:.1f}%",
+                f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}",
+            ]
+            # Surface per-CTA section headings so UI metadata can show banner/header context.
+            for sc in (cta_results.get("cta_scenarios") or []):
+                if sc.get("csv_only"):
+                    continue
+                cta_label = ""
+                section_label = ""
+                det = str(sc.get("details") or "")
+                te = re.search(r"Target Element:\s*(.+)", det, re.IGNORECASE)
+                if te:
+                    qm = re.search(r'"([^"]+)"', te.group(1))
+                    if qm:
+                        cta_label = qm.group(1).strip()
+                if not cta_label:
+                    dm = re.search(r'CTA\s+"([^"]+)"', det, re.IGNORECASE)
+                    if dm:
+                        cta_label = dm.group(1).strip()
+                for ev in (sc.get("evidence") or []):
+                    evs = str(ev)
+                    sm = re.search(r'\[section="([^"]+)"\]', evs, re.IGNORECASE)
+                    if sm:
+                        section_label = sm.group(1).strip()
+                        break
+                    sm2 = re.search(r'Section:\s*"([^"]+)"', evs, re.IGNORECASE)
+                    if sm2:
+                        section_label = sm2.group(1).strip()
+                        break
+                if cta_label and section_label:
+                    summary_evidence.append(f'CTA: "{cta_label}" | Section: "{section_label}"')
+                elif section_label:
+                    summary_evidence.append(f'Section: "{section_label}"')
+                elif cta_label:
+                    summary_evidence.append(f'CTA: "{cta_label}"')
             scenarios.append({
                 "scenario_id": "button_click_tracking",
                 "scenario_title": "Button Click Tracking",
                 "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
-                "evidence": [
-                    f"Total interactions: {cta_results['total_interactions']}",
-                    f"Successful interactions: {cta_results['successful_interactions']}",
-                    f"Success rate: {success_rate:.1f}%",
-                    f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}"
-                ],
+                "evidence": summary_evidence[:12],
                 "details": f"Button click tracking analysis completed with {success_rate:.1f}% success rate",
                 "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
             })
@@ -4272,7 +4347,30 @@ class AdvancedAnalyticsAuditEngine:
         
         return scenarios
 
-    def _build_scroll_depth_scenario(self, scroll_results: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def _gtm_session_scroll_evidence_for_audit_url(self, url: str) -> Dict[str, Any]:
+        """Scroll-like GA4 hits from the full GTM audit session for this page URL (normalized)."""
+        try:
+            from services.scroll_depth_analyzer import session_scroll_evidence_from_ga4_hits
+
+            nt = self._normalize_url_for_cta_dr_match(url)
+            return session_scroll_evidence_from_ga4_hits(
+                self.ga4_hits or [],
+                normalized_target=nt,
+                normalize_url=self._normalize_url_for_cta_dr_match,
+            )
+        except Exception as ex:
+            logger.debug("GTM session scroll evidence aggregation failed: %s", ex)
+            return {
+                "scroll_hit_count": 0,
+                "sample_event_names": [],
+                "ga4_session_scroll_percents": [],
+            }
+
+    def _build_scroll_depth_scenario(
+        self,
+        scroll_results: Optional[Dict[str, Any]],
+        session_ga4_scroll_evidence: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """Build a normalized scroll depth scenario from analyzer output."""
         if not scroll_results:
             return {
@@ -4305,6 +4403,16 @@ class AdvancedAnalyticsAuditEngine:
         else:
             status = "FAIL"
 
+        session_ev = session_ga4_scroll_evidence or {}
+        session_uplift = False
+        if (
+            status == "FAIL"
+            and audit_mode == "gtm"
+            and int(session_ev.get("scroll_hit_count") or 0) > 0
+        ):
+            status = "WARN"
+            session_uplift = True
+
         if status == "PASS":
             details = "Scroll depth analysis completed"
             if audit_mode == "gtm" and ga4_ms_summary:
@@ -4314,7 +4422,22 @@ class AdvancedAnalyticsAuditEngine:
             elif websdk_scroll > 0 and ws_ms_summary:
                 details = f"{details}. {ws_ms_summary}"
         elif status == "WARN":
-            details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
+            if session_uplift:
+                details = (
+                    "GA4 scroll-style events were captured for this page URL earlier in the audit session "
+                    "(initial load, forms, or CTA interactions), but no qualifying scroll beacons were observed "
+                    "during the dedicated automated scroll milestone pass. "
+                    "This is classified as mistracked (tracking present or timing/consent mismatch), "
+                    "not as missing tracking (dark data)."
+                )
+                sess_ms = (session_ev.get("ga4_scroll_milestones_summary") or "").strip()
+                if sess_ms:
+                    details = f"{details} Session GA4 milestone coverage: {sess_ms}."
+                sp = session_ev.get("ga4_session_scroll_percents") or []
+                if sp:
+                    details = f"{details} Parsed depth values from session hits: {', '.join(sp)}."
+            else:
+                details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
             if audit_mode == "gtm" and ga4_ms_summary:
                 details = f"{details} {ga4_ms_summary}"
             elif aa_pev2_scroll > 0 and aa_ms_summary:
@@ -4351,6 +4474,19 @@ class AdvancedAnalyticsAuditEngine:
             f"GA4: {ga4_scroll}",
             f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
         ]
+        if session_uplift and int(session_ev.get("scroll_hit_count") or 0) > 0:
+            evidence.append(
+                "Session uplift: scroll-classified GA4 hit(s) matched this page URL outside the scroll-only window."
+            )
+            evidence.append(
+                f"Session GA4 scroll hits (same URL): {int(session_ev.get('scroll_hit_count') or 0)}"
+            )
+            sn = session_ev.get("sample_event_names") or []
+            if sn:
+                evidence.append(f"Sample session event names: {', '.join(str(x) for x in sn)}")
+            sperc = session_ev.get("ga4_session_scroll_percents") or []
+            if sperc:
+                evidence.append(f"Session parsed GA4 depth values: {', '.join(str(x) for x in sperc)}")
         if audit_mode == "gtm":
             if ga4_ms_summary:
                 evidence.append(f"GA4 depth milestones: {ga4_ms_summary}")
