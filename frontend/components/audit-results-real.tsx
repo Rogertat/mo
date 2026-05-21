@@ -53,8 +53,19 @@ import { auditWebSocket } from "@/services/audit-websocket"
 import { API_CONFIG, ApiError } from "@/lib/api-config"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
+import {
+  enrichAuditRow,
+  extractGoalMetricsFromProject,
+  getAuditDetailDisplay,
+  type GoalMetricSpec,
+} from "@/lib/audit-interaction-utils"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
+import {
+  getGtmAuditImpact,
+  getGtmAuditRecommendation,
+  isGtmAuditType,
+} from "@/lib/gtm-audit-playbook"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -164,7 +175,7 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   page404_error_tagging: 'Revenue Leakage: broken journeys remain undetected, causing avoidable abandonment.',
   pagename_detection: 'Reporting Chaos: data collapses into generic buckets, hiding page-level performance.',
   rsid_detection: 'Decision-Making Risk: data can land in wrong suites, leading to false strategic conclusions.',
-  scroll_depth_tracking: 'Completion Rate Blindness: missing depth milestones hides whether users consume key content sections.',
+  scroll_depth_tracking: 'You cannot see how far users scroll, so you do not know whether they reached important content on the page.',
   multiple_server_calls: 'Metric Inflation: duplicate calls overstate traffic and conversion, corrupting KPIs.',
   default_analytics_code: 'Total Insight Blackout: core measurement is missing, leaving business performance unobservable.',
   implementation_type: 'Operational Fragility: unknown implementation increases maintenance risk and governance gaps.',
@@ -197,20 +208,20 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   aep_ee_event_fields_valid: 'Schema Integrity Risk: missing eventType or incomplete XDM fields reduce trust in event analytics.',
   aep_scroll_tracking_classified: 'Engagement Blindness: unclassified scroll behavior hides depth-of-content consumption signals.',
   button_tracking_summary: 'Attribute Misalignment: click totals exist without enough detail to optimize offers or products.',
-  gtm_tag_presence: 'Total Governance Failure: without GTM script, no marketing or analytics tags can load, causing complete page-level data blackout.',
-  gtm_library_validation: 'Initialization Failure: broken dataLayer or GTM runtime causes business events to be missed or delayed.',
-  ga4_page_view_coverage: 'Traffic Blindness: baseline visit measurement breaks, so traffic and source reporting cannot be trusted.',
-  gtm_error_detection: 'Data Quality Risk: console errors can silently break tracking and corrupt decision-making data.',
-  gtm_form_start: 'Lead Attrition Mystery: without form_start tracking, you cannot measure starts versus drop-offs.',
-  gtm_cta_tracking: 'Conversion Blindness: critical CTA actions happen off the books, so true ROI cannot be calculated.',
-  gtm_cta_tracking_missing: 'Funnel Invisibility: missing CTA trigger setup hides which specific buttons drive business value.',
-  gtm_cta_tracking_unknown_event: 'Reporting Devaluation: CTA event fired with weak naming, reducing actionability in reporting.',
-  gtm_cta_tracking_delayed_collect: 'Conversion Blindness: click intent is detected but delayed/blocked collection breaks attribution.',
-  gtm_cta_scroll_event_name_mismatch: 'Metric Pollution: CTA intent is mislabeled as scroll, distorting interaction metrics.',
-  ga4_business_events_presence: 'Bottom-Line Mystery: missing business events prevent reliable measurement of revenue outcomes.',
-  ga4_duplicate_events: 'Metric Inflation: duplicate event firing overstates performance and leads to over-investment.',
-  ga4_events_without_parameters: 'Reporting Devaluation: events fire without context parameters, limiting insight quality.',
-  ga4_multiple_properties: 'Data Fragmentation: multiple GA4 properties split journey data and weaken source-of-truth reporting.',
+  gtm_tag_presence: 'Without the Google Tag Manager script on the page, your marketing and analytics tags will not run, so you will not get data from this page.',
+  gtm_library_validation: 'If tracking does not start correctly, important user actions may be missed or recorded late.',
+  ga4_page_view_coverage: 'Without page view tracking, you cannot reliably see how many people visited or where they came from.',
+  gtm_error_detection: 'Errors in the browser can break tracking without you noticing, so your reports may be incomplete or wrong.',
+  gtm_form_start: 'Without form-start tracking, you cannot see how many people began a form versus how many gave up.',
+  gtm_cta_tracking: 'Important button clicks may not be counted, so you cannot measure real conversions or return on investment.',
+  gtm_cta_tracking_missing: 'Some buttons are not set up to be tracked, so you will not know which ones users actually click.',
+  gtm_cta_tracking_unknown_event: 'Button clicks are tracked with unclear names, which makes reports harder to read and act on.',
+  gtm_cta_tracking_delayed_collect: 'Clicks are noticed but sent late or blocked, which makes it harder to tie actions back to the right visit.',
+  gtm_cta_scroll_event_name_mismatch: 'Button clicks are being counted as scroll activity, which mixes up your interaction numbers.',
+  ga4_business_events_presence: 'Key actions like purchases or sign-ups may not be measured, so you cannot clearly see business results.',
+  ga4_duplicate_events: 'The same action may be counted more than once, which inflates your numbers and can lead to wrong decisions.',
+  ga4_events_without_parameters: 'Events are recorded without enough detail, so you cannot tell what the user actually did.',
+  ga4_multiple_properties: 'Data is sent to more than one analytics account, which splits the full picture of the user journey.',
 };
 
 // Category to impact mapping (fallback when scenario IDs don't match)
@@ -221,8 +232,8 @@ const CATEGORY_IMPACT: Record<string, string> = {
   'Form & Engagement Tracking Audit': 'Funnel Blindness: form and engagement steps are incomplete, obscuring drop-offs.',
   'Internal Search Audit': 'Intent Ignorance: direct user demand signals are missing from optimization decisions.',
   'Error Detection': 'Data Quality Risk: unhandled tracking errors silently corrupt analytics reliability.',
-  'Tracking Stability Audit': 'Reporting Devaluation: missing parameters and unstable firing reduce data actionability.',
-  'Tag Firing Behavior': 'Metric Inflation: duplicate firing distorts KPI trends and investment priorities.',
+  'Tracking Stability Audit': 'Events may lack useful details or fire inconsistently, which makes reports harder to trust.',
+  'Tag Firing Behavior': 'Tags may fire more than once, which can inflate your numbers and skew trends.',
 };
 
 const DEFAULT_IMPACT = 'Incomplete analytics leads to unreliable reporting and weaker business decisions.';
@@ -324,7 +335,11 @@ function collectHealableIssueEntries(
             category: catName,
             scenario_id: scenarioId,
             scenario_title: it.scenario_title as string | undefined,
-            details: String((it.ui_details as string | undefined) || (it.details as string | undefined) || ""),
+            details: getAuditDetailDisplay(
+              it.scenario_id as string | undefined,
+              it.ui_details as string | undefined,
+              it.details as string | undefined
+            ),
             status: status,
           },
         })
@@ -350,12 +365,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [selectedIssuesByUrl, setSelectedIssuesByUrl] = useState<Record<string, Record<string, SelectedIssueRow>>>({})
   const [healConfirmOpen, setHealConfirmOpen] = useState(false)
   const [pendingHeal, setPendingHeal] = useState<null | { categories: string[]; issueTypes: string[]; url: string }>(null)
+  const [healTechnicalFixSnippets, setHealTechnicalFixSnippets] = useState<string[]>([])
+  const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     expectedContexts: Set<string>
     expectedEventNames: Set<string>
   }>({ loaded: false, expectedContexts: new Set(), expectedEventNames: new Set() })
-  
+  const [goalMetrics, setGoalMetrics] = useState<GoalMetricSpec[]>([])
+
   // Real API state
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
   const [scenarios, setScenarios] = useState<AnalyticsPresenceScenario[]>([])
@@ -372,6 +390,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const [hasMultipleAudits, setHasMultipleAudits] = useState<boolean>(false)
+
+  const resolvedAuditType = React.useMemo(
+    () =>
+      String(
+        (auditData?.technical_details as { audit_type?: string } | undefined)?.audit_type || ""
+      ).toLowerCase(),
+    [auditData?.technical_details]
+  )
 
   const getIssueTypesFromRows = React.useCallback((rows: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
     const types = new Set<string>()
@@ -413,12 +439,46 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   }, [])
 
   const openHealConfirm = React.useCallback(
-    (url: string, categories: string[], rowsForTypes: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
+    (
+      url: string,
+      categories: string[],
+      rowsForTypes: Array<{
+        category?: string
+        scenario_id?: string
+        scenario_title?: string
+        details?: string
+        status?: string
+        evidence?: string[]
+        recommendation?: string
+      }>
+    ) => {
       const issueTypes = getIssueTypesFromRows(rowsForTypes)
+      const snippets = rowsForTypes
+        .map((r) =>
+          enrichAuditRow(
+            {
+              scenario_id: r.scenario_id,
+              scenario_title: r.scenario_title,
+              category: r.category,
+              status: r.status,
+              details: r.details,
+              evidence: r.evidence,
+              recommendation: r.recommendation,
+              source_url: url,
+            },
+            url,
+            goalMetrics,
+            resolvedAuditType,
+            ""
+          ).technicalFix
+        )
+        .filter((s, i, arr) => s && arr.indexOf(s) === i)
+      setHealTechnicalFixSnippets(snippets)
+      setShowHealTechnicalFix(false)
       setPendingHeal({ url, categories, issueTypes })
       setHealConfirmOpen(true)
     },
-    [getIssueTypesFromRows]
+    [getIssueTypesFromRows, goalMetrics, resolvedAuditType]
   )
 
   const getHealExplanationBullets = React.useCallback((issueTypes: string[]) => {
@@ -489,6 +549,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const load = async () => {
       if (!projectId) {
         setDefinedSignals({ loaded: true, expectedContexts: new Set(), expectedEventNames: new Set() })
+        setGoalMetrics([])
         return
       }
       try {
@@ -534,10 +595,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
         if (!cancelled) {
           setDefinedSignals({ loaded: true, expectedContexts, expectedEventNames })
+          setGoalMetrics(extractGoalMetricsFromProject(projectData))
         }
       } catch {
         if (!cancelled) {
           setDefinedSignals({ loaded: true, expectedContexts: new Set(), expectedEventNames: new Set() })
+          setGoalMetrics([])
         }
       }
     }
@@ -598,9 +661,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     status: string,
     recommendation?: string,
     details?: string,
+    scenarioTitle?: string,
   ): string => {
     const id = String(scenarioId || '').trim()
     const s = String(status || '').toUpperCase()
+    if (isGtmAuditType(resolvedAuditType)) {
+      const gtmImpact = getGtmAuditImpact(id, s, scenarioTitle)
+      if (gtmImpact) return gtmImpact
+    }
     if (s === 'PASS') return PASS_IMPACT
     const sidLower = id.toLowerCase()
     const recLower = String(recommendation || '').toLowerCase()
@@ -671,6 +739,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     
     return transformed;
   };
+
+  const getScenarioRecommendation = (
+    scenarioId: string | undefined,
+    status: string,
+    backendRecommendation?: string,
+    scenarioTitle?: string,
+  ): string => {
+    if (isGtmAuditType(resolvedAuditType)) {
+      const gtmRec = getGtmAuditRecommendation(
+        String(scenarioId || ''),
+        String(status || ''),
+        scenarioTitle,
+      )
+      if (gtmRec) return gtmRec
+    }
+    return transformRecommendationForAuditType(backendRecommendation || '', resolvedAuditType)
+  }
 
   // Fetch audit data on mount
   useEffect(() => {
@@ -1491,7 +1576,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   category: categoryToToggle,
                   scenario_id: it.scenario_id,
                   scenario_title: it.scenario_title,
-                  details: (it.ui_details || it.details || "").toString(),
+                  details: getAuditDetailDisplay(it.scenario_id, it.ui_details, it.details),
                   status: it.status,
                 }
               }
@@ -1769,7 +1854,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           scenario_id: it.scenario_id,
           scenario_title: it.scenario_title,
           status: it.status,
-          details: (it.ui_details || it.details || "").toString(),
+          details: getAuditDetailDisplay(it.scenario_id, it.ui_details, it.details),
         }))
       )
     )
@@ -1828,7 +1913,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         open={healConfirmOpen}
         onOpenChange={(open) => {
           setHealConfirmOpen(open)
-          if (!open) setPendingHeal(null)
+          if (!open) {
+            setPendingHeal(null)
+            setHealTechnicalFixSnippets([])
+            setShowHealTechnicalFix(false)
+          }
         }}
       >
         <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
@@ -1869,6 +1958,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                       </div>
                     )
                   })()}
+                  {showHealTechnicalFix && healTechnicalFixSnippets.length > 0 && (
+                    <div className="mt-4 rounded-md border border-slate-700 bg-slate-950 px-4 py-3">
+                      <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-slate-300">
+                        Technical fix (from Define Goals)
+                      </div>
+                      {healTechnicalFixSnippets.map((snippet, idx) => (
+                        <pre
+                          key={`heal-fix-${idx}`}
+                          className="mt-2 overflow-x-auto whitespace-pre-wrap font-mono text-[0.65rem] leading-relaxed text-emerald-200"
+                        >
+                          {snippet}
+                        </pre>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
             </AlertDialogDescription>
@@ -1877,11 +1981,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <Button
               type="button"
               variant="outline"
-              disabled
+              disabled={healTechnicalFixSnippets.length === 0}
               className="mt-0 w-full self-start sm:w-auto"
-              title="Coming soon"
+              title={
+                healTechnicalFixSnippets.length === 0
+                  ? "Link a project with Define Goals to generate Technical Fix snippets"
+                  : "View data layer snippet from Define Goals"
+              }
+              onClick={() => setShowHealTechnicalFix((v) => !v)}
             >
-              Show technical fix
+              {showHealTechnicalFix ? "Hide technical fix" : "Show technical fix"}
             </Button>
             <div className="flex w-full flex-row flex-wrap justify-end gap-2 sm:mt-0 sm:w-auto">
               <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
@@ -2202,18 +2311,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
 
                   {/* Table structure for scenarios (Page Results sheet) */}
                   {ug.allCategories && ug.allCategories.length > 0 && (
-                    <div className="overflow-x-hidden">
-                      <table className="w-full border-collapse table-fixed">
+                    <div className="overflow-x-auto">
+                      <table className="w-full min-w-[1280px] border-collapse">
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Scenario Title</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Status</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[7%]">Severity</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[22%]">Details</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[18%]">Impact</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[20%]">Recommendation</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[72px]">Select</th>
-                            <th className="px-4 py-2 text-left text-xs font-semibold text-gray-600 w-[110px]">Action</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Interaction Type</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Error</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Metadata</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Issue Type</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[160px]">Detail</th>
+                            {/* <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Impact</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Recommendation</th> */}
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[180px]">Technical Fix</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">Select</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[96px]">Action</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -2225,7 +2336,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 scenario_id: it.scenario_id,
                                 scenario_title: it.scenario_title,
                                 status: it.status,
-                                details: (it.ui_details || it.details || '').toString(),
+                                details: getAuditDetailDisplay(it.scenario_id, it.ui_details, it.details),
+                                raw_details: (it.details || '').toString(),
+                                evidence: Array.isArray(it.evidence) ? it.evidence : [],
                                 recommendation: (it.recommendation || '').toString(),
                               }))
                             )
@@ -2255,13 +2368,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             return (
                               <>
                                 {pageRows.map((row: any, rIdx: number) => {
-                              const impact = getScenarioImpact(
+                              {/* const impact = getScenarioImpact(
                                 row.category,
                                 row.scenario_id,
                                 row.status,
                                 row.recommendation,
                                 row.details,
+                                row.scenario_title,
                               )
+                              const displayRecommendation = getScenarioRecommendation(
+                                row.scenario_id,
+                                row.status,
+                                row.recommendation,
+                                row.scenario_title,
+                              ) */}
                               const status = String(row.status || '').toUpperCase()
                               const rowKey = String(row.key || `${row.category}::${row.scenario_id || `${row.scenario_title || "row"}-${rIdx}`}`)
                               const statusClass =
@@ -2285,33 +2405,71 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       : "text-gray-400"
                               const showHealNow = status === "FAIL" || status === "WARN"
                               const showSelectCheckbox = showHealNow
+                              const issueTypeLabel = scenarioStatusDisplayLabel(row.status)
+                              const enriched = enrichAuditRow(
+                                {
+                                  scenario_id: row.scenario_id,
+                                  scenario_title: row.scenario_title,
+                                  category: row.category,
+                                  status: row.status,
+                                  details: row.raw_details || row.details,
+                                  ui_details: row.details,
+                                  evidence: row.evidence,
+                                  recommendation: row.recommendation,
+                                  source_url: ug.url,
+                                },
+                                ug.url,
+                                goalMetrics,
+                                resolvedAuditType,
+                                issueTypeLabel
+                              )
                               return (
                                 <tr
                                   key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
                                   className="border-b border-gray-100 hover:bg-gray-50"
                                 >
-                                  <td className="px-4 py-3 align-top">
+                                  <td className="px-2 py-3 align-top">
+                                    <div className="text-[0.65rem] font-medium text-gray-800 whitespace-nowrap">
+                                      {enriched.interactionType}
+                                    </div>
+                                  </td>
+                                  <td className="px-2 py-3 align-top">
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] font-semibold text-gray-900 cursor-help break-words">
-                                            {row.scenario_title || '—'}
+                                          <div className="text-[0.65rem] font-semibold text-gray-900 cursor-help break-words max-w-[100px]">
+                                            {enriched.interaction}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xs p-2 text-xs bg-gray-900 text-white z-50">
-                                          <p>Category: {row.category || 'N/A'}</p>
+                                          <p className="font-medium">{row.scenario_title || "—"}</p>
+                                          <p className="mt-1 text-gray-300">Category: {row.category || "N/A"}</p>
+                                          <p className="text-gray-400">Severity: {severity}</p>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-4 py-3 align-top">
-                                    <span className={`${statusClass} text-[0.7rem] font-semibold whitespace-nowrap`}>
-                                      {scenarioStatusDisplayLabel(row.status)}
-                                    </span>
+                                  <td className="px-2 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <div
+                                            className={`text-[0.65rem] text-gray-700 line-clamp-3 cursor-help break-words ${
+                                              String(enriched.metadata || "").trim() === "-" ? "text-center" : ""
+                                            }`}
+                                          >
+                                            {enriched.metadata}
+                                          </div>
+                                        </TooltipTrigger>
+                                        <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
+                                          <p className="whitespace-normal">{enriched.metadata}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
                                   </td>
-                                  <td className="px-4 py-3 align-top">
-                                    <span className={`${severityClass} text-[0.7rem] font-semibold whitespace-nowrap`}>
-                                      {severity}
+                                  <td className="px-2 py-3 align-top">
+                                    <span className={`${statusClass} text-[0.65rem] font-semibold whitespace-nowrap`}>
+                                      {enriched.issueType}
                                     </span>
                                   </td>
                                   <td className="px-4 py-3 align-top">
@@ -2328,7 +2486,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-4 py-3 align-top">
+                                  {/* <td className="px-4 py-3 align-top">
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
@@ -2347,16 +2505,41 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       <Tooltip>
                                         <TooltipTrigger asChild>
                                           <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
-                                            {row.recommendation || '—'}
+                                            {displayRecommendation || '—'}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
-                                          <p className="whitespace-pre-line">{row.recommendation || '—'}</p>
+                                          <p className="whitespace-pre-line">{displayRecommendation || '—'}</p>
+                                        </TooltipContent>
+                                      </Tooltip>
+                                    </TooltipProvider>
+                                  </td> */}
+                                  <td className="px-2 py-3 align-top">
+                                    <TooltipProvider>
+                                      <Tooltip>
+                                        <TooltipTrigger asChild>
+                                          <pre
+                                            className={`text-[0.6rem] leading-snug line-clamp-4 cursor-help whitespace-pre-wrap break-all font-mono ${
+                                              enriched.technicalFixAvailable
+                                                ? "text-emerald-800"
+                                                : "text-gray-500 italic"
+                                            }`}
+                                          >
+                                            {enriched.technicalFix}
+                                          </pre>
+                                        </TooltipTrigger>
+                                        <TooltipContent
+                                          side="top"
+                                          className="max-w-2xl p-3 text-xs bg-gray-900 text-white z-50"
+                                        >
+                                          <pre className="whitespace-pre-wrap font-mono text-emerald-200">
+                                            {enriched.technicalFix}
+                                          </pre>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-4 py-3 align-top">
+                                  <td className="px-2 py-3 align-top">
                                     {showSelectCheckbox ? (
                                       <input
                                         type="checkbox"
@@ -2408,7 +2591,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                           const rowsForTypes =
                                             selectedRows.length > 0
                                               ? selectedRows
-                                              : [{ category: row.category, scenario_title: row.scenario_title, details: row.details }]
+                                              : [
+                                                  {
+                                                    category: row.category,
+                                                    scenario_id: row.scenario_id,
+                                                    scenario_title: row.scenario_title,
+                                                    details: row.raw_details || row.details,
+                                                    status: row.status,
+                                                    evidence: row.evidence,
+                                                    recommendation: row.recommendation,
+                                                  },
+                                                ]
                                           openHealConfirm(ug.url, categoriesToHeal, rowsForTypes)
                                         }}
                                       >
@@ -2423,7 +2616,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={8} className="px-4 py-3">
+                                    <td colSpan={10} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios

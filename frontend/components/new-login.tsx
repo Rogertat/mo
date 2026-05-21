@@ -14,6 +14,7 @@ import image124Logo from '../image 124.png';
 import owaspLogo from '../OWASP_black_logo 1.png';
 import leftPanelBg from '../image 1.png';
 import trueMeasureLoginPanelLogo from '@/src/assets/truemeasure-lockup-v1.png';
+import { joinApiPath, resolveApiBaseUrl } from "@/lib/api-config";
 
 // Validation functions
 const validateEmailInline = (email: string): { isValid: boolean; message?: string } => {
@@ -90,27 +91,10 @@ const FormErrorMessage = ({ error }: { error?: string }) => {
   );
 };
 
-// Get API URL
+// Get API URL (normalized, always ends with /api)
 const getApiUrl = (): string => {
-  if (typeof window === 'undefined') return '/api';
-
-  const runtimeApiUrl = (window as any).__ENV__?.API_URL as string | undefined;
-  if (runtimeApiUrl) {
-    return runtimeApiUrl.endsWith('/api') ? runtimeApiUrl : `${runtimeApiUrl}/api`;
-  }
-  
-  const envApiUrl = import.meta.env.VITE_API_URL as string | undefined;
-  if (envApiUrl) {
-    return envApiUrl.endsWith('/api') ? envApiUrl : `${envApiUrl}/api`;
-  }
-  
-  const port = import.meta.env.VITE_API_PORT || import.meta.env.VITE_BACKEND_PORT || '8000';
-  const hostname = window.location.hostname.toLowerCase();
-  if (hostname === 'localhost' || hostname === '127.0.0.1') {
-    return `http://localhost:${port}/api`;
-  }
-  // Use same-origin API in non-local environments unless explicitly configured.
-  return `${window.location.origin}/api`;
+  if (typeof window === "undefined") return "/api";
+  return resolveApiBaseUrl();
 };
 
 // SSO URL detection
@@ -252,8 +236,7 @@ const NewLogin = () => {
       setIsProcessingSSO(true);
       sessionStorage.setItem('session_token', token);
       
-      const apiUrl = getApiUrl();
-      const response = await fetch(`${apiUrl}/sso/verify`, {
+      const response = await fetch(joinApiPath(getApiUrl(), "/sso/verify"), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token })
@@ -319,10 +302,7 @@ const NewLogin = () => {
       
       try {
         setLoadingSSOCheck(true);
-        const baseUrl = getApiUrl();
-        const providersUrl = baseUrl.endsWith('/api')
-          ? `${baseUrl}/public/sso/providers`
-          : `${baseUrl}/api/public/sso/providers`;
+        const providersUrl = joinApiPath(getApiUrl(), "/public/sso/providers");
         
         const providersResp = await fetch(providersUrl, {
           priority: 'low' as any,
@@ -445,8 +425,7 @@ const NewLogin = () => {
     setSubmitError('');
     
     try {
-      const apiUrl = getApiUrl();
-      const response = await fetch(`${apiUrl}/login`, {
+      const response = await fetch(joinApiPath(getApiUrl(), "/login"), {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -490,8 +469,7 @@ const NewLogin = () => {
     setOtpError('');
     setOtpLoading(true);
     try {
-      const apiUrl = getApiUrl();
-      const response = await fetch(`${apiUrl}/login/send-otp`, {
+      const response = await fetch(joinApiPath(getApiUrl(), "/login/send-otp"), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email }),
@@ -517,8 +495,7 @@ const NewLogin = () => {
     setOtpError('');
     setOtpLoading(true);
     try {
-      const apiUrl = getApiUrl();
-      const response = await fetch(`${apiUrl}/login/verify-otp`, {
+      const response = await fetch(joinApiPath(getApiUrl(), "/login/verify-otp"), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, otp: otpCode.trim() }),

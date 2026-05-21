@@ -29,6 +29,212 @@ GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
 BUSINESS_EVENTS = {"purchase", "add_to_cart", "form_submit"}
 
+# Card/listing context for CTAs that share the same label (e.g. many "Book Appointment" buttons).
+_CTA_CARD_CONTEXT_JS = """(el) => {
+  const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+  const lower = (t) => clean(t).toLowerCase();
+  const buttonText = lower(clean(el.innerText || el.textContent || ''));
+
+  const isButtonLikeLabel = (t) => {
+    const s = lower(t);
+    if (!s || s.length < 3) return true;
+    const ctaPhrases = [
+      'book appointment', 'book now', 'book a', 'read more', 'learn more', 'view more',
+      'contact us', 'contact', 'schedule', 'get started', 'submit', 'ok', 'cancel', 'apply now'
+    ];
+    return ctaPhrases.some((p) => s === p || s.startsWith(p + ' '));
+  };
+
+  const looksLikeName = (t) => {
+    const s = clean(t);
+    if (!s || s.length < 4 || s.length > 120) return false;
+    if (isButtonLikeLabel(s)) return false;
+    if (/^(dr\\.?|prof\\.?|mr\\.?|mrs\\.?|ms\\.?)\\s+/i.test(s)) return true;
+    if (/\\b(dr|prof)\\.?\\s+[A-Z]/i.test(s)) return true;
+    return false;
+  };
+
+  const findNearestHeading = (node) => {
+    try {
+      const headingSelector = 'h1,h2,h3,h4,h5,h6';
+      let cur = node;
+      while (cur) {
+        if (cur.querySelector) {
+          const h = cur.querySelector(headingSelector);
+          const ht = h ? clean(h.innerText || h.textContent) : '';
+          if (ht && !isButtonLikeLabel(ht)) return ht.substring(0, 120);
+        }
+        const parent = cur.parentElement;
+        if (parent) {
+          let sib = cur.previousElementSibling;
+          while (sib) {
+            if (sib.matches && sib.matches(headingSelector)) {
+              const t = clean(sib.innerText || sib.textContent);
+              if (t && !isButtonLikeLabel(t)) return t.substring(0, 120);
+            }
+            if (sib.querySelector) {
+              const hs = sib.querySelector(headingSelector);
+              const st = hs ? clean(hs.innerText || hs.textContent) : '';
+              if (st && !isButtonLikeLabel(st)) return st.substring(0, 120);
+            }
+            sib = sib.previousElementSibling;
+          }
+        }
+        cur = parent;
+      }
+    } catch (e) {}
+    return '';
+  };
+
+  const findCardTitle = (node) => {
+    try {
+      let cur = node;
+      for (let depth = 0; depth < 10 && cur; depth++) {
+        const selectors = [
+          'h1','h2','h3','h4','h5','h6',
+          '[class*="doctor" i]','[class*="physician" i]',
+          '[class*="name" i]:not([class*="button" i]):not([class*="btn" i])',
+          '[class*="title" i]:not([class*="button" i])',
+          '.card-title', '.profile-name', '[data-name]', '[itemprop="name"]', 'strong', 'b'
+        ];
+        for (const sel of selectors) {
+          try {
+            const nodes = cur.querySelectorAll ? cur.querySelectorAll(sel) : [];
+            for (const found of nodes) {
+              if (!found || found === el || el.contains(found)) continue;
+              const t = clean(found.innerText || found.textContent);
+              if (!t || isButtonLikeLabel(t)) continue;
+              if (looksLikeName(t) || (t.length >= 6 && t.length <= 80 && lower(t) !== buttonText)) {
+                return t.substring(0, 120);
+              }
+            }
+          } catch (e) {}
+        }
+        let sib = cur.previousElementSibling;
+        while (sib) {
+          const lines = clean(sib.innerText || sib.textContent).split(/\\n+/).map(clean).filter(Boolean);
+          for (const line of lines) {
+            if (looksLikeName(line)) return line.substring(0, 120);
+          }
+          sib = sib.previousElementSibling;
+        }
+        cur = cur.parentElement;
+      }
+    } catch (e) {}
+    return '';
+  };
+
+  const nearestHeading = findNearestHeading(el);
+  const cardTitle = findCardTitle(el);
+  let context = '';
+  if (cardTitle) {
+    context = cardTitle;
+  } else if (nearestHeading) {
+    context = nearestHeading;
+  }
+  return {
+    nearestHeading: nearestHeading.substring(0, 120),
+    cardTitle: cardTitle.substring(0, 120),
+    context: context.substring(0, 120),
+  };
+}"""
+
+
+def cta_display_label(button_text: str, card_context: str) -> str:
+    """Human-readable CTA label for audit evidence (button + card/doctor name)."""
+    bt = (button_text or "").strip()
+    ctx = (card_context or "").strip()
+    if not bt:
+        return ctx or "<no text>"
+    if ctx and ctx.lower() not in bt.lower():
+        return f"{bt} | {ctx}"
+    return bt
+
+
+def cta_dedupe_key(
+    text_lower: str,
+    href_part: str,
+    structural_sig: str,
+    card_context: str,
+) -> str:
+    """Unique key for CTA instances: label + destination + card context."""
+    base = f"{text_lower}::{href_part}" if href_part else f"{text_lower}::{structural_sig}"
+    ctx = (card_context or "").strip().lower()
+    if ctx:
+        return f"{base}::{ctx}"
+    return base
+
+
+# Listing pages often repeat the same CTA label on every card (e.g. "Book Appointment").
+BOOK_APPOINTMENT_LABEL_KEY = "book appointment"
+MAX_BOOK_APPOINTMENT_CTA_AUDITS = 5
+
+
+def normalize_book_appointment_label(text_lower: str) -> Optional[str]:
+    """Return BOOK_APPOINTMENT_LABEL_KEY when label is a repeated listing CTA to cap."""
+    t = re.sub(r"\s+", " ", (text_lower or "").strip().lower())
+    if not t:
+        return None
+    if t in ("book appointment", "book an appointment"):
+        return BOOK_APPOINTMENT_LABEL_KEY
+    if t.startswith("book appointment"):
+        return BOOK_APPOINTMENT_LABEL_KEY
+    return None
+
+
+def cap_book_appointment_cta_candidates(
+    candidates: List[Dict[str, Any]],
+    max_audits: int = MAX_BOOK_APPOINTMENT_CTA_AUDITS,
+) -> Tuple[List[Dict[str, Any]], int]:
+    """
+    Keep at most `max_audits` Book Appointment CTAs (after rank sort).
+    Other CTA labels are not capped.
+    """
+    if max_audits < 1:
+        return [], len(candidates)
+    out: List[Dict[str, Any]] = []
+    skipped = 0
+    book_count = 0
+    for c in candidates:
+        label_key = normalize_book_appointment_label((c.get("text") or "").lower())
+        if label_key == BOOK_APPOINTMENT_LABEL_KEY:
+            if book_count >= max_audits:
+                skipped += 1
+                continue
+            book_count += 1
+        out.append(c)
+    return out, skipped
+
+
+def cta_scenario_identity_key(evidence_line: str, details: str = "") -> str:
+    """Key for collapsing scenario rows — uses full CTA label including card context."""
+    blob = f"{evidence_line}\n{details}"
+    m = re.search(r'\bCTA\s+"([^"]+)"', blob)
+    if m and m.group(1).strip():
+        return m.group(1).strip().lower()
+    sec = re.search(r'Section:\s*"([^"]+)"', blob, re.I)
+    btn = re.search(r'\bCTA\s+"([^"]+)"', evidence_line)
+    if sec and btn:
+        return f"{btn.group(1).strip().lower()}::{sec.group(1).strip().lower()}"
+    return (details or evidence_line or "").strip().lower()[:200]
+
+
+async def read_cta_card_context(element) -> str:
+    """Nearest card title / heading for a CTA (e.g. doctor name on listing cards)."""
+    try:
+        data = await element.evaluate(_CTA_CARD_CONTEXT_JS)
+        if isinstance(data, dict):
+            return (
+                data.get("context")
+                or data.get("cardTitle")
+                or data.get("nearestHeading")
+                or ""
+            ).strip()
+    except Exception:
+        pass
+    return ""
+
+
 def _has_running_event_loop() -> bool:
     """Check if there is a running event loop in the current context"""
     try:
@@ -469,7 +675,13 @@ class AdvancedAnalyticsAuditEngine:
                     + library_validation_scenarios
                     + error_scenarios
                 )
-                scenario_results.append(self._build_scroll_depth_scenario(scroll_results))
+                session_scroll_evidence = self._gtm_session_scroll_evidence_for_audit_url(url)
+                scenario_results.append(
+                    self._build_scroll_depth_scenario(
+                        scroll_results,
+                        session_ga4_scroll_evidence=session_scroll_evidence,
+                    )
+                )
 
                 # Check for cancellation after scroll depth analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1438,6 +1650,7 @@ class AdvancedAnalyticsAuditEngine:
         skipped_hidden = 0
         skipped_low_score = 0
         skipped_nav = 0
+        skipped_book_appointment_cap = 0
         actually_clicked = 0
 
         async def _restore_original_page(original_url: str) -> None:
@@ -1769,10 +1982,43 @@ class AdvancedAnalyticsAuditEngine:
                 sig = await btn.evaluate(
                     """(el) => {
                       const s = (x) => (typeof x === 'string' ? x : '');
+                      const cleanText = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+                      const findNearestHeading = (node) => {
+                        try {
+                          const headingSelector = 'h1,h2,h3,h4,h5,h6';
+                          let cur = node;
+                          while (cur) {
+                            if (cur.querySelector) {
+                              const h = cur.querySelector(headingSelector);
+                              const ht = h ? cleanText(h.innerText || h.textContent) : '';
+                              if (ht) return ht.substring(0, 120);
+                            }
+                            const parent = cur.parentElement;
+                            if (parent) {
+                              let sib = cur.previousElementSibling;
+                              while (sib) {
+                                if (sib.matches && sib.matches(headingSelector)) {
+                                  const t = cleanText(sib.innerText || sib.textContent);
+                                  if (t) return t.substring(0, 120);
+                                }
+                                if (sib.querySelector) {
+                                  const hs = sib.querySelector(headingSelector);
+                                  const st = hs ? cleanText(hs.innerText || hs.textContent) : '';
+                                  if (st) return st.substring(0, 120);
+                                }
+                                sib = sib.previousElementSibling;
+                              }
+                            }
+                            cur = parent;
+                          }
+                        } catch (e) {}
+                        return '';
+                      };
                       const rect = el.getBoundingClientRect ? el.getBoundingClientRect() : { x: 0, y: 0, width: 0, height: 0 };
                       const href = s(el.getAttribute && el.getAttribute('href'));
                       const id = s(el.getAttribute && el.getAttribute('id'));
                       const cls = s(el.getAttribute && el.getAttribute('class'));
+                      const nearestHeading = findNearestHeading(el);
 
                       const closest = (sel) => (el.closest ? el.closest(sel) : null);
                       const slide =
@@ -1802,7 +2048,7 @@ class AdvancedAnalyticsAuditEngine:
                       })();
 
                       return {
-                        href, id, cls, slideIndex, slideCls, carouselCls, isVisible,
+                        href, id, cls, slideIndex, slideCls, carouselCls, isVisible, nearestHeading,
                         rect: {
                           x: Math.round(rect.x || 0),
                           y: Math.round(rect.y || 0),
@@ -1831,16 +2077,19 @@ class AdvancedAnalyticsAuditEngine:
             rect_s = f"({rect.get('x')},{rect.get('y')},{rect.get('w')},{rect.get('h')})"
             visible_s = "Yes" if bool(sig.get("isVisible")) else "No"
 
+            heading_v = _c(sig.get("nearestHeading"), 120)
             lines = [
                 f"Clicked element: href={href_v or 'N/A'} id={id_v or 'N/A'}",
                 f"Clicked element class: {cls_v or 'N/A'}",
                 f"Clicked element rect(x,y,w,h): {rect_s} visible={visible_s}",
             ]
+            if heading_v:
+                lines.append(f'Section: "{heading_v}"')
             if slide_idx or slide_cls:
                 lines.append(f"Slide: index={slide_idx or 'N/A'} class={slide_cls or 'N/A'}")
             if car_cls:
                 lines.append(f"Carousel/container class: {car_cls}")
-            return lines[:6]
+            return lines[:8]
 
         # GA4 hit name: prefer eventName, then en/event_name (align with gtm.py-style strict CTA proof).
         def _ga4_hit_event_norm(ev: Dict[str, Any]) -> str:
@@ -1953,8 +2202,8 @@ class AdvancedAnalyticsAuditEngine:
                 )
                 continue
 
-            # Dedupe by (text + href). For no-href CTAs, include structure so
-            # one cloned/incorrect "Book..." variant does not suppress another.
+            # Dedupe by label + href + card context (doctor name, section, etc.).
+            card_context = await read_cta_card_context(button)
             resolved_href = ""
             if href:
                 try:
@@ -1963,15 +2212,18 @@ class AdvancedAnalyticsAuditEngine:
                     resolved_href = href
             href_part = (resolved_href or href or "").strip().lower()
             if href_part:
-                dedupe_key = f"{text_lower}::{href_part}"
+                structural_sig = href_part
             else:
-                # Structural variant for no-href elements.
                 cls_sig = re.sub(r"\s+", " ", class_lower).strip()
                 cls_sig = "|".join(sorted(set([c for c in cls_sig.split(" ") if c][:4])))
-                dedupe_key = f"{text_lower}::{tag}|{role}|{type_attr}|{data_cta}|{cls_sig}"
+                structural_sig = f"{tag}|{role}|{type_attr}|{data_cta}|{cls_sig}"
+            dedupe_key = cta_dedupe_key(text_lower, href_part, structural_sig, card_context)
             if dedupe_key in seen_keys:
                 skipped_duplicate += 1
-                audit_log.info(f"Skipped duplicate CTA: '{button_text}' (text+href already included)")
+                audit_log.info(
+                    f"Skipped duplicate CTA: '{button_text}'"
+                    + (f" (context: {card_context})" if card_context else " (same text+href/context)")
+                )
                 continue
 
             score = _cta_score(text_lower, tag, role, type_attr, href, class_lower, data_cta)
@@ -1983,6 +2235,8 @@ class AdvancedAnalyticsAuditEngine:
             valid_href = _has_valid_href(resolved_href or href)
             candidates.append({
                 "text": button_text,
+                "card_context": card_context,
+                "display_label": cta_display_label(button_text, card_context),
                 "href": href,
                 "resolved_href": resolved_href,
                 "class": facts.get("cls") or "",
@@ -2015,17 +2269,34 @@ class AdvancedAnalyticsAuditEngine:
             ),
             reverse=True,
         )
+        book_appointment_before_cap = sum(
+            1
+            for c in candidates
+            if normalize_book_appointment_label((c.get("text") or "").lower())
+            == BOOK_APPOINTMENT_LABEL_KEY
+        )
+        candidates, skipped_book_appointment_cap = cap_book_appointment_cta_candidates(candidates)
         audit_log.info("CTA candidate selection:")
         audit_log.info(f"  Total candidates in DOM: {total_found}")
         audit_log.info(f"  Skipped (nav/header/menu): {skipped_nav}")
         audit_log.info(f"  Skipped (hidden/cloned): {skipped_hidden}")
-        audit_log.info(f"  Skipped (duplicate text+href): {skipped_duplicate}")
+        audit_log.info(f"  Skipped (duplicate text+href/context): {skipped_duplicate}")
         audit_log.info(f"  Skipped (low score): {skipped_low_score}")
+        if skipped_book_appointment_cap:
+            kept = min(book_appointment_before_cap, MAX_BOOK_APPOINTMENT_CTA_AUDITS)
+            audit_log.info(
+                f"  Capped Book Appointment audits: kept {kept} "
+                f"of {book_appointment_before_cap} unique Book Appointment CTAs "
+                f"(max {MAX_BOOK_APPOINTMENT_CTA_AUDITS})"
+            )
+            audit_log.info(f"  Skipped (Book Appointment cap): {skipped_book_appointment_cap}")
         audit_log.info(f"  Will click/audit: {len(candidates)}")
 
         original_url = page.url
         for cta in candidates:
             text = (cta.get("text") or "").strip() or "<no text>"
+            card_context = (cta.get("card_context") or "").strip()
+            label = (cta.get("display_label") or cta_display_label(text, card_context)).strip() or "<no text>"
             before_len = len(self.ga4_hits)
             click_t0 = 0
             queued_after_click = 0
@@ -2087,16 +2358,18 @@ class AdvancedAnalyticsAuditEngine:
                         except Exception:
                             continue
                     btn = picked_href or href_matches.first
-                # 3) Scan same-text candidates and prefer visible + in-viewport match.
+                # 3) Scan same-text candidates; match card context when many share one label.
                 if btn is None:
                     all_matches = page.locator(
                         f'button:has-text("{escaped_text}"), a:has-text("{escaped_text}"), [role="button"]:has-text("{escaped_text}")'
                     )
                     picked = None
+                    context_pick = None
                     try:
                         count = await all_matches.count()
                     except Exception:
                         count = 0
+                    target_ctx = card_context.strip().lower()
                     for idx in range(count):
                         cand = all_matches.nth(idx)
                         try:
@@ -2112,14 +2385,18 @@ class AdvancedAnalyticsAuditEngine:
                                     } catch (e) { return false; }
                                 }"""
                             )
-                            if in_viewport:
+                            if target_ctx:
+                                cand_ctx = (await read_cta_card_context(cand)).strip().lower()
+                                if cand_ctx == target_ctx:
+                                    context_pick = cand
+                                    break
+                            if in_viewport and picked is None:
                                 picked = cand
-                                break
-                            if picked is None:
+                            elif picked is None:
                                 picked = cand
                         except Exception:
                             continue
-                    btn = picked or all_matches.first
+                    btn = context_pick or picked or all_matches.first
 
                 # Capture signature for Excel/debugging before click (identifies which instance).
                 sig_lines: List[str] = []
@@ -2127,6 +2404,8 @@ class AdvancedAnalyticsAuditEngine:
                     sig_lines = await _cta_click_signature(btn)
                 except Exception:
                     sig_lines = []
+                if card_context and not any("Section:" in ln for ln in sig_lines):
+                    sig_lines = [f'Section: "{card_context}"'] + sig_lines
 
                 # Submit controls: verify click tracking without performing a real form submission.
                 try:
@@ -2386,8 +2665,8 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_id": "gtm_cta_tracking",
                     "scenario_title": "GTM CTA tracking via GA4",
                     "status": "PASS",
-                    "evidence": [f'CTA "{text}" matched GA4 event "{event_name}" via parameters'] + (sig_lines or []),
-                    "details": f'CTA "{text}" click produced GA4 event "{event_name}" (matched via ep.* params)',
+                    "evidence": [f'CTA "{label}" matched GA4 event "{event_name}" via parameters'] + (sig_lines or []),
+                    "details": f'CTA "{label}" click produced GA4 event "{event_name}" (matched via ep.* params)',
                     "recommendation": "CTA click is correctly tracked via GA4; verify reporting in GA4.",
                 })
                 continue
@@ -2416,10 +2695,10 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_title": "GTM CTA tracking — scroll event name with click parameters",
                         "status": "WARN",
                         "evidence": [
-                            f'CTA "{text}" click produced a scroll-style GA4 event (e.g. scroll, scroll_25) with CTA context in ep.*.',
+                            f'CTA "{label}" click produced a scroll-style GA4 event (e.g. scroll, scroll_25) with CTA context in ep.*.',
                         ] + (sig_lines or []),
                         "details": (
-                            f'CTA "{text}" did not produce a non-scroll GA4 event; the scroll hit includes CTA-related parameters, '
+                            f'CTA "{label}" did not produce a non-scroll GA4 event; the scroll hit includes CTA-related parameters, '
                             "which usually means the GA4 Event Name field is mapped to scroll or a scroll trigger is firing on click."
                         ),
                         "recommendation": (
@@ -2479,11 +2758,11 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_title": "GTM CTA tracking via GA4",
                         "status": "PASS",
                         "evidence": [
-                            f'CTA "{text}" matched queued tracking evidence (no GA4 collect observed)',
+                            f'CTA "{label}" matched queued tracking evidence (no GA4 collect observed)',
                             queued_evidence,
                         ] + (sig_lines or []),
                         "details": (
-                            f'CTA "{text}" click produced queued GTM/gtag activity, but no GA4 collect hit was detected '
+                            f'CTA "{label}" click produced queued GTM/gtag activity, but no GA4 collect hit was detected '
                             f"within the audit window."
                         ),
                         "recommendation": (
@@ -2500,10 +2779,10 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
                         "evidence": [
-                            f'CTA "{text}" appears to be a form submit control; click was tested without submitting the form.',
+                            f'CTA "{label}" appears to be a form submit control; click was tested without submitting the form.',
                             "No GA4 collect hit was detected within the audit window for this click.",
                         ] + (sig_lines or []),
-                        "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
+                        "details": f'CTA "{label}" was clicked but no GA4 collect hit was detected',
                         "recommendation": (
                             "Configure GTM/GA4 to emit a dedicated event on submit attempt/click with form context, "
                             "and verify consent/adblock is not blocking collection."
@@ -2521,12 +2800,12 @@ class AdvancedAnalyticsAuditEngine:
                         "status": "FAIL",
                         "evidence": [
                             (
-                                f'CTA "{text}" has navigation intent '
+                                f'CTA "{label}" has navigation intent '
                                 f'("{resolved_href or href}") but no reliable redirect signal was detected during audit.'
                             )
                         ] + (sig_lines or []),
                         "details": (
-                            f'CTA "{text}" click did not produce a detectable GA4 collect hit and navigation could not be confirmed with confidence.'
+                            f'CTA "{label}" click did not produce a detectable GA4 collect hit and navigation could not be confirmed with confidence.'
                         ),
                         "recommendation": (
                             "Verify CTA click behavior in runtime and ensure a dedicated GA4 CTA event fires "
@@ -2541,8 +2820,8 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_delayed_collect",
                         "scenario_title": "GTM CTA tracking (queued, collect delayed)",
                         "status": "FAIL",
-                        "evidence": [f'CTA "{text}" click queued tracking but no GA4 collect hit was detected within the audit window'] + (sig_lines or []),
-                        "details": f'CTA "{text}" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time',
+                        "evidence": [f'CTA "{label}" click queued tracking but no GA4 collect hit was detected within the audit window'] + (sig_lines or []),
+                        "details": f'CTA "{label}" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time',
                         "recommendation": (
                             "GA4/GTM may be loading late or blocked by consent/adblock. Verify GTM container load timing and consent gating; "
                             "ensure the GA4 tag fires on this CTA and that GA4 collection requests are not blocked."
@@ -2555,10 +2834,10 @@ class AdvancedAnalyticsAuditEngine:
                             "scenario_title": "GTM CTA tracking not configured",
                             "status": "FAIL",
                             "evidence": [
-                                f'CTA "{text}" appears to be a form submit control; click was tested without submitting the form.',
+                                f'CTA "{label}" appears to be a form submit control; click was tested without submitting the form.',
                                 "No GA4 collect hit was detected within the audit window for this click.",
                             ] + (sig_lines or []),
-                            "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
+                            "details": f'CTA "{label}" was clicked but no GA4 collect hit was detected',
                             "recommendation": "Configure a GA4 event on submit attempt/click and verify GA4 collection is not blocked.",
                         })
                         continue
@@ -2566,8 +2845,8 @@ class AdvancedAnalyticsAuditEngine:
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
-                        "evidence": [f'CTA "{text}" click produced no GA4 event'] + (sig_lines or []),
-                        "details": f'CTA "{text}" was clicked but no GA4 collect hit was detected',
+                        "evidence": [f'CTA "{label}" click produced no GA4 event'] + (sig_lines or []),
+                        "details": f'CTA "{label}" was clicked but no GA4 collect hit was detected',
                         "recommendation": (
                             "Configure a GTM tag to send a GA4 event with CTA context when this button is clicked. "
                             + (
@@ -2594,9 +2873,9 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_title": "GTM CTA tracking not configured",
                     "status": "FAIL",
                     "evidence": [
-                        f'CTA "{text}" click produced no click-style GA4 event (scroll/page_view-only or non-click names do not count).',
+                        f'CTA "{label}" click produced no click-style GA4 event (scroll/page_view-only or non-click names do not count).',
                     ] + (sig_lines or []),
-                    "details": f'CTA "{text}" was clicked but no qualifying GA4 collect hit for CTA tracking was detected',
+                    "details": f'CTA "{label}" was clicked but no qualifying GA4 collect hit for CTA tracking was detected',
                     "recommendation": (
                         "Configure a GTM GA4 Event tag with a click-style event name (e.g. cta_click, link_click) on CTA trigger; "
                         "do not rely on scroll or page_view as the primary CTA signal."
@@ -2615,8 +2894,8 @@ class AdvancedAnalyticsAuditEngine:
                     "scenario_id": "gtm_cta_tracking_unknown_event",
                     "scenario_title": "GTM CTA tracking - unknown event name",
                     "status": "WARN",
-                    "evidence": [f'CTA "{text}" click produced GA4 event but event name is unknown or blank'],
-                    "details": f'CTA "{text}" click produced GA4 event but event name is unknown_event or blank',
+                    "evidence": [f'CTA "{label}" click produced GA4 event but event name is unknown or blank'],
+                    "details": f'CTA "{label}" click produced GA4 event but event name is unknown_event or blank',
                     "recommendation": "GA4 event fired but event name is not configured in GTM",
                 })
                 continue
@@ -2630,7 +2909,7 @@ class AdvancedAnalyticsAuditEngine:
                 status = "INFO"
             if status == "INFO":
                 details = (
-                    f'CTA "{text}" is a form submit control; click produced GA4 event "{event_name}". '
+                    f'CTA "{label}" is a form submit control; click produced GA4 event "{event_name}". '
                     f"Native form submission was not performed during the audit."
                 )
                 recommendation = (
@@ -2642,7 +2921,7 @@ class AdvancedAnalyticsAuditEngine:
                         " Add descriptive event parameters (e.g., link_text/section/position) where possible."
                     )
             else:
-                details = f'CTA "{text}" click produced GA4 event "{event_name}"'
+                details = f'CTA "{label}" click produced GA4 event "{event_name}"'
                 recommendation = (
                     "Add descriptive event parameters (e.g., link_text/section/position) to improve reporting."
                     if not has_label
@@ -2653,7 +2932,7 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_title": "GTM CTA tracking via GA4",
                 "status": status,
                 "evidence": [
-                    f'CTA "{text}" click produced GA4 event "{event_name}"'
+                    f'CTA "{label}" click produced GA4 event "{event_name}"'
                 ],
                 "details": details,
                 "recommendation": recommendation,
@@ -2666,7 +2945,7 @@ class AdvancedAnalyticsAuditEngine:
         logger.info(f"  Skipped (hidden/cloned): {skipped_hidden}")
         logger.info(f"  Actually clicked and audited: {actually_clicked}")
 
-        # Safety net: dedupe scenarios by CTA text in evidence, keep best outcome (PASS > WARN > ORPHAN > FAIL > INFO)
+        # Safety net: dedupe by full CTA identity (label + card context), keep best outcome.
         status_rank = {"PASS": 4, "WARN": 3, "ORPHAN": 2, "FAIL": 1, "INFO": 0}
         scenario_rank = {
             "gtm_cta_tracking": 3,
@@ -2675,31 +2954,23 @@ class AdvancedAnalyticsAuditEngine:
             "gtm_cta_tracking_missing": 1,
         }
 
-        def _extract_cta_text_from_scenario(s: Dict[str, Any]) -> str:
-            try:
-                ev0 = (s.get("evidence") or [""])[0]
-                m = re.search(r'CTA\s+"([^"]+)"', ev0)
-                return (m.group(1) if m else "").strip()
-            except Exception:
-                return ""
-
         def _score(x: Dict[str, Any]) -> Tuple[int, int]:
             return (
                 status_rank.get((x.get("status") or "").upper(), -1),
                 scenario_rank.get(x.get("scenario_id") or "", 0),
             )
 
-        best_by_text: Dict[str, Dict[str, Any]] = {}
+        best_by_identity: Dict[str, Dict[str, Any]] = {}
         for s in scenarios:
-            txt = _extract_cta_text_from_scenario(s)
-            key = (txt or "").strip().lower()
+            ev0 = (s.get("evidence") or [""])[0] if s.get("evidence") else ""
+            key = cta_scenario_identity_key(str(ev0), str(s.get("details") or ""))
             if not key:
                 key = f"{s.get('scenario_id','')}::{s.get('details','')}"
-            prev = best_by_text.get(key)
+            prev = best_by_identity.get(key)
             if prev is None or _score(s) > _score(prev):
-                best_by_text[key] = s
+                best_by_identity[key] = s
 
-        return list(best_by_text.values())
+        return list(best_by_identity.values())
 
     async def _run_gtm_form_checks(self, url: str) -> List[Dict[str, Any]]:
         """Detect GA4 form_start coverage on visible forms (no submission)."""
@@ -3961,6 +4232,7 @@ class AdvancedAnalyticsAuditEngine:
                 "status": "WARN",
                 "evidence": dup_evidence,
                 "details": f"[{page_label}] Some GA4 events are firing more than once per page load.",
+                "ui_details": "On this page load, more than one call is occurring for the same event.",
                 "recommendation": "Review GTM triggers for the reported events and ensure each event fires only once per page load unless intentional.",
             })
 
@@ -3999,6 +4271,7 @@ class AdvancedAnalyticsAuditEngine:
                     for e in bare_events
                 ][:10],
                 "details": f"[{page_label}] Some GA4 events fire without custom event parameters (ep.*), limiting reporting detail.",
+                "ui_details": "On this page load call, the custom event parameter is missing.",
                 "recommendation": "Add meaningful ep.* parameters (e.g., ep.value, ep.item_id, ep.form_id) to non-page_view events so GA4 reports have useful context.",
             })
 
@@ -4010,6 +4283,7 @@ class AdvancedAnalyticsAuditEngine:
                 "status": "WARN",
                 "evidence": [f"Measurement IDs: {', '.join(sorted(measurement_ids))}"],
                 "details": f"[{page_label}] Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
+                "ui_details": "On this page load, more than one measurement ID is in use.",
                 "recommendation": "Confirm that using multiple GA4 properties is intentional. If not, consolidate to a single property or scope each property to specific domains/environments.",
             })
 
@@ -4244,16 +4518,49 @@ class AdvancedAnalyticsAuditEngine:
         if cta_results:
             # Create a summary scenario for Button Click Tracking
             success_rate = (cta_results['successful_interactions'] / cta_results['total_interactions'] * 100) if cta_results['total_interactions'] > 0 else 0
+            summary_evidence = [
+                f"Total interactions: {cta_results['total_interactions']}",
+                f"Successful interactions: {cta_results['successful_interactions']}",
+                f"Success rate: {success_rate:.1f}%",
+                f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}",
+            ]
+            # Surface per-CTA section headings so UI metadata can show banner/header context.
+            for sc in (cta_results.get("cta_scenarios") or []):
+                if sc.get("csv_only"):
+                    continue
+                cta_label = ""
+                section_label = ""
+                det = str(sc.get("details") or "")
+                te = re.search(r"Target Element:\s*(.+)", det, re.IGNORECASE)
+                if te:
+                    qm = re.search(r'"([^"]+)"', te.group(1))
+                    if qm:
+                        cta_label = qm.group(1).strip()
+                if not cta_label:
+                    dm = re.search(r'CTA\s+"([^"]+)"', det, re.IGNORECASE)
+                    if dm:
+                        cta_label = dm.group(1).strip()
+                for ev in (sc.get("evidence") or []):
+                    evs = str(ev)
+                    sm = re.search(r'\[section="([^"]+)"\]', evs, re.IGNORECASE)
+                    if sm:
+                        section_label = sm.group(1).strip()
+                        break
+                    sm2 = re.search(r'Section:\s*"([^"]+)"', evs, re.IGNORECASE)
+                    if sm2:
+                        section_label = sm2.group(1).strip()
+                        break
+                if cta_label and section_label:
+                    summary_evidence.append(f'CTA: "{cta_label}" | Section: "{section_label}"')
+                elif section_label:
+                    summary_evidence.append(f'Section: "{section_label}"')
+                elif cta_label:
+                    summary_evidence.append(f'CTA: "{cta_label}"')
             scenarios.append({
                 "scenario_id": "button_click_tracking",
                 "scenario_title": "Button Click Tracking",
                 "status": "PASS" if success_rate >= 70 else "WARN" if success_rate >= 40 else "FAIL",
-                "evidence": [
-                    f"Total interactions: {cta_results['total_interactions']}",
-                    f"Successful interactions: {cta_results['successful_interactions']}",
-                    f"Success rate: {success_rate:.1f}%",
-                    f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}"
-                ],
+                "evidence": summary_evidence[:12],
                 "details": f"Button click tracking analysis completed with {success_rate:.1f}% success rate",
                 "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
             })
@@ -4272,7 +4579,30 @@ class AdvancedAnalyticsAuditEngine:
         
         return scenarios
 
-    def _build_scroll_depth_scenario(self, scroll_results: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def _gtm_session_scroll_evidence_for_audit_url(self, url: str) -> Dict[str, Any]:
+        """Scroll-like GA4 hits from the full GTM audit session for this page URL (normalized)."""
+        try:
+            from services.scroll_depth_analyzer import session_scroll_evidence_from_ga4_hits
+
+            nt = self._normalize_url_for_cta_dr_match(url)
+            return session_scroll_evidence_from_ga4_hits(
+                self.ga4_hits or [],
+                normalized_target=nt,
+                normalize_url=self._normalize_url_for_cta_dr_match,
+            )
+        except Exception as ex:
+            logger.debug("GTM session scroll evidence aggregation failed: %s", ex)
+            return {
+                "scroll_hit_count": 0,
+                "sample_event_names": [],
+                "ga4_session_scroll_percents": [],
+            }
+
+    def _build_scroll_depth_scenario(
+        self,
+        scroll_results: Optional[Dict[str, Any]],
+        session_ga4_scroll_evidence: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
         """Build a normalized scroll depth scenario from analyzer output."""
         if not scroll_results:
             return {
@@ -4305,6 +4635,16 @@ class AdvancedAnalyticsAuditEngine:
         else:
             status = "FAIL"
 
+        session_ev = session_ga4_scroll_evidence or {}
+        session_uplift = False
+        if (
+            status == "FAIL"
+            and audit_mode == "gtm"
+            and int(session_ev.get("scroll_hit_count") or 0) > 0
+        ):
+            status = "WARN"
+            session_uplift = True
+
         if status == "PASS":
             details = "Scroll depth analysis completed"
             if audit_mode == "gtm" and ga4_ms_summary:
@@ -4314,7 +4654,22 @@ class AdvancedAnalyticsAuditEngine:
             elif websdk_scroll > 0 and ws_ms_summary:
                 details = f"{details}. {ws_ms_summary}"
         elif status == "WARN":
-            details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
+            if session_uplift:
+                details = (
+                    "GA4 scroll-style events were captured for this page URL earlier in the audit session "
+                    "(initial load, forms, or CTA interactions), but no qualifying scroll beacons were observed "
+                    "during the dedicated automated scroll milestone pass. "
+                    "This is classified as mistracked (tracking present or timing/consent mismatch), "
+                    "not as missing tracking (dark data)."
+                )
+                sess_ms = (session_ev.get("ga4_scroll_milestones_summary") or "").strip()
+                if sess_ms:
+                    details = f"{details} Session GA4 milestone coverage: {sess_ms}."
+                sp = session_ev.get("ga4_session_scroll_percents") or []
+                if sp:
+                    details = f"{details} Parsed depth values from session hits: {', '.join(sp)}."
+            else:
+                details = "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads."
             if audit_mode == "gtm" and ga4_ms_summary:
                 details = f"{details} {ga4_ms_summary}"
             elif aa_pev2_scroll > 0 and aa_ms_summary:
@@ -4351,6 +4706,19 @@ class AdvancedAnalyticsAuditEngine:
             f"GA4: {ga4_scroll}",
             f"GA4 percents: {', '.join([str(p) for p in ga4_percents]) if ga4_percents else 'N/A'}",
         ]
+        if session_uplift and int(session_ev.get("scroll_hit_count") or 0) > 0:
+            evidence.append(
+                "Session uplift: scroll-classified GA4 hit(s) matched this page URL outside the scroll-only window."
+            )
+            evidence.append(
+                f"Session GA4 scroll hits (same URL): {int(session_ev.get('scroll_hit_count') or 0)}"
+            )
+            sn = session_ev.get("sample_event_names") or []
+            if sn:
+                evidence.append(f"Sample session event names: {', '.join(str(x) for x in sn)}")
+            sperc = session_ev.get("ga4_session_scroll_percents") or []
+            if sperc:
+                evidence.append(f"Session parsed GA4 depth values: {', '.join(str(x) for x in sperc)}")
         if audit_mode == "gtm":
             if ga4_ms_summary:
                 evidence.append(f"GA4 depth milestones: {ga4_ms_summary}")

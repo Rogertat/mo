@@ -5,11 +5,54 @@ from services.scroll_depth_analyzer import (
     _aa_beacon_pev2,
     _build_analysis_result,
     _compute_websdk_scroll_milestones,
+    _ga4_qs_contains_scroll_event,
     _ga4_request_contains_scroll_event,
     _ga4_scroll_events_include_depth_at_least,
     _is_ga4_scroll_hit,
     _parse_ga4_event_from_request,
+    session_scroll_evidence_from_ga4_hits,
 )
+from urllib.parse import parse_qs
+
+
+def test_ga4_qs_contains_scroll_event_category_action_params():
+    qs = parse_qs("en=custom_event&ep.category=Scroll%20Depth&ep.action=Scroll")
+    assert _ga4_qs_contains_scroll_event(qs) is True
+
+
+def _norm_url_like_engine(u: str) -> str:
+    from urllib.parse import urlparse, unquote
+
+    raw = unquote((u or "").strip())
+    if not raw.startswith(("http://", "https://")):
+        raw = "https://" + raw
+    p = urlparse(raw)
+    host = (p.hostname or "").lower()
+    if host.startswith("www."):
+        host = host[4:]
+    path = p.path or "/"
+    if path != "/" and path.endswith("/"):
+        path = path.rstrip("/")
+    return f"{host}{path}"
+
+
+def test_session_scroll_evidence_from_ga4_hits_matches_normalized_url():
+    target = "https://www.example.com/account.html"
+    nt = _norm_url_like_engine(target)
+    hits = [
+        {
+            "eventName": "Scroll Depth",
+            "pageUrl": "https://example.com/account.html",
+            "parameters": {
+                "ep.category": "Scroll Depth",
+                "ep.action": "Scroll",
+                "ep.label": "percent",
+            },
+        }
+    ]
+    ev = session_scroll_evidence_from_ga4_hits(hits, normalized_target=nt, normalize_url=_norm_url_like_engine)
+    assert ev["scroll_hit_count"] == 1
+    assert ev["sample_event_names"] == ["Scroll Depth"]
 
 
 def test_batch_first_en_not_scroll_still_detects_later_scroll():

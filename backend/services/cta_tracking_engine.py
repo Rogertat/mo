@@ -486,6 +486,40 @@ async def get_comprehensive_button_info(button):
     try:
         element_data = await button.evaluate("""
             (el) => {
+                const cleanText = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+                const findNearestHeading = (node) => {
+                    try {
+                        const headingSelector = 'h1,h2,h3,h4,h5,h6';
+                        let cur = node;
+                        while (cur) {
+                            // If this container has a heading, prefer it
+                            if (cur.querySelector) {
+                                const h = cur.querySelector(headingSelector);
+                                const ht = h ? cleanText(h.innerText || h.textContent) : '';
+                                if (ht) return ht.substring(0, 120);
+                            }
+                            const parent = cur.parentElement;
+                            if (parent) {
+                                // Search previous siblings for headings (common hero layouts)
+                                let sib = cur.previousElementSibling;
+                                while (sib) {
+                                    if (sib.matches && sib.matches(headingSelector)) {
+                                        const t = cleanText(sib.innerText || sib.textContent);
+                                        if (t) return t.substring(0, 120);
+                                    }
+                                    if (sib.querySelector) {
+                                        const hs = sib.querySelector(headingSelector);
+                                        const st = hs ? cleanText(hs.innerText || hs.textContent) : '';
+                                        if (st) return st.substring(0, 120);
+                                    }
+                                    sib = sib.previousElementSibling;
+                                }
+                            }
+                            cur = parent;
+                        }
+                    } catch (e) {}
+                    return '';
+                };
                 const info = {
                     tagName: el.tagName.toLowerCase(),
                     innerText: (el.innerText || '').trim().substring(0, 50),
@@ -502,7 +536,8 @@ async def get_comprehensive_button_info(button):
                     src: el.src || '',
                     alt: el.alt || '',
                     placeholder: el.placeholder || '',
-                    name: el.name || ''
+                    name: el.name || '',
+                    nearestHeading: findNearestHeading(el)
                 };
                 
                 const computedStyle = window.getComputedStyle(el);
@@ -546,6 +581,9 @@ async def get_comprehensive_button_info(button):
         
         pos = element_data['position']
         parts.append(f"pos=({pos['left']},{pos['top']})")
+
+        if element_data.get("nearestHeading"):
+            parts.append(f'[section="{element_data["nearestHeading"]}"]')
         
         return " ".join(parts)
     except Exception as e:
@@ -1662,6 +1700,13 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
         
         # Format button info to extract clean button name
         button_name = _extract_button_name(worker_result.button_info)
+        section_heading = ""
+        try:
+            sm = re.search(r'\[section="([^"]+)"\]', worker_result.button_info or "", re.IGNORECASE)
+            if sm:
+                section_heading = sm.group(1).strip()
+        except Exception:
+            section_heading = ""
         
         # Build the details string (like cta.py console output)
         details_parts = [
@@ -1717,6 +1762,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
             "category": "Button Click Tracking",
             "evidence": [
                 f"Button: {worker_result.button_info}",
+                *( [f'Section: "{section_heading}"'] if section_heading else [] ),
                 f"Tracking calls: {worker_result.tracking_calls}",
                 f"Link tracking: {'Yes - ' + worker_result.link_type if worker_result.has_link_tracking else 'No'}"
             ],
