@@ -17,6 +17,11 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
+from services.playwright_audit_browser import (
+    get_chromium_launch_args,
+    get_cta_audit_timing,
+    new_audit_browser_context,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -1116,34 +1121,20 @@ class AdvancedAnalyticsAuditEngine:
         elif self.browser and not self.context:
             # Shared browser only: create an isolated context per URL run.
             # This avoids cross-page interference and context-wide detach/close issues.
-            self.audit_logger.info("Using shared browser with isolated context")
-            self.context = await self.browser.new_context(
-                ignore_https_errors=True,
-                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                viewport={'width': 1920, 'height': 1080}
-            )
+            self.audit_logger.info("Using shared browser with isolated context (stealth enabled)")
+            self.context = await new_audit_browser_context(self.browser, audit_logger=self.audit_logger)
             self.page = await self.context.new_page()
         else:
             # Launch our own browser
-            self.audit_logger.info("Initializing browser...")
+            self.audit_logger.info("Initializing browser with stealth and audit-tuned Chromium args...")
             
             playwright = await async_playwright().start()
             self.browser = await playwright.chromium.launch(
                 headless=True,  # Headless mode enabled for production
-                args=[
-                    '--ignore-certificate-errors',
-                    '--ignore-certificate-errors-spki-list',
-                    '--disable-web-security',
-                    '--disable-features=IsolateOrigins,site-per-process',
-                ]
+                args=get_chromium_launch_args(),
             )
             
-            self.context = await self.browser.new_context(
-                ignore_https_errors=True,
-                user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                viewport={'width': 1920, 'height': 1080}
-            )
-            
+            self.context = await new_audit_browser_context(self.browser, audit_logger=self.audit_logger)
             self.page = await self.context.new_page()
 
     async def _collect_ga4_hits_only(self, url: str) -> None:
@@ -1289,6 +1280,7 @@ class AdvancedAnalyticsAuditEngine:
             # Best-effort only; continue silently if init injection fails.
             pass
 
+        await self._apply_tracking_consent_cookies(url)
         await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
         try:
             await self.page.wait_for_load_state("networkidle", timeout=15000)
@@ -2293,6 +2285,7 @@ class AdvancedAnalyticsAuditEngine:
         audit_log.info(f"  Will click/audit: {len(candidates)}")
 
         original_url = page.url
+        cta_timing = get_cta_audit_timing()
         for cta in candidates:
             text = (cta.get("text") or "").strip() or "<no text>"
             card_context = (cta.get("card_context") or "").strip()
@@ -2500,13 +2493,17 @@ class AdvancedAnalyticsAuditEngine:
                     pass
 
                 try:
-                    # Some sites load GTM/GA4 late (5–6s+). Give enough buffer.
-                    async with page.expect_request(_is_ga4_req, timeout=12000):
+                    # Some sites load GTM/GA4 late (5–6s+). Give enough buffer (higher on server).
+                    async with page.expect_request(
+                        _is_ga4_req, timeout=cta_timing.ga4_expect_timeout_ms
+                    ):
                         await btn.click(timeout=5000)
                 except Exception:
                     # If normal click is blocked/intercepted, retry with force.
                     try:
-                        async with page.expect_request(_is_ga4_req, timeout=7000):
+                        async with page.expect_request(
+                            _is_ga4_req, timeout=cta_timing.ga4_expect_retry_ms
+                        ):
                             await btn.click(timeout=5000, force=True)
                     except Exception:
                         # Last fallback: click even without network request signal.
@@ -2525,8 +2522,8 @@ class AdvancedAnalyticsAuditEngine:
                 except Exception:
                     click_t0 = 0
 
-                MAX_WAIT_MS = 15000
-                STEP_MS = 500
+                MAX_WAIT_MS = cta_timing.post_click_max_wait_ms
+                STEP_MS = cta_timing.post_click_step_ms
                 waited = 0
                 while waited < MAX_WAIT_MS:
                     # New GA4 hit arrived
