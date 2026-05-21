@@ -33,6 +33,7 @@ import {
   ThumbsUp,
   LayoutGrid,
   EyeOff,
+  Sparkles,
 } from "lucide-react"
 import {
   Tooltip,
@@ -66,6 +67,14 @@ import {
   getGtmAuditRecommendation,
   isGtmAuditType,
 } from "@/lib/gtm-audit-playbook"
+import {
+  clearCmsConnection,
+  cmsPlatformLabel,
+  loadCmsConnection,
+  saveCmsConnection,
+  type CmsConnectionState,
+} from "@/lib/audit-cms-connection"
+import { AuditCmsConnectDialog } from "@/components/audit-cms-connect-dialog"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -367,6 +376,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
   const [pendingHeal, setPendingHeal] = useState<null | { categories: string[]; issueTypes: string[]; url: string }>(null)
   const [healTechnicalFixSnippets, setHealTechnicalFixSnippets] = useState<string[]>([])
   const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
+  const [cmsConnection, setCmsConnection] = useState<CmsConnectionState | null>(null)
+  const [cmsDialogOpen, setCmsDialogOpen] = useState(false)
+  const [runPrepareAfterCmsConnect, setRunPrepareAfterCmsConnect] = useState(false)
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     expectedContexts: Set<string>
@@ -398,6 +410,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       ).toLowerCase(),
     [auditData?.technical_details]
   )
+
+  const cmsConnected = cmsConnection != null
+
+  useEffect(() => {
+    setCmsConnection(loadCmsConnection(projectId))
+  }, [projectId])
 
   const getIssueTypesFromRows = React.useCallback((rows: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
     const types = new Set<string>()
@@ -1645,6 +1663,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     [urlGroups, johariFilter],
   )
 
+  const allHealableIssueEntries = React.useMemo(
+    () => collectHealableIssueEntries(urlGroups, "all"),
+    [urlGroups],
+  )
+
   const allHealableRowsSelected = React.useMemo(() => {
     if (healableIssueEntries.length === 0) return false
     for (const e of healableIssueEntries) {
@@ -1687,6 +1710,55 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] || "__all__"
     openHealConfirm(healUrl, categoriesToHeal, rows)
   }, [selectedIssuesByUrl, projectId, openHealConfirm])
+
+  const applyPrepareForAutoHealSelection = React.useCallback(() => {
+    if (allHealableIssueEntries.length === 0) return
+    setJohariFilter("all")
+    setSelectedIssuesByUrl((prev) => {
+      const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
+      allHealableIssueEntries.forEach(({ url, key, row }) => {
+        const perUrl = { ...(next[url] || {}) }
+        perUrl[key] = row
+        next[url] = perUrl
+      })
+      return next
+    })
+    const allUrls = urlGroups
+      .map((g) => String(g.url || "").trim())
+      .filter(Boolean)
+    if (allUrls.length > 0) {
+      setExpandedUrls(new Set(allUrls))
+    }
+  }, [allHealableIssueEntries, urlGroups])
+
+  const handlePrepareForAutoHeal = React.useCallback(() => {
+    if (!cmsConnected) {
+      setRunPrepareAfterCmsConnect(true)
+      setCmsDialogOpen(true)
+      return
+    }
+    applyPrepareForAutoHealSelection()
+  }, [cmsConnected, applyPrepareForAutoHealSelection])
+
+  const handleCmsConnected = React.useCallback(
+    (connection: CmsConnectionState) => {
+      saveCmsConnection(projectId, connection)
+      setCmsConnection(connection)
+      setCmsDialogOpen(false)
+      if (runPrepareAfterCmsConnect) {
+        setRunPrepareAfterCmsConnect(false)
+        applyPrepareForAutoHealSelection()
+      }
+    },
+    [projectId, runPrepareAfterCmsConnect, applyPrepareForAutoHealSelection]
+  )
+
+  const handleCmsDisconnect = React.useCallback(() => {
+    clearCmsConnection(projectId)
+    setCmsConnection(null)
+    setSelectedIssuesByUrl({})
+    setRunPrepareAfterCmsConnect(false)
+  }, [projectId])
 
   // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
@@ -1908,6 +1980,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
         <ArrowLeft className="mr-2 h-4 w-4" />
         Back to Dashboard
       </Button>
+
+      <AuditCmsConnectDialog
+        open={cmsDialogOpen}
+        onOpenChange={(open) => {
+          setCmsDialogOpen(open)
+          if (!open) setRunPrepareAfterCmsConnect(false)
+        }}
+        existingConnection={cmsConnection}
+        onConnected={handleCmsConnected}
+        onDisconnect={handleCmsDisconnect}
+      />
 
       <AlertDialog
         open={healConfirmOpen}
@@ -2137,7 +2220,47 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           <CardTitle className="text-lg">Issue List</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
-          <div className="rounded-lg border border-gray-200 bg-white p-3">
+          <div className="rounded-lg border border-gray-200 bg-white p-3 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
+              <div className="max-w-xl space-y-1">
+                <p className="text-xs text-gray-600">
+                  {cmsConnected
+                    ? "CMS is connected. Select issues and use Auto Heal, or prepare all healable issues in one step."
+                    : "Connect your CMS to enable Auto Heal. Choose WordPress or Drupal and enter site credentials."}
+                </p>
+                {cmsConnected && cmsConnection ? (
+                  <p className="flex items-center gap-1.5 text-xs font-medium text-green-700">
+                    <CheckCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
+                    Connected to {cmsPlatformLabel(cmsConnection.platform)}
+                    <button
+                      type="button"
+                      className="ml-1 text-indigo-600 underline hover:text-indigo-800"
+                      onClick={() => setCmsDialogOpen(true)}
+                    >
+                      Manage
+                    </button>
+                  </p>
+                ) : null}
+              </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                disabled={!cmsConnected && allHealableIssueEntries.length === 0}
+                title={
+                  cmsConnected
+                    ? allHealableIssueEntries.length === 0
+                      ? "No Mistracked or Dark Data issues to prepare"
+                      : `Select all ${allHealableIssueEntries.length} healable issue(s) and expand URLs for review`
+                    : "Connect a CMS platform to enable Auto Heal"
+                }
+                onClick={handlePrepareForAutoHeal}
+              >
+                <Sparkles className="h-3.5 w-3.5" aria-hidden />
+                {cmsConnected ? "Prepare for Auto Heal" : "Connect CMS for Auto Heal"}
+              </Button>
+            </div>
             <div className="grid gap-3 md:grid-cols-5">
               {([
                 { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
@@ -2181,28 +2304,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
             <Button variant="outline" size="sm" onClick={toggleAllUrls}>
               {areAllExpanded ? "Collapse All" : "Expand All"}
             </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={healableIssueEntries.length === 0}
-              onClick={allHealableRowsSelected ? clearAllHealableSelections : selectAllHealableIssues}
-            >
-              {allHealableRowsSelected ? "Deselect All" : "Select All"}
-            </Button>
-            {allHealableRowsSelected ? (
-              <div className="relative overflow-hidden rounded-md animate-button-bounce">
+            {cmsConnected ? (
+              <>
                 <Button
-                  type="button"
+                  variant="outline"
                   size="sm"
-                  className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform disabled:opacity-50 disabled:pointer-events-none"
-                  disabled={!projectId}
-                  title={projectId ? "Open auto-heal for all selected issues" : "Project is required"}
-                  onClick={handleToolbarHealNow}
+                  disabled={healableIssueEntries.length === 0}
+                  onClick={allHealableRowsSelected ? clearAllHealableSelections : selectAllHealableIssues}
                 >
-                  Auto Heal All
+                  {allHealableRowsSelected ? "Deselect All" : "Select All"}
                 </Button>
-                <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
-              </div>
+                {allHealableRowsSelected ? (
+                  <div className="relative overflow-hidden rounded-md animate-button-bounce">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform disabled:opacity-50 disabled:pointer-events-none"
+                      disabled={!projectId}
+                      title={projectId ? "Open auto-heal for all selected issues" : "Project is required"}
+                      onClick={handleToolbarHealNow}
+                    >
+                      Auto Heal All
+                    </Button>
+                    <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
+                  </div>
+                ) : null}
+              </>
             ) : null}
           </div>
 
@@ -2323,8 +2450,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             {/* <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Impact</th>
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Recommendation</th> */}
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[180px]">Technical Fix</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">Select</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[96px]">Action</th>
+                            {cmsConnected ? (
+                              <>
+                                <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">Select</th>
+                                <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[96px]">Action</th>
+                              </>
+                            ) : null}
                           </tr>
                         </thead>
                         <tbody>
@@ -2539,84 +2670,88 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-2 py-3 align-top">
-                                    {showSelectCheckbox ? (
-                                      <input
-                                        type="checkbox"
-                                        className="h-4 w-4"
-                                        aria-label="Select issue"
-                                        checked={!!selectedIssuesByUrl[ug.url]?.[rowKey]}
-                                        onChange={(e) => {
-                                          const checked = e.target.checked
-                                          setCategorySelectionAcrossAudit(String(row.category || ""), checked)
-                                        }}
-                                      />
-                                    ) : (
-                                      <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
-                                    )}
-                                  </td>
-                                  <td className="px-4 py-3 align-top">
-                                    {showHealNow ? (
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        className="h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap"
-                                        disabled={
-                                          !projectId ||
-                                          !selectedIssuesByUrl[ug.url]?.[rowKey]
-                                        }
-                                        title={
-                                          !projectId
-                                            ? "Project is required"
-                                            : !selectedIssuesByUrl[ug.url]?.[rowKey]
-                                              ? "Select the checkbox in this row to enable Auto Heal Now"
-                                              : `Open goals for this issue category: ${row.category || "—"}`
-                                        }
-                                        onClick={() => {
-                                          if (
-                                            !projectId ||
-                                            !selectedIssuesByUrl[ug.url]?.[rowKey]
-                                          ) {
-                                            return
-                                          }
-                                          const selectedRows = Object.values(selectedIssuesByUrl).flatMap((m) =>
-                                            Object.values(m || {})
-                                          )
-                                          const selectedCategories = Array.from(
-                                            new Set(selectedRows.map((r) => r.category).filter(Boolean))
-                                          )
-                                          const categoriesToHeal =
-                                            selectedCategories.length > 0 ? selectedCategories : [row.category].filter(Boolean)
-                                          const rowsForTypes =
-                                            selectedRows.length > 0
-                                              ? selectedRows
-                                              : [
-                                                  {
-                                                    category: row.category,
-                                                    scenario_id: row.scenario_id,
-                                                    scenario_title: row.scenario_title,
-                                                    details: row.raw_details || row.details,
-                                                    status: row.status,
-                                                    evidence: row.evidence,
-                                                    recommendation: row.recommendation,
-                                                  },
-                                                ]
-                                          openHealConfirm(ug.url, categoriesToHeal, rowsForTypes)
-                                        }}
-                                      >
-                                        Auto Heal Now
-                                      </Button>
-                                    ) : (
-                                      <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
-                                    )}
-                                  </td>
+                                  {cmsConnected ? (
+                                    <>
+                                      <td className="px-2 py-3 align-top">
+                                        {showSelectCheckbox ? (
+                                          <input
+                                            type="checkbox"
+                                            className="h-4 w-4"
+                                            aria-label="Select issue"
+                                            checked={!!selectedIssuesByUrl[ug.url]?.[rowKey]}
+                                            onChange={(e) => {
+                                              const checked = e.target.checked
+                                              setCategorySelectionAcrossAudit(String(row.category || ""), checked)
+                                            }}
+                                          />
+                                        ) : (
+                                          <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
+                                        )}
+                                      </td>
+                                      <td className="px-4 py-3 align-top">
+                                        {showHealNow ? (
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className="h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap"
+                                            disabled={
+                                              !projectId ||
+                                              !selectedIssuesByUrl[ug.url]?.[rowKey]
+                                            }
+                                            title={
+                                              !projectId
+                                                ? "Project is required"
+                                                : !selectedIssuesByUrl[ug.url]?.[rowKey]
+                                                  ? "Select the checkbox in this row to enable Auto Heal Now"
+                                                  : `Open goals for this issue category: ${row.category || "—"}`
+                                            }
+                                            onClick={() => {
+                                              if (
+                                                !projectId ||
+                                                !selectedIssuesByUrl[ug.url]?.[rowKey]
+                                              ) {
+                                                return
+                                              }
+                                              const selectedRows = Object.values(selectedIssuesByUrl).flatMap((m) =>
+                                                Object.values(m || {})
+                                              )
+                                              const selectedCategories = Array.from(
+                                                new Set(selectedRows.map((r) => r.category).filter(Boolean))
+                                              )
+                                              const categoriesToHeal =
+                                                selectedCategories.length > 0 ? selectedCategories : [row.category].filter(Boolean)
+                                              const rowsForTypes =
+                                                selectedRows.length > 0
+                                                  ? selectedRows
+                                                  : [
+                                                      {
+                                                        category: row.category,
+                                                        scenario_id: row.scenario_id,
+                                                        scenario_title: row.scenario_title,
+                                                        details: row.raw_details || row.details,
+                                                        status: row.status,
+                                                        evidence: row.evidence,
+                                                        recommendation: row.recommendation,
+                                                      },
+                                                    ]
+                                              openHealConfirm(ug.url, categoriesToHeal, rowsForTypes)
+                                            }}
+                                          >
+                                            Auto Heal Now
+                                          </Button>
+                                        ) : (
+                                          <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
+                                        )}
+                                      </td>
+                                    </>
+                                  ) : null}
                                 </tr>
                               )
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={10} className="px-4 py-3">
+                                    <td colSpan={cmsConnected ? 8 : 6} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios
