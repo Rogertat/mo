@@ -1491,6 +1491,8 @@ class AnalyticsTestRunner:
                 "scenario_title": "Duplicate GA4 events via GTM",
                 "status": "WARN",
                 "evidence": dup_ev[:30],
+                "details": "Some GA4 events are firing more than once per page load.",
+                "ui_details": "On this page load, more than one call is occurring for the same event.",
                 "recommendation": "Review GTM triggers to avoid firing the same GA4 event multiple times per page load.",
             })
 
@@ -1525,6 +1527,8 @@ class AnalyticsTestRunner:
                     f'{e.get("eventName")} on {e.get("pageUrl")} (no ep.* parameters)'
                     for e in bare[:20]
                 ],
+                "details": "Some GA4 events fire without custom event parameters (ep.*).",
+                "ui_details": "On this page load call, the custom event parameter is missing.",
                 "recommendation": "Add meaningful ep.* parameters (e.g., ep.value, ep.item_id, ep.form_id) to non-page_view events.",
             })
 
@@ -1535,6 +1539,8 @@ class AnalyticsTestRunner:
                 "scenario_title": "Multiple GA4 properties via GTM",
                 "status": "WARN",
                 "evidence": [f"Measurement IDs: {', '.join(sorted(measurement_ids))}"],
+                "details": "Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
+                "ui_details": "On this page load, more than one measurement ID is in use.",
                 "recommendation": "Confirm multiple GA4 properties are intentional; otherwise consolidate or scope per domain/environment.",
             })
 

@@ -4232,6 +4232,7 @@ class AdvancedAnalyticsAuditEngine:
                 "status": "WARN",
                 "evidence": dup_evidence,
                 "details": f"[{page_label}] Some GA4 events are firing more than once per page load.",
+                "ui_details": "On this page load, more than one call is occurring for the same event.",
                 "recommendation": "Review GTM triggers for the reported events and ensure each event fires only once per page load unless intentional.",
             })
 
@@ -4270,6 +4271,7 @@ class AdvancedAnalyticsAuditEngine:
                     for e in bare_events
                 ][:10],
                 "details": f"[{page_label}] Some GA4 events fire without custom event parameters (ep.*), limiting reporting detail.",
+                "ui_details": "On this page load call, the custom event parameter is missing.",
                 "recommendation": "Add meaningful ep.* parameters (e.g., ep.value, ep.item_id, ep.form_id) to non-page_view events so GA4 reports have useful context.",
             })
 
@@ -4281,6 +4283,7 @@ class AdvancedAnalyticsAuditEngine:
                 "status": "WARN",
                 "evidence": [f"Measurement IDs: {', '.join(sorted(measurement_ids))}"],
                 "details": f"[{page_label}] Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
+                "ui_details": "On this page load, more than one measurement ID is in use.",
                 "recommendation": "Confirm that using multiple GA4 properties is intentional. If not, consolidate to a single property or scope each property to specific domains/environments.",
             })
 

@@ -56,6 +56,7 @@ import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 import {
   enrichAuditRow,
   extractGoalMetricsFromProject,
+  getAuditDetailDisplay,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
@@ -334,7 +335,11 @@ function collectHealableIssueEntries(
             category: catName,
             scenario_id: scenarioId,
             scenario_title: it.scenario_title as string | undefined,
-            details: String((it.ui_details as string | undefined) || (it.details as string | undefined) || ""),
+            details: getAuditDetailDisplay(
+              it.scenario_id as string | undefined,
+              it.ui_details as string | undefined,
+              it.details as string | undefined
+            ),
             status: status,
           },
         })
@@ -1571,7 +1576,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                   category: categoryToToggle,
                   scenario_id: it.scenario_id,
                   scenario_title: it.scenario_title,
-                  details: (it.ui_details || it.details || "").toString(),
+                  details: getAuditDetailDisplay(it.scenario_id, it.ui_details, it.details),
                   status: it.status,
                 }
               }
@@ -1849,7 +1854,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
           scenario_id: it.scenario_id,
           scenario_title: it.scenario_title,
           status: it.status,
-          details: (it.ui_details || it.details || "").toString(),
+          details: getAuditDetailDisplay(it.scenario_id, it.ui_details, it.details),
         }))
       )
     )
@@ -2311,12 +2316,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                         <thead>
                           <tr className="border-b border-gray-200 bg-gray-50">
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Interaction Type</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Interaction</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Error</th>
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Metadata</th>
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Issue Type</th>
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[160px]">Detail</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Impact</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Recommendation</th>
+                            {/* <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Impact</th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Recommendation</th> */}
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[180px]">Technical Fix</th>
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">Select</th>
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[96px]">Action</th>
@@ -2331,7 +2336,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 scenario_id: it.scenario_id,
                                 scenario_title: it.scenario_title,
                                 status: it.status,
-                                details: (it.ui_details || it.details || '').toString(),
+                                details: getAuditDetailDisplay(it.scenario_id, it.ui_details, it.details),
                                 raw_details: (it.details || '').toString(),
                                 evidence: Array.isArray(it.evidence) ? it.evidence : [],
                                 recommendation: (it.recommendation || '').toString(),
@@ -2363,7 +2368,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                             return (
                               <>
                                 {pageRows.map((row: any, rIdx: number) => {
-                              const impact = getScenarioImpact(
+                              {/* const impact = getScenarioImpact(
                                 row.category,
                                 row.scenario_id,
                                 row.status,
@@ -2376,7 +2381,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 row.status,
                                 row.recommendation,
                                 row.scenario_title,
-                              )
+                              ) */}
                               const status = String(row.status || '').toUpperCase()
                               const rowKey = String(row.key || `${row.category}::${row.scenario_id || `${row.scenario_title || "row"}-${rIdx}`}`)
                               const statusClass =
@@ -2481,7 +2486,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-4 py-3 align-top">
+                                  {/* <td className="px-4 py-3 align-top">
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
@@ -2508,7 +2513,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
-                                  </td>
+                                  </td> */}
                                   <td className="px-2 py-3 align-top">
                                     <TooltipProvider>
                                       <Tooltip>

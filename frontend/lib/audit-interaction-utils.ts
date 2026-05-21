@@ -42,6 +42,45 @@ const VIDEO_SCENARIO_RE = /video/i
 const SEARCH_SCENARIO_RE = /search/i
 const INTERNAL_CAMPAIGN_RE = /internal.?campaign|internalcampaign/i
 
+/** Plain-language Detail column copy for known GA4 page-load scenarios. */
+const AUDIT_DETAIL_UI_BY_SCENARIO: Record<string, string> = {
+  ga4_events_without_parameters:
+    "On this page load call, the custom event parameter is missing.",
+  ga4_multiple_properties:
+    "On this page load, more than one measurement ID is in use.",
+  ga4_duplicate_events:
+    "On this page load, more than one call is occurring for the same event.",
+}
+
+/** Detail text shown in the audit results table (prefers ui_details, then scenario copy). */
+export function getAuditDetailDisplay(
+  scenarioId?: string,
+  uiDetails?: string,
+  details?: string
+): string {
+  const ui = String(uiDetails || "").trim()
+  if (ui) return ui
+
+  const id = String(scenarioId || "").trim().toLowerCase()
+  const mapped = AUDIT_DETAIL_UI_BY_SCENARIO[id]
+  if (mapped) return mapped
+
+  const det = String(details || "").trim()
+  if (!det) return "—"
+
+  if (id === "ga4_events_without_parameters" && /custom event parameters|ep\.\*/i.test(det)) {
+    return AUDIT_DETAIL_UI_BY_SCENARIO.ga4_events_without_parameters
+  }
+  if (id === "ga4_multiple_properties" && /measurement ID/i.test(det)) {
+    return AUDIT_DETAIL_UI_BY_SCENARIO.ga4_multiple_properties
+  }
+  if (id === "ga4_duplicate_events" && /more than once|duplicate/i.test(det)) {
+    return AUDIT_DETAIL_UI_BY_SCENARIO.ga4_duplicate_events
+  }
+
+  return det
+}
+
 /** Parse `CTA "Label"` or similar from audit details/evidence. */
 export function parseInteractionLabel(
   details?: string,
@@ -72,6 +111,21 @@ export function parseInteractionLabel(
   return "Issue"
 }
 
+function isPageLoadAudit(scenarioId: string, category: string): boolean {
+  return (
+    scenarioId.startsWith("ga4_") ||
+    scenarioId === "gtm_tag_presence" ||
+    scenarioId === "gtm_library_validation" ||
+    scenarioId === "gtm_error_detection" ||
+    category.includes("tag presence") ||
+    category.includes("library validation") ||
+    category.includes("error detection") ||
+    category.includes("tracking stability") ||
+    category.includes("tag firing behavior")
+  )
+}
+
+/** User-facing interaction bucket for the audit results table (not audit category names). */
 export function deriveInteractionType(
   scenarioId?: string,
   category?: string,
@@ -82,34 +136,20 @@ export function deriveInteractionType(
   const title = String(scenarioTitle || "").toLowerCase()
   const blob = `${id} ${cat} ${title}`
 
-  // Platform/implementation audits: avoid vague fallback "Interaction"
-  // when a row is about tag presence / library validation / stability / errors.
-  if (id === "gtm_tag_presence" || cat.includes("tag presence")) return "Tag Presence"
-  if (id === "gtm_library_validation" || cat.includes("library validation")) return "Library"
-  if (id === "gtm_error_detection" || cat.includes("error detection")) return "Error"
-  if (cat.includes("tracking stability")) return "Stability"
-  if (cat.includes("tag firing behavior")) return "Firing"
-
-  // GA4/GTM behavior & configuration checks are not user interactions (click/scroll),
-  // but they should never fall back to the vague "Interaction" type in the UI.
-  if (id.startsWith("ga4_")) {
-    if (id.includes("duplicate")) return "GA4 — Event firing"
-    if (id.includes("without_parameters") || id.includes("missing")) return "GA4 — Event quality"
-    if (id.includes("multiple_properties") || id.includes("property")) return "GA4 — Configuration"
-    if (id.includes("page_view") || id.includes("coverage")) return "GA4 — Coverage"
-    return "GA4"
-  }
-
   if (FORM_SCENARIO_RE.test(blob)) return "Form"
   if (SCROLL_SCENARIO_RE.test(blob)) return "Scroll"
   if (VIDEO_SCENARIO_RE.test(blob)) return "Video"
   if (SEARCH_SCENARIO_RE.test(blob)) return "Search"
-  if (INTERNAL_CAMPAIGN_RE.test(blob)) return "Click"
-  if (CTA_SCENARIO_RE.test(blob) || cat.includes("interaction")) return "Click"
   if (/hover/i.test(blob)) return "Hover"
+  if (INTERNAL_CAMPAIGN_RE.test(blob)) return "Click"
+  if (CTA_SCENARIO_RE.test(blob) || cat.includes("interaction tracking")) return "Click"
   if (/click|button|link|cta/i.test(blob)) return "Click"
   if (cat.includes("form")) return "Form"
-  return "Interaction"
+
+  if (isPageLoadAudit(id, cat)) return "Page Load"
+  if (id.startsWith("gtm_")) return "Page Load"
+
+  return "Page Load"
 }
 
 function parseHrefFromText(...parts: string[]): string | undefined {

@@ -2,6 +2,7 @@ import {
   deriveInteractionType,
   enrichAuditRow,
   extractGoalMetricsFromProject,
+  getAuditDetailDisplay,
   parseInteractionLabel,
   buildClickMetadataSummary,
   buildTechnicalFixSnippet,
@@ -53,39 +54,61 @@ describe("audit-interaction-utils", () => {
     expect(out).toContain("dataLayer.push")
   })
 
+  it("returns plain-language detail for GA4 page-load scenarios", () => {
+    expect(
+      getAuditDetailDisplay(
+        "ga4_events_without_parameters",
+        undefined,
+        "[site] Some GA4 events fire without custom event parameters (ep.*)"
+      )
+    ).toBe("On this page load call, the custom event parameter is missing.")
+    expect(
+      getAuditDetailDisplay(
+        "ga4_multiple_properties",
+        undefined,
+        "[site] Multiple distinct GA4 measurement IDs detected"
+      )
+    ).toBe("On this page load, more than one measurement ID is in use.")
+    expect(
+      getAuditDetailDisplay(
+        "ga4_duplicate_events",
+        undefined,
+        "[site] Some GA4 events are firing more than once per page load."
+      )
+    ).toBe("On this page load, more than one call is occurring for the same event.")
+    expect(getAuditDetailDisplay("ga4_duplicate_events", "Custom UI copy", "legacy")).toBe(
+      "Custom UI copy"
+    )
+  })
+
   it("derives Click for gtm cta scenarios", () => {
     expect(
       deriveInteractionType("gtm_cta_tracking_missing", "Interaction Tracking Audit", "")
     ).toBe("Click")
   })
 
-  it("derives GA4 types for ga4_* scenarios (no generic Interaction)", () => {
+  it("derives Page Load for ga4_* and platform audit rows", () => {
     expect(deriveInteractionType("ga4_events_without_parameters", "Tag Firing Behavior", "")).toBe(
-      "GA4 — Event quality"
+      "Page Load"
     )
-    expect(deriveInteractionType("ga4_multiple_properties", "Tag Presence Audit", "")).toBe(
-      "GA4 — Configuration"
-    )
-    expect(deriveInteractionType("ga4_duplicate_events", "Tag Firing Behavior", "")).toBe(
-      "GA4 — Event firing"
-    )
-    expect(deriveInteractionType("ga4_page_view_coverage", "Tag Presence Audit", "")).toBe(
-      "GA4 — Coverage"
-    )
-  })
-
-  it("derives platform audit types for tag/library/error/stability rows", () => {
+    expect(deriveInteractionType("ga4_multiple_properties", "Tag Presence Audit", "")).toBe("Page Load")
+    expect(deriveInteractionType("ga4_duplicate_events", "Tag Firing Behavior", "")).toBe("Page Load")
+    expect(deriveInteractionType("ga4_page_view_coverage", "Tag Presence Audit", "")).toBe("Page Load")
     expect(deriveInteractionType("gtm_tag_presence", "Tag Presence Audit", "GTM Tag Presence Audit")).toBe(
-      "Tag Presence"
+      "Page Load"
     )
     expect(
       deriveInteractionType("gtm_library_validation", "Library Validation", "GTM Library Validation")
-    ).toBe("Library")
+    ).toBe("Page Load")
     expect(deriveInteractionType("gtm_error_detection", "Error Detection", "GTM / GA4 Error Detection")).toBe(
-      "Error"
+      "Page Load"
     )
-    expect(deriveInteractionType("anything", "Tracking Stability Audit", "Tracking stability")).toBe("Stability")
-    expect(deriveInteractionType("anything", "Tag Firing Behavior", "Excessive firing")).toBe("Firing")
+    expect(deriveInteractionType("anything", "Tracking Stability Audit", "Tracking stability")).toBe("Page Load")
+    expect(deriveInteractionType("anything", "Tag Firing Behavior", "Excessive firing")).toBe("Page Load")
+  })
+
+  it("derives Hover when scenario mentions hover", () => {
+    expect(deriveInteractionType("gtm_hover_tracking", "Interaction Tracking Audit", "CTA hover")).toBe("Hover")
   })
 
   it("builds technical fix from goals metrics", () => {
