@@ -26,6 +26,7 @@ except ImportError:
     crawl_page = None
 from services.audit_issue_counting import count_ui_aligned_total_issues
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
+from services.playwright_audit_browser import get_chromium_launch_args
 
 logger = logging.getLogger(__name__)
 
@@ -605,19 +606,13 @@ class ComprehensiveAuditService:
                     shared_playwright = await async_playwright().start()
                     shared_browser = await shared_playwright.chromium.launch(
                         headless=True,  # Headless mode enabled for production
-                        args=[
-                            '--ignore-certificate-errors',
-                            '--ignore-certificate-errors-spki-list',
-                            '--disable-web-security',
-                            '--disable-features=IsolateOrigins,site-per-process',
-                        ]
+                        args=get_chromium_launch_args(),
                     )
-                    shared_context = await shared_browser.new_context(
-                        ignore_https_errors=True,
-                        user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                        viewport={'width': 1920, 'height': 1080}
+                    # Per-URL runs create their own stealth context in AdvancedAnalyticsAuditEngine.
+                    shared_context = None
+                    audit_logger.info(
+                        "Shared browser launched successfully (stealth applied per URL context)"
                     )
-                    audit_logger.info("Shared browser launched successfully")
                     
                     # Create semaphore to limit concurrent pages (3-5 max)
                     semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
