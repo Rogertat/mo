@@ -5,89 +5,89 @@
 
 const GTM_SCENARIO_IMPACT: Record<string, string> = {
   gtm_tag_presence:
-    'Total Governance Failure: without GTM script, no marketing or analytics tags can load, causing complete page-level data blackout.',
+    'Without the Google Tag Manager script on the page, your marketing and analytics tags will not run, so you will not get data from this page.',
   gtm_library_validation:
-    'Initialization Failure: broken dataLayer or GTM runtime causes business events to be missed or delayed.',
+    'If tracking does not start correctly, important user actions may be missed or recorded late.',
   ga4_page_view_coverage:
-    'Traffic Blindness: baseline visit measurement breaks, so traffic and source reporting cannot be trusted.',
+    'Without page view tracking, you cannot reliably see how many people visited or where they came from.',
   gtm_error_detection:
-    'Data Quality Risk: console errors can silently break tracking and corrupt decision-making data.',
+    'Errors in the browser can break tracking without you noticing, so your reports may be incomplete or wrong.',
   gtm_form_start:
-    'Lead Attrition Mystery: without form_start tracking, you cannot measure starts versus drop-offs.',
+    'Without form-start tracking, you cannot see how many people began a form versus how many gave up.',
   gtm_cta_tracking:
-    'Conversion Blindness: critical CTA actions happen off the books, so true ROI cannot be calculated.',
+    'Important button clicks may not be counted, so you cannot measure real conversions or return on investment.',
   gtm_cta_tracking_missing:
-    'Funnel Invisibility: missing CTA trigger setup hides which specific buttons drive business value.',
+    'Some buttons are not set up to be tracked, so you will not know which ones users actually click.',
   gtm_cta_tracking_unknown_event:
-    'Reporting Devaluation: CTA event fired with weak naming, reducing actionability in reporting.',
+    'Button clicks are tracked with unclear names, which makes reports harder to read and act on.',
   gtm_cta_tracking_delayed_collect:
-    'Conversion Blindness: click intent is detected but delayed/blocked collection breaks attribution.',
+    'Clicks are noticed but sent late or blocked, which makes it harder to tie actions back to the right visit.',
   gtm_cta_scroll_event_name_mismatch:
-    'Metric Pollution: CTA intent is mislabeled as scroll, distorting interaction metrics.',
+    'Button clicks are being counted as scroll activity, which mixes up your interaction numbers.',
   ga4_business_events_presence:
-    'Bottom-Line Mystery: missing business events prevent reliable measurement of revenue outcomes.',
+    'Key actions like purchases or sign-ups may not be measured, so you cannot clearly see business results.',
   ga4_duplicate_events:
-    'Metric Inflation: duplicate event firing overstates performance and leads to over-investment.',
+    'The same action may be counted more than once, which inflates your numbers and can lead to wrong decisions.',
   ga4_events_without_parameters:
-    'Reporting Devaluation: events fire without context parameters, limiting insight quality.',
+    'Events are recorded without enough detail, so you cannot tell what the user actually did.',
   ga4_multiple_properties:
-    'Data Fragmentation: multiple GA4 properties split journey data and weaken source-of-truth reporting.',
+    'Data is sent to more than one analytics account, which splits the full picture of the user journey.',
   scroll_depth_tracking:
-    'Completion Rate Blindness: missing depth milestones hides whether users consume key content sections.',
+    'You cannot see how far users scroll, so you do not know whether they reached important content on the page.',
   page404_error_tagging:
-    'Revenue Leakage: broken journeys remain undetected, causing avoidable abandonment.',
+    'Broken or missing pages are not tracked, so you may miss where users hit dead ends and leave.',
   button_click_tracking:
-    'Conversion Blindness: you cannot prove which CTAs drive revenue or where intent is lost.',
+    'Button clicks are not fully tracked, so you cannot show which calls-to-action drive results.',
 }
 
 const GTM_SCENARIO_RECOMMENDATION: Record<string, Partial<Record<'PASS' | 'WARN' | 'FAIL' | 'INFO', string>>> = {
   gtm_tag_presence: {
-    FAIL: 'Install the GTM container snippet on every template and publish the container before validating in Tag Assistant.',
-    WARN: 'Confirm the GTM container loads on this page; partial loads often mean tag blocking or wrong container ID.',
+    FAIL: 'Add the Google Tag Manager code to every page template, publish the container, then test the page in Preview mode.',
+    WARN: 'Check that Google Tag Manager loads on this page. If it only loads sometimes, an ad blocker or wrong container ID may be the cause.',
   },
   gtm_library_validation: {
-    FAIL: 'Implement window.dataLayer = window.dataLayer || [] before the GTM snippet and ensure google_tag_manager is available after load.',
-    WARN: 'Review GTM initialization timing; defer non-critical pushes until dataLayer and GTM runtime are ready.',
+    FAIL: 'Set up the data layer before the GTM code loads, and confirm GTM is available after the page finishes loading.',
+    WARN: 'Check when tracking starts on the page. Wait until GTM is ready before sending non-essential events.',
   },
   ga4_page_view_coverage: {
-    FAIL: 'Ensure GA4 page_view fires for this template via GTM triggers (History Change or DOM Ready as appropriate).',
-    PASS: 'Keep GA4 page_view firing consistently on this page.',
+    FAIL: 'Set up Google Analytics so a page view is recorded when this page loads or when the user navigates to it.',
+    PASS: 'Keep page view tracking working on every visit to this page.',
   },
   gtm_error_detection: {
-    FAIL: 'Investigate and fix GTM/GA4 console errors before relying on analytics data; republish after fixes.',
-    WARN: 'Review GTM/GA4 console warnings and clean up non-critical issues to improve tracking robustness.',
-    PASS: 'Keep monitoring browser console for GTM/GA4 errors during deployments.',
+    FAIL: 'Fix tracking errors shown in the browser console before you trust the data, then publish your GTM changes again.',
+    WARN: 'Review warnings in the browser console and fix minor issues so tracking stays reliable.',
+    PASS: 'Continue checking the browser console for tracking errors after each release.',
   },
   gtm_form_start: {
-    FAIL: 'Add a GTM form_start trigger (or equivalent GA4 event) on form focus/submit start for this page.',
-    WARN: 'Validate form_start fires once per form attempt and includes form_id or page context in ep.* parameters.',
+    FAIL: 'Track when a user starts a form (for example on first click or focus) and send that as an event to Google Analytics.',
+    WARN: 'Make sure form-start fires once per attempt and includes useful details such as which form or which page it was on.',
   },
   gtm_cta_tracking: {
-    FAIL: 'Configure GTM click triggers and GA4 events for primary CTAs on this page; validate in Tag Assistant.',
-    WARN: 'Review CTA trigger conditions and event names so each important button maps to a distinct GA4 event.',
+    FAIL: 'Set up click tracking for your main buttons and send clear event names to Google Analytics, then test in Preview mode.',
+    WARN: 'Review your button tracking so each important button has its own clear event name in analytics.',
   },
   gtm_cta_tracking_missing: {
-    FAIL: 'Create GTM triggers for untracked CTAs reported in the audit and map them to named GA4 events.',
+    FAIL: 'Add tracking for the buttons listed in this audit and give each one a clear name in Google Analytics.',
   },
   scroll_depth_tracking: {
-    FAIL: 'Configure GA4 scroll events at 25/50/75/100% milestones (or equivalent ep.label values) via GTM.',
-    WARN: 'Scroll tracking is present but milestones are incomplete; align ep.label or event names with standard depth percentages.',
+    FAIL: 'Track scroll depth at 25%, 50%, 75%, and 100% of the page so you can see how far users read.',
+    WARN: 'Scroll tracking exists but not all depth levels are covered. Add the missing milestones (25%, 50%, 75%, 100%).',
   },
   ga4_duplicate_events: {
-    WARN: 'Review GTM triggers for the reported events and ensure each event fires only once per page load unless intentional.',
+    WARN: 'Check your tag setup so each event fires only once per page visit, unless you deliberately want duplicates.',
   },
   ga4_events_without_parameters: {
-    WARN: 'Add meaningful ep.* parameters (e.g., ep.value, ep.item_id, ep.form_id) to non-page_view events so GA4 reports have useful context.',
+    WARN: 'Add useful details to each event (such as value, product ID, or form name) so reports explain what happened.',
   },
   ga4_multiple_properties: {
-    WARN: 'Confirm that using multiple GA4 properties is intentional. If not, consolidate to a single property or scope each property to specific domains/environments.',
+    WARN: 'Confirm you meant to send data to more than one analytics account. If not, use one account or separate them by site or environment.',
   },
   ga4_business_events_presence: {
-    INFO: 'Configure GTM to send key business events (e.g., add_to_cart, purchase, form_submit) to GA4 from this page.',
-    PASS: 'Verify that all key conversion and engagement events for this page are mapped correctly to GA4.',
+    INFO: 'Set up tracking for important business actions on this page, such as add to cart, purchase, or form submit.',
+    PASS: 'Confirm that all key conversion and engagement actions on this page are tracked correctly in Google Analytics.',
   },
   page404_error_tagging: {
-    FAIL: 'Fire a dedicated GA4 event (or page_view with error context) on 404 templates via GTM.',
+    FAIL: 'Send a dedicated event when users land on a 404 or error page so you can spot broken links and dead ends.',
   },
 }
 

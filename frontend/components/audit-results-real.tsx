@@ -60,6 +60,11 @@ import {
 } from "@/lib/audit-interaction-utils"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
+import {
+  getGtmAuditImpact,
+  getGtmAuditRecommendation,
+  isGtmAuditType,
+} from "@/lib/gtm-audit-playbook"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -169,7 +174,7 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   page404_error_tagging: 'Revenue Leakage: broken journeys remain undetected, causing avoidable abandonment.',
   pagename_detection: 'Reporting Chaos: data collapses into generic buckets, hiding page-level performance.',
   rsid_detection: 'Decision-Making Risk: data can land in wrong suites, leading to false strategic conclusions.',
-  scroll_depth_tracking: 'Completion Rate Blindness: missing depth milestones hides whether users consume key content sections.',
+  scroll_depth_tracking: 'You cannot see how far users scroll, so you do not know whether they reached important content on the page.',
   multiple_server_calls: 'Metric Inflation: duplicate calls overstate traffic and conversion, corrupting KPIs.',
   default_analytics_code: 'Total Insight Blackout: core measurement is missing, leaving business performance unobservable.',
   implementation_type: 'Operational Fragility: unknown implementation increases maintenance risk and governance gaps.',
@@ -202,20 +207,20 @@ const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
   aep_ee_event_fields_valid: 'Schema Integrity Risk: missing eventType or incomplete XDM fields reduce trust in event analytics.',
   aep_scroll_tracking_classified: 'Engagement Blindness: unclassified scroll behavior hides depth-of-content consumption signals.',
   button_tracking_summary: 'Attribute Misalignment: click totals exist without enough detail to optimize offers or products.',
-  gtm_tag_presence: 'Total Governance Failure: without GTM script, no marketing or analytics tags can load, causing complete page-level data blackout.',
-  gtm_library_validation: 'Initialization Failure: broken dataLayer or GTM runtime causes business events to be missed or delayed.',
-  ga4_page_view_coverage: 'Traffic Blindness: baseline visit measurement breaks, so traffic and source reporting cannot be trusted.',
-  gtm_error_detection: 'Data Quality Risk: console errors can silently break tracking and corrupt decision-making data.',
-  gtm_form_start: 'Lead Attrition Mystery: without form_start tracking, you cannot measure starts versus drop-offs.',
-  gtm_cta_tracking: 'Conversion Blindness: critical CTA actions happen off the books, so true ROI cannot be calculated.',
-  gtm_cta_tracking_missing: 'Funnel Invisibility: missing CTA trigger setup hides which specific buttons drive business value.',
-  gtm_cta_tracking_unknown_event: 'Reporting Devaluation: CTA event fired with weak naming, reducing actionability in reporting.',
-  gtm_cta_tracking_delayed_collect: 'Conversion Blindness: click intent is detected but delayed/blocked collection breaks attribution.',
-  gtm_cta_scroll_event_name_mismatch: 'Metric Pollution: CTA intent is mislabeled as scroll, distorting interaction metrics.',
-  ga4_business_events_presence: 'Bottom-Line Mystery: missing business events prevent reliable measurement of revenue outcomes.',
-  ga4_duplicate_events: 'Metric Inflation: duplicate event firing overstates performance and leads to over-investment.',
-  ga4_events_without_parameters: 'Reporting Devaluation: events fire without context parameters, limiting insight quality.',
-  ga4_multiple_properties: 'Data Fragmentation: multiple GA4 properties split journey data and weaken source-of-truth reporting.',
+  gtm_tag_presence: 'Without the Google Tag Manager script on the page, your marketing and analytics tags will not run, so you will not get data from this page.',
+  gtm_library_validation: 'If tracking does not start correctly, important user actions may be missed or recorded late.',
+  ga4_page_view_coverage: 'Without page view tracking, you cannot reliably see how many people visited or where they came from.',
+  gtm_error_detection: 'Errors in the browser can break tracking without you noticing, so your reports may be incomplete or wrong.',
+  gtm_form_start: 'Without form-start tracking, you cannot see how many people began a form versus how many gave up.',
+  gtm_cta_tracking: 'Important button clicks may not be counted, so you cannot measure real conversions or return on investment.',
+  gtm_cta_tracking_missing: 'Some buttons are not set up to be tracked, so you will not know which ones users actually click.',
+  gtm_cta_tracking_unknown_event: 'Button clicks are tracked with unclear names, which makes reports harder to read and act on.',
+  gtm_cta_tracking_delayed_collect: 'Clicks are noticed but sent late or blocked, which makes it harder to tie actions back to the right visit.',
+  gtm_cta_scroll_event_name_mismatch: 'Button clicks are being counted as scroll activity, which mixes up your interaction numbers.',
+  ga4_business_events_presence: 'Key actions like purchases or sign-ups may not be measured, so you cannot clearly see business results.',
+  ga4_duplicate_events: 'The same action may be counted more than once, which inflates your numbers and can lead to wrong decisions.',
+  ga4_events_without_parameters: 'Events are recorded without enough detail, so you cannot tell what the user actually did.',
+  ga4_multiple_properties: 'Data is sent to more than one analytics account, which splits the full picture of the user journey.',
 };
 
 // Category to impact mapping (fallback when scenario IDs don't match)
@@ -226,8 +231,8 @@ const CATEGORY_IMPACT: Record<string, string> = {
   'Form & Engagement Tracking Audit': 'Funnel Blindness: form and engagement steps are incomplete, obscuring drop-offs.',
   'Internal Search Audit': 'Intent Ignorance: direct user demand signals are missing from optimization decisions.',
   'Error Detection': 'Data Quality Risk: unhandled tracking errors silently corrupt analytics reliability.',
-  'Tracking Stability Audit': 'Reporting Devaluation: missing parameters and unstable firing reduce data actionability.',
-  'Tag Firing Behavior': 'Metric Inflation: duplicate firing distorts KPI trends and investment priorities.',
+  'Tracking Stability Audit': 'Events may lack useful details or fire inconsistently, which makes reports harder to trust.',
+  'Tag Firing Behavior': 'Tags may fire more than once, which can inflate your numbers and skew trends.',
 };
 
 const DEFAULT_IMPACT = 'Incomplete analytics leads to unreliable reporting and weaker business decisions.';
@@ -651,9 +656,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     status: string,
     recommendation?: string,
     details?: string,
+    scenarioTitle?: string,
   ): string => {
     const id = String(scenarioId || '').trim()
     const s = String(status || '').toUpperCase()
+    if (isGtmAuditType(resolvedAuditType)) {
+      const gtmImpact = getGtmAuditImpact(id, s, scenarioTitle)
+      if (gtmImpact) return gtmImpact
+    }
     if (s === 'PASS') return PASS_IMPACT
     const sidLower = id.toLowerCase()
     const recLower = String(recommendation || '').toLowerCase()
@@ -724,6 +734,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     
     return transformed;
   };
+
+  const getScenarioRecommendation = (
+    scenarioId: string | undefined,
+    status: string,
+    backendRecommendation?: string,
+    scenarioTitle?: string,
+  ): string => {
+    if (isGtmAuditType(resolvedAuditType)) {
+      const gtmRec = getGtmAuditRecommendation(
+        String(scenarioId || ''),
+        String(status || ''),
+        scenarioTitle,
+      )
+      if (gtmRec) return gtmRec
+    }
+    return transformRecommendationForAuditType(backendRecommendation || '', resolvedAuditType)
+  }
 
   // Fetch audit data on mount
   useEffect(() => {
@@ -2342,6 +2369,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                 row.status,
                                 row.recommendation,
                                 row.details,
+                                row.scenario_title,
+                              )
+                              const displayRecommendation = getScenarioRecommendation(
+                                row.scenario_id,
+                                row.status,
+                                row.recommendation,
+                                row.scenario_title,
                               )
                               const status = String(row.status || '').toUpperCase()
                               const rowKey = String(row.key || `${row.category}::${row.scenario_id || `${row.scenario_title || "row"}-${rIdx}`}`)
@@ -2466,11 +2500,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
                                       <Tooltip>
                                         <TooltipTrigger asChild>
                                           <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
-                                            {row.recommendation || '—'}
+                                            {displayRecommendation || '—'}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
-                                          <p className="whitespace-pre-line">{row.recommendation || '—'}</p>
+                                          <p className="whitespace-pre-line">{displayRecommendation || '—'}</p>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
