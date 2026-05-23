@@ -251,7 +251,7 @@ def _has_running_event_loop() -> bool:
 
 class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection."""
-    CTA_ANALYSIS_TIMEOUT_SECONDS = 60  # Reduced from 1200s (20min) → 60s for speed
+    CTA_ANALYSIS_TIMEOUT_SECONDS = 300  # Capped at 300s (5min) to allow robust CTA clicks with safe timeouts
     
     def __init__(self, db: Session, shared_browser=None, shared_context=None, audit_type: str = "launch"):
         self.db = db
@@ -2535,8 +2535,19 @@ class AdvancedAnalyticsAuditEngine:
                 STEP_MS = cta_timing.post_click_step_ms
                 waited = 0
                 while waited < MAX_WAIT_MS:
-                    # New GA4 hit arrived
-                    if len(self.ga4_hits) > before_len:
+                    # Break wait loop ONLY if a new GA4 hit arrived AND it is a valid CTA click success proof
+                    # (this prevents premature breakout on baseline hits like page_view/scroll).
+                    new_ga4_hits = self.ga4_hits[before_len:]
+                    has_valid_cta_hit = False
+                    for h in new_ga4_hits:
+                        try:
+                            ev_norm = _ga4_hit_event_norm(h)
+                            if _is_valid_cta_click_proof_norm(ev_norm):
+                                has_valid_cta_hit = True
+                                break
+                        except Exception:
+                            pass
+                    if has_valid_cta_hit:
                         break
 
                     # Check for queued events (dataLayer/gtag) after click

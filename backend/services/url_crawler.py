@@ -182,6 +182,29 @@ def _read_text_url(url: str, timeout_sec: int = 12, accept: Optional[str] = None
         return None
 
 
+async def _read_text_url_async(url: str, timeout_sec: int = 12, accept: Optional[str] = None) -> Optional[str]:
+    """Fetch URL content as text asynchronously using aiohttp. Avoids thread deadlock issues on Windows."""
+    headers = {
+        "User-Agent": (
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+        ),
+        "Accept": accept or "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Accept-Language": "en-US,en;q=0.9",
+    }
+    try:
+        connector = aiohttp.TCPConnector(ssl=False)
+        async with aiohttp.ClientSession(connector=connector) as session:
+            async with session.get(url, headers=headers, timeout=timeout_sec) as response:
+                if response.status >= 400:
+                    return None
+                return await response.text(errors="replace")
+    except Exception as ex:
+        logger.debug("Crawler: Async HTTP fetch failed url=%s error=%s", url, ex)
+        return None
+
+
+
 async def _playwright_fetch_html(context, target_url: str, timeout_ms: int = 60000) -> Tuple[Optional[str], Optional[str]]:
     """Load page in Playwright; return HTML and final URL for link resolution. Matches audit engine behavior for JS-heavy sites."""
     page = await context.new_page()
@@ -311,7 +334,7 @@ async def _discover_sitemap_urls(base_url: str, input_host: str, max_links: int,
     ]
 
     robots_url = f"{site_root}/robots.txt"
-    robots_text = await asyncio.to_thread(_read_text_url, robots_url)
+    robots_text = await _read_text_url_async(robots_url)
     if robots_text:
         for line in robots_text.splitlines():
             line = line.strip()
@@ -328,8 +351,7 @@ async def _discover_sitemap_urls(base_url: str, input_host: str, max_links: int,
             continue
         visited_sitemaps.add(sitemap_url)
 
-        sitemap_text = await asyncio.to_thread(
-            _read_text_url,
+        sitemap_text = await _read_text_url_async(
             sitemap_url,
             12,
             "application/xml,text/xml,text/plain,*/*;q=0.8",
