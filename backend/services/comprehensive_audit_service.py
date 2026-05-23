@@ -209,8 +209,8 @@ class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
     # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 2  # Max parallel URL audits
-    MAX_CONCURRENT_PAGES = 4  # Max pages per browser instance (semaphore limit)
+    MAX_CONCURRENT_AUDITS = 6  # Max parallel URL audits
+    MAX_CONCURRENT_PAGES = 8  # Max pages per browser instance (semaphore limit)
     BATCH_TIMEOUT_SECONDS = 2400  # Max time per URL batch (40 min to accommodate uncapped CTA clicking)
     
     # Class-level dictionary to track cancellation flags

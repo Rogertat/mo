@@ -101,10 +101,10 @@ class CtaAuditTiming:
 
 def get_cta_audit_timing() -> CtaAuditTiming:
     return CtaAuditTiming(
-        ga4_expect_timeout_ms=int(os.getenv("AUDIT_CTA_GA4_EXPECT_TIMEOUT_MS", "22000")),
-        ga4_expect_retry_ms=int(os.getenv("AUDIT_CTA_GA4_EXPECT_RETRY_MS", "14000")),
-        post_click_max_wait_ms=int(os.getenv("AUDIT_CTA_POST_CLICK_MAX_WAIT_MS", "28000")),
-        post_click_step_ms=int(os.getenv("AUDIT_CTA_POST_CLICK_STEP_MS", "500")),
+        ga4_expect_timeout_ms=int(os.getenv("AUDIT_CTA_GA4_EXPECT_TIMEOUT_MS", "3000")),
+        ga4_expect_retry_ms=int(os.getenv("AUDIT_CTA_GA4_EXPECT_RETRY_MS", "2000")),
+        post_click_max_wait_ms=int(os.getenv("AUDIT_CTA_POST_CLICK_MAX_WAIT_MS", "3000")),
+        post_click_step_ms=int(os.getenv("AUDIT_CTA_POST_CLICK_STEP_MS", "200")),
     )
 
 

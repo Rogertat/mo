@@ -251,7 +251,7 @@ def _has_running_event_loop() -> bool:
 
 class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection."""
-    CTA_ANALYSIS_TIMEOUT_SECONDS = 1200
+    CTA_ANALYSIS_TIMEOUT_SECONDS = 60  # Reduced from 1200s (20min) → 60s for speed
     
     def __init__(self, db: Session, shared_browser=None, shared_context=None, audit_type: str = "launch"):
         self.db = db
@@ -816,7 +816,7 @@ class AdvancedAnalyticsAuditEngine:
                 self.audit_logger.warning(
                     "Challenge/interstitial detected in first pass; retrying Adobe detection once with fresh page context."
                 )
-                await asyncio.sleep(3)
+                await asyncio.sleep(1)  # Reduced from 3s → 1s
                 try:
                     if self.page:
                         await self.page.close()
@@ -2282,6 +2282,15 @@ class AdvancedAnalyticsAuditEngine:
                 f"(max {MAX_BOOK_APPOINTMENT_CTA_AUDITS})"
             )
             audit_log.info(f"  Skipped (Book Appointment cap): {skipped_book_appointment_cap}")
+        
+        max_cta_clicks = int(os.getenv("AUDIT_MAX_CTA_CLICKS", "15"))
+        if len(candidates) > max_cta_clicks:
+            audit_log.info(
+                f"  Capped total CTA click audits from {len(candidates)} to {max_cta_clicks} "
+                f"(max {max_cta_clicks}, highest priority/score first)"
+            )
+            candidates = candidates[:max_cta_clicks]
+
         audit_log.info(f"  Will click/audit: {len(candidates)}")
 
         original_url = page.url
@@ -3673,7 +3682,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Navigate to the page
             self.audit_logger.info(f"Navigating to page: {url}")
-            await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            await self.page.goto(url, wait_until="domcontentloaded", timeout=30000)  # Reduced from 60s → 30s
             self.audit_logger.info("Page navigation completed successfully")
             
             # Check for cancellation after navigation
@@ -3683,14 +3692,14 @@ class AdvancedAnalyticsAuditEngine:
             
             # Wait for network to settle
             try:
-                await self.page.wait_for_load_state("networkidle", timeout=15000)
+                await self.page.wait_for_load_state("networkidle", timeout=8000)  # Reduced from 15s → 8s
             except Exception as e:
                 # Network may not settle within timeout, continue anyway
                 logger.debug(f"Network did not settle within timeout: {e}")
                 pass
 
             # Wait a bit for early beacons (some sites fire on initial load)
-            await _wait_for_beacon(timeout_seconds=8.0, phase="post-navigation")
+            await _wait_for_beacon(timeout_seconds=4.0, phase="post-navigation")  # Reduced from 8s → 4s
             
             # Check for cancellation after network settles
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
@@ -3698,7 +3707,7 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Small delay for late-loading tags/CMP rendering
-            await asyncio.sleep(2)
+            await asyncio.sleep(1)  # Reduced from 2s → 1s (late-loading tags delay)
             
             # Check for cancellation after sleep
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
@@ -3723,9 +3732,9 @@ class AdvancedAnalyticsAuditEngine:
                 for selector in cookie_selectors:
                     try:
                         button = self.page.locator(selector).first
-                        if await button.is_visible(timeout=1000):
+                        if await button.is_visible(timeout=500):
                             await button.click()
-                            await asyncio.sleep(2)
+                            await asyncio.sleep(1)  # Reduced from 2s → 1s after cookie accept
                             break
                     except Exception as e:
                         # Continue trying other selectors if this one fails
@@ -3738,7 +3747,7 @@ class AdvancedAnalyticsAuditEngine:
             # Simulate user interactions
             self.audit_logger.info("Simulating user interactions...")
             await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 3)")
-            await asyncio.sleep(2)
+            await asyncio.sleep(1)  # Reduced from 2s → 1s after first scroll
             
             # Check for cancellation after first scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
@@ -3746,7 +3755,7 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             await self.page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
-            await asyncio.sleep(2)
+            await asyncio.sleep(1)  # Reduced from 2s → 1s after second scroll
             
             # Check for cancellation after second scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
@@ -3754,7 +3763,7 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             await self.page.evaluate("window.scrollTo(0, 0)")
-            await asyncio.sleep(2)
+            await asyncio.sleep(1)  # Reduced from 2s → 1s after third scroll
             
             # Check for cancellation after third scroll
             if self.audit_session_id and self._is_audit_cancelled(self.audit_session_id):
@@ -3770,7 +3779,7 @@ class AdvancedAnalyticsAuditEngine:
                 pass
             
             # Wait for beacons after interactions (click/scroll-triggered beacons)
-            await _wait_for_beacon(timeout_seconds=12.0, phase="post-interactions")
+            await _wait_for_beacon(timeout_seconds=6.0, phase="post-interactions")  # Reduced from 12s → 6s
             
             # Check JavaScript window object for Adobe Analytics
             self.audit_logger.info("Checking JavaScript objects...")
@@ -4883,15 +4892,15 @@ class AdvancedAnalyticsAuditEngine:
             
             if normalized_current != normalized_target and not normalized_current.startswith(normalized_target):
                 self.audit_logger.info(f"Navigating to URL: {url}")
-                await self.page.goto(url, wait_until="load", timeout=60000)
+                await self.page.goto(url, wait_until="load", timeout=30000)  # Reduced from 60s → 30s
                 # Wait for page to be fully loaded
                 try:
-                    await self.page.wait_for_load_state("networkidle", timeout=10000)
+                    await self.page.wait_for_load_state("networkidle", timeout=6000)  # Reduced from 10s → 6s
                 except Exception as e:
                     # Network may not settle within timeout, continue anyway
                     logger.debug(f"Network did not settle within timeout: {e}")
                     pass
-                await asyncio.sleep(2)
+                await asyncio.sleep(1)  # Reduced from 2s → 1s
             else:
                 self.audit_logger.info(f"Page already at target URL: {current_url}")
                 # Small delay to ensure page is fully settled
@@ -4936,12 +4945,12 @@ class AdvancedAnalyticsAuditEngine:
                 self.audit_logger.info(
                     f"Navigating to URL for scroll analysis: {url} (reason={nav_reason})"
                 )
-                await self.page.goto(url, wait_until="load", timeout=60000)
+                await self.page.goto(url, wait_until="load", timeout=30000)  # Reduced from 60s → 30s
                 try:
-                    await self.page.wait_for_load_state("networkidle", timeout=10000)
+                    await self.page.wait_for_load_state("networkidle", timeout=6000)  # Reduced from 10s → 6s
                 except Exception:
                     pass
-                await asyncio.sleep(2)
+                await asyncio.sleep(1)  # Reduced from 2s → 1s
 
             # Scroll depth analyzer is shared between Adobe and GTM audits; pass mode so
             # GTM audits validate GA4 milestones instead of requiring Adobe beacons.
