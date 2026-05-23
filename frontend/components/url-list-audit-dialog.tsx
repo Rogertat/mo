@@ -20,7 +20,7 @@ interface UrlListAuditDialogProps {
   readonly onConfirm: (
     urls: string[],
     auditType?: "adobe_launch" | "aep_websdk" | "gtm",
-    auditDepth?: "single" | "10" | "25"
+    auditDepth?: "single" | "10" | "25" | "50" | "100" | "all"
   ) => void
   readonly baseUrl: string
   readonly maxUrls?: number
@@ -40,7 +40,7 @@ export function UrlListAuditDialog({
   onClose,
   onConfirm,
   baseUrl,
-  maxUrls = 25,
+  maxUrls = 100,
   initialUrls,
   readOnlyList = false,
   auditTypeLabel,
@@ -56,7 +56,7 @@ export function UrlListAuditDialog({
   const [errorMessage, setErrorMessage] = useState("")
   const [currentPage, setCurrentPage] = useState(1)
   const [selectedAuditType, setSelectedAuditType] = useState<"adobe_launch" | "aep_websdk" | "gtm">(defaultAuditType)
-  const [selectedAuditDepth, setSelectedAuditDepth] = useState<"single" | "10" | "25" | "manual_entry">("single")
+  const [selectedAuditDepth, setSelectedAuditDepth] = useState<"single" | "10" | "25" | "50" | "100" | "all" | "manual_entry">("single")
   const urlsPerPage = 8
   const resolvedAllowedAuditTypes = useMemo<Array<"adobe_launch" | "aep_websdk" | "gtm">>(() => {
     if (Array.isArray(allowedAuditTypes) && allowedAuditTypes.length > 0) {
@@ -210,7 +210,7 @@ export function UrlListAuditDialog({
     const validUrls = normalizeAndValidate(urls)
     if (!validUrls) return
 
-    const auditDepthForApi: "single" | "10" | "25" =
+    const auditDepthForApi: "single" | "10" | "25" | "50" | "100" | "all" =
       selectedAuditDepth === "manual_entry" ? "single" : selectedAuditDepth
 
     let urlsToSubmit = validUrls
@@ -220,8 +220,12 @@ export function UrlListAuditDialog({
       urlsToSubmit = validUrls.slice(0, 10)
     } else if (selectedAuditDepth === "25") {
       urlsToSubmit = validUrls.slice(0, 25)
+    } else if (selectedAuditDepth === "50") {
+      urlsToSubmit = validUrls.slice(0, 50)
+    } else if (selectedAuditDepth === "100") {
+      urlsToSubmit = validUrls.slice(0, 100)
     }
-    // manual_entry: keep full URL list; API still uses audit_depth "single" for backward compatibility.
+    // all or manual_entry: keep full URL list; API still uses auditDepthForApi.
 
     onConfirm(urlsToSubmit, selectedAuditType, auditDepthForApi)
     handleClose()
@@ -282,7 +286,7 @@ export function UrlListAuditDialog({
                 className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
                 value={selectedAuditDepth}
                 onChange={(e) => {
-                  const value = e.target.value as "single" | "10" | "25" | "manual_entry"
+                  const value = e.target.value as "single" | "10" | "25" | "50" | "100" | "all" | "manual_entry"
                   setSelectedAuditDepth(value)
                   if (value !== "manual_entry") {
                     setBulkMode(false)
@@ -292,6 +296,9 @@ export function UrlListAuditDialog({
                 <option value="single">Single Page Audit</option>
                 <option value="10">10 Page Audit</option>
                 <option value="25">25 Page Audit</option>
+                <option value="50">50 Page Audit</option>
+                <option value="100">100 Page Audit</option>
+                <option value="all">Entire Page Audit</option>
                 <option value="manual_entry">Manual URL Entry</option>
               </select>
               {selectedAuditDepth === "single" &&

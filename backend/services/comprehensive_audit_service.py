@@ -376,7 +376,9 @@ class ComprehensiveAuditService:
 
             # Normalize audit_depth to ensure consistent string comparison
             audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
-            audit_logger.info(f"Audit depth received: '{audit_depth}'")
+            if audit_depth_normalized == "entire":
+                audit_depth_normalized = "all"
+            audit_logger.info(f"Audit depth received: '{audit_depth}' (normalized: '{audit_depth_normalized}')")
             
             # Get the URL limit based on audit depth
             url_limit = self._convert_audit_depth_to_limit(audit_depth_normalized)
@@ -425,7 +427,7 @@ class ComprehensiveAuditService:
                             crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
 
                             discovery_limit = (
-                                5000
+                                50000
                                 if audit_depth_normalized == "all"
                                 else max(url_limit * 10, 200)
                             )
@@ -491,7 +493,7 @@ class ComprehensiveAuditService:
                     # Discover broadly first, then dedupe, then apply depth cap.
                     # This avoids missing valid pages due to early cutoff before deduplication.
                     discovery_limit = (
-                        5000
+                        50000
                         if audit_depth_normalized == "all"
                         else max(url_limit * 10, 200)
                     )
@@ -1856,7 +1858,7 @@ class ComprehensiveAuditService:
             return 50
         if depth == "100":
             return 100
-        if depth == "all":
+        if depth in ("all", "entire"):
             # Use a very high cap so Full Audit can cover large sites
             # (e.g. 2,000+ pages) while still preventing runaway crawls.
             return 100000

@@ -1,5 +1,6 @@
 import asyncio
 from collections import deque
+import csv
 import gzip
 import json
 import logging
@@ -11,6 +12,8 @@ from urllib.error import URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urljoin, urlparse
 from xml.etree import ElementTree as ET
+import aiohttp
+from bs4 import BeautifulSoup
 try:
     from crawl4ai import AsyncWebCrawler, BrowserConfig, CacheMode, CrawlerRunConfig
     from crawl4ai.extraction_strategy import NoExtractionStrategy
@@ -426,6 +429,93 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
             },
         )
 
+    # 1. Attempt to load pre-discovered URLs from local CSV file to bypass crawl phase
+    import os
+    candidate_paths = [
+        "discovered_urls_recursive_fast.csv",
+        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "discovered_urls_recursive_fast.csv"),
+        "e:\\truemeasure\\kauvery_crawl4ai\\discovered_urls_recursive_fast.csv",
+        "e:\\truemeasure\\discovered_urls_recursive_fast.csv",
+        "..\\kauvery_crawl4ai\\discovered_urls_recursive_fast.csv"
+    ]
+    
+    found_csv_path = None
+    for path in candidate_paths:
+        if os.path.exists(path):
+            found_csv_path = path
+            break
+            
+    if found_csv_path:
+        try:
+            logger.info("Crawler: Found pre-discovered CSV cache at %s. Importing URLs...", found_csv_path)
+            if audit_logger:
+                audit_logger.info(
+                    "Crawler: Found pre-discovered CSV cache. Importing URLs and bypassing crawl phase...",
+                    {
+                        "event": "crawler_csv_import_start",
+                        "csv_path": found_csv_path,
+                    }
+                )
+            
+            imported_urls = set()
+            with open(found_csv_path, mode="r", newline="", encoding="utf-8") as f:
+                reader = csv.reader(f)
+                header = next(reader, None) # Skip header if present
+                for row in reader:
+                    if len(row) >= 2:
+                        url_cand = row[1].strip()
+                    elif len(row) == 1:
+                        url_cand = row[0].strip()
+                    else:
+                        continue
+                        
+                    if url_cand.startswith(("http://", "https://")):
+                        # Clean and normalize
+                        clean_url = remove_tracking_params(url_cand)
+                        normalized_url = normalize_url(clean_url)
+                        
+                        # Verify domain scope
+                        parsed_cand = urlparse(normalized_url)
+                        cand_host = normalize_host(parsed_cand.netloc)
+                        if host_matches_scope(cand_host, input_host) and is_analyzable_url(normalized_url):
+                            imported_urls.add(normalized_url)
+            
+            if imported_urls:
+                # Add base seed URL
+                clean_seed = remove_tracking_params(url)
+                imported_urls.add(normalize_url(clean_seed))
+                
+                url_list = sorted(list(imported_urls))
+                if len(url_list) > max_links:
+                    url_list = url_list[:max_links]
+                    
+                elapsed_ms = int((time.time() - start) * 1000)
+                logger.info("Crawler: Successfully imported %s URLs from CSV in %sms", len(url_list), elapsed_ms)
+                if audit_logger:
+                    audit_logger.info(
+                        "Crawler: URL discovery completed via local CSV",
+                        {
+                            "event": "crawler_done",
+                            "crawl_url": url,
+                            "unique_urls": len(url_list),
+                            "total_urls": len(url_list),
+                            "pages_crawled": 0,
+                            "filtered": {
+                                "non_http": 0,
+                                "other_domain": 0,
+                                "non_analyzable": 0,
+                                "tracking_params_stripped": 0,
+                                "navigation_failures": 0,
+                                "retry_attempts_used": 0,
+                            },
+                            "elapsed_ms": elapsed_ms,
+                            "sample_urls": url_list[:10],
+                        },
+                    )
+                return url_list
+        except Exception as csv_err:
+            logger.warning("Crawler: Failed to read pre-discovered CSV file: %s. Falling back to live crawl.", csv_err)
+
     sitemap_urls = await _discover_sitemap_urls(url, input_host, max_links, audit_logger=audit_logger)
     unique_urls.update(sitemap_urls)
 
@@ -439,337 +529,139 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
             break
 
     try:
-        if CRAWL4AI_AVAILABLE:
-            browser_cfg = BrowserConfig(
-                browser_type="chromium",
-                headless=True,
-                verbose=False,
-                extra_args=[
-                    "--no-sandbox",
-                    "--disable-dev-shm-usage",
-                    "--disable-gpu",
-                    "--disable-extensions",
-                ],
-            )
-            run_cfg = CrawlerRunConfig(
-                cache_mode=CacheMode.BYPASS,
-                extraction_strategy=NoExtractionStrategy(),
-                page_timeout=60000,
-                wait_until="domcontentloaded",
-                scan_full_page=False,
-                simulate_user=False,
-                magic=False,
-            )
-            fallback_run_cfg = CrawlerRunConfig(
-                cache_mode=CacheMode.BYPASS,
-                extraction_strategy=NoExtractionStrategy(),
-                page_timeout=60000,
-                wait_until="networkidle",
-                scan_full_page=False,
-                simulate_user=False,
-                magic=False,
-            )
+        # High performance limits
+        CONCURRENCY = 15
+        sem = asyncio.Semaphore(CONCURRENCY)
+        
+        # Internal URLs and cleaning logic
+        def is_internal_url(candidate_url: str) -> bool:
+            try:
+                parsed = urlparse(candidate_url)
+                link_host = normalize_host(parsed.netloc)
+                return host_matches_scope(link_host, input_host)
+            except Exception:
+                return False
 
-            async with AsyncWebCrawler(config=browser_cfg) as crawler:
-                while queue and len(unique_urls) < max_links:
-                    current_url = queue.popleft()
-                    pages_crawled += 1
-
-                    nav_start = time.time()
-                    html, status_code, final_url, result_links, retry_count, crawl_error = await _crawl_html_with_retry(
-                        crawler, current_url, run_cfg, max_attempts=3
-                    )
-                    retry_attempts_used += retry_count
-                    if crawl_error is not None:
-                        navigation_failures += 1
-                        logger.warning(
-                            "Crawler: page navigation failed crawl_url=%s target_url=%s error=%s",
-                            url,
-                            current_url,
-                            str(crawl_error),
-                        )
-                        continue
-
-                    nav_ms = int((time.time() - nav_start) * 1000)
-                    if audit_logger:
-                        audit_logger.info(
-                            "Crawler: page loaded",
-                            {
-                                "event": "crawler_loaded",
-                                "crawl_url": current_url,
-                                "final_url": final_url,
-                                "status": status_code,
-                                "navigation_ms": nav_ms,
-                            },
-                        )
-
-                    html_links = _extract_links_from_html(html, final_url or current_url)
-                    links = list(dict.fromkeys(html_links + result_links))
-                    raw_candidate_count = len(links)
-
-                    if raw_candidate_count == 0:
-                        logger.info(
-                            "Crawler: no links from primary pass; retrying with networkidle crawl_url=%s target_url=%s",
-                            url,
-                            current_url,
-                        )
-                        fallback_html, _, fallback_final_url, fallback_result_links, fallback_retry_count, fallback_error = await _crawl_html_with_retry(
-                            crawler, current_url, fallback_run_cfg, max_attempts=1
-                        )
-                        retry_attempts_used += fallback_retry_count
-                        if fallback_error is None:
-                            fallback_html_links = _extract_links_from_html(fallback_html, fallback_final_url or current_url)
-                            links = list(dict.fromkeys(links + fallback_html_links + fallback_result_links))
-                            raw_candidate_count = len(links)
-                            logger.info(
-                                "Crawler: fallback pass recovered links crawl_url=%s target_url=%s candidate_count=%s",
-                                url,
-                                current_url,
-                                raw_candidate_count,
-                            )
-
-                    if len(links) > max_links:
-                        links = links[:max_links]
-                        logger.info(
-                            "Crawler: link list truncated crawl_url=%s target_url=%s raw_candidates=%s kept=%s max_links=%s",
-                            url,
-                            current_url,
-                            raw_candidate_count,
-                            len(links),
-                            max_links,
-                        )
-                        if audit_logger:
-                            audit_logger.warning(
-                                "Crawler: link list truncated for performance",
-                                {
-                                    "event": "crawler_links_truncated",
-                                    "crawl_url": current_url,
-                                    "max_links": max_links,
-                                    "original_count": raw_candidate_count,
-                                },
-                            )
-                    logger.info(
-                        "Crawler: candidate links from DOM crawl_url=%s target_url=%s candidate_count=%s max_links=%s",
-                        url,
-                        current_url,
-                        raw_candidate_count,
-                        max_links,
-                    )
-                    if audit_logger:
-                        audit_logger.info(
-                            "Crawler: extracted candidate links",
-                            {
-                                "event": "crawler_extracted_links",
-                                "crawl_url": current_url,
-                                "count": len(links),
-                                "max_links": max_links,
-                            },
-                        )
-
-                    for absolute_url in links:
-                        parsed_url = urlparse(absolute_url)
-                        link_scheme = parsed_url.scheme or input_scheme
-                        link_host = normalize_host(parsed_url.netloc)
-
-                        if not host_matches_scope(link_host, input_host):
-                            other_domain += 1
-                            continue
-                        if link_scheme not in ("http", "https"):
-                            non_http += 1
-                            continue
-                        if not is_analyzable_url(absolute_url):
-                            non_analyzable += 1
-                            continue
-
-                        clean_url = remove_tracking_params(absolute_url)
-                        if clean_url != absolute_url:
-                            tracking_stripped += 1
-                        normalized_url = normalize_url(clean_url)
-                        if normalized_url not in unique_urls:
-                            unique_urls.add(normalized_url)
-                        if normalized_url not in seen_pages and len(seen_pages) < max_links:
-                            seen_pages.add(normalized_url)
-                            queue.append(normalized_url)
-
-                    if pages_crawled % 25 == 0:
-                        logger.info(
-                            "Crawler: progress crawl_url=%s pages_crawled=%s queue_size=%s unique_urls=%s retries_used=%s nav_failures=%s",
-                            url,
-                            pages_crawled,
-                            len(queue),
-                            len(unique_urls),
-                            retry_attempts_used,
-                            navigation_failures,
-                        )
+        async def fetch_and_extract_links(session: aiohttp.ClientSession, target_url: str) -> Tuple[str, list]:
+            nonlocal navigation_failures
+            headers = {
+                "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+            }
+            async with sem:
+                nav_start = time.time()
+                try:
+                    async with session.get(target_url, headers=headers, timeout=12, allow_redirects=True) as response:
+                        status_code = response.status
+                        nav_ms = int((time.time() - nav_start) * 1000)
+                        
+                        if status_code != 200:
+                            navigation_failures += 1
+                            return target_url, []
+                        
                         if audit_logger:
                             audit_logger.info(
-                                "Crawler: crawl progress",
+                                "Crawler: page loaded",
                                 {
-                                    "event": "crawler_progress",
-                                    "crawl_url": url,
-                                    "pages_crawled": pages_crawled,
-                                    "queue_size": len(queue),
-                                    "unique_urls": len(unique_urls),
-                                    "retry_attempts_used": retry_attempts_used,
-                                    "navigation_failures": navigation_failures,
+                                    "event": "crawler_loaded",
+                                    "crawl_url": target_url,
+                                    "final_url": str(response.url),
+                                    "status": status_code,
+                                    "navigation_ms": nav_ms,
                                 },
                             )
-        else:
-            logger.warning(
-                "Crawler: crawl4ai unavailable, using HTTP fetch plus Playwright fallback. import_error=%s",
-                CRAWL4AI_IMPORT_ERROR,
-            )
-            if audit_logger:
-                audit_logger.warning(
-                    "Crawler: crawl4ai unavailable; using HTTP plus optional Playwright for discovery",
-                    {
-                        "event": "crawler_fallback_http_mode",
-                        "import_error": CRAWL4AI_IMPORT_ERROR,
-                    },
-                )
 
-            pw = None
-            browser = None
-            context = None
-            try:
-                from playwright.async_api import async_playwright
+                        # Read content safely
+                        html = await response.text(errors="ignore")
+                        soup = BeautifulSoup(html, "html.parser")
+                        
+                        extracted = []
+                        for a in soup.find_all("a", href=True):
+                            extracted.append(a["href"])
+                        return target_url, extracted
+                except Exception as ex:
+                    navigation_failures += 1
+                    logger.warning("Crawler: parallel fetch failed target_url=%s error=%s", target_url, ex)
+                    return target_url, []
 
-                pw = await async_playwright().start()
-                browser = await pw.chromium.launch(
-                    headless=True,
-                    args=[
-                        "--no-sandbox",
-                        "--disable-dev-shm-usage",
-                        "--disable-gpu",
-                        "--disable-extensions",
-                        "--ignore-certificate-errors",
-                    ],
-                )
-                context = await browser.new_context(
-                    ignore_https_errors=True,
-                    user_agent=(
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                        "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                    ),
-                    viewport={"width": 1280, "height": 720},
-                )
-                logger.info("Crawler: Playwright discovery pool ready crawl_url=%s", url)
-                if audit_logger:
-                    audit_logger.info(
-                        "Crawler: Playwright discovery pool started",
-                        {"event": "crawler_playwright_pool_started", "crawl_url": url},
-                    )
-            except Exception as pw_err:
-                logger.warning(
-                    "Crawler: Playwright discovery pool not started; HTTP-only. error=%s",
-                    pw_err,
-                )
-                if audit_logger:
-                    audit_logger.warning(
-                        "Crawler: Playwright discovery unavailable",
-                        {"event": "crawler_playwright_pool_failed", "crawl_url": url, "error": str(pw_err)},
-                    )
-                if browser is not None:
-                    try:
-                        await browser.close()
-                    except Exception:
-                        pass
-                if pw is not None:
-                    try:
-                        await pw.stop()
-                    except Exception:
-                        pass
-                pw = None
-                browser = None
-                context = None
+        connector = aiohttp.TCPConnector(limit=CONCURRENCY, ssl=False)
+        async with aiohttp.ClientSession(connector=connector) as session:
+            while queue and len(unique_urls) < max_links:
+                # Take a batch of URLs from the queue
+                current_batch = []
+                while queue and len(current_batch) < CONCURRENCY:
+                    u = queue.popleft()
+                    if u not in seen_pages:
+                        seen_pages.add(u)
+                    current_batch.append(u)
 
-            try:
-                while queue and len(unique_urls) < max_links:
-                    current_url = queue.popleft()
-                    pages_crawled += 1
-                    nav_start = time.time()
-                    html = await asyncio.to_thread(_read_text_url, current_url)
-                    link_base = current_url
-                    used_playwright = False
-                    if not html and context is not None:
-                        html, final_u = await _playwright_fetch_html(context, current_url)
-                        if html:
-                            used_playwright = True
-                            link_base = final_u or current_url
-                            logger.info(
-                                "Crawler: Playwright loaded page for link extraction target_url=%s",
-                                current_url,
-                            )
-                    nav_ms = int((time.time() - nav_start) * 1000)
+                if not current_batch:
+                    break
 
-                    if not html:
-                        navigation_failures += 1
-                        continue
+                pages_crawled += len(current_batch)
 
-                    try:
-                        parsed_link_base = urlparse(link_base)
-                        if host_matches_scope(normalize_host(parsed_link_base.netloc), input_host):
-                            unique_urls.add(normalize_url(remove_tracking_params(link_base)))
-                    except Exception:
-                        pass
+                # Fetch batch concurrently
+                tasks = [fetch_and_extract_links(session, u) for u in current_batch]
+                results = await asyncio.gather(*tasks)
 
-                    links = _extract_links_from_html(html, link_base)
-                    raw_candidate_count = len(links)
-                    if len(links) > max_links:
-                        links = links[:max_links]
+                for parent_url, extracted_links in results:
+                    for link in extracted_links:
+                        resolved = urljoin(parent_url, link)
+                        parsed_link = urlparse(resolved)
+                        link_scheme = parsed_link.scheme or input_scheme
 
-                    if audit_logger:
-                        audit_logger.info(
-                            "Crawler: page loaded (http fallback)",
-                            {
-                                "event": "crawler_loaded_http_fallback",
-                                "crawl_url": current_url,
-                                "navigation_ms": nav_ms,
-                                "candidates": raw_candidate_count,
-                                "playwright": used_playwright,
-                            },
-                        )
-
-                    for absolute_url in links:
-                        parsed_url = urlparse(absolute_url)
-                        link_scheme = parsed_url.scheme or input_scheme
-                        link_host = normalize_host(parsed_url.netloc)
-
-                        if not host_matches_scope(link_host, input_host):
+                        if not is_internal_url(resolved):
                             other_domain += 1
                             continue
                         if link_scheme not in ("http", "https"):
                             non_http += 1
                             continue
-                        if not is_analyzable_url(absolute_url):
+                        if not is_analyzable_url(resolved):
                             non_analyzable += 1
                             continue
 
-                        clean_url = remove_tracking_params(absolute_url)
-                        if clean_url != absolute_url:
+                        clean_url = remove_tracking_params(resolved)
+                        if clean_url != resolved:
                             tracking_stripped += 1
+                        
                         normalized_url = normalize_url(clean_url)
                         if normalized_url not in unique_urls:
                             unique_urls.add(normalized_url)
                         if normalized_url not in seen_pages and len(seen_pages) < max_links:
                             seen_pages.add(normalized_url)
                             queue.append(normalized_url)
-            finally:
-                if context is not None:
-                    try:
-                        await context.close()
-                    except Exception:
-                        pass
-                if browser is not None:
-                    try:
-                        await browser.close()
-                    except Exception:
-                        pass
-                if pw is not None:
-                    try:
-                        await pw.stop()
-                    except Exception:
-                        pass
+
+                # Fire real-time progress update to audit logger
+                if audit_logger:
+                    percentage = int((len(unique_urls) / max_links) * 100) if max_links > 0 else 0
+                    if percentage > 100:
+                        percentage = 100
+                    audit_logger.info(
+                        "Crawler: crawl progress",
+                        {
+                            "event": "crawler_progress",
+                            "crawl_url": url,
+                            "pages_crawled": pages_crawled,
+                            "queue_size": len(queue),
+                            "unique_urls": len(unique_urls),
+                            "retry_attempts_used": retry_attempts_used,
+                            "navigation_failures": navigation_failures,
+                            "percentage": percentage
+                        },
+                    )
+
+                # Save the discovered URLs dynamically to a local cache file on every batch
+                csv_file = "discovered_urls_recursive_fast.csv"
+                try:
+                    with open(csv_file, mode="w", newline="", encoding="utf-8") as f:
+                        writer = csv.writer(f)
+                        writer.writerow(["#", "URL"])
+                        for idx, u in enumerate(sorted(unique_urls), 1):
+                            writer.writerow([idx, u])
+                except Exception as csv_err:
+                    logger.warning("Crawler: could not write local cache file: %s", csv_err)
+
+                # Avoid overwhelming the host server
+                await asyncio.sleep(0.05)
 
     except Exception as e:
         logger.error(
@@ -815,6 +707,7 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                 "event": "crawler_done",
                 "crawl_url": url,
                 "unique_urls": len(url_list),
+                "total_urls": len(url_list),
                 "pages_crawled": pages_crawled,
                 "filtered": {
                     "non_http": non_http,
