@@ -520,7 +520,7 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                             "event": "crawler_done",
                             "crawl_url": url,
                             "unique_urls": len(url_list),
-                            "total_urls": len(url_list),
+                            "discovered_urls": len(url_list),
                             "pages_crawled": 0,
                             "filtered": {
                                 "non_http": 0,
@@ -729,7 +729,7 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                 "event": "crawler_done",
                 "crawl_url": url,
                 "unique_urls": len(url_list),
-                "total_urls": len(url_list),
+                "discovered_urls": len(url_list),
                 "pages_crawled": pages_crawled,
                 "filtered": {
                     "non_http": non_http,

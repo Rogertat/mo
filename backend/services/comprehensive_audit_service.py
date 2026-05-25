@@ -556,6 +556,14 @@ class ComprehensiveAuditService:
                             f"(deduped_candidates={deduped_unique}; requested_cap={url_limit})"
                         )
                     
+                    audit_logger.info(
+                        "URL capping applied",
+                        {
+                            "event": "capped_urls_resolved",
+                            "total_urls": len(urls_to_process)
+                        }
+                    )
+                    
                     audit_logger.info(f"Will process {len(urls_to_process)} unique URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     logger.info(
                         "Comprehensive audit crawl: urls_to_audit_count=%s url_limit=%s audit_session_id=%s",

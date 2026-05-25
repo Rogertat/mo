@@ -2283,7 +2283,7 @@ class AdvancedAnalyticsAuditEngine:
             )
             audit_log.info(f"  Skipped (Book Appointment cap): {skipped_book_appointment_cap}")
         
-        max_cta_clicks = int(os.getenv("AUDIT_MAX_CTA_CLICKS", "15"))
+        max_cta_clicks = int(os.getenv("AUDIT_MAX_CTA_CLICKS", "60"))
         if len(candidates) > max_cta_clicks:
             audit_log.info(
                 f"  Capped total CTA click audits from {len(candidates)} to {max_cta_clicks} "
@@ -2501,25 +2501,32 @@ class AdvancedAnalyticsAuditEngine:
                 except Exception:
                     pass
 
+                click_succeeded = False
                 try:
-                    # Some sites load GTM/GA4 late (5–6s+). Give enough buffer (higher on server).
                     async with page.expect_request(
                         _is_ga4_req, timeout=cta_timing.ga4_expect_timeout_ms
                     ):
-                        await btn.click(timeout=5000)
-                except Exception:
-                    # If normal click is blocked/intercepted, retry with force.
-                    try:
-                        async with page.expect_request(
-                            _is_ga4_req, timeout=cta_timing.ga4_expect_retry_ms
-                        ):
-                            await btn.click(timeout=5000, force=True)
-                    except Exception:
-                        # Last fallback: click even without network request signal.
                         try:
-                            await btn.click(timeout=5000)
+                            await btn.click(timeout=3000)
+                            click_succeeded = True
+                        except Exception as click_err:
+                            raise click_err
+                except Exception:
+                    if not click_succeeded:
+                        # Click failed/blocked: retry with force click
+                        try:
+                            async with page.expect_request(
+                                _is_ga4_req, timeout=cta_timing.ga4_expect_retry_ms
+                            ):
+                                await btn.click(timeout=3000, force=True)
+                                click_succeeded = True
                         except Exception:
-                            await btn.click(timeout=5000, force=True)
+                            # Last fallbacks
+                            try:
+                                await btn.click(timeout=3000)
+                            except Exception:
+                                await btn.click(timeout=3000, force=True)
+
                 actually_clicked += 1
                 # Adaptive post-click observation window:
                 # - detect delayed GA4 collect hits
@@ -2569,6 +2576,17 @@ class AdvancedAnalyticsAuditEngine:
                         )
                     except Exception:
                         queued_after_click = 0
+
+                    try:
+                        navigated = page.url != original_url
+                    except Exception:
+                        navigated = False
+
+                    # NEW: Smart fast breakout for untracked buttons.
+                    # If we have waited at least 1500ms and seen no activity at all (no GA4 hit, no queued dataLayer/gtag, no navigation),
+                    # we can safely stop waiting immediately.
+                    if waited >= 1500 and not queued_after_click and not navigated:
+                        break
 
                     # If we saw a queued event, still keep waiting a bit for the collector call to appear.
                     await page.wait_for_timeout(STEP_MS)
