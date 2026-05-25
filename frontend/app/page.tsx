@@ -947,7 +947,7 @@ export default function Dashboard() {
   const handleUrlListAuditConfirm = async (
     urls: string[],
     selectedAuditType?: "adobe_launch" | "aep_websdk" | "gtm",
-    selectedAuditDepth?: "single" | "10" | "25"
+    selectedAuditDepth?: "single" | "10" | "25" | "50" | "100" | "all" | "entire"
   ) => {
     if (!createdProject) {
       toast({
@@ -977,7 +977,7 @@ export default function Dashboard() {
           ? "gtm"
           : "launch";
 
-    const resolvedAuditDepth = selectedAuditDepth ?? "single";
+    const resolvedAuditDepth = selectedAuditDepth === "entire" ? "all" : (selectedAuditDepth ?? "single");
 
     try {
       let auditUrl = createdProject.url;
@@ -1657,7 +1657,7 @@ export default function Dashboard() {
         onClose={() => setShowUrlListAuditDialog(false)}
         onConfirm={handleUrlListAuditConfirm}
         baseUrl={createdProject?.url || domainUrl}
-        maxUrls={25}
+        maxUrls={100}
         allowAuditTypeSelection={dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1}
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}

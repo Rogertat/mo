@@ -209,8 +209,8 @@ class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     
     # Configuration for parallel processing
-    MAX_CONCURRENT_AUDITS = 2  # Max parallel URL audits
-    MAX_CONCURRENT_PAGES = 4  # Max pages per browser instance (semaphore limit)
+    MAX_CONCURRENT_AUDITS = 6  # Max parallel URL audits
+    MAX_CONCURRENT_PAGES = 8  # Max pages per browser instance (semaphore limit)
     BATCH_TIMEOUT_SECONDS = 2400  # Max time per URL batch (40 min to accommodate uncapped CTA clicking)
     
     # Class-level dictionary to track cancellation flags
@@ -376,7 +376,9 @@ class ComprehensiveAuditService:
 
             # Normalize audit_depth to ensure consistent string comparison
             audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
-            audit_logger.info(f"Audit depth received: '{audit_depth}'")
+            if audit_depth_normalized == "entire":
+                audit_depth_normalized = "all"
+            audit_logger.info(f"Audit depth received: '{audit_depth}' (normalized: '{audit_depth_normalized}')")
             
             # Get the URL limit based on audit depth
             url_limit = self._convert_audit_depth_to_limit(audit_depth_normalized)
@@ -425,7 +427,7 @@ class ComprehensiveAuditService:
                             crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
 
                             discovery_limit = (
-                                5000
+                                50000
                                 if audit_depth_normalized == "all"
                                 else max(url_limit * 10, 200)
                             )
@@ -491,7 +493,7 @@ class ComprehensiveAuditService:
                     # Discover broadly first, then dedupe, then apply depth cap.
                     # This avoids missing valid pages due to early cutoff before deduplication.
                     discovery_limit = (
-                        5000
+                        50000
                         if audit_depth_normalized == "all"
                         else max(url_limit * 10, 200)
                     )
@@ -553,6 +555,14 @@ class ComprehensiveAuditService:
                             f"Only {len(urls_to_process)} unique URLs to audit "
                             f"(deduped_candidates={deduped_unique}; requested_cap={url_limit})"
                         )
+                    
+                    audit_logger.info(
+                        "URL capping applied",
+                        {
+                            "event": "capped_urls_resolved",
+                            "total_urls": len(urls_to_process)
+                        }
+                    )
                     
                     audit_logger.info(f"Will process {len(urls_to_process)} unique URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
                     logger.info(
@@ -1856,7 +1866,7 @@ class ComprehensiveAuditService:
             return 50
         if depth == "100":
             return 100
-        if depth == "all":
+        if depth in ("all", "entire"):
             # Use a very high cap so Full Audit can cover large sites
             # (e.g. 2,000+ pages) while still preventing runaway crawls.
             return 100000

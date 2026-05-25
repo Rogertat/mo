@@ -632,11 +632,12 @@ export default function AuditPage() {
   const doRunUrlListAudit = async (
     urls: string[],
     auditType: AuditType,
-    auditDepth: "single" | "10" | "25" = "single"
+    auditDepth: "single" | "10" | "25" | "50" | "100" | "all" | "entire" = "single"
   ) => {
     if (!selectedProject || urls.length === 0) return
     try {
       const cleanAuditType = auditType === "adobe_launch" ? "launch" : auditType
+      const cleanAuditDepth = auditDepth === "entire" ? "all" : auditDepth
       const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: selectedProject.id,
@@ -644,7 +645,7 @@ export default function AuditPage() {
         urls,
         enable_proxy_rotation: true,
         max_concurrent: 3,
-        audit_depth: auditDepth,
+        audit_depth: cleanAuditDepth,
         audit_type: cleanAuditType,
       })
 
@@ -657,7 +658,7 @@ export default function AuditPage() {
           auditSessionId: result.audit_session_id,
           auditId: result.audit_id ?? null,
           projectId: selectedProject.id,
-          auditDepth,
+          auditDepth: cleanAuditDepth,
           auditType: String(auditType),
         })
       }
@@ -671,7 +672,7 @@ export default function AuditPage() {
         `/audit?fromNewTab=true&projectId=${selectedProject.id}` +
         `&auditId=${result.audit_id ?? ""}` +
         `&auditSessionId=${result.audit_session_id ?? ""}` +
-        `&auditDepth=${encodeURIComponent(auditDepth)}` +
+        `&auditDepth=${encodeURIComponent(cleanAuditDepth)}` +
         `&auditType=${encodeURIComponent(auditType)}` +
         `&manualUrlCount=${encodeURIComponent(String(urls.length))}`
       navigate(auditPageUrl)
@@ -953,7 +954,7 @@ export default function AuditPage() {
           doRunUrlListAudit(urls, selectedType || reAuditType, selectedDepth || "single")
         }}
         baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || "https://example.com"}
-        maxUrls={25}
+        maxUrls={100}
         initialUrls={reAuditUrls}
         readOnlyList={reAuditUrls.length > 0}
         auditTypeLabel={reAuditUrls.length > 0 ? getAuditTypeLabel(reAuditType) : undefined}

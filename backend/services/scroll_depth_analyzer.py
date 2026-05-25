@@ -18,7 +18,7 @@ HTTPS_PROTOCOL = "https://"
 HTTP_PROTOCOL = "http://"
 
 # GTM audits: extra time after scripted scroll for delayed GA4 hits (e.g. en=scroll_100 batched late).
-DEFAULT_GTM_POST_SCROLL_OBSERVE_S = 90.0
+DEFAULT_GTM_POST_SCROLL_OBSERVE_S = 12.0
 _POST_SCROLL_POLL_S = 2.5
 
 # --- GA4 helpers ---
