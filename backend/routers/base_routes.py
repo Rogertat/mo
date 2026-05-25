@@ -4387,24 +4387,47 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
     from models import AuditSessionLogDB
     
     try:
-        # Read only a recent window of logs to keep status endpoint fast under heavy sessions.
+        # Read a recent window + the first few logs so we always capture the early
+        # crawler "total_urls" entry regardless of session length.
         logs = []
         try:
+            # Latest 50 logs (most-recent-first, then reversed to chronological)
             recent_logs_stmt = (
                 select(AuditSessionLogDB)
                 .where(AuditSessionLogDB.audit_session_id == audit_session_id)
                 .order_by(AuditSessionLogDB.created_date.desc())
                 .limit(50)
             )
-            db_logs = db.exec(recent_logs_stmt).all()
-            # Reverse to maintain chronological processing order expected below.
-            db_logs = list(reversed(db_logs))
+            db_logs_recent = list(reversed(db.exec(recent_logs_stmt).all()))
+
+            # Oldest 10 logs — where crawler completion (total_urls) is logged
+            early_logs_stmt = (
+                select(AuditSessionLogDB)
+                .where(AuditSessionLogDB.audit_session_id == audit_session_id)
+                .order_by(AuditSessionLogDB.created_date.asc())
+                .limit(10)
+            )
+            db_logs_early = db.exec(early_logs_stmt).all()
+
+            # Merge, deduplicate by id, keep chronological order
+            seen_ids: set = set()
+            merged: list = []
+            for log_row in db_logs_early + db_logs_recent:
+                rid = getattr(log_row, "id", None)
+                if rid is not None and rid in seen_ids:
+                    continue
+                if rid is not None:
+                    seen_ids.add(rid)
+                merged.append(log_row)
+            # Sort merged list chronologically
+            merged.sort(key=lambda r: getattr(r, "created_date", None) or "")
+
             logs = [{
                 "timestamp": log.created_date.isoformat() if getattr(log, "created_date", None) else None,
                 "level": log.level,
                 "message": log.message,
                 "data": getattr(log, "data", None) or None,
-            } for log in db_logs]
+            } for log in merged]
         except Exception as log_error:
             logger.warning(f"Could not fetch audit logs for {audit_session_id}: {log_error}")
         
@@ -4435,7 +4458,11 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
             "total_logs": len(logs),
             "last_activity": None,
             "start_time": None,
-            "estimated_completion": None
+            "estimated_completion": None,
+            # URL counters — extracted from structured log data below
+            "total_urls": None,
+            "completed_urls": None,
+            "current_url_index": None,
         }
         
         if logs:
@@ -4488,6 +4515,44 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
                     real_time_status["progress_percentage"] = 100
                     real_time_status["current_activity"] = "Audit completed"
                     break
+            
+            # --- Extract URL counters from structured log data (single forward pass) ---
+            # These drive the "Unique pages found" / "Pages crawled" card in the frontend.
+            # We scan forward so that the LAST written value wins (most up-to-date).
+            _extracted_total: "int | None" = None
+            _extracted_completed: "int | None" = None
+            _extracted_current_idx: "int | None" = None
+            for log in logs:
+                data = log.get("data")
+                if not isinstance(data, dict):
+                    continue
+                if data.get("total_urls") is not None:
+                    try:
+                        v = int(data["total_urls"])
+                        if v > 0:
+                            _extracted_total = v
+                    except (TypeError, ValueError):
+                        pass
+                if data.get("completed_urls") is not None:
+                    try:
+                        v = int(data["completed_urls"])
+                        if v >= 0:
+                            _extracted_completed = v
+                    except (TypeError, ValueError):
+                        pass
+                if data.get("current_url_index") is not None:
+                    try:
+                        v = int(data["current_url_index"])
+                        if v >= 0:
+                            _extracted_current_idx = v
+                    except (TypeError, ValueError):
+                        pass
+            if _extracted_total is not None:
+                real_time_status["total_urls"] = _extracted_total
+            if _extracted_completed is not None:
+                real_time_status["completed_urls"] = _extracted_completed
+            if _extracted_current_idx is not None:
+                real_time_status["current_url_index"] = _extracted_current_idx
         
         # If audit exists in database, update status
         if audit:

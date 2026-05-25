@@ -907,7 +907,7 @@ class ComprehensiveAuditService:
             return 50
         elif audit_depth == "100":
             return 100
-        elif audit_depth == "all":
+        elif audit_depth in ("all", "entire"):
             return 1000  # Large number for "all"
         else:
             return 1  # Default fallback

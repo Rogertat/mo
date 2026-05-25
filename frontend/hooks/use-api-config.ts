@@ -1,7 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { getEnvironmentInfo, API_CONFIG } from '@/lib/api-config';
+import { getEnvironmentInfo, API_CONFIG, normalizeApiBaseUrl, normalizePythonApiRoot } from '@/lib/api-config';
 
 interface ApiConfig {
   baseUrl: string;
@@ -19,8 +19,8 @@ const getDefaultUrls = () => {
     throw new Error('VITE_API_URL is not set. Please configure it in the frontend .env file.');
   }
 
-  const baseUrl = apiUrl.endsWith('/api') ? apiUrl : `${apiUrl}/api`;
-  const pythonApiUrl = apiUrl.replace(/\/api$/, '');
+  const baseUrl = normalizeApiBaseUrl(apiUrl);
+  const pythonApiUrl = normalizePythonApiRoot(apiUrl);
 
   return {
     baseUrl,
