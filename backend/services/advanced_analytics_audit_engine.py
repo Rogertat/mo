@@ -22,6 +22,10 @@ from services.playwright_audit_browser import (
     get_cta_audit_timing,
     new_audit_browser_context,
 )
+from services.cta_placement import (
+    cta_placement_display_label,
+    read_cta_placement,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -2196,6 +2200,7 @@ class AdvancedAnalyticsAuditEngine:
 
             # Dedupe by label + href + card context (doctor name, section, etc.).
             card_context = await read_cta_card_context(button)
+            placement = await read_cta_placement(button)
             resolved_href = ""
             if href:
                 try:
@@ -2228,6 +2233,7 @@ class AdvancedAnalyticsAuditEngine:
             candidates.append({
                 "text": button_text,
                 "card_context": card_context,
+                "placement": placement,
                 "display_label": cta_display_label(button_text, card_context),
                 "href": href,
                 "resolved_href": resolved_href,
@@ -2408,6 +2414,11 @@ class AdvancedAnalyticsAuditEngine:
                     sig_lines = []
                 if card_context and not any("Section:" in ln for ln in sig_lines):
                     sig_lines = [f'Section: "{card_context}"'] + sig_lines
+                placement_id = (cta.get("placement") or "").strip()
+                if placement_id and not any(ln.startswith("Placement:") for ln in sig_lines):
+                    sig_lines = [
+                        f'Placement: "{cta_placement_display_label(placement_id)}"'
+                    ] + sig_lines
 
                 # Submit controls: verify click tracking without performing a real form submission.
                 try:
@@ -4559,12 +4570,13 @@ class AdvancedAnalyticsAuditEngine:
                 f"Success rate: {success_rate:.1f}%",
                 f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}",
             ]
-            # Surface per-CTA section headings so UI metadata can show banner/header context.
+            # Surface per-CTA placement + section headings for UI metadata.
             for sc in (cta_results.get("cta_scenarios") or []):
                 if sc.get("csv_only"):
                     continue
                 cta_label = ""
                 section_label = ""
+                placement_label = ""
                 det = str(sc.get("details") or "")
                 te = re.search(r"Target Element:\s*(.+)", det, re.IGNORECASE)
                 if te:
@@ -4577,20 +4589,29 @@ class AdvancedAnalyticsAuditEngine:
                         cta_label = dm.group(1).strip()
                 for ev in (sc.get("evidence") or []):
                     evs = str(ev)
+                    pm = re.search(r'Placement:\s*"([^"]+)"', evs, re.IGNORECASE)
+                    if pm and not placement_label:
+                        placement_label = pm.group(1).strip()
+                    pm2 = re.search(r'\[placement="([^"]+)"\]', evs, re.IGNORECASE)
+                    if pm2 and not placement_label:
+                        placement_label = cta_placement_display_label(pm2.group(1).strip())
                     sm = re.search(r'\[section="([^"]+)"\]', evs, re.IGNORECASE)
-                    if sm:
+                    if sm and not section_label:
                         section_label = sm.group(1).strip()
-                        break
                     sm2 = re.search(r'Section:\s*"([^"]+)"', evs, re.IGNORECASE)
-                    if sm2:
+                    if sm2 and not section_label:
                         section_label = sm2.group(1).strip()
-                        break
+                parts = []
+                if placement_label:
+                    parts.append(f'Placement: "{placement_label}"')
                 if cta_label and section_label:
-                    summary_evidence.append(f'CTA: "{cta_label}" | Section: "{section_label}"')
+                    parts.append(f'CTA: "{cta_label}" | Section: "{section_label}"')
                 elif section_label:
-                    summary_evidence.append(f'Section: "{section_label}"')
+                    parts.append(f'Section: "{section_label}"')
                 elif cta_label:
-                    summary_evidence.append(f'CTA: "{cta_label}"')
+                    parts.append(f'CTA: "{cta_label}"')
+                if parts:
+                    summary_evidence.append(" | ".join(parts))
             scenarios.append({
                 "scenario_id": "button_click_tracking",
                 "scenario_title": "Button Click Tracking",

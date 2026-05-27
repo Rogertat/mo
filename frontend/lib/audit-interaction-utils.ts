@@ -184,6 +184,18 @@ function parseSectionHeading(...parts: string[]): string | undefined {
   return undefined
 }
 
+/** CTA placement zone from audit evidence (header, hero/banner, card, etc.). */
+function parsePlacement(...parts: string[]): string | undefined {
+  for (const p of parts) {
+    const s = String(p)
+    const m = s.match(/Placement:\s*"([^"]+)"/i)
+    if (m?.[1]?.trim()) return m[1].trim().slice(0, 80)
+    const m2 = s.match(/\[placement="([^"]+)"\]/i)
+    if (m2?.[1]?.trim()) return m2[1].trim().slice(0, 80)
+  }
+  return undefined
+}
+
 function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
   const sources = [
     String(row.details || ""),
@@ -201,30 +213,41 @@ function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
   return undefined
 }
 
-/** Metadata for Click rows: banner/section heading + CTA label (not generic scenario title). */
+/** Metadata for Click rows: placement zone, section heading, and CTA label. */
 export function buildClickMetadataSummary(row: AuditRowContext): string {
   const scenarioId = String(row.scenario_id || "").toLowerCase()
   const sources = [row.details || "", row.recommendation || "", ...(row.evidence || [])]
 
-  // Aggregate summary row: list each tested CTA with its section heading.
+  // Aggregate summary row: list each tested CTA with placement + section heading.
   if (scenarioId === "button_click_tracking") {
     const pairs: string[] = []
     for (const s of sources) {
       const line = String(s)
+      const withPlacement = line.match(
+        /Placement:\s*"([^"]+)"\s*\|\s*CTA:\s*"([^"]+)"\s*\|\s*Section:\s*"([^"]+)"/i
+      )
+      if (withPlacement) {
+        pairs.push(`${withPlacement[1]}: "${withPlacement[3]}" → "${withPlacement[2]}"`)
+        continue
+      }
       const pair = line.match(/CTA:\s*"([^"]+)"\s*\|\s*Section:\s*"([^"]+)"/i)
       if (pair) {
         pairs.push(`"${pair[2]}" → "${pair[1]}"`)
         continue
       }
+      const placeOnly = line.match(/Placement:\s*"([^"]+)"/i)
+      if (placeOnly) pairs.push(placeOnly[1])
       const secOnly = line.match(/Section:\s*"([^"]+)"/i)
       if (secOnly) pairs.push(`"${secOnly[1]}"`)
     }
     if (pairs.length) return pairs.slice(0, 4).join(" | ")
   }
 
+  const placement = parsePlacement(...sources)
   const section = parseSectionHeading(...sources)
   const cta = parseCtaLabelFromRow(row)
   const parts: string[] = []
+  if (placement) parts.push(`Placement: ${placement}`)
   if (section) parts.push(`Section: "${section}"`)
   if (cta) parts.push(`CTA: "${cta}"`)
 

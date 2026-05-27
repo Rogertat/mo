@@ -584,7 +584,15 @@ async def get_comprehensive_button_info(button):
 
         if element_data.get("nearestHeading"):
             parts.append(f'[section="{element_data["nearestHeading"]}"]')
-        
+
+        try:
+            from services.cta_placement import cta_placement_display_label, read_cta_placement
+
+            placement_id = await read_cta_placement(button)
+            parts.append(f'[placement="{cta_placement_display_label(placement_id)}"]')
+        except Exception:
+            pass
+
         return " ".join(parts)
     except Exception as e:
         logger.debug(f"Error getting comprehensive button info: {e}")
@@ -1701,12 +1709,17 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
         # Format button info to extract clean button name
         button_name = _extract_button_name(worker_result.button_info)
         section_heading = ""
+        placement_heading = ""
         try:
             sm = re.search(r'\[section="([^"]+)"\]', worker_result.button_info or "", re.IGNORECASE)
             if sm:
                 section_heading = sm.group(1).strip()
+            pm = re.search(r'\[placement="([^"]+)"\]', worker_result.button_info or "", re.IGNORECASE)
+            if pm:
+                placement_heading = pm.group(1).strip()
         except Exception:
             section_heading = ""
+            placement_heading = ""
         
         # Build the details string (like cta.py console output)
         details_parts = [
@@ -1762,6 +1775,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
             "category": "Button Click Tracking",
             "evidence": [
                 f"Button: {worker_result.button_info}",
+                *( [f'Placement: "{placement_heading}"'] if placement_heading else [] ),
                 *( [f'Section: "{section_heading}"'] if section_heading else [] ),
                 f"Tracking calls: {worker_result.tracking_calls}",
                 f"Link tracking: {'Yes - ' + worker_result.link_type if worker_result.has_link_tracking else 'No'}"

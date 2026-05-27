@@ -68,6 +68,8 @@ export function mapScenarioToCategory(scenarioTitle: string, scenarioId: string)
     title.includes("multiple report suite") ||
     id.includes("multiple_report_suite") ||
     (title.includes("report suite") && title.includes("multiple")) ||
+    id.includes("ga4_multiple_properties") ||
+    title.includes("multiple ga4 properties") ||
     id.includes("duplicate_events") ||
     title.includes("duplicate event") ||
     id.includes("multiple_datastream") ||
