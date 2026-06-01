@@ -20,6 +20,8 @@ import {
   updateUser,
   getWebProxyIntegrationSettings,
   updateWebProxyIntegrationSettings,
+  getInactivePixelArchiveSettings,
+  updateInactivePixelArchiveSettings,
   type User,
   type UserRole,
 } from "@/app/actions"
@@ -73,6 +75,13 @@ export default function SettingsPage() {
   const [webProxyUpdatedBy, setWebProxyUpdatedBy] = useState<string | null>(null)
   const [isWebProxyLoading, setIsWebProxyLoading] = useState(false)
   const [isWebProxySaving, setIsWebProxySaving] = useState(false)
+  const [inactivePixelArchiveEnabled, setInactivePixelArchiveEnabled] = useState(false)
+  const [inactivePixelDays, setInactivePixelDays] = useState<number>(7)
+  const [inactivePixelSource, setInactivePixelSource] = useState<"database" | null>(null)
+  const [inactivePixelUpdatedAt, setInactivePixelUpdatedAt] = useState<string | null>(null)
+  const [inactivePixelUpdatedBy, setInactivePixelUpdatedBy] = useState<string | null>(null)
+  const [isInactivePixelLoading, setIsInactivePixelLoading] = useState(false)
+  const [isInactivePixelSaving, setIsInactivePixelSaving] = useState(false)
   const [currentPasswordInput, setCurrentPasswordInput] = useState("")
   const [newPasswordInput, setNewPasswordInput] = useState("")
   const [confirmNewPasswordInput, setConfirmNewPasswordInput] = useState("")
@@ -214,6 +223,51 @@ export default function SettingsPage() {
     toast({
       title: "Saved",
       description: `Web Proxy has been ${result.data.enabled ? "enabled" : "disabled"}.`,
+      variant: "default",
+    })
+    return true
+  }
+
+  const loadInactivePixelArchiveSettings = async () => {
+    setIsInactivePixelLoading(true)
+    const result = await getInactivePixelArchiveSettings()
+    setIsInactivePixelLoading(false)
+    if (!result.success || !result.data) {
+      toast({
+        title: "Error",
+        description: result.message || "Failed to load Inactive Pixel Archive settings.",
+        variant: "destructive",
+      })
+      return
+    }
+    setInactivePixelArchiveEnabled(!!result.data.enabled)
+    setInactivePixelDays(Number(result.data.inactive_days ?? 7) || 7)
+    setInactivePixelSource(result.data.source ?? null)
+    setInactivePixelUpdatedAt(result.data.updated_at ?? null)
+    setInactivePixelUpdatedBy(result.data.updated_by_email ?? null)
+  }
+
+  const saveInactivePixelArchiveSettings = async (enabled: boolean, days: number) => {
+    setIsInactivePixelSaving(true)
+    const clampedDays = Math.max(1, Math.min(Number(days || 7), 365))
+    const result = await updateInactivePixelArchiveSettings(enabled, clampedDays)
+    setIsInactivePixelSaving(false)
+    if (!result.success || !result.data) {
+      toast({
+        title: "Error",
+        description: result.message || "Failed to save Inactive Pixel Archive settings.",
+        variant: "destructive",
+      })
+      return false
+    }
+    setInactivePixelArchiveEnabled(!!result.data.enabled)
+    setInactivePixelDays(Number(result.data.inactive_days ?? clampedDays) || clampedDays)
+    setInactivePixelSource(result.data.source ?? null)
+    setInactivePixelUpdatedAt(result.data.updated_at ?? null)
+    setInactivePixelUpdatedBy(result.data.updated_by_email ?? null)
+    toast({
+      title: "Saved",
+      description: `Inactive Pixel Archive has been ${result.data.enabled ? "enabled" : "disabled"}.`,
       variant: "default",
     })
     return true
@@ -1040,6 +1094,7 @@ export default function SettingsPage() {
                   onClick={async () => {
                     setActiveIntegration("web_proxy")
                     await loadWebProxySettings()
+                    await loadInactivePixelArchiveSettings()
                   }}
                   className="text-left rounded-2xl border bg-white/60 hover:bg-white transition-colors shadow-sm p-10 min-h-[220px] md:col-span-2 xl:col-span-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
@@ -1295,7 +1350,8 @@ export default function SettingsPage() {
                   )}
                 </div>
               ) : (
-                <div className="rounded-2xl border bg-white/60 shadow-sm p-6 space-y-5">
+                <div className="space-y-6">
+                  <div className="rounded-2xl border bg-white/60 shadow-sm p-6 space-y-5">
                   {isWebProxyLoading ? (
                     <p className="text-sm text-muted-foreground">Loading Web Proxy settings...</p>
                   ) : (
@@ -1330,6 +1386,75 @@ export default function SettingsPage() {
                       </div>
                     </>
                   )}
+                  </div>
+
+                  <div className="rounded-2xl border bg-white/60 shadow-sm p-6 space-y-5">
+                    <div>
+                      <h4 className="text-lg font-semibold tracking-tight">Inactive Pixel Archive</h4>
+                      <p className="text-sm text-muted-foreground">
+                        Archive pixels with no impressions, clicks, or conversions after the threshold below.
+                      </p>
+                    </div>
+
+                    {isInactivePixelLoading ? (
+                      <p className="text-sm text-muted-foreground">Loading Inactive Pixel Archive settings...</p>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between rounded-xl border bg-white/60 px-4 py-3">
+                          <div>
+                            <div className="font-medium">Auto-archive</div>
+                            <div className="text-sm text-muted-foreground">Automatically move inactive pixels to the archive</div>
+                          </div>
+                          <Checkbox
+                            checked={inactivePixelArchiveEnabled}
+                            onCheckedChange={(v) => setInactivePixelArchiveEnabled(!!v)}
+                          />
+                        </div>
+
+                        <div className="space-y-2">
+                          <Label htmlFor="inactivePixelDays">Inactive for (days)</Label>
+                          <Input
+                            id="inactivePixelDays"
+                            type="number"
+                            min={1}
+                            max={365}
+                            value={inactivePixelDays}
+                            onChange={(e) => setInactivePixelDays(Math.max(1, Math.min(Number(e.target.value || 7), 365)))}
+                          />
+                          <p className="text-sm text-muted-foreground">
+                            Pixels with no performance activity for {inactivePixelDays} days will be archived automatically.
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            className="bg-green-600 hover:bg-green-700"
+                            disabled={isInactivePixelSaving}
+                            onClick={async () => {
+                              await saveInactivePixelArchiveSettings(inactivePixelArchiveEnabled, inactivePixelDays)
+                            }}
+                          >
+                            {isInactivePixelSaving ? "Saving..." : "Save"}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            disabled={isInactivePixelLoading || isInactivePixelSaving}
+                            onClick={loadInactivePixelArchiveSettings}
+                          >
+                            Refresh
+                          </Button>
+                        </div>
+
+                        <div className="text-xs text-muted-foreground space-y-1">
+                          <p>Source: {inactivePixelSource === "database" ? "Saved in Settings" : "Not configured"}</p>
+                          {inactivePixelUpdatedAt ? <p>Last updated: {new Date(inactivePixelUpdatedAt).toLocaleString()}</p> : null}
+                          {inactivePixelUpdatedBy ? <p>Updated by: {inactivePixelUpdatedBy}</p> : null}
+                        </div>
+                      </>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

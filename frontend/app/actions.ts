@@ -559,6 +559,15 @@ export type WebProxyIntegrationSettings = {
   updated_by_email?: string | null;
 };
 
+export type InactivePixelArchiveSettings = {
+  integration: "inactive_pixel_archive";
+  enabled: boolean;
+  inactive_days: number;
+  source?: "database";
+  updated_at?: string | null;
+  updated_by_email?: string | null;
+};
+
 export async function getWebProxyIntegrationSettings(): Promise<{
   success: boolean;
   data?: WebProxyIntegrationSettings;
@@ -616,6 +625,72 @@ export async function updateWebProxyIntegrationSettings(
   } catch (error) {
     console.error("[actions] Error updating web proxy settings:", error);
     return { success: false, message: "Failed to update web proxy settings due to server error" };
+  }
+}
+
+export async function getInactivePixelArchiveSettings(): Promise<{
+  success: boolean;
+  data?: InactivePixelArchiveSettings;
+  message?: string;
+}> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/inactive-pixel-archive`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message:
+          err?.detail ||
+          err?.message ||
+          `Failed to fetch inactive pixel archive settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as InactivePixelArchiveSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error fetching inactive pixel archive settings:", error);
+    return { success: false, message: "Failed to fetch inactive pixel archive settings due to server error" };
+  }
+}
+
+export async function updateInactivePixelArchiveSettings(
+  enabled: boolean,
+  inactiveDays: number
+): Promise<{ success: boolean; data?: InactivePixelArchiveSettings; message?: string }> {
+  try {
+    const { API_CONFIG } = await import("@/lib/api-config");
+    const token = getStoredAuthToken();
+    if (!token) return { success: false, message: "Not authenticated" };
+
+    const res = await fetch(`${API_CONFIG.BASE_URL}/settings/integrations/inactive-pixel-archive`, {
+      method: "PUT",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${token}`,
+      },
+      body: JSON.stringify({ enabled, inactive_days: inactiveDays }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      return {
+        success: false,
+        message:
+          err?.detail ||
+          err?.message ||
+          `Failed to update inactive pixel archive settings (HTTP ${res.status})`,
+      };
+    }
+    const data = (await res.json()) as InactivePixelArchiveSettings;
+    return { success: true, data };
+  } catch (error) {
+    console.error("[actions] Error updating inactive pixel archive settings:", error);
+    return { success: false, message: "Failed to update inactive pixel archive settings due to server error" };
   }
 }
 

@@ -272,6 +272,8 @@ class AdvancedAnalyticsAuditEngine:
         # GTM / GA4 console issues (errors & warnings)
         self.gtm_console_issues: List[Dict[str, Any]] = []
         self.audit_type = (audit_type or "launch").strip().lower()
+        # Base URL for multi-page audits; used for "first page only" rules (e.g., nav CTAs).
+        self.base_url: Optional[str] = None
 
     def _page_label(self, url: str) -> str:
         """Return a compact, human-readable page label for details text."""
@@ -632,6 +634,8 @@ class AdvancedAnalyticsAuditEngine:
         """
         self.audit_logger = audit_logger
         self.audit_session_id = audit_session_id  # Store for use in helper methods
+        # Persist base URL so CTA flows can apply "first page only" behavior.
+        self.base_url = base_url or url
         mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
         audit_logger.info(f"Starting {mode_label} audit for {url}")
         
@@ -1630,6 +1634,8 @@ class AdvancedAnalyticsAuditEngine:
             return scenarios
 
         audit_log = getattr(self, "audit_logger", None) or logger
+        normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
+        is_first_page = normalize(url) == normalize(self.base_url or url)
 
         # Broad selector set: include anchors that act like buttons (many sites do not use role="button")
         # We rely on downstream heuristics to reduce nav/menu noise.
@@ -2179,9 +2185,21 @@ class AdvancedAnalyticsAuditEngine:
             tag = (facts.get("tag") or "").strip().lower()
             type_attr = (facts.get("type") or "").strip().lower()
             data_cta = (facts.get("dataCta") or "").strip()
+            in_nav = bool(facts.get("inNav"))
+            nav_allowed = (
+                in_nav
+                and is_first_page
+                and text_lower
+                in {
+                    "home",
+                    "services",
+                    "account",
+                    "contact",
+                }
+            )
             
-            # Skip obvious nav/menu items to reduce noise; CTAs in-body should remain eligible.
-            if bool(facts.get("inNav")):
+            # Skip obvious nav/menu items to reduce noise; include nav CTAs ONLY on the first audited page.
+            if in_nav and (not is_first_page):
                 skipped_nav += 1
                 continue
 
@@ -2224,6 +2242,9 @@ class AdvancedAnalyticsAuditEngine:
                 continue
 
             score = _cta_score(text_lower, tag, role, type_attr, href, class_lower, data_cta)
+            # First page only: force-enable top nav links even though they score low by design.
+            if nav_allowed and score < 3:
+                score = 3
             if score < 3:
                 skipped_low_score += 1
                 continue
@@ -4911,7 +4932,14 @@ class AdvancedAnalyticsAuditEngine:
             from .cta_tracking_engine import run_cta_tracking_analysis
             
             # Run CTA tracking analysis
-            cta_results = await run_cta_tracking_analysis(url, self.audit_logger, self.audit_session_id)
+            normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
+            include_nav_ctas = normalize(url) == normalize(self.base_url or url)
+            cta_results = await run_cta_tracking_analysis(
+                url,
+                self.audit_logger,
+                self.audit_session_id,
+                include_nav_ctas=include_nav_ctas,
+            )
             
             self.audit_logger.info(f"CTA tracking analysis completed: {cta_results['successful_interactions']} successful interactions")
             

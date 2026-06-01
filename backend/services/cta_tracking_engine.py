@@ -602,7 +602,7 @@ async def get_comprehensive_button_info(button):
 # WORKER FUNCTION - Core Iteration Logic
 # ============================================================================
 async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asyncio.Queue, 
-                url: str, proxy: Optional[Dict]):
+                url: str, proxy: Optional[Dict], *, include_nav_ctas: bool = False):
     """
     Worker that processes iterations from the work queue
     Each worker maintains its own browser context
@@ -661,7 +661,8 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
             # Get worker's copy of buttons
             buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
             buttons = await filter_clickable_elements(buttons)
-            buttons = await filter_menu_elements(buttons, page)
+            if not include_nav_ctas:
+                buttons = await filter_menu_elements(buttons, page)
             buttons = await filter_hashtag_style_links(buttons)
             
             print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
@@ -798,6 +799,8 @@ async def run_parallel_analysis(
     proxies: List[Dict],
     audit_session_id: str = None,
     audit_logger=None,
+    *,
+    include_nav_ctas: bool = False,
 ):
     """
     Main orchestrator that spawns workers and collects results
@@ -835,7 +838,14 @@ async def run_parallel_analysis(
     
     worker_tasks = [
         asyncio.create_task(
-            worker(i+1, work_queue, result_queue, url, worker_proxies[i])
+            worker(
+                i + 1,
+                work_queue,
+                result_queue,
+                url,
+                worker_proxies[i],
+                include_nav_ctas=include_nav_ctas,
+            )
         )
         for i in range(NUM_WORKERS)
     ]
@@ -949,6 +959,7 @@ async def run_cta_tracking_analysis(
     audit_session_id: str = None,
     *,
     emit_interaction_scenarios_on_zero_success: bool = False,
+    include_nav_ctas: bool = False,
 ) -> Dict[str, Any]:
     """
     Integration function for CTA tracking analysis
@@ -980,7 +991,13 @@ async def run_cta_tracking_analysis(
             url = "https://" + url
         
         # Run parallel analysis
-        results = await run_parallel_analysis(url, proxies, audit_session_id, audit_logger=audit_logger)
+        results = await run_parallel_analysis(
+            url,
+            proxies,
+            audit_session_id,
+            audit_logger=audit_logger,
+            include_nav_ctas=include_nav_ctas,
+        )
         
         # If no iterations ran, we can't generate per-interaction scenarios.
         if results.total_iterations == 0:
@@ -1237,7 +1254,13 @@ def _detect_duplicates_within_window(
     return dup_count > 0, dup_count
 
 
-async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None) -> Dict[str, Any]:
+async def run_cta_tracking_analysis_with_page(
+    url: str,
+    page,
+    audit_logger=None,
+    *,
+    include_nav_ctas: bool = False,
+) -> Dict[str, Any]:
     """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
     AEP_PATHS = ("/interact", "/ee")
     EXPECTED_EVENT_TYPE = "web.webinteraction.linkClicks"
@@ -1412,7 +1435,8 @@ async def run_cta_tracking_analysis_with_page(url: str, page, audit_logger=None)
             audit_logger.info(f"Page load wait: {PAGE_LOAD_WAIT_SECS}s, button window: {BUTTON_CLICK_WINDOW_SECS}s")
         buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
         buttons = await filter_clickable_elements(buttons)
-        buttons = await filter_menu_elements(buttons, page)
+        if not include_nav_ctas:
+            buttons = await filter_menu_elements(buttons, page)
         buttons = await filter_hashtag_style_links(buttons)
         primary_buttons = []
         secondary_buttons = []
