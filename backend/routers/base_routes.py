@@ -185,6 +185,16 @@ def _ensure_integration_schema(db: Session, *, force: bool = False) -> None:
                 if ("char" in proxy_type) and dialect_name.startswith("mysql"):
                     db.exec(text("ALTER TABLE integration_settings MODIFY COLUMN proxy_entries LONGTEXT NULL"))
                     db.commit()
+            if "settings_json" not in cols:
+                # Add a generic JSON column for future settings.
+                dialect_name = str(getattr(bind.dialect, "name", "")).lower()
+                if dialect_name.startswith("mysql"):
+                    db.exec(text("ALTER TABLE integration_settings ADD COLUMN settings_json JSON NULL"))
+                else:
+                    # SQLite accepts arbitrary type names, but JSON isn't a real type.
+                    # Use TEXT for portability; SQLAlchemy will map JSON <-> text where possible.
+                    db.exec(text("ALTER TABLE integration_settings ADD COLUMN settings_json TEXT NULL"))
+                db.commit()
     except Exception as e:
         logger.warning(f"[integration-settings] schema check failed: {e}")
         try:
@@ -1888,6 +1898,106 @@ def update_web_proxy_integration_settings(
         "integration": WEB_PROXY_SETTING_KEY,
         "enabled": bool(row.is_enabled),
         "proxy_entries": str(row.proxy_entries or ""),
+        "source": "database",
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "updated_by_email": row.updated_by_email,
+    }
+
+
+INACTIVE_PIXEL_ARCHIVE_SETTING_KEY = "inactive_pixel_archive"
+
+
+@router.get("/api/settings/integrations/inactive-pixel-archive", tags=["Settings"])
+def get_inactive_pixel_archive_settings(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
+    _ensure_integration_schema(db)
+    row = db.exec(
+        select(IntegrationSettingDB).where(
+            IntegrationSettingDB.key == INACTIVE_PIXEL_ARCHIVE_SETTING_KEY
+        )
+    ).first()
+    enabled = bool(row.is_enabled) if row else False
+    settings = (row.settings_json or {}) if row else {}
+    inactive_days = settings.get("inactive_days", 7)
+    try:
+        inactive_days = int(inactive_days)
+    except Exception:
+        inactive_days = 7
+    inactive_days = max(1, min(inactive_days, 365))
+    return {
+        "integration": INACTIVE_PIXEL_ARCHIVE_SETTING_KEY,
+        "enabled": enabled,
+        "inactive_days": inactive_days,
+        "source": ("database" if row else None),
+        "updated_at": row.updated_at.isoformat() if row and row.updated_at else None,
+        "updated_by_email": row.updated_by_email if row else None,
+    }
+
+
+@router.put("/api/settings/integrations/inactive-pixel-archive", tags=["Settings"])
+def update_inactive_pixel_archive_settings(
+    payload: Dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if "enabled" not in (payload or {}):
+        raise HTTPException(status_code=400, detail="Field 'enabled' is required")
+    enabled_val = payload.get("enabled")
+    if not isinstance(enabled_val, bool):
+        raise HTTPException(status_code=400, detail="Field 'enabled' must be boolean")
+
+    inactive_days_val = (payload or {}).get("inactive_days", 7)
+    try:
+        inactive_days_int = int(inactive_days_val)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Field 'inactive_days' must be an integer")
+    if inactive_days_int < 1 or inactive_days_int > 365:
+        raise HTTPException(status_code=400, detail="Field 'inactive_days' must be between 1 and 365")
+
+    _ensure_integration_schema(db, force=True)
+    row = db.exec(
+        select(IntegrationSettingDB).where(
+            IntegrationSettingDB.key == INACTIVE_PIXEL_ARCHIVE_SETTING_KEY
+        )
+    ).first()
+    if not row:
+        row = IntegrationSettingDB(
+            key=INACTIVE_PIXEL_ARCHIVE_SETTING_KEY,
+            is_enabled=enabled_val,
+            settings_json={"inactive_days": inactive_days_int},
+        )
+    else:
+        row.is_enabled = enabled_val
+        settings = row.settings_json or {}
+        settings["inactive_days"] = inactive_days_int
+        row.settings_json = settings
+
+    row.updated_at = utc_now()
+    row.updated_by_user_id = getattr(current_user, "id", None)
+    row.updated_by_email = getattr(current_user, "email", None)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="integration",
+        action="INACTIVE_PIXEL_ARCHIVE_UPDATE",
+        description=f"Inactive Pixel Archive {'enabled' if enabled_val else 'disabled'}",
+        details={
+            "integration": INACTIVE_PIXEL_ARCHIVE_SETTING_KEY,
+            "enabled": enabled_val,
+            "inactive_days": inactive_days_int,
+        },
+    )
+
+    return {
+        "integration": INACTIVE_PIXEL_ARCHIVE_SETTING_KEY,
+        "enabled": bool(row.is_enabled),
+        "inactive_days": inactive_days_int,
         "source": "database",
         "updated_at": row.updated_at.isoformat() if row.updated_at else None,
         "updated_by_email": row.updated_by_email,
