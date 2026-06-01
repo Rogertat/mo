@@ -41,7 +41,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import React, { useState, useEffect } from "react"
+import React, { useState, useEffect, useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { Progress } from "@/components/ui/progress"
 import { 
@@ -154,6 +154,20 @@ interface AuditResultsProps {
   readonly auditId?: number
   readonly auditSessionId?: string
   readonly projectId?: number
+  /** Opened via "Live Result" while the audit is still running (partial data, auto-refreshing). */
+  readonly isLive?: boolean
+  /** Called once when a live audit transitions to a finished state (so the parent can finalize). */
+  readonly onRunFinished?: (finalAuditId?: number | null) => void
+}
+
+// Statuses that mean the audit run has finished (used to gate live polling / banner).
+const COMPLETED_AUDIT_STATUSES = [
+  "COMPLETED", "PASS", "WARN", "FAIL", "ORPHAN", "POOR",
+  "EXCELLENT", "GOOD", "FAIR", "CRITICAL", "CANCELLED", "FAILED", "ERROR",
+]
+const isAuditRunFinished = (status: string | null | undefined): boolean => {
+  if (!status) return false
+  return COMPLETED_AUDIT_STATUSES.includes(status.toUpperCase())
 }
 
 // Issue categories mapping (7 categories)
@@ -359,7 +373,8 @@ function collectHealableIssueEntries(
   return entries
 }
 
-export function AuditResults({ onBack, auditId, auditSessionId, projectId }: AuditResultsProps) {
+export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLive = false, onRunFinished }: AuditResultsProps) {
+  const runFinishedNotifiedRef = useRef(false)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
   const [johariFilter, setJohariFilter] = useState<JohariFilter>("all")
@@ -788,6 +803,79 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
       setLoading(false)
     }
   }, [auditId, auditSessionId])
+
+  // Live mode: while the audit is still RUNNING, poll for fresh partial results so the page
+  // fills in page-by-page as each URL finishes. Auto-stops once the run is finished.
+  useEffect(() => {
+    if (!auditData || isAuditRunFinished(auditData.overall_status)) return
+    if (!auditData.id && !auditSessionId) return
+
+    const pollAuditId = auditData.id
+    let cancelled = false
+    const interval = setInterval(async () => {
+      try {
+        let fresh: AnalyticsPresenceAudit | null = null
+        if (pollAuditId) {
+          fresh = await AuditApiService.getAuditById(pollAuditId)
+        } else if (auditSessionId) {
+          fresh = await AuditApiService.getAuditBySessionId(auditSessionId)
+        }
+        if (cancelled || !fresh) return
+        setAuditData({
+          ...fresh,
+          recommendations: Array.isArray(fresh.recommendations) ? fresh.recommendations : [],
+        })
+        if (fresh.id) {
+          try {
+            const freshScenarios = await AuditApiService.getAuditScenarios(fresh.id)
+            if (!cancelled) setScenarios(freshScenarios)
+          } catch {
+            // Keep previously loaded scenarios on a transient fetch error.
+          }
+        }
+      } catch {
+        // Transient error while polling; keep the interval running.
+      }
+    }, 4000)
+
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [auditData?.id, auditData?.overall_status, auditSessionId])
+
+  // Live mode: notify the parent exactly once when the running audit transitions to a
+  // finished state, so it can clear the active session and treat this as a normal (final)
+  // results view (e.g. "Back" returns to the dashboard, not the progress page).
+  useEffect(() => {
+    if (!isLive || !auditData) return
+    if (runFinishedNotifiedRef.current) return
+    if (isAuditRunFinished(auditData.overall_status)) {
+      runFinishedNotifiedRef.current = true
+      onRunFinished?.(auditData.id ?? null)
+    }
+  }, [isLive, auditData?.overall_status, auditData?.id, onRunFinished])
+
+  // When a finished status is observed, the backend's final save briefly deletes-then-reinserts
+  // scenarios; a poll can catch that empty window. Re-fetch scenarios shortly after to land on
+  // the canonical, complete set. Only applies the result if it actually returns scenarios.
+  useEffect(() => {
+    const id = auditData?.id
+    if (!id || !isAuditRunFinished(auditData?.overall_status)) return
+    let cancelled = false
+    const t = setTimeout(async () => {
+      try {
+        const finalScenarios = await AuditApiService.getAuditScenarios(id)
+        if (!cancelled && finalScenarios.length > 0) setScenarios(finalScenarios)
+      } catch {
+        // Keep whatever scenarios we already have.
+      }
+    }, 1800)
+    return () => {
+      cancelled = true
+      clearTimeout(t)
+    }
+  }, [auditData?.overall_status, auditData?.id])
 
   // Only surface errors to the user if they persist for a short time.
   // This prevents brief, non-terminal states from flashing an error card.
@@ -1994,12 +2082,31 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId }: Aud
     )
   }
 
+  const auditRunning = !!auditData && !isAuditRunFinished(auditData.overall_status)
+  const liveEvidence = (auditData?.evidence_summary ?? {}) as Record<string, unknown>
+  const liveCompletedPages = Number(liveEvidence.completed_urls)
+  const liveTotalPages = Number(liveEvidence.total_urls)
+  const liveProgressLabel =
+    Number.isFinite(liveCompletedPages) && Number.isFinite(liveTotalPages) && liveTotalPages > 0
+      ? `${liveCompletedPages} of ${liveTotalPages} pages completed`
+      : "completed pages so far"
+
   return (
     <div className="px-8 pt-4 pb-8">
       <Button variant="ghost" onClick={onBack} className="mb-3">
         <ArrowLeft className="mr-2 h-4 w-4" />
-        Back to Dashboard
+        {auditRunning ? "Back to Progress" : "Back to Dashboard"}
       </Button>
+
+      {auditRunning && (
+        <div className="mb-4 flex items-center gap-3 rounded-lg border border-blue-200 bg-blue-50 px-4 py-3">
+          <div className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-blue-500" aria-hidden />
+          <div className="text-sm text-blue-800">
+            <span className="font-semibold">Live results — audit still running.</span>{" "}
+            Showing {liveProgressLabel}. This page updates automatically as each page finishes.
+          </div>
+        </div>
+      )}
 
       <AuditCmsConnectDialog
         open={cmsDialogOpen}

@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Card } from "@/components/ui/card"
-import { CheckCircle, Loader2, Square } from "lucide-react"
+import { CheckCircle, Loader2, Square, Gauge } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import { AuditApiService } from "@/lib/audit-api"
@@ -256,6 +256,8 @@ interface AuditLoadingProps {
   readonly depth?: string
   readonly auditSessionId?: string
   readonly auditId?: number
+  /** Navigate to the Diagnostic Score / Results page to watch results stream in live. */
+  readonly onViewLiveResults?: () => void
 }
 
 function initialTotalUrlsFromDepth(d: string): number {
@@ -264,7 +266,7 @@ function initialTotalUrlsFromDepth(d: string): number {
   return Number.isFinite(n) && n > 0 ? n : 1
 }
 
-export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoadingProps) {
+export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults }: AuditLoadingProps) {
   const [searchParams] = useSearchParams()
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
@@ -1148,9 +1150,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
           </div>
             <div className="text-right text-xs text-gray-500 font-medium">{Math.round(progress)}%</div>
           
-          {/* Stop Audit Button */}
+          {/* Stop Audit + Live Result actions */}
           {!isCancelled && auditSessionId && (
-            <div className="flex justify-center mt-4">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
               <Button
                 onClick={handleCancelClick}
                 disabled={isCancelling}
@@ -1161,6 +1163,17 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
                 <Square className="h-4 w-4" />
                 {isCancelling ? "Cancelling..." : "Stop Audit"}
               </Button>
+              {onViewLiveResults && (
+                <Button
+                  onClick={onViewLiveResults}
+                  variant="outline"
+                  size="sm"
+                  className="flex items-center gap-2 border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800"
+                >
+                  <Gauge className="h-4 w-4" />
+                  Live Result
+                </Button>
+              )}
             </div>
           )}
         </div>
