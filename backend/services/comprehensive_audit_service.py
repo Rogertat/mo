@@ -688,6 +688,7 @@ class ComprehensiveAuditService:
                             semaphore=semaphore if shared_browser else None,
                             base_url=normalized_base_url,
                             audit_type=audit_type_normalized,
+                            audit_id=audit_id,
                             )
                         )
                         for i, target_url in enumerate(batch_urls)
@@ -731,7 +732,9 @@ class ComprehensiveAuditService:
                     for i, result in enumerate(batch_results):
                         target_url = batch_urls[i]
                         url_index = batch_start + i + 1
-                        
+                        # Per-URL completion summary surfaced to the loading UI as each URL finishes.
+                        url_result_summary = None
+
                         if isinstance(result, Exception):
                             # Handle unexpected exceptions
                             error_msg = f"Unexpected error processing URL {url_index}/{total_urls} ({target_url}): {str(result)}"
@@ -742,23 +745,39 @@ class ComprehensiveAuditService:
                                 'error': str(result),
                                 'error_type': type(result).__name__
                             })
+                            url_result_summary = {
+                                'url': target_url,
+                                'url_index': url_index,
+                                'overall_status': 'FAIL',
+                                'health_score': 0,
+                                'passed': 0,
+                                'failed': 0,
+                                'warning': 0,
+                                'total_scenarios': 0,
+                                'success': False,
+                                'error': str(result),
+                            }
                         elif result.get('success', False):
                             # Collect successful results
-                            all_scenario_results.extend(result.get('scenario_results', []))
+                            url_scenarios = result.get('scenario_results', [])
+                            all_scenario_results.extend(url_scenarios)
                             all_technical_details.append({
                                 'url': target_url,
                                 'details': result.get("technical_details", {})
                             })
-                            
+
                             # Collect recommendations from engine results if available
                             engine_recommendations = result.get('recommendations', [])
                             if engine_recommendations and isinstance(engine_recommendations, list):
                                 # Store engine recommendations in technical details for later aggregation
                                 all_technical_details[-1]['engine_recommendations'] = engine_recommendations
-                            
+
                             # Send WebSocket updates for scenarios
-                            for scenario in result.get('scenario_results', []):
+                            for scenario in url_scenarios:
                                 await websocket_manager.send_scenario_update(audit_session_id, scenario)
+
+                            # Per-URL result already streamed inside _process_url_batch (real time),
+                            # so don't re-log it here (avoids duplicate "URL result" rows).
                         else:
                             # Handle expected failures
                             failed_urls.append({
@@ -767,11 +786,49 @@ class ComprehensiveAuditService:
                                 'error': result.get('error', 'Unknown error'),
                                 'error_type': result.get('error_type', 'Unknown')
                             })
-                        
+                            # Only emit here for failures NOT already streamed inside the task
+                            # (e.g. batch-timeout placeholders); caught failures set result_logged.
+                            if not result.get('result_logged'):
+                                url_result_summary = {
+                                    'url': target_url,
+                                    'url_index': url_index,
+                                    'overall_status': 'FAIL',
+                                    'health_score': 0,
+                                    'passed': 0,
+                                    'failed': 0,
+                                    'warning': 0,
+                                    'total_scenarios': 0,
+                                    'success': False,
+                                    'error': result.get('error', 'Unknown error'),
+                                }
+
+                        # Persist the per-URL result as a structured log entry so the loading view
+                        # can surface completed-URL cards in real time (read from the audit log feed).
+                        # Reached only for uncaught exceptions / batch timeouts; the common success
+                        # and caught-failure paths stream their result from inside _process_url_batch.
+                        if url_result_summary is not None:
+                            try:
+                                audit_logger.info(
+                                    f"URL result {url_index}/{total_urls}: "
+                                    f"{url_result_summary['overall_status']} "
+                                    f"({url_result_summary['health_score']}% health)",
+                                    data={"completed_url_result": url_result_summary},
+                                )
+                            except Exception as log_err:
+                                audit_logger.warning(
+                                    f"Failed to log per-URL result for {target_url}: {log_err}"
+                                )
+
                         # Mark this URL as completed (whether successful or failed)
                         completed_urls.add(url_index)
                         completed_count = len(completed_urls)
-                        
+
+                        # NOTE: Live partial persistence now happens inside _process_url_batch the
+                        # instant each URL finishes (see _persist_completed_url_live). Doing it here
+                        # would be too late — this loop only runs after the whole concurrent batch
+                        # returns from asyncio.wait(), which for a typical audit is "once everything
+                        # is done", defeating the purpose of live results.
+
                         # Send aggregated progress update - simple URL-based progress with validation
                         if total_urls > 0 and completed_count >= 0 and completed_count <= total_urls:
                             progress = int((completed_count / total_urls) * 100)
@@ -1253,7 +1310,160 @@ class ComprehensiveAuditService:
             })
             
             raise
-    
+
+    def _persist_completed_url_live(
+        self,
+        *,
+        audit_id: Optional[int],
+        audit_session_id: str,
+        source_url: str,
+        new_scenarios: List[Dict[str, Any]],
+        total_urls: int,
+        audit_type: str,
+    ) -> None:
+        """Persist ONE just-finished URL's full scenario rows immediately, plus refreshed
+        running aggregates, so the Results ("Diagnostic Score") page can render that page's
+        findings live while the rest of the concurrent batch is still running.
+
+        Why this lives inside the per-URL task (and not the outer batch loop): URLs run in
+        concurrent batches of MAX_CONCURRENT_AUDITS, and the outer loop only executes after the
+        whole batch returns from asyncio.wait(). For a typical audit (URLs <= batch size) that
+        means "after everything finishes" — so partial results would never appear mid-run.
+
+        Idempotent per source_url: any prior live rows for THIS url are deleted before re-insert,
+        so retries / re-entry never duplicate rows. Aggregates (score/counts/evidence) are
+        recomputed from ALL scenarios persisted so far for this audit, keeping them consistent
+        even when several URLs finish at nearly the same time. The final _save_audit_data() wipes
+        and re-inserts the canonical set at the end, so everything written here is transient.
+        Never raises — live persistence must not break the audit.
+        """
+        try:
+            from sqlmodel import select
+            with get_db_session() as live_db:
+                audit = None
+                if audit_id:
+                    audit = live_db.exec(
+                        select(AnalyticsPresenceAuditDB).where(AnalyticsPresenceAuditDB.id == audit_id)
+                    ).first()
+                if audit is None and audit_session_id:
+                    audit = live_db.exec(
+                        select(AnalyticsPresenceAuditDB).where(
+                            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+                        )
+                    ).first()
+                # Never touch a cancelled audit (cancellation owns the final state).
+                if audit is None or audit.overall_status == "CANCELLED":
+                    return
+
+                # Idempotency: replace any prior live rows for THIS url before re-inserting,
+                # so a retried URL (or a duplicate call) never produces duplicate scenario rows.
+                if source_url:
+                    live_db.query(AnalyticsPresenceScenarioDB).filter(
+                        AnalyticsPresenceScenarioDB.audit_id == audit.id,
+                        AnalyticsPresenceScenarioDB.source_url == source_url,
+                    ).delete(synchronize_session=False)
+
+                # Insert just THIS url's scenarios, mirroring the final-save formatting
+                # (source-url metadata marker + field truncation) so the Results page groups
+                # and renders them identically to a completed audit.
+                for scenario_data in (new_scenarios or []):
+                    details = scenario_data.get("details", "") or ""
+                    recommendation = scenario_data.get("recommendation", "") or ""
+                    evidence = scenario_data.get("evidence", []) or []
+                    row_source_url = scenario_data.get("source_url", "") or source_url or ""
+
+                    truncated_evidence = []
+                    if row_source_url:
+                        truncated_evidence.append(f"__METADATA_SOURCE_URL__:{row_source_url}__")
+                    if isinstance(evidence, list):
+                        for item in evidence:
+                            if isinstance(item, str) and len(item) > 2000:
+                                truncated_evidence.append(item[:1997] + "...")
+                            else:
+                                truncated_evidence.append(item)
+
+                    if len(details) > 1000:
+                        details = details[:997] + "..."
+                    if len(recommendation) > 1000:
+                        recommendation = recommendation[:997] + "..."
+
+                    live_db.add(AnalyticsPresenceScenarioDB(
+                        audit_id=audit.id,
+                        scenario_id=scenario_data.get("scenario_id", ""),
+                        scenario_title=scenario_data.get("scenario_title", ""),
+                        status=scenario_data.get("status", "UNKNOWN"),
+                        evidence=truncated_evidence,
+                        details=details,
+                        recommendation=recommendation,
+                        source_url=row_source_url or None,
+                    ))
+                live_db.flush()
+
+                # Recompute running aggregates from EVERYTHING persisted so far for this audit.
+                # Reading the DB (rather than an in-memory list) keeps the score/counts correct
+                # even when multiple URLs finish concurrently. Mirrors the final passed/total
+                # health-score formula.
+                persisted = live_db.exec(
+                    select(AnalyticsPresenceScenarioDB).where(
+                        AnalyticsPresenceScenarioDB.audit_id == audit.id
+                    )
+                ).all()
+                total_s = len(persisted)
+                passed_s = len([s for s in persisted if s.status == "PASS"])
+                failed_s = len([s for s in persisted if s.status == "FAIL"])
+                warning_s = len([s for s in persisted if s.status == "WARN"])
+                health = int((passed_s / total_s) * 100) if total_s > 0 else 0
+                completed_pages = len({s.source_url for s in persisted if s.source_url})
+
+                audit.health_score = health
+                audit.total_scenarios = total_s
+                audit.passed_scenarios = passed_s
+                audit.failed_scenarios = failed_s
+                audit.warning_scenarios = warning_s
+                # Keep status RUNNING so the Results page knows this is live/partial.
+                audit.overall_status = "RUNNING"
+
+                live_es = dict(audit.evidence_summary or {})
+                live_es.update({
+                    "total_pages_scanned": total_urls,
+                    "requested_pages": total_urls,
+                    "successfully_analyzed_pages": completed_pages,
+                    "total_scenarios": total_s,
+                    "passed_scenarios": passed_s,
+                    "failed_scenarios": failed_s,
+                    "warning_scenarios": warning_s,
+                    "live_partial": True,
+                    "completed_urls": completed_pages,
+                    "total_urls": total_urls,
+                })
+                audit.evidence_summary = live_es
+
+                live_td = dict(audit.technical_details or {})
+                live_td["live_partial"] = True
+                live_td["multi_url_analysis"] = total_urls > 1
+                if audit_type:
+                    live_td["audit_type"] = audit_type
+                # Ensure the just-completed URL is part of requested_urls. The Results page seeds
+                # its URL groups from requested_urls and DROPS any scenario whose source_url falls
+                # outside that set, so without this a depth/crawl audit (whose requested_urls
+                # initially holds only the base URL) would hide every crawled page's live rows.
+                if source_url:
+                    existing_requested = list(live_td.get("requested_urls") or [])
+                    existing_norm = {
+                        self._normalize_url(u)
+                        for u in existing_requested
+                        if isinstance(u, str) and u
+                    }
+                    if self._normalize_url(source_url) not in existing_norm:
+                        existing_requested.append(source_url)
+                        live_td["requested_urls"] = existing_requested
+                audit.technical_details = live_td
+
+                live_db.add(audit)
+                live_db.commit()
+        except Exception as persist_error:
+            logger.warning(f"Live partial persistence failed (non-fatal): {persist_error}")
+
     async def _process_single_url(
         self,
         project_id: int,
@@ -1376,6 +1586,7 @@ class ComprehensiveAuditService:
         semaphore=None,
         base_url: str = None,
         audit_type: str = "launch",
+        audit_id: Optional[int] = None,
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing
@@ -1443,20 +1654,95 @@ class ComprehensiveAuditService:
                         scenario['source_url'] = normalized_url
                     scenario['url_index'] = url_index
 
+                # Emit a per-URL completion summary the moment THIS url finishes, so the loading
+                # UI can stream results in real time. Logging here (not in the outer batch loop)
+                # is essential: the outer loop only runs after the whole concurrent batch of
+                # MAX_CONCURRENT_AUDITS URLs completes, which can be many minutes later.
+                try:
+                    passed_for_url = len([s for s in scenario_results if s.get('status') == 'PASS'])
+                    failed_for_url = len([s for s in scenario_results if s.get('status') == 'FAIL'])
+                    warning_for_url = len([s for s in scenario_results if s.get('status') == 'WARN'])
+                    url_summary = {
+                        'url': normalized_url,
+                        'url_index': url_index,
+                        'overall_status': audit_data.get('overall_status', 'COMPLETED'),
+                        'health_score': audit_data.get('health_score', 0),
+                        'passed': passed_for_url,
+                        'failed': failed_for_url,
+                        'warning': warning_for_url,
+                        'total_scenarios': len(scenario_results),
+                        'success': True,
+                    }
+                    audit_logger.info(
+                        f"URL result {url_index}/{total_urls}: "
+                        f"{url_summary['overall_status']} ({url_summary['health_score']}% health)",
+                        data={"completed_url_result": url_summary},
+                    )
+                except Exception as summary_err:
+                    audit_logger.warning(f"Failed to log per-URL result for {normalized_url}: {summary_err}")
+
+                # Persist THIS url's full scenario rows + refreshed aggregates immediately, the
+                # moment it finishes — so the Diagnostic Score / Results page can render this
+                # page's findings live. Must happen here (inside the per-URL task), NOT in the
+                # outer batch loop: that loop only runs after the whole concurrent batch of
+                # MAX_CONCURRENT_AUDITS URLs returns from asyncio.wait(), so anything persisted
+                # there only appears once the entire batch (often the whole audit) is done.
+                self._persist_completed_url_live(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    source_url=normalized_url,
+                    new_scenarios=scenario_results,
+                    total_urls=total_urls,
+                    audit_type=audit_type,
+                )
+
                 return {
                     "success": True,
                     "url": normalized_url,
                     "url_index": url_index,
                     "audit_data": audit_data,
                     "scenario_results": scenario_results,
-                    "technical_details": audit_data.get("technical_details", {})
+                    "technical_details": audit_data.get("technical_details", {}),
+                    # Marker: per-URL result already streamed above, so the outer loop skips it.
+                    "result_logged": True,
                 }
                     
             except Exception as e:
                 error_msg = f"Failed to process URL {url_index}/{total_urls} ({normalized_url}): {str(e)}"
                 audit_logger.error(error_msg)
                 logger.error(f"URL processing error: {str(e)}")
-                
+
+                # Stream this URL's failure to the loading UI immediately (same rationale as success).
+                try:
+                    audit_logger.info(
+                        f"URL result {url_index}/{total_urls}: FAIL (failed to analyze)",
+                        data={"completed_url_result": {
+                            'url': normalized_url,
+                            'url_index': url_index,
+                            'overall_status': 'FAIL',
+                            'health_score': 0,
+                            'passed': 0,
+                            'failed': 0,
+                            'warning': 0,
+                            'total_scenarios': 0,
+                            'success': False,
+                            'error': str(e),
+                        }},
+                    )
+                except Exception:
+                    pass
+
+                # Refresh live aggregates/evidence for this failed URL too (no scenario rows to
+                # add, but keeps the running score/counts and completed-page evidence consistent).
+                self._persist_completed_url_live(
+                    audit_id=audit_id,
+                    audit_session_id=audit_session_id,
+                    source_url=normalized_url,
+                    new_scenarios=[],
+                    total_urls=total_urls,
+                    audit_type=audit_type,
+                )
+
                 return {
                     "success": False,
                     "url": normalized_url,
@@ -1464,7 +1750,9 @@ class ComprehensiveAuditService:
                     "error": str(e),
                     "error_type": type(e).__name__,
                     "scenario_results": [],
-                    "technical_details": {}
+                    "technical_details": {},
+                    # Marker: failure already streamed above, so the outer loop skips it.
+                    "result_logged": True,
                 }
 
         async def _run_with_single_retry_for_closed_target():

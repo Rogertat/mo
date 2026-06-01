@@ -56,6 +56,8 @@ export default function AuditPage() {
       : "dashboard"
   )
   const [isCheckingAuditStatus, setIsCheckingAuditStatus] = useState(false)
+  // True when the user opened the Results page via "Live Result" while the audit is still running.
+  const [isLiveResults, setIsLiveResults] = useState(false)
   const [selectedProject, setSelectedProject] = useState<any>(null)
   const [showProjectDialog, setShowProjectDialog] = useState(false)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
@@ -772,6 +774,7 @@ export default function AuditPage() {
     
     // Return to the dashboard, reset results guard so another audit can show results, and refresh project table
     hasSwitchedToResultsRef.current = false
+    setIsLiveResults(false)
     setView("dashboard")
     navigate("/audit", { replace: true })
     void loadProjects()
@@ -779,11 +782,27 @@ export default function AuditPage() {
 
   const handleCompletionNavigation = useCallback(
     (finalAuditId?: number | null) => {
+      // Audit finished: this is no longer a "live" partial view.
+      setIsLiveResults(false)
       switchToResultsOnce(finalAuditId ?? null)
       void loadProjects()
     },
     [switchToResultsOnce, loadProjects]
   )
+
+  // "Live Result" from the progress page: open the Results page while the audit keeps
+  // running. Keep the active session so the user can go back to progress, and don't trip
+  // the one-shot completion guard.
+  const handleViewLiveResults = useCallback(() => {
+    setIsLiveResults(true)
+    setView("results")
+  }, [])
+
+  // Back from a live Results view returns to the progress page (audit still running).
+  const handleBackToProgress = useCallback(() => {
+    setIsLiveResults(false)
+    setView("loading")
+  }, [])
 
   // Transition to results view when status polling detects completion
   const handleAuditCompleted = useCallback(async () => {
@@ -920,14 +939,17 @@ export default function AuditPage() {
             depth={auditDepth}
             auditSessionId={currentAuditSessionId || undefined}
             auditId={currentAuditId || undefined}
+            onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
           />
         )}
         {view === "results" && (
-          <AuditResults 
-            onBack={handleBackToDashboard} 
+          <AuditResults
+            onBack={isLiveResults ? handleBackToProgress : handleBackToDashboard}
             auditId={currentAuditId || undefined}
             auditSessionId={currentAuditSessionId || undefined}
             projectId={selectedProject?.id}
+            isLive={isLiveResults}
+            onRunFinished={handleCompletionNavigation}
           />
         )}
       </main>
