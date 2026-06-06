@@ -1,6 +1,6 @@
 "use client"
 
-import { FileText, Settings, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
+import { Settings, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect } from "react"
 
@@ -92,16 +92,6 @@ export function AppSidebar() {
     ...(isAdmin
       ? [
           {
-            title: "Define Goals",
-            url: "/define-goal",
-            icon: FileText,
-            matchPaths: ["/define-goal", "/xdr"],
-          },
-        ]
-      : []),
-    ...(isAdmin
-      ? [
-          {
             title: "Validate",
             url: "/validate",
             icon: CheckCircle,
@@ -124,7 +114,6 @@ export function AppSidebar() {
   const iconAlignmentClasses: Record<string, string> = {
     Dashboard: "",
     Audit: "",
-    "Define Goals": "",
     Validate: "",
     Settings: "-translate-x-1.5",
   }
