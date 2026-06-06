@@ -3152,6 +3152,98 @@ async def save_gtm_configuration(
         raise HTTPException(status_code=500, detail=f"Error saving GTM configuration: {str(e)}")
 
 
+_GTM_SCHEMA_KEYS = (
+    "gtm_deploy_type",
+    "gtm_account_id",
+    "gtm_container_id",
+    "gtm_container_name",
+    "gtm_workspace_id",
+    "gtm_workspace_name",
+    "gtm_client_id",
+    "gtm_client_secret",
+    "gtm_refresh_token",
+    "gtm_measurement_id",
+    "gtm_web_container_public_id",
+    "gtm_server_tagging_url",
+)
+
+
+def _schema_has_gtm_connection(schema: Dict[str, Any]) -> bool:
+    return bool(
+        str(schema.get("gtm_client_id") or "").strip()
+        or str(schema.get("gtm_refresh_token") or "").strip()
+        or str(schema.get("gtm_measurement_id") or "").strip()
+        or str(schema.get("gtm_container_id") or "").strip()
+        or str(schema.get("gtm_container_name") or "").strip()
+    )
+
+
+def _clear_gtm_from_schema(schema: Dict[str, Any]) -> Dict[str, Any]:
+    cleared = dict(schema)
+    for key in _GTM_SCHEMA_KEYS:
+        cleared.pop(key, None)
+    cleared["gtm_disconnected"] = True
+    cleared["gtm_disconnected_at"] = datetime.now(timezone.utc).isoformat()
+    return cleared
+
+
+@router.delete("/gtm/disconnect/{project_id}", response_model=Dict[str, Any])
+def disconnect_gtm_configuration(project_id: int, db: Session = Depends(get_db)):
+    """Disconnect GTM for a project by clearing saved credentials (keeps config rows for FK integrity)."""
+    try:
+        project = db.get(ProjectDB, project_id)
+        if not project:
+            raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
+
+        configs = db.exec(
+            select(AutotagConfigureDB).where(AutotagConfigureDB.project_id == project_id)
+        ).all()
+
+        disconnected = 0
+        for config in configs:
+            schema: Dict[str, Any] = {}
+            if config.auto_tag_schema_details:
+                try:
+                    parsed = json.loads(config.auto_tag_schema_details)
+                    if isinstance(parsed, dict):
+                        schema = parsed
+                except json.JSONDecodeError:
+                    schema = {}
+
+            if not _schema_has_gtm_connection(schema):
+                continue
+
+            config.auto_tag_schema_details = json.dumps(_clear_gtm_from_schema(schema))
+            config.auto_tag_status = "disconnected"
+            config.updated_at = datetime.now(timezone.utc)
+            db.add(config)
+            disconnected += 1
+
+        if disconnected == 0:
+            raise HTTPException(
+                status_code=404,
+                detail=f"No GTM configuration found for project {project_id}",
+            )
+
+        db.commit()
+        logger.info(
+            "GTM disconnected for project %s (%s config(s) cleared)",
+            project_id,
+            disconnected,
+        )
+        return {
+            "project_id": project_id,
+            "message": "GTM disconnected successfully",
+            "disconnected_configurations": disconnected,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        db.rollback()
+        logger.error("Error disconnecting GTM for project %s: %s", project_id, str(e))
+        raise HTTPException(status_code=500, detail=f"Error disconnecting GTM: {str(e)}")
+
+
 def _gtm_step(step_id: str, name: str, description: str, status: str = "pending", result: Optional[Dict[str, Any]] = None, error: Optional[str] = None) -> Dict[str, Any]:
     now_iso = datetime.now(timezone.utc).isoformat()
     return {

@@ -23,6 +23,7 @@ import {
   triggerDynamicImplementation,
   prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
+import { isGtmConfigurationSaved } from "@/lib/audit-gtm-connection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
@@ -38,6 +39,11 @@ interface AdobeOAuthResponse {
 interface AutoTagConfigureFormProps {
   readonly projectId: number;
   readonly onClose: () => void;
+  /** Pre-select deploy platform (e.g. audit Auto Heal opens GTM only). */
+  readonly defaultDeployOption?: "adobe" | "websdk" | "tealium" | "gtm";
+  /** Save configuration only — hide Implement Deploy (audit Auto Heal gate). */
+  readonly connectOnly?: boolean;
+  readonly onConfigurationSaved?: () => void;
 }
 
 interface AutotagFormData {
@@ -152,6 +158,9 @@ interface GtmContainerOption {
 export function AutoTagConfigureForm({
   projectId,
   onClose,
+  defaultDeployOption,
+  connectOnly = false,
+  onConfigurationSaved,
 }: AutoTagConfigureFormProps) {
   const navigate = useNavigate();
   const [step, setStep] = useState<number>(1);
@@ -164,9 +173,11 @@ export function AutoTagConfigureForm({
     return sessionStorage.getItem("autotag_aep_sandbox_name") || "";
   });
 
-  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">("adobe");
+  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">(
+    defaultDeployOption ?? "adobe"
+  );
   const [gtmDeploySide, setGtmDeploySide] = useState<"client" | "server">("client");
-  const [deployOptionTouched, setDeployOptionTouched] = useState(false);
+  const [deployOptionTouched, setDeployOptionTouched] = useState(!!defaultDeployOption);
   const isGtmDeployOption = deployOption === "gtm";
   const gtmDeployType: "client" | "server" = deployOption === "gtm" ? gtmDeploySide : "client";
 
@@ -372,6 +383,9 @@ export function AutoTagConfigureForm({
         setAdobeStep2Hydrated(true);
       }
       storeSchemaInSession(schemaDetails);
+      if (isGtmConfigurationSaved(existingConfig)) {
+        setConfigSaved(true);
+      }
     } catch (error) {
       // Only log unexpected errors (404s are handled gracefully by getAutotagByProject)
       if (error instanceof Error && !error.message.includes('404')) {
@@ -1264,6 +1278,7 @@ export function AutoTagConfigureForm({
     
     sessionStorage.setItem('autotag_complete_session_data', JSON.stringify(completeSessionData));
     setConfigSaved(true);
+    onConfigurationSaved?.();
   };
 
   // Helper function to build credentials object
@@ -1524,7 +1539,7 @@ export function AutoTagConfigureForm({
             </Card>
           )}
 
-          {project && (
+          {project && !connectOnly && (
             <Card className="w-full max-w-md border-t-2 border-t-primary/40 shadow-sm">
               <CardHeader className="space-y-0.5 px-4 py-3 pb-2">
                 <CardTitle className="text-base font-semibold">Integration:</CardTitle>
@@ -2248,7 +2263,9 @@ export function AutoTagConfigureForm({
                 <div className="flex items-center space-x-2">
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
                   <p className="text-sm text-green-700 font-medium">
-                     Configuration saved successfully! You can now implement Deploy.
+                    {connectOnly
+                      ? "GTM configuration saved. Auto Heal is now enabled."
+                      : "Configuration saved successfully! You can now implement Deploy."}
                   </p>
                 </div>
               </CardContent>
@@ -2289,7 +2306,7 @@ export function AutoTagConfigureForm({
                         <Database className="w-4 h-4 ml-2" />
                       </Button>
                     )}
-                    {configSaved && (
+                    {configSaved && !connectOnly && (
                       <Button 
                         type="button"
                         onClick={handleProcessConfiguration}
@@ -2320,7 +2337,7 @@ export function AutoTagConfigureForm({
               ) : (
                 // Step 2: Shown for Adobe/GTM (Tealium skips this)
                 <>
-                  {!configSaved && (
+                  {(!configSaved || connectOnly) && (
                     <Button 
                       type="button" 
                       variant="outline"
@@ -2349,7 +2366,7 @@ export function AutoTagConfigureForm({
                       <Database className="w-4 h-4 ml-2" />
                     </Button>
                   )}
-                  {configSaved && (
+                  {configSaved && !connectOnly && (
                     <Button 
                       type="button"
                       onClick={handleProcessConfiguration}

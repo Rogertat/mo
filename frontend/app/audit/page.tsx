@@ -734,48 +734,14 @@ export default function AuditPage() {
   }
 
   const handleBackToDashboard = () => {
-    // If opened in new tab, close the tab and return to parent
-    if (isOpenedInNewTab) {
-      // Try to close the tab (works if opened via window.open)
-      try {
-        window.close()
-        // If window is still open after close() call, it means browser blocked it
-        // In that case, check if we can navigate back or notify parent window
-        setTimeout(() => {
-          if (!document.hidden) {
-            // Browser prevented closing, try to navigate back
-            if (window.opener) {
-              // Notify parent window that we're done (if needed)
-              try {
-                window.opener.postMessage({ type: 'auditTabClosed' }, window.location.origin)
-              } catch (e) {
-                console.log('Could not communicate with parent window')
-              }
-            }
-            // Try browser back or navigate to parent URL
-            if (window.history.length > 1) {
-              window.history.back()
-            } else {
-              // Fallback: navigate to dashboard
-              window.location.href = '/audit'
-            }
-          }
-        }, 100)
-      } catch (e) {
-        console.error('Error closing window:', e)
-        // Fallback navigation
-        if (window.opener) {
-          window.opener.focus()
-        }
-        window.history.back()
-      }
-      return
-    }
-    
-    // Return to the dashboard, reset results guard so another audit can show results, and refresh project table
+    // Always return to the audit module dashboard (/audit), not the app home dashboard (/).
     hasSwitchedToResultsRef.current = false
+    hasCheckedInitialAuditStatusRef.current = false
     setIsLiveResults(false)
     setView("dashboard")
+    setCurrentAuditId(null)
+    setCurrentAuditSessionId(null)
+    clearActiveAuditSession()
     navigate("/audit", { replace: true })
     void loadProjects()
   }
@@ -867,13 +833,13 @@ export default function AuditPage() {
         }
         handleCompletionNavigation(event.data?.auditId ?? currentAuditId)
       } else if (event.data?.type === 'audit_cancelled') {
-        console.log('Received audit cancellation message, returning to dashboard')
+        console.log('Received audit cancellation message, returning to audit dashboard')
         clearActiveAuditSession()
         setView("dashboard")
         setSelectedProject(null)
         setCurrentAuditId(null)
         setCurrentAuditSessionId(null)
-        // Refresh projects to show updated status
+        navigate("/audit", { replace: true })
         loadProjects()
       }
     }
@@ -891,13 +857,13 @@ export default function AuditPage() {
     
     const handleCancellationEvent = (event: CustomEvent) => {
       if (event.detail?.auditSessionId) {
-        console.log('Received audit cancellation custom event, returning to dashboard')
+        console.log('Received audit cancellation custom event, returning to audit dashboard')
         clearActiveAuditSession()
         setView("dashboard")
         setSelectedProject(null)
         setCurrentAuditId(null)
         setCurrentAuditSessionId(null)
-        // Refresh projects to show updated status
+        navigate("/audit", { replace: true })
         loadProjects()
       }
     }

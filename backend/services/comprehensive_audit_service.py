@@ -230,6 +230,64 @@ class ComprehensiveAuditService:
         """Check if an audit session has been cancelled"""
         return cls._cancellation_flags.get(audit_session_id, False)
     
+    # Per-session URL completion counters for realistic loading progress (parallel-safe).
+    _url_progress_trackers: Dict[str, Dict[str, Any]] = {}
+
+    @classmethod
+    def _init_url_progress_tracker(cls, audit_session_id: str, total_urls: int) -> None:
+        cls._url_progress_trackers[audit_session_id] = {
+            "total_urls": max(1, int(total_urls)),
+            "completed_urls": 0,
+            "lock": asyncio.Lock(),
+        }
+
+    @classmethod
+    def _clear_url_progress_tracker(cls, audit_session_id: str) -> None:
+        cls._url_progress_trackers.pop(audit_session_id, None)
+
+    async def _emit_per_url_progress(
+        self,
+        *,
+        audit_session_id: str,
+        audit_logger: AuditLogger,
+        total_urls: int,
+        url_index: int,
+        normalized_url: str,
+        success: bool,
+    ) -> None:
+        """Log and websocket-push progress each time one page finishes (not per batch)."""
+        tracker = self._url_progress_trackers.get(audit_session_id)
+        if tracker is None:
+            self._init_url_progress_tracker(audit_session_id, total_urls)
+            tracker = self._url_progress_trackers[audit_session_id]
+
+        async with tracker["lock"]:
+            tracker["completed_urls"] = int(tracker.get("completed_urls") or 0) + 1
+            completed = int(tracker["completed_urls"])
+            total = max(1, int(tracker.get("total_urls") or total_urls))
+            progress = 99 if completed >= total else int((completed / total) * 100)
+            payload = {
+                "total_urls": total,
+                "completed_urls": completed,
+                "current_url_index": url_index,
+                "progress_percentage": progress,
+                "current_activity": f"Completed {completed}/{total} pages...",
+            }
+
+        outcome = "completed" if success else "finished with errors"
+        audit_logger.info(
+            f"Progress: {completed}/{total} pages {outcome} "
+            f"(URL {url_index}/{total}: {normalized_url})",
+            data=payload,
+        )
+        try:
+            await websocket_manager.send_audit_status_update(
+                audit_session_id,
+                {"status": "RUNNING", **payload},
+            )
+        except Exception as ws_err:
+            audit_logger.warning(f"Failed to send per-URL progress update: {ws_err}")
+
     @classmethod
     def clear_cancellation_flag(cls, audit_session_id: str):
         """Clear cancellation flag for an audit session"""
@@ -558,10 +616,12 @@ class ComprehensiveAuditService:
                     
                     audit_logger.info(
                         "URL capping applied",
-                        {
+                        data={
                             "event": "capped_urls_resolved",
-                            "total_urls": len(urls_to_process)
-                        }
+                            "total_urls": len(urls_to_process),
+                            "completed_urls": 0,
+                            "progress_percentage": 0,
+                        },
                     )
                     
                     audit_logger.info(f"Will process {len(urls_to_process)} unique URLs: {[u[:50] + '...' if len(u) > 50 else u for u in urls_to_process[:5]]}")
@@ -636,6 +696,7 @@ class ComprehensiveAuditService:
                 
                 # Process URLs in parallel batches
                 total_urls = len(urls_to_process)
+                self._init_url_progress_tracker(audit_session_id, total_urls)
                 completed_count = 0
                 completed_urls = set()  # Track which specific URLs have been completed
                 
@@ -658,6 +719,7 @@ class ComprehensiveAuditService:
                         })
                         # Clear the cancellation flag
                         self.clear_cancellation_flag(audit_session_id)
+                        self._clear_url_progress_tracker(audit_session_id)
                         return {
                             "audit_session_id": audit_session_id,
                             "status": "CANCELLED",
@@ -1267,6 +1329,8 @@ class ComprehensiveAuditService:
             
             final_results = self._execute_with_retry(_complete_monitor)
             
+            self._clear_url_progress_tracker(audit_session_id)
+
             # Send final 100% completion update
             await websocket_manager.send_audit_status_update(audit_session_id, {
                 "status": "COMPLETED",
@@ -1302,6 +1366,8 @@ class ComprehensiveAuditService:
             logger.error(f"Error creating comprehensive audit: {e}")
             logger.error(f"Error type: {type(e)}")
             
+            self._clear_url_progress_tracker(audit_session_id)
+
             # Send WebSocket error update
             await websocket_manager.send_audit_status_update(audit_session_id, {
                 "status": "ERROR",
@@ -1695,6 +1761,14 @@ class ComprehensiveAuditService:
                     total_urls=total_urls,
                     audit_type=audit_type,
                 )
+                await self._emit_per_url_progress(
+                    audit_session_id=audit_session_id,
+                    audit_logger=audit_logger,
+                    total_urls=total_urls,
+                    url_index=url_index,
+                    normalized_url=normalized_url,
+                    success=True,
+                )
 
                 return {
                     "success": True,
@@ -1741,6 +1815,14 @@ class ComprehensiveAuditService:
                     new_scenarios=[],
                     total_urls=total_urls,
                     audit_type=audit_type,
+                )
+                await self._emit_per_url_progress(
+                    audit_session_id=audit_session_id,
+                    audit_logger=audit_logger,
+                    total_urls=total_urls,
+                    url_index=url_index,
+                    normalized_url=normalized_url,
+                    success=False,
                 )
 
                 return {
