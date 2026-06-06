@@ -1,5 +1,8 @@
 import { saveProjectCompleteDetailsAction } from "@/app/actions"
-import { getGoalNamesFromAuditCategories } from "@/lib/constants/audit-to-goal-mapping"
+import {
+  getGoalNamesFromAuditCategories,
+  metricMatchesAuditIssueTypes,
+} from "@/lib/constants/audit-to-goal-mapping"
 import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
@@ -34,15 +37,22 @@ type KpiRelationshipData = {
 function createKpiDetails(
   kpiId: number,
   kpis: Kpi[],
-  kpiRelationships: Record<number, KpiRelationshipData>
+  kpiRelationships: Record<number, KpiRelationshipData>,
+  issueTypes: string[]
 ) {
   const kpi = kpis.find((k) => k.kpi_id === kpiId)
   const relationships = kpiRelationships[kpiId]
   if (!kpi || !relationships) return null
 
+  const kpiName = String(kpi.kpi_name || "")
   const metrics =
     relationships.metrics
       ?.filter((m) => m.kpi_id === kpiId)
+      .filter(
+        (m) =>
+          metricMatchesAuditIssueTypes(m.metric_name, issueTypes) ||
+          metricMatchesAuditIssueTypes(kpiName, issueTypes)
+      )
       .map((m) => ({
         metric_id: m.metric_id,
         metric_name: m.metric_name,
@@ -56,6 +66,8 @@ function createKpiDetails(
           aep_xdm_path: e.aep_xdm_path ?? undefined,
         })),
       })) || []
+
+  if (metrics.length === 0) return null
 
   const dimensions =
     relationships.dimensions
@@ -87,28 +99,34 @@ function processKpiCategoriesForGoal(
   goalId: number,
   kpiCategories: KpiCategory[],
   kpis: Kpi[],
-  kpiRelationships: Record<number, KpiRelationshipData>
+  kpiRelationships: Record<number, KpiRelationshipData>,
+  issueTypes: string[]
 ) {
-  return Object.entries(categories).map(([categoryIdStr, kpiIds]) => {
-    const categoryId = Number.parseInt(categoryIdStr, 10)
-    const category = kpiCategories.find(
-      (c) => c.kpi_category_id === categoryId && c.associated_goal_id === goalId
-    )
-    const kpiDetails = kpiIds
-      .map((kpiId) => createKpiDetails(kpiId, kpis, kpiRelationships))
-      .filter(Boolean)
+  return Object.entries(categories)
+    .map(([categoryIdStr, kpiIds]) => {
+      const categoryId = Number.parseInt(categoryIdStr, 10)
+      const category = kpiCategories.find(
+        (c) => c.kpi_category_id === categoryId && c.associated_goal_id === goalId
+      )
+      const kpiDetails = kpiIds
+        .map((kpiId) => createKpiDetails(kpiId, kpis, kpiRelationships, issueTypes))
+        .filter(Boolean)
 
-    return {
-      kpi_category_id: category!.kpi_category_id,
-      kpi_category_name: category!.kpi_category_name,
-      kpis: kpiDetails,
-    }
-  })
+      if (!category || kpiDetails.length === 0) return null
+
+      return {
+        kpi_category_id: category.kpi_category_id,
+        kpi_category_name: category.kpi_category_name,
+        kpis: kpiDetails,
+      }
+    })
+    .filter(Boolean)
 }
 
 export async function runAuditAutoHealDeploy(
   projectId: number,
-  auditCategories: string[]
+  auditCategories: string[],
+  issueTypes: string[] = []
 ): Promise<{ implementationId: string; configId: number }> {
   const project = await ProjectsApi.getProjectById(projectId)
   const industryId = project.project_industry_id
@@ -173,21 +191,34 @@ export async function runAuditAutoHealDeploy(
     groupedByGoal[goalId][categoryId].push(kpi.kpi_id)
   })
 
-  const goalDetails = Object.entries(groupedByGoal).map(([goalIdStr, categories]) => {
-    const goalId = Number.parseInt(goalIdStr, 10)
-    const goal = matchingGoals.find((g) => g.id === goalId)
-    return {
-      goal_id: goal!.id,
-      goal_name: goal!.name || goal!.goal_name,
-      kpi_categories: processKpiCategoriesForGoal(
+  const goalDetails = Object.entries(groupedByGoal)
+    .map(([goalIdStr, categories]) => {
+      const goalId = Number.parseInt(goalIdStr, 10)
+      const goal = matchingGoals.find((g) => g.id === goalId)
+      const kpi_categories = processKpiCategoriesForGoal(
         categories,
         goalId,
         visibleCategories,
         visibleKpis,
-        kpiRelationships
-      ),
-    }
-  })
+        kpiRelationships,
+        issueTypes
+      )
+      if (!goal || kpi_categories.length === 0) return null
+      return {
+        goal_id: goal.id,
+        goal_name: goal.name || goal.goal_name,
+        kpi_categories,
+      }
+    })
+    .filter(Boolean)
+
+  if (goalDetails.length === 0) {
+    throw new Error(
+      issueTypes.length
+        ? `No deployable metrics found for issue type(s): ${issueTypes.join(", ")}.`
+        : "No deployable goals found for the selected audit categories."
+    )
+  }
 
   const saveResult = await saveProjectCompleteDetailsAction(projectId, {
     project_title: project.title || project.project_name || `Project ${projectId}`,

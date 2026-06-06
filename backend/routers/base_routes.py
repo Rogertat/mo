@@ -997,27 +997,12 @@ def get_project(
 
     _assert_project_access(project, current_user)
 
-    return {
-        'id': project.id,
-        'title': project.title,
-        'owner': project.owner,
-        'created_date': project.created_date.strftime(DATE_FORMAT),
-        'xdr_status': project.xdr_status,
-        'tagxpert_status': project.tagxpert_status,
-        'validate_status': project.validate_status,
-        'project_type': project.project_type,
-        'project_name': project.project_name,
-        'project_description': project.project_description,
-        'project_industry': project.project_industry,
-        'project_platform': project.project_platform,
-        'project_domain_url': project.project_domain_url,
-        'project_dev_url': project.project_dev_url,
-        'project_qa_url': project.project_qa_url,
-        'project_environment': project.project_environment,
-        'project_analytics_tool': project.project_analytics_tool,
-        'project_detected_tools': project.project_detected_tools,
-        'tag_management_type': project.tag_management_type
-    }
+    industry_lookup = get_industry_lookup(db, [project])
+    industry_name = None
+    if project.project_industry_id and project.project_industry_id in industry_lookup:
+        industry_name = industry_lookup[project.project_industry_id]
+
+    return format_project_dict(project, industry_name)
 
 @router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
 def create_project(
