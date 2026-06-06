@@ -40,7 +40,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip"
-import React, { useState, useEffect, useRef } from "react"
+import React, { useState, useEffect, useLayoutEffect, useRef } from "react"
 import { useNavigate, useSearchParams } from "react-router-dom"
 import { Progress } from "@/components/ui/progress"
 import { 
@@ -83,7 +83,18 @@ import {
 } from "@/components/ui/dialog"
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
-import { clearGtmSessionData, isGtmConfigurationSaved } from "@/lib/audit-gtm-connection"
+import { runAuditAutoHealDeploy } from "@/lib/audit-auto-heal-service"
+import {
+  clearGtmSessionData,
+  GTM_CONNECT_RESUME_PARAM,
+  hasGtmOAuthPendingForProject,
+  isGtmConfigurationSaved,
+  peekGtmOAuthResumeProjectId,
+  peekGtmOAuthResumeStep2,
+  shouldResumeGtmConnectDialog,
+  storeGtmOAuthAuditReturnUrl,
+} from "@/lib/audit-gtm-connection"
+import { GtmDeployProgressDialog } from "@/components/gtm-deploy-progress-dialog"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -414,13 +425,49 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }
   const [selectedIssuesByUrl, setSelectedIssuesByUrl] = useState<Record<string, Record<string, SelectedIssueRow>>>({})
   const [healConfirmOpen, setHealConfirmOpen] = useState(false)
-  const [pendingHeal, setPendingHeal] = useState<null | { categories: string[]; issueTypes: string[]; url: string }>(null)
+  const [pendingHeal, setPendingHeal] = useState<null | {
+    categories: string[]
+    issueTypes: string[]
+    url: string
+    deployAllGoals?: boolean
+  }>(null)
   const [healTechnicalFixSnippets, setHealTechnicalFixSnippets] = useState<string[]>([])
   const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
   const [gtmConfigured, setGtmConfigured] = useState(false)
-  const [gtmDialogOpen, setGtmDialogOpen] = useState(false)
+  const [searchParams, setSearchParams] = useSearchParams()
+
+  const resolveEffectiveProjectId = React.useCallback(
+    (propId?: number) => {
+      if (propId) return propId
+      const fromUrl = searchParams.get("projectId")
+      const parsed = fromUrl ? Number.parseInt(fromUrl, 10) : NaN
+      if (Number.isFinite(parsed)) return parsed
+      return peekGtmOAuthResumeProjectId() ?? undefined
+    },
+    [searchParams]
+  )
+
+  const effectiveProjectId = resolveEffectiveProjectId(projectId)
+
+  const [gtmDialogOpen, setGtmDialogOpen] = useState(() => {
+    const pid = resolveEffectiveProjectId(projectId)
+    if (!pid || typeof window === "undefined") return false
+    return shouldResumeGtmConnectDialog(pid)
+  })
   const [gtmDisconnectOpen, setGtmDisconnectOpen] = useState(false)
   const [gtmDisconnecting, setGtmDisconnecting] = useState(false)
+  const [gtmSetupPhase, setGtmSetupPhase] = useState<"credentials" | "configuration" | "saved">(() => {
+    const pid = resolveEffectiveProjectId(projectId)
+    if (!pid || typeof window === "undefined") return "credentials"
+    if (!shouldResumeGtmConnectDialog(pid)) return "credentials"
+    const onStep2 =
+      Boolean(peekGtmOAuthResumeStep2(pid)) || hasGtmOAuthPendingForProject(pid)
+    return onStep2 ? "configuration" : "credentials"
+  })
+  const [healDeploying, setHealDeploying] = useState(false)
+  const [healDeployError, setHealDeployError] = useState<string | null>(null)
+  const [deployDialogOpen, setDeployDialogOpen] = useState(false)
+  const [activeImplementationId, setActiveImplementationId] = useState<string | null>(null)
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     expectedContexts: Set<string>
@@ -456,14 +503,38 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const autoHealGtmDisabledTitle = "Connect GTM to enable Auto Heal"
 
   useEffect(() => {
-    if (!projectId) {
+    if (!effectiveProjectId) {
       setGtmConfigured(false)
       return
     }
-    getAutotagByProject(projectId)
+    getAutotagByProject(effectiveProjectId)
       .then((res) => setGtmConfigured(isGtmConfigurationSaved(res)))
       .catch(() => setGtmConfigured(false))
-  }, [projectId])
+  }, [effectiveProjectId])
+
+  const gtmResumeOpenedRef = useRef(gtmDialogOpen)
+  const gtmUrlParamCleanedRef = useRef(false)
+
+  useLayoutEffect(() => {
+    if (!effectiveProjectId || typeof window === "undefined") return
+    if (!shouldResumeGtmConnectDialog(effectiveProjectId)) return
+
+    if (!gtmResumeOpenedRef.current) {
+      gtmResumeOpenedRef.current = true
+      const onStep2 =
+        Boolean(peekGtmOAuthResumeStep2(effectiveProjectId)) ||
+        hasGtmOAuthPendingForProject(effectiveProjectId)
+      setGtmSetupPhase(onStep2 ? "configuration" : "credentials")
+    }
+    setGtmDialogOpen(true)
+
+    if (!gtmUrlParamCleanedRef.current && searchParams.get(GTM_CONNECT_RESUME_PARAM) === "1") {
+      gtmUrlParamCleanedRef.current = true
+      const next = new URLSearchParams(searchParams)
+      next.delete(GTM_CONNECT_RESUME_PARAM)
+      setSearchParams(next, { replace: true })
+    }
+  }, [effectiveProjectId, searchParams, setSearchParams])
 
   const getIssueTypesFromRows = React.useCallback((rows: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
     const types = new Set<string>()
@@ -516,7 +587,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         status?: string
         evidence?: string[]
         recommendation?: string
-      }>
+      }>,
+      options?: { deployAllGoals?: boolean }
     ) => {
       const issueTypes = getIssueTypesFromRows(rowsForTypes)
       const snippets = rowsForTypes
@@ -541,7 +613,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         .filter((s, i, arr) => s && arr.indexOf(s) === i)
       setHealTechnicalFixSnippets(snippets)
       setShowHealTechnicalFix(false)
-      setPendingHeal({ url, categories, issueTypes })
+      setPendingHeal({
+        url,
+        categories,
+        issueTypes,
+        deployAllGoals: options?.deployAllGoals === true,
+      })
       setHealConfirmOpen(true)
     },
     [getIssueTypesFromRows, goalMetrics, resolvedAuditType]
@@ -1331,7 +1408,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
 
   const navigate = useNavigate()
-  const [searchParams] = useSearchParams()
   const userRole = (() => {
     try {
       const raw = sessionStorage.getItem("user") || localStorage.getItem("user")
@@ -1827,6 +1903,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return true
   }, [healableIssueEntries, selectedIssuesByUrl])
 
+  const hasHealSelections = React.useMemo(
+    () =>
+      Object.values(selectedIssuesByUrl).some((m) => Object.keys(m || {}).length > 0),
+    [selectedIssuesByUrl]
+  )
+
   const selectAllHealableIssues = React.useCallback(() => {
     setSelectedIssuesByUrl((prev) => {
       const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
@@ -1859,15 +1941,58 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       .filter(([, m]) => Object.keys(m || {}).length > 0)
       .map(([u]) => u)
     const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] || "__all__"
-    openHealConfirm(healUrl, categoriesToHeal, rows)
+    openHealConfirm(healUrl, categoriesToHeal, rows, { deployAllGoals: true })
   }, [selectedIssuesByUrl, projectId, openHealConfirm])
 
+  const buildAuditReturnUrl = React.useCallback(() => {
+    if (typeof window === "undefined") return "/audit"
+    const url = new URL(window.location.href)
+    if (effectiveProjectId && !url.searchParams.get("projectId")) {
+      url.searchParams.set("projectId", String(effectiveProjectId))
+    }
+    return `${url.pathname}${url.search}${url.hash}`
+  }, [effectiveProjectId])
+
   const handleConnectGtm = React.useCallback(() => {
+    gtmResumeOpenedRef.current = false
+    storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
+    const hasOAuthResume = Boolean(
+      effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
+    )
+    setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
     setGtmDialogOpen(true)
-  }, [])
+  }, [buildAuditReturnUrl, effectiveProjectId])
+
+  const handleAutoHealProceed = React.useCallback(async () => {
+    const healProjectId = effectiveProjectId ?? projectId
+    if (!healProjectId || !pendingHeal?.categories?.length || healDeploying) return
+    setHealDeploying(true)
+    setHealDeployError(null)
+    try {
+      const result = await runAuditAutoHealDeploy(
+        healProjectId,
+        pendingHeal.categories,
+        pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || []
+      )
+      setHealConfirmOpen(false)
+      setPendingHeal(null)
+      setHealTechnicalFixSnippets([])
+      setShowHealTechnicalFix(false)
+      setActiveImplementationId(result.implementationId)
+      setDeployDialogOpen(true)
+    } catch (err) {
+      setHealDeployError(
+        err instanceof Error ? err.message : "Failed to start Auto Heal deploy."
+      )
+    } finally {
+      setHealDeploying(false)
+    }
+  }, [effectiveProjectId, projectId, pendingHeal, healDeploying])
 
   const handleGtmConfigurationSaved = React.useCallback(() => {
     setGtmConfigured(true)
+    setGtmSetupPhase("saved")
+    gtmResumeOpenedRef.current = false
     setGtmDialogOpen(false)
   }, [])
 
@@ -2138,19 +2263,39 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
       <Dialog
         open={gtmDialogOpen}
-        onOpenChange={setGtmDialogOpen}
+        onOpenChange={(open) => {
+          if (open) {
+            storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
+            const resumingOAuth =
+              Boolean(effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)) ||
+              Boolean(effectiveProjectId && hasGtmOAuthPendingForProject(effectiveProjectId))
+            if (!resumingOAuth && gtmSetupPhase !== "configuration") {
+              setGtmSetupPhase("credentials")
+            }
+            setGtmDialogOpen(true)
+            return
+          }
+          gtmResumeOpenedRef.current = false
+          setGtmDialogOpen(false)
+        }}
       >
         <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Connect GTM for Auto Heal</DialogTitle>
           </DialogHeader>
-          {projectId ? (
+          {effectiveProjectId && gtmDialogOpen ? (
             <AutoTagConfigureForm
-              projectId={projectId}
+              key={`gtm-connect-${effectiveProjectId}`}
+              projectId={effectiveProjectId}
               defaultDeployOption="gtm"
               connectOnly
+              oauthAuditReturnUrl={buildAuditReturnUrl()}
+              onSetupPhaseChange={setGtmSetupPhase}
               onConfigurationSaved={handleGtmConfigurationSaved}
-              onClose={() => setGtmDialogOpen(false)}
+              onClose={() => {
+                gtmResumeOpenedRef.current = false
+                setGtmDialogOpen(false)
+              }}
             />
           ) : null}
         </DialogContent>
@@ -2188,6 +2333,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             setPendingHeal(null)
             setHealTechnicalFixSnippets([])
             setShowHealTechnicalFix(false)
+            setHealDeployError(null)
           }
         }}
       >
@@ -2211,8 +2357,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     )}
                   </div>
                   <div>
-                    We will auto-select the related goals and take you to Step 2 (Preview).
+                    {pendingHeal?.deployAllGoals
+                      ? "We will deploy all goals and KPIs mapped to your selected issues, then start the full GTM deploy."
+                      : "We will auto-select the related goals and start GTM deploy for the selected issue."}
                   </div>
+                  {healDeployError ? (
+                    <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                      {healDeployError}
+                    </div>
+                  ) : null}
                   {(() => {
                     const bullets = getHealExplanationBullets(pendingHeal?.issueTypes || [])
                     if (!bullets.length) return null
@@ -2266,35 +2419,27 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <div className="flex w-full flex-row flex-wrap justify-end gap-2 sm:mt-0 sm:w-auto">
               <AlertDialogCancel className="mt-0">Cancel</AlertDialogCancel>
               <AlertDialogAction
-                onClick={() => {
-                  if (!projectId || !pendingHeal?.categories?.length) return
-                  const params = new URLSearchParams({
-                    autoSelect: "true",
-                    auditCategories: pendingHeal.categories.join(","),
-                    healNow: "true",
-                  })
-                  if (pendingHeal.url === "__all__") {
-                    params.append("healAll", "true")
-                  }
-                  if (auditSessionId) params.append("auditSessionId", auditSessionId)
-                  if (auditId) params.append("auditId", auditId.toString())
-                  const queryString = params.toString()
-                  setHealConfirmOpen(false)
-                  setPendingHeal(null)
-                  if (isNonAdminUser) {
-                    // Non-admin users should land directly on deploy configuration (not the dashboard).
-                    navigate(`/deploy/configure/${projectId}${queryString ? `?${queryString}` : ""}`)
-                    return
-                  }
-                  navigate(`/define-goal/goals/${projectId}${queryString ? `?${queryString}` : ""}`)
+                disabled={healDeploying}
+                onClick={(e) => {
+                  e.preventDefault()
+                  void handleAutoHealProceed()
                 }}
               >
-                Proceed
+                {healDeploying ? "Starting deploy…" : "Proceed"}
               </AlertDialogAction>
             </div>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
+
+      <GtmDeployProgressDialog
+        open={deployDialogOpen}
+        implementationId={activeImplementationId}
+        onOpenChange={setDeployDialogOpen}
+        onComplete={() => {
+          setSelectedIssuesByUrl({})
+        }}
+      />
 
       {scenariosLoading ? (
         <div className="mb-4 flex items-center gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
@@ -2517,10 +2662,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             >
               {allHealableRowsSelected ? "Deselect All" : "Select All"}
             </Button>
-            {(allHealableRowsSelected || !gtmConfigured) && (
+            {(hasHealSelections || !gtmConfigured) && (
               <div
                 className={`relative overflow-hidden rounded-md ${
-                  gtmConfigured && allHealableRowsSelected ? "animate-button-bounce" : ""
+                  gtmConfigured && hasHealSelections ? "animate-button-bounce" : ""
                 }`}
               >
                 <Button
@@ -2529,13 +2674,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   className={`relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform disabled:opacity-50 ${
                     !gtmConfigured ? "opacity-50 cursor-not-allowed" : ""
                   }`}
-                  disabled={gtmConfigured && !projectId}
+                  disabled={gtmConfigured && (!projectId || !hasHealSelections)}
                   title={
                     !gtmConfigured
                       ? autoHealGtmDisabledTitle
                       : !projectId
                         ? "Project is required"
-                        : "Open auto-heal for all selected issues"
+                        : !hasHealSelections
+                          ? "Select at least one issue to Auto Heal All"
+                          : "Deploy all goals mapped to every selected issue"
                   }
                   onClick={() => {
                     if (!gtmConfigured) {
@@ -2547,7 +2694,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 >
                   Auto Heal All
                 </Button>
-                {gtmConfigured && allHealableRowsSelected ? (
+                {gtmConfigured && hasHealSelections ? (
                   <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
                 ) : null}
               </div>
@@ -2987,29 +3134,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           ) {
                                             return
                                           }
-                                          const selectedRows = Object.values(selectedIssuesByUrl).flatMap((m) =>
-                                            Object.values(m || {})
+                                          const rowForHeal = {
+                                            category: row.category,
+                                            scenario_id: row.scenario_id,
+                                            scenario_title: row.scenario_title,
+                                            details: row.raw_details || row.details,
+                                            status: row.status,
+                                            evidence: row.evidence,
+                                            recommendation: row.recommendation,
+                                          }
+                                          openHealConfirm(
+                                            ug.url,
+                                            [row.category].filter(Boolean),
+                                            [rowForHeal]
                                           )
-                                          const selectedCategories = Array.from(
-                                            new Set(selectedRows.map((r) => r.category).filter(Boolean))
-                                          )
-                                          const categoriesToHeal =
-                                            selectedCategories.length > 0 ? selectedCategories : [row.category].filter(Boolean)
-                                          const rowsForTypes =
-                                            selectedRows.length > 0
-                                              ? selectedRows
-                                              : [
-                                                  {
-                                                    category: row.category,
-                                                    scenario_id: row.scenario_id,
-                                                    scenario_title: row.scenario_title,
-                                                    details: row.raw_details || row.details,
-                                                    status: row.status,
-                                                    evidence: row.evidence,
-                                                    recommendation: row.recommendation,
-                                                  },
-                                                ]
-                                          openHealConfirm(ug.url, categoriesToHeal, rowsForTypes)
                                         }}
                                       >
                                         Auto Heal Now

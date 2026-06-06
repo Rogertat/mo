@@ -941,7 +941,7 @@ export default function Dashboard() {
       });
       return;
     }
-    navigate(`/define-goal/goals/${createdProject.id}`);
+    navigate(`/audit?projectId=${createdProject.id}`);
   }, [createdProject, navigate, toast]);
 
   const handleUrlListAuditConfirm = async (

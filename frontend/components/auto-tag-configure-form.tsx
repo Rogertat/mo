@@ -23,7 +23,14 @@ import {
   triggerDynamicImplementation,
   prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
-import { isGtmConfigurationSaved } from "@/lib/audit-gtm-connection";
+import {
+  clearGtmOAuthResumeStep2,
+  hasGtmOAuthPendingForProject,
+  isGtmConfigurationSaved,
+  peekGtmOAuthResumeStep2,
+  saveGtmOAuthResumeStep2,
+  storeGtmOAuthAuditReturnUrl,
+} from "@/lib/audit-gtm-connection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
@@ -44,6 +51,10 @@ interface AutoTagConfigureFormProps {
   /** Save configuration only — hide Implement Deploy (audit Auto Heal gate). */
   readonly connectOnly?: boolean;
   readonly onConfigurationSaved?: () => void;
+  /** Audit results URL to return to after Google OAuth (audit Auto Heal popup). */
+  readonly oauthAuditReturnUrl?: string;
+  /** Notifies parent when user is on credentials vs tag configuration step. */
+  readonly onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
 }
 
 interface AutotagFormData {
@@ -143,6 +154,76 @@ const defaultScope = "AdobeID,openid,read_organizations,additional_info.job_func
 /** Survives full page redirect to Google OAuth; restored with refresh token on return. */
 const GTM_OAUTH_DRAFT_CREDS_KEY = "gtm_oauth_draft_creds";
 
+function readInitialGtmConnectFormState(projectId: number) {
+  const resume = peekGtmOAuthResumeStep2(projectId);
+  if (resume?.refresh_token) {
+    return {
+      step: 2,
+      gtmRefreshToken: resume.refresh_token,
+      isGtmOAuthComplete: true,
+      gtmClientId: resume.client_id || "",
+      gtmClientSecret: resume.client_secret || "",
+      gtmDeploySide: resume.gtm_deploy_side === "server" ? ("server" as const) : ("client" as const),
+    };
+  }
+
+  try {
+    const raw = sessionStorage.getItem("gtm_oauth_pending_result");
+    if (raw) {
+      const parsed = JSON.parse(raw) as { project_id?: number; refresh_token?: string };
+      if (parsed.project_id === projectId && parsed.refresh_token) {
+        let gtmClientId = "";
+        let gtmClientSecret = "";
+        let gtmDeploySide: "client" | "server" = "client";
+        const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
+        if (draftRaw) {
+          try {
+            const draft = JSON.parse(draftRaw) as {
+              project_id?: number;
+              client_id?: string;
+              client_secret?: string;
+              deploy_option?: string;
+              gtm_deploy_side?: "client" | "server";
+            };
+            if (
+              draft.project_id === projectId &&
+              typeof draft.client_id === "string" &&
+              typeof draft.client_secret === "string"
+            ) {
+              gtmClientId = draft.client_id;
+              gtmClientSecret = draft.client_secret;
+              if (draft.gtm_deploy_side === "server" || draft.deploy_option === "gtm_server") {
+                gtmDeploySide = "server";
+              }
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        return {
+          step: 2,
+          gtmRefreshToken: parsed.refresh_token,
+          isGtmOAuthComplete: true,
+          gtmClientId,
+          gtmClientSecret,
+          gtmDeploySide,
+        };
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  return {
+    step: 1,
+    gtmRefreshToken: "",
+    isGtmOAuthComplete: false,
+    gtmClientId: "",
+    gtmClientSecret: "",
+    gtmDeploySide: "client" as const,
+  };
+}
+
 interface GtmAccountOption {
   account_id: string;
   name: string;
@@ -161,12 +242,16 @@ export function AutoTagConfigureForm({
   defaultDeployOption,
   connectOnly = false,
   onConfigurationSaved,
+  oauthAuditReturnUrl,
+  onSetupPhaseChange,
 }: AutoTagConfigureFormProps) {
   const navigate = useNavigate();
-  const [step, setStep] = useState<number>(1);
+  const initialGtmConnect = connectOnly ? readInitialGtmConnectFormState(projectId) : null;
+  const [step, setStep] = useState<number>(initialGtmConnect?.step ?? 1);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
+  const initInFlightRef = useRef(false);
   const [token, setToken] = useState<string | null>(null);
   const [aepSandboxName, setAepSandboxName] = useState<string>(() => {
     if (typeof window === "undefined") return "";
@@ -174,9 +259,11 @@ export function AutoTagConfigureForm({
   });
 
   const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">(
-    defaultDeployOption ?? "adobe"
+    connectOnly && initialGtmConnect ? "gtm" : (defaultDeployOption ?? "adobe")
   );
-  const [gtmDeploySide, setGtmDeploySide] = useState<"client" | "server">("client");
+  const [gtmDeploySide, setGtmDeploySide] = useState<"client" | "server">(
+    initialGtmConnect?.gtmDeploySide ?? "client"
+  );
   const [deployOptionTouched, setDeployOptionTouched] = useState(!!defaultDeployOption);
   const isGtmDeployOption = deployOption === "gtm";
   const gtmDeployType: "client" | "server" = deployOption === "gtm" ? gtmDeploySide : "client";
@@ -205,14 +292,16 @@ export function AutoTagConfigureForm({
   const [gtmContainerName, setGtmContainerName] = useState("");
   const [gtmWorkspaceId, setGtmWorkspaceId] = useState("");
   const [gtmWorkspaceName, setGtmWorkspaceName] = useState("");
-  const [gtmClientId, setGtmClientId] = useState("");
-  const [gtmClientSecret, setGtmClientSecret] = useState("");
-  const [gtmRefreshToken, setGtmRefreshToken] = useState("");
+  const [gtmClientId, setGtmClientId] = useState(initialGtmConnect?.gtmClientId ?? "");
+  const [gtmClientSecret, setGtmClientSecret] = useState(initialGtmConnect?.gtmClientSecret ?? "");
+  const [gtmRefreshToken, setGtmRefreshToken] = useState(initialGtmConnect?.gtmRefreshToken ?? "");
   const [gtmMeasurementId, setGtmMeasurementId] = useState("");
   const [gtmWebContainerPublicId, setGtmWebContainerPublicId] = useState("");
   const [gtmServerTaggingUrl, setGtmServerTaggingUrl] = useState("");
   const [isGtmOAuthLoading, setIsGtmOAuthLoading] = useState(false);
-  const [isGtmOAuthComplete, setIsGtmOAuthComplete] = useState(false);
+  const [isGtmOAuthComplete, setIsGtmOAuthComplete] = useState(
+    initialGtmConnect?.isGtmOAuthComplete ?? false
+  );
   const [gtmAccountOptions, setGtmAccountOptions] = useState<GtmAccountOption[]>([]);
   const [gtmContainerOptions, setGtmContainerOptions] = useState<GtmContainerOption[]>([]);
   const [gtmWebContainerOptions, setGtmWebContainerOptions] = useState<GtmContainerOption[]>([]);
@@ -395,17 +484,33 @@ export function AutoTagConfigureForm({
     }
   };
 
+  const applyGtmOAuthResumeStep2 = (resume: ReturnType<typeof peekGtmOAuthResumeStep2>): boolean => {
+    if (!resume) return false
+    if (resume.client_id) setGtmClientId(resume.client_id)
+    if (resume.client_secret) setGtmClientSecret(resume.client_secret)
+    const oauthReturnSide = resume.gtm_deploy_side === "server" ? "server" : "client"
+    setDeployOption("gtm")
+    setGtmDeploySide(oauthReturnSide)
+    setDeployOptionTouched(true)
+    setGtmRefreshToken(resume.refresh_token)
+    setIsGtmOAuthComplete(true)
+    setToken(`mock_access_token_${Date.now()}`)
+    setStep(2)
+    onSetupPhaseChange?.("configuration")
+    return true
+  }
+
   /** After Google redirect: run after loadExistingConfiguration so DB hydrate does not wipe OAuth. */
-  const applyGtmOAuthReturnFromSession = () => {
+  const applyGtmOAuthReturnFromSession = (): boolean => {
     const raw = sessionStorage.getItem("gtm_oauth_pending_result");
-    if (!raw) return;
+    if (!raw) return false;
 
     let parsed: { project_id?: number; refresh_token?: string };
     try {
       parsed = JSON.parse(raw);
     } catch {
       sessionStorage.removeItem("gtm_oauth_pending_result");
-      return;
+      return false;
     }
 
     if (
@@ -413,10 +518,12 @@ export function AutoTagConfigureForm({
       parsed.project_id !== projectId ||
       !parsed.refresh_token
     ) {
-      return;
+      return false;
     }
 
     let oauthReturnSide: "client" | "server" = "client";
+    let resumeClientId = gtmClientId.trim();
+    let resumeClientSecret = gtmClientSecret.trim();
     const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
     if (draftRaw) {
       try {
@@ -432,6 +539,8 @@ export function AutoTagConfigureForm({
           typeof draft.client_id === "string" &&
           typeof draft.client_secret === "string"
         ) {
+          resumeClientId = draft.client_id;
+          resumeClientSecret = draft.client_secret;
           setGtmClientId(draft.client_id);
           setGtmClientSecret(draft.client_secret);
           if (draft.gtm_deploy_side === "server" || draft.deploy_option === "gtm_server") {
@@ -445,28 +554,40 @@ export function AutoTagConfigureForm({
     }
 
     sessionStorage.removeItem("gtm_oauth_pending_result");
-    setDeployOption("gtm");
-    setGtmDeploySide(oauthReturnSide);
-    setDeployOptionTouched(true);
-    setGtmRefreshToken(parsed.refresh_token);
-    setIsGtmOAuthComplete(true);
-    setToken(`mock_access_token_${Date.now()}`);
-    setStep(2);
+    const resumePayload = {
+      project_id: projectId,
+      refresh_token: parsed.refresh_token,
+      client_id: resumeClientId || undefined,
+      client_secret: resumeClientSecret || undefined,
+      gtm_deploy_side: oauthReturnSide,
+    };
+    saveGtmOAuthResumeStep2(resumePayload);
+    applyGtmOAuthResumeStep2(resumePayload);
     toast({
       title: "Google Consent Completed",
-      description: "Opening Tag Configuration — enter account, container, and workspace details.",
+      description: "Choose your GTM account, container, and workspace — then save configuration.",
       variant: "default",
     });
+    return true;
+  };
+
+  const restoreGtmConnectStateAfterHydrate = (): boolean => {
+    if (applyGtmOAuthReturnFromSession()) return true
+    const resume = peekGtmOAuthResumeStep2(projectId)
+    if (resume && applyGtmOAuthResumeStep2(resume)) return true
+    return false
   };
 
   // Initialize form and clean up old data
   const initializeForm = async () => {
+    if (initInFlightRef.current) return
+    initInFlightRef.current = true
     try {
       setLoading(true);
       setAdobeStep2Hydrated(false);
       await prepareNewAutotagProject(projectId);
       await loadExistingConfiguration();
-      applyGtmOAuthReturnFromSession();
+      restoreGtmConnectStateAfterHydrate();
     } catch (error) {
       // Only show error toast for unexpected errors (not 404s from missing config)
       const isExpectedError = error instanceof Error && 
@@ -482,6 +603,7 @@ export function AutoTagConfigureForm({
       }
     } finally {
       setLoading(false);
+      initInFlightRef.current = false;
     }
   };
 
@@ -489,9 +611,35 @@ export function AutoTagConfigureForm({
     initializeForm();
   }, [projectId]);
 
+  useEffect(() => {
+    if (connectOnly && configSaved) {
+      onSetupPhaseChange?.("saved");
+      return;
+    }
+    if (
+      connectOnly &&
+      (hasGtmOAuthPendingForProject(projectId) || peekGtmOAuthResumeStep2(projectId))
+    ) {
+      onSetupPhaseChange?.("configuration");
+      return;
+    }
+    if (step >= 2 && isGtm(selectedAnalyticsTool) && gtmRefreshToken.trim()) {
+      onSetupPhaseChange?.("configuration");
+      return;
+    }
+    onSetupPhaseChange?.("credentials");
+  }, [
+    connectOnly,
+    configSaved,
+    step,
+    selectedAnalyticsTool,
+    gtmRefreshToken,
+    onSetupPhaseChange,
+    projectId,
+  ]);
+
   const fetchProject = async () => {
     try {
-      setLoading(true)
       const fetchedProject = await getProjectById(projectId)
       if (fetchedProject) {
         setProject(fetchedProject)
@@ -500,8 +648,6 @@ export function AutoTagConfigureForm({
       }
     } catch (err) {
       console.error("Failed to load project details.", err)
-    } finally {
-      setLoading(false)
     }
   }
 
@@ -891,6 +1037,9 @@ export function AutoTagConfigureForm({
     setIsGtmOAuthLoading(true);
     try {
       sessionStorage.removeItem("gtm_oauth_pending_result");
+      if (oauthAuditReturnUrl?.trim()) {
+        storeGtmOAuthAuditReturnUrl(oauthAuditReturnUrl.trim());
+      }
       sessionStorage.setItem("gtm_oauth_return_project_id", String(projectId));
       sessionStorage.setItem(
         GTM_OAUTH_DRAFT_CREDS_KEY,
@@ -971,6 +1120,7 @@ export function AutoTagConfigureForm({
             variant: "default",
           });
           setStep(2);
+          onSetupPhaseChange?.("configuration");
           return;
         }
 
@@ -1008,6 +1158,7 @@ export function AutoTagConfigureForm({
           variant: "default",
         });
         setStep(2);
+        onSetupPhaseChange?.("configuration");
       } catch (error) {
         console.error("Error in step 1:", error);
         toast({
@@ -1277,6 +1428,7 @@ export function AutoTagConfigureForm({
     };
     
     sessionStorage.setItem('autotag_complete_session_data', JSON.stringify(completeSessionData));
+    clearGtmOAuthResumeStep2();
     setConfigSaved(true);
     onConfigurationSaved?.();
   };
