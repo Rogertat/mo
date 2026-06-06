@@ -24,6 +24,10 @@ import {
   readDetectedAuditTypesFromScanResults,
   resolveReAuditDialogTypesFromProject,
 } from "@/lib/audit-reaudit-dialog-types"
+import {
+  GTM_CONNECT_RESUME_PARAM,
+  peekGtmOAuthResumeProjectId,
+} from "@/lib/audit-gtm-connection"
 
 function normalizeProjectProductionUrl(project: {
   project_domain_url?: string
@@ -49,11 +53,15 @@ export default function AuditPage() {
   const initialProjectId = searchParams.get('projectId')
   const initialDepth = searchParams.get('auditDepth') // Get depth from URL
   const skipLoading = searchParams.get('skipLoading') === 'true' // Skip loading view for completed audits
-  
+  const shouldResumeGtmConnect = searchParams.get(GTM_CONNECT_RESUME_PARAM) === "1"
+  const hasAuditContextInUrl = Boolean(initialAuditId || initialAuditSessionId)
+
   const [view, setView] = useState<"dashboard" | "checking" | "loading" | "results">(
     isOpenedInNewTab && initialAuditSessionId
       ? (skipLoading ? "results" : "checking")
-      : "dashboard"
+      : shouldResumeGtmConnect && hasAuditContextInUrl
+        ? "results"
+        : "dashboard"
   )
   const [isCheckingAuditStatus, setIsCheckingAuditStatus] = useState(false)
   // True when the user opened the Results page via "Live Result" while the audit is still running.
@@ -82,7 +90,9 @@ export default function AuditPage() {
   const [isProjectsLoading, setIsProjectsLoading] = useState(true)
   const hasLoadedProjectsOnceRef = useRef(false)
   const hasCheckedInitialAuditStatusRef = useRef(false)
-  const hasSwitchedToResultsRef = useRef(false)
+  const hasSwitchedToResultsRef = useRef(
+    shouldResumeGtmConnect && hasAuditContextInUrl
+  )
   const hasRestoredFromStorageRef = useRef(false)
 
   const AUDIT_TYPE_BY_SESSION_STORAGE_KEY = "audit_type_by_session_id"
@@ -442,6 +452,40 @@ export default function AuditPage() {
       }, 100)
     }
   }, [initialAuditId, initialAuditSessionId, isOpenedInNewTab, view, switchToResultsOnce])
+
+  // After GTM OAuth, sync audit ids and project (dialog opens inside AuditResults).
+  useEffect(() => {
+    if (!shouldResumeGtmConnect) return
+    if (initialAuditId) {
+      setCurrentAuditId(Number.parseInt(initialAuditId, 10))
+    }
+    if (initialAuditSessionId) {
+      setCurrentAuditSessionId(initialAuditSessionId)
+    }
+    const oauthProjectId = peekGtmOAuthResumeProjectId()
+    if (oauthProjectId && projects.length > 0) {
+      const project = projects.find((p) => p.id === oauthProjectId)
+      if (project) {
+        setSelectedProject(project)
+      }
+    }
+    if (hasAuditContextInUrl) {
+      switchToResultsOnce(initialAuditId ? Number.parseInt(initialAuditId, 10) : null)
+    }
+  }, [
+    shouldResumeGtmConnect,
+    hasAuditContextInUrl,
+    initialAuditId,
+    initialAuditSessionId,
+    projects,
+    switchToResultsOnce,
+  ])
+
+  const resolvedProjectId =
+    selectedProject?.id ??
+    (initialProjectId ? Number.parseInt(initialProjectId, 10) : undefined) ??
+    peekGtmOAuthResumeProjectId() ??
+    undefined
   
   // Set up polling when projects have in-progress audits
   useEffect(() => {
@@ -913,7 +957,7 @@ export default function AuditPage() {
             onBack={isLiveResults ? handleBackToProgress : handleBackToDashboard}
             auditId={currentAuditId || undefined}
             auditSessionId={currentAuditSessionId || undefined}
-            projectId={selectedProject?.id}
+            projectId={resolvedProjectId}
             isLive={isLiveResults}
             onRunFinished={handleCompletionNavigation}
           />

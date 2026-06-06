@@ -66,7 +66,7 @@ const router = createBrowserRouter([
       { path: "define-goal", lazy: () => import("@/app/xdr/page").then((m) => ({ Component: m.default })) },
       { path: "define-goal/goals/:id", lazy: () => import("@/app/xdr/goals/[id]/page").then((m) => ({ Component: m.default })) },
 
-      { path: "deploy", lazy: () => import("@/app/auto-tag/page").then((m) => ({ Component: m.default })) },
+      { path: "deploy", element: <Navigate to="/audit" replace /> },
       {
         path: "deploy/gtm-oauth-callback",
         lazy: () => import("@/app/auto-tag/gtm-oauth-callback/page").then((m) => ({ Component: m.default })),
@@ -89,7 +89,7 @@ const router = createBrowserRouter([
 
       { path: "xdr", element: <Navigate to="/define-goal" replace /> },
       { path: "xdr/goals/:id", element: <LegacyDefineGoalGoalsRedirect /> },
-      { path: "auto-tag", element: <Navigate to="/deploy" replace /> },
+      { path: "auto-tag", element: <Navigate to="/audit" replace /> },
       {
         path: "auto-tag/gtm-oauth-callback",
         element: <RedirectPreserveSearch to="/deploy/gtm-oauth-callback" />,

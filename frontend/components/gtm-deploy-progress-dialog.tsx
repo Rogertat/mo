@@ -1,0 +1,155 @@
+"use client"
+
+import React, { useEffect, useState } from "react"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Progress } from "@/components/ui/progress"
+import { Button } from "@/components/ui/button"
+import { AlertCircle, CheckCircle, Clock, RefreshCw } from "lucide-react"
+import {
+  getImplementationStatus,
+  type ImplementationStatus,
+} from "@/lib/api/autotag-api"
+
+type GtmDeployProgressDialogProps = {
+  open: boolean
+  implementationId: string | null
+  onOpenChange: (open: boolean) => void
+  onComplete?: () => void
+}
+
+export function GtmDeployProgressDialog({
+  open,
+  implementationId,
+  onOpenChange,
+  onComplete,
+}: GtmDeployProgressDialogProps) {
+  const [status, setStatus] = useState<ImplementationStatus | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [done, setDone] = useState(false)
+
+  useEffect(() => {
+    if (!open || !implementationId) {
+      setStatus(null)
+      setError(null)
+      setDone(false)
+      return
+    }
+
+    let cancelled = false
+
+    const poll = async () => {
+      try {
+        const response = await getImplementationStatus(implementationId)
+        if (cancelled) return
+        setStatus(response)
+        if (response.status === "completed") {
+          setDone(true)
+          onComplete?.()
+        } else if (response.status === "error") {
+          const lastErr = response.logs
+            ?.filter((l) => l.level === "ERROR")
+            .pop()?.message
+          setError(lastErr || response.error || "GTM deploy failed.")
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : "Failed to monitor deploy status.")
+        }
+      }
+    }
+
+    void poll()
+    const interval = setInterval(poll, 3000)
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [open, implementationId, onComplete])
+
+  const progress = status?.progress ?? 0
+  const steps = status?.steps ?? []
+
+  return (
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>GTM Deploy in Progress</DialogTitle>
+          <DialogDescription>
+            Deploying tags for the selected Auto Heal issues. This may take a minute.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-sm text-gray-600">
+              <span>Progress</span>
+              <span>{Math.round(progress)}%</span>
+            </div>
+            <Progress value={progress} className="h-2" />
+          </div>
+
+          {steps.length > 0 ? (
+            <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+              {steps.map((step) => {
+                const isDone = step.status === "completed"
+                const isErr = step.status === "error"
+                const isRunning = step.status === "running"
+                const Icon = isDone ? CheckCircle : isErr ? AlertCircle : isRunning ? RefreshCw : Clock
+                const iconClass = isDone
+                  ? "text-green-500"
+                  : isErr
+                    ? "text-red-500"
+                    : isRunning
+                      ? "text-blue-500 animate-spin"
+                      : "text-gray-400"
+                return (
+                  <div key={step.id || step.name} className="flex items-start gap-2 text-sm">
+                    <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} />
+                    <div>
+                      <div className="font-medium text-gray-800">{step.name}</div>
+                      {step.description ? (
+                        <div className="text-xs text-gray-500">{step.description}</div>
+                      ) : null}
+                      {isErr && step.error ? (
+                        <div className="text-xs text-red-600">{step.error}</div>
+                      ) : null}
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          ) : null}
+
+          {error ? (
+            <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {error}
+            </div>
+          ) : null}
+
+          {done ? (
+            <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+              GTM deploy completed successfully.
+            </div>
+          ) : null}
+
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={!done && !error}
+            >
+              {done || error ? "Close" : "Deploying…"}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}

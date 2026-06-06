@@ -1,6 +1,6 @@
 "use client"
 
-import { FileText, Settings, Tag, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
+import { FileText, Settings, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect } from "react"
 
@@ -99,12 +99,6 @@ export function AppSidebar() {
           },
         ]
       : []),
-    {
-      title: "Deploy",
-      url: "/deploy",
-      icon: Tag,
-      matchPaths: ["/deploy", "/auto-tag"]
-    },
     ...(isAdmin
       ? [
           {
@@ -130,7 +124,6 @@ export function AppSidebar() {
   const iconAlignmentClasses: Record<string, string> = {
     Dashboard: "",
     Audit: "",
-    Deploy: "",
     "Define Goals": "",
     Validate: "",
     Settings: "-translate-x-1.5",
