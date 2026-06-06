@@ -14,7 +14,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog"
 import {
-  CheckCircle,
   AlertCircle,
   XCircle,
   ArrowLeft,
@@ -83,8 +82,8 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog"
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
-import { getAutotagByProject } from "@/lib/api/autotag-api"
-import { isGtmConfigurationSaved } from "@/lib/audit-gtm-connection"
+import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
+import { clearGtmSessionData, isGtmConfigurationSaved } from "@/lib/audit-gtm-connection"
 
 // Helper to get default base URL dynamically
 const getDefaultBaseUrl = (): string => {
@@ -420,7 +419,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
   const [gtmConfigured, setGtmConfigured] = useState(false)
   const [gtmDialogOpen, setGtmDialogOpen] = useState(false)
-  const [runPrepareAfterGtmConnect, setRunPrepareAfterGtmConnect] = useState(false)
+  const [gtmDisconnectOpen, setGtmDisconnectOpen] = useState(false)
+  const [gtmDisconnecting, setGtmDisconnecting] = useState(false)
   const [definedSignals, setDefinedSignals] = useState<{
     loaded: boolean
     expectedContexts: Set<string>
@@ -1862,43 +1862,30 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     openHealConfirm(healUrl, categoriesToHeal, rows)
   }, [selectedIssuesByUrl, projectId, openHealConfirm])
 
-  const applyPrepareForAutoHealSelection = React.useCallback(() => {
-    if (allHealableIssueEntries.length === 0) return
-    setJohariFilter("all")
-    setSelectedIssuesByUrl((prev) => {
-      const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
-      allHealableIssueEntries.forEach(({ url, key, row }) => {
-        const perUrl = { ...(next[url] || {}) }
-        perUrl[key] = row
-        next[url] = perUrl
-      })
-      return next
-    })
-    const allUrls = urlGroups
-      .map((g) => String(g.url || "").trim())
-      .filter(Boolean)
-    if (allUrls.length > 0) {
-      setExpandedUrls(new Set(allUrls))
-    }
-  }, [allHealableIssueEntries, urlGroups])
-
-  const handlePrepareForAutoHeal = React.useCallback(() => {
-    if (!gtmConfigured) {
-      setRunPrepareAfterGtmConnect(true)
-      setGtmDialogOpen(true)
-      return
-    }
-    applyPrepareForAutoHealSelection()
-  }, [gtmConfigured, applyPrepareForAutoHealSelection])
+  const handleConnectGtm = React.useCallback(() => {
+    setGtmDialogOpen(true)
+  }, [])
 
   const handleGtmConfigurationSaved = React.useCallback(() => {
     setGtmConfigured(true)
     setGtmDialogOpen(false)
-    if (runPrepareAfterGtmConnect) {
-      setRunPrepareAfterGtmConnect(false)
-      applyPrepareForAutoHealSelection()
+  }, [])
+
+  const handleDisconnectGtm = React.useCallback(async () => {
+    if (!projectId || gtmDisconnecting) return
+    setGtmDisconnecting(true)
+    try {
+      await disconnectGtmByProject(projectId)
+      clearGtmSessionData()
+      setGtmConfigured(false)
+      setSelectedIssuesByUrl({})
+      setGtmDisconnectOpen(false)
+    } catch (err) {
+      console.error("Failed to disconnect GTM:", err)
+    } finally {
+      setGtmDisconnecting(false)
     }
-  }, [runPrepareAfterGtmConnect, applyPrepareForAutoHealSelection])
+  }, [projectId, gtmDisconnecting])
 
   // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
@@ -2151,10 +2138,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
       <Dialog
         open={gtmDialogOpen}
-        onOpenChange={(open) => {
-          setGtmDialogOpen(open)
-          if (!open) setRunPrepareAfterGtmConnect(false)
-        }}
+        onOpenChange={setGtmDialogOpen}
       >
         <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
@@ -2171,6 +2155,30 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           ) : null}
         </DialogContent>
       </Dialog>
+
+      <AlertDialog open={gtmDisconnectOpen} onOpenChange={setGtmDisconnectOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Disconnect GTM?</AlertDialogTitle>
+            <AlertDialogDescription>
+              This removes the saved GTM connection for this project. Auto Heal will be disabled until you connect GTM again.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={gtmDisconnecting}>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 hover:bg-red-700"
+              disabled={gtmDisconnecting}
+              onClick={(e) => {
+                e.preventDefault()
+                void handleDisconnectGtm()
+              }}
+            >
+              {gtmDisconnecting ? "Disconnecting…" : "Disconnect GTM"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AlertDialog
         open={healConfirmOpen}
@@ -2405,40 +2413,39 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               <div className="max-w-xl space-y-1">
                 <p className="text-xs text-gray-600">
                   {gtmConfigured
-                    ? "GTM is connected. Select issues and use Auto Heal, or prepare all healable issues in one step."
-                    : "Connect GTM to enable Auto Heal. Enter credentials and save your deploy configuration."}
+                    ? "GTM is connected. Select individual issues and use Auto Heal Now on each row."
+                    : "Connect GTM to enable Auto Heal."}
                 </p>
-                {gtmConfigured ? (
-                  <p className="flex items-center gap-1.5 text-xs font-medium text-green-700">
-                    <CheckCircle className="h-3.5 w-3.5 shrink-0" aria-hidden />
-                    GTM configuration saved
-                    <button
-                      type="button"
-                      className="ml-1 text-indigo-600 underline hover:text-indigo-800"
-                      onClick={() => setGtmDialogOpen(true)}
-                    >
-                      Manage
-                    </button>
-                  </p>
-                ) : null}
               </div>
               <Button
                 type="button"
                 size="sm"
                 variant="outline"
-                className="shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                disabled={!gtmConfigured && allHealableIssueEntries.length === 0}
+                className={
+                  gtmConfigured
+                    ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
+                    : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                }
+                disabled={gtmDisconnecting}
                 title={
                   gtmConfigured
-                    ? allHealableIssueEntries.length === 0
-                      ? "No Mistracked or Dark Data issues to prepare"
-                      : `Select all ${allHealableIssueEntries.length} healable issue(s) and expand URLs for review`
+                    ? "Remove saved GTM connection for this project"
                     : "Connect GTM to enable Auto Heal"
                 }
-                onClick={handlePrepareForAutoHeal}
+                onClick={() => {
+                  if (gtmConfigured) {
+                    setGtmDisconnectOpen(true)
+                    return
+                  }
+                  handleConnectGtm()
+                }}
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                {gtmConfigured ? "Prepare for Auto Heal" : "Connect with GTM"}
+                {gtmConfigured
+                  ? gtmDisconnecting
+                    ? "Disconnecting…"
+                    : "Disconnect GTM"
+                  : "Connect with GTM"}
               </Button>
             </div>
             <div className="grid gap-3 md:grid-cols-5">

@@ -35,3 +35,29 @@ export function isGtmConfigurationSaved(res: unknown): boolean {
     hasWorkspace
   )
 }
+
+const GTM_SESSION_KEYS = [
+  "autotag_gtm_account_id",
+  "autotag_gtm_container_id",
+  "autotag_gtm_container_name",
+  "autotag_gtm_workspace_id",
+  "autotag_gtm_workspace_name",
+  "autotag_gtm_client_id",
+  "autotag_gtm_client_secret",
+  "autotag_gtm_refresh_token",
+  "autotag_gtm_measurement_id",
+  "autotag_gtm_web_container_public_id",
+  "autotag_gtm_server_tagging_url",
+  "gtm_oauth_pending_result",
+  "gtm_oauth_return_project_id",
+  "gtm_oauth_draft_creds",
+] as const
+
+/** Clear GTM OAuth and configuration values from browser session storage. */
+export function clearGtmSessionData(): void {
+  try {
+    GTM_SESSION_KEYS.forEach((key) => sessionStorage.removeItem(key))
+  } catch {
+    // ignore storage errors
+  }
+}
