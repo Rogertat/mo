@@ -317,6 +317,21 @@ function isHealableAuditStatus(rawStatus: string): boolean {
   return u === "FAIL" || u === "WARN"
 }
 
+/** Per-row selection key. scenario_id alone is shared across many CTA/form instances. */
+function buildIssueRowKey(
+  category: string,
+  scenarioId: string | undefined,
+  scenarioTitle: string | undefined,
+  iterationIndex: number,
+): string {
+  const cat = String(category || "").trim() || "category"
+  const scenarioPart =
+    String(scenarioId || "").trim() ||
+    String(scenarioTitle || "").trim() ||
+    "row"
+  return `${cat}::${scenarioPart}::${iterationIndex}`
+}
+
 /** Rows that can be selected for heal (FAIL/WARN), respecting the active Johari filter. */
 function collectHealableIssueEntries(
   urlGroups: ReadonlyArray<{ url?: string; allCategories?: unknown[] }>,
@@ -358,8 +373,8 @@ function collectHealableIssueEntries(
         if (!iterationMatchesJohariFilter(status, johariFilter)) return
         if (!isHealableAuditStatus(status)) return
         const scenarioId = it.scenario_id as string | undefined
-        const scenarioTitle = (it.scenario_title as string | undefined) || "row"
-        const key = `${catName}::${scenarioId || `${scenarioTitle}-${idx}`}`
+        const scenarioTitle = it.scenario_title as string | undefined
+        const key = buildIssueRowKey(catName, scenarioId, scenarioTitle, idx)
         entries.push({
           url,
           key,
@@ -1710,7 +1725,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             ;(cat.iterations || []).forEach((it: any, idx: number) => {
               const status = String(it?.status || "").toUpperCase()
               if (status !== "FAIL" && status !== "WARN") return
-              const key = `${categoryToToggle}::${it.scenario_id || `${it.scenario_title || "row"}-${idx}`}`
+              const key = buildIssueRowKey(
+                categoryToToggle,
+                it.scenario_id,
+                it.scenario_title,
+                idx
+              )
               if (!checked) {
                 delete perUrl[key]
               } else {
@@ -2659,7 +2679,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                           {(() => {
                             const allRowsUnfiltered = (ug.allCategories || []).flatMap((cat: any) =>
                               (cat.iterations || []).map((it: any, idx: number) => ({
-                                key: `${cat.category}::${it.scenario_id || `${it.scenario_title || "row"}-${idx}`}`,
+                                key: buildIssueRowKey(
+                                  cat.category,
+                                  it.scenario_id,
+                                  it.scenario_title,
+                                  idx
+                                ),
+                                iterationIndex: idx,
                                 category: cat.category,
                                 scenario_id: it.scenario_id,
                                 scenario_title: it.scenario_title,
@@ -2717,7 +2743,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                 row.scenario_title,
                               ) */}
                               const status = String(row.status || '').toUpperCase()
-                              const rowKey = String(row.key || `${row.category}::${row.scenario_id || `${row.scenario_title || "row"}-${rIdx}`}`)
+                              const rowKey = String(
+                                row.key ||
+                                  buildIssueRowKey(
+                                    row.category,
+                                    row.scenario_id,
+                                    row.scenario_title,
+                                    row.iterationIndex ?? rIdx
+                                  )
+                              )
                               const statusClass =
                                 status === 'ORPHAN'
                                   ? 'text-violet-600'
