@@ -4663,6 +4663,49 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
                 real_time_status["completed_urls"] = _extracted_completed
             if _extracted_current_idx is not None:
                 real_time_status["current_url_index"] = _extracted_current_idx
+
+        # Live partial runs persist counters on the audit row before batch-level logs arrive.
+        if audit and str(getattr(audit, "overall_status", "") or "").upper() == "RUNNING":
+            evidence = getattr(audit, "evidence_summary", None) or {}
+            if isinstance(evidence, dict):
+                try:
+                    es_total = int(evidence.get("total_urls")) if evidence.get("total_urls") is not None else None
+                except (TypeError, ValueError):
+                    es_total = None
+                try:
+                    es_completed = (
+                        int(evidence.get("completed_urls"))
+                        if evidence.get("completed_urls") is not None
+                        else None
+                    )
+                except (TypeError, ValueError):
+                    es_completed = None
+                if es_total is not None and es_total > 0:
+                    real_time_status["total_urls"] = es_total
+                if es_completed is not None and es_completed >= 0:
+                    prev_completed = real_time_status.get("completed_urls")
+                    real_time_status["completed_urls"] = (
+                        max(int(prev_completed), es_completed)
+                        if prev_completed is not None
+                        else es_completed
+                    )
+
+        total_for_progress = real_time_status.get("total_urls")
+        completed_for_progress = real_time_status.get("completed_urls")
+        if (
+            real_time_status.get("status") == "RUNNING"
+            and total_for_progress
+            and completed_for_progress is not None
+        ):
+            try:
+                t = int(total_for_progress)
+                c = int(completed_for_progress)
+                if t > 0 and c >= 0:
+                    real_time_status["progress_percentage"] = (
+                        99 if c >= t else int((c / t) * 100)
+                    )
+            except (TypeError, ValueError):
+                pass
         
         # If audit exists in database, update status
         if audit:
