@@ -94,7 +94,13 @@ export function GtmDeployProgressDialog({
               <span>Progress</span>
               <span>{Math.round(progress)}%</span>
             </div>
-            <Progress value={progress} className="h-2" />
+            <Progress
+              value={progress}
+              className="h-2"
+              indicatorClassName={
+                done || status?.status === "completed" ? "bg-success" : undefined
+              }
+            />
           </div>
 
           {steps.length > 0 ? (
