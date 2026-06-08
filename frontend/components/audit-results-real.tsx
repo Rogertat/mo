@@ -83,7 +83,17 @@ import {
 } from "@/components/ui/dialog"
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
-import { runAuditAutoHealDeploy } from "@/lib/audit-auto-heal-service"
+import {
+  rollbackGtmAutoHealDeploy,
+  runAuditAutoHealDeploy,
+} from "@/lib/audit-auto-heal-service"
+import {
+  healRecordStorageKey,
+  markHealRecordRolledBack,
+  readHealRecords,
+  saveHealRecordsForBatch,
+  type AuditHealRecord,
+} from "@/lib/audit-heal-records"
 import {
   autoHealConnectDisabledTitle,
   deployConnectBannerText,
@@ -438,8 +448,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     categories: string[]
     issueTypes: string[]
     url: string
+    rowKeys: string[]
     deployAllGoals?: boolean
   }>(null)
+  const [healRecords, setHealRecords] = useState<Record<string, AuditHealRecord>>({})
+  const [rollingBackRowKey, setRollingBackRowKey] = useState<string | null>(null)
+  const [rollbackConfirmOpen, setRollbackConfirmOpen] = useState(false)
+  const [pendingRollbackKey, setPendingRollbackKey] = useState<string | null>(null)
+  const [rollbackError, setRollbackError] = useState<string | null>(null)
+  const lastHealDeployRef = useRef<{
+    batch: {
+      rowKeys: string[]
+      url: string
+      issueTypes: string[]
+      categories: string[]
+      deployAllGoals?: boolean
+    }
+    result: { implementationId: string; configId: number }
+  } | null>(null)
   const [healTechnicalFixSnippets, setHealTechnicalFixSnippets] = useState<string[]>([])
   const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
   const [deployConfigured, setDeployConfigured] = useState(false)
@@ -534,6 +560,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       .catch(() => setDeployConfigured(false))
   }, [effectiveProjectId, deployPlatform])
 
+  useEffect(() => {
+    if (!effectiveProjectId) {
+      setHealRecords({})
+      return
+    }
+    setHealRecords(readHealRecords(effectiveProjectId))
+  }, [effectiveProjectId])
+
   const gtmResumeOpenedRef = useRef(gtmDialogOpen)
   const gtmUrlParamCleanedRef = useRef(false)
 
@@ -611,9 +645,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         evidence?: string[]
         recommendation?: string
       }>,
-      options?: { deployAllGoals?: boolean }
+      options?: { deployAllGoals?: boolean; rowKeys?: string[] }
     ) => {
       const issueTypes = getIssueTypesFromRows(rowsForTypes)
+      const rowKeys =
+        options?.rowKeys && options.rowKeys.length > 0
+          ? options.rowKeys
+          : rowsForTypes.map((r, idx) =>
+              healRecordStorageKey(
+                url,
+                buildIssueRowKey(
+                  String(r.category || ""),
+                  r.scenario_id,
+                  r.scenario_title,
+                  idx
+                )
+              )
+            )
       const snippets = rowsForTypes
         .map((r) =>
           enrichAuditRow(
@@ -640,6 +688,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         url,
         categories,
         issueTypes,
+        rowKeys,
         deployAllGoals: options?.deployAllGoals === true,
       })
       setHealConfirmOpen(true)
@@ -1964,7 +2013,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       .filter(([, m]) => Object.keys(m || {}).length > 0)
       .map(([u]) => u)
     const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] || "__all__"
-    openHealConfirm(healUrl, categoriesToHeal, rows, { deployAllGoals: true })
+    const rowKeys = Object.entries(selectedIssuesByUrl).flatMap(([u, m]) =>
+      Object.keys(m || {}).map((key) => `${u}::${key}`)
+    )
+    openHealConfirm(healUrl, categoriesToHeal, rows, {
+      deployAllGoals: true,
+      rowKeys,
+    })
   }, [selectedIssuesByUrl, projectId, openHealConfirm])
 
   const buildAuditReturnUrl = React.useCallback(() => {
@@ -1994,12 +2049,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setHealDeploying(true)
     setHealDeployError(null)
     try {
+      const healSnapshot = { ...pendingHeal }
       const result = await runAuditAutoHealDeploy(
         healProjectId,
         pendingHeal.categories,
         pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || [],
-        deployPlatform
+        deployPlatform,
+        { deployAllGoals: pendingHeal.deployAllGoals === true }
       )
+      lastHealDeployRef.current = { batch: healSnapshot, result }
       setHealConfirmOpen(false)
       setPendingHeal(null)
       setHealTechnicalFixSnippets([])
@@ -2021,6 +2079,82 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     gtmResumeOpenedRef.current = false
     setGtmDialogOpen(false)
   }, [])
+
+  const handleDeployComplete = React.useCallback(() => {
+    const payload = lastHealDeployRef.current
+    const pid = effectiveProjectId ?? projectId
+    if (!payload || !pid || deployPlatform !== "gtm") return
+    saveHealRecordsForBatch(pid, {
+      rowKeys: payload.batch.rowKeys,
+      url: payload.batch.url,
+      implementationId: payload.result.implementationId,
+      configId: payload.result.configId,
+      issueTypes: payload.batch.issueTypes,
+      categories: payload.batch.categories,
+    })
+    setHealRecords(readHealRecords(pid))
+    setSelectedIssuesByUrl({})
+    lastHealDeployRef.current = null
+  }, [deployPlatform, effectiveProjectId, projectId])
+
+  const openRollbackConfirm = React.useCallback(
+    (storageKey: string) => {
+      const record = healRecords[storageKey]
+      if (!record || record.rolledBack || deployPlatform !== "gtm") return
+      setRollbackError(null)
+      setPendingRollbackKey(storageKey)
+      setRollbackConfirmOpen(true)
+    },
+    [deployPlatform, healRecords]
+  )
+
+  const handleRollbackProceed = React.useCallback(async () => {
+    const storageKey = pendingRollbackKey
+    const pid = effectiveProjectId ?? projectId
+    if (!storageKey || !pid || rollingBackRowKey) return
+    const record = healRecords[storageKey]
+    if (!record || record.rolledBack) return
+
+    setRollingBackRowKey(storageKey)
+    setRollbackError(null)
+    try {
+      const result = await rollbackGtmAutoHealDeploy(
+        pid,
+        record.configId,
+        record.implementationId,
+        { includeBase: record.issueTypes.length === 0 }
+      )
+      const gtmOk =
+        result.gtm_rollback_status === "completed" || result.status === "completed"
+      if (gtmOk) {
+        markHealRecordRolledBack(pid, storageKey)
+        setHealRecords(readHealRecords(pid))
+        if (result.db_save_status === "failed") {
+          setRollbackError(
+            result.warning ||
+              "GTM rollback completed, but saving status to the app failed. The Roll Back button is cleared on this page; refresh if needed."
+          )
+          return
+        }
+        setRollbackConfirmOpen(false)
+        setPendingRollbackKey(null)
+        return
+      }
+      setRollbackError(result.message || "Failed to roll back Auto Heal.")
+    } catch (err) {
+      setRollbackError(
+        err instanceof Error ? err.message : "Failed to roll back Auto Heal."
+      )
+    } finally {
+      setRollingBackRowKey(null)
+    }
+  }, [
+    effectiveProjectId,
+    healRecords,
+    pendingRollbackKey,
+    projectId,
+    rollingBackRowKey,
+  ])
 
   const handleDisconnectGtm = React.useCallback(async () => {
     if (!projectId || gtmDisconnecting) return
@@ -2354,6 +2488,52 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       </AlertDialog>
 
       <AlertDialog
+        open={rollbackConfirmOpen}
+        onOpenChange={(open) => {
+          setRollbackConfirmOpen(open)
+          if (!open) {
+            setPendingRollbackKey(null)
+            setRollbackError(null)
+          }
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Roll back Auto Heal?</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-2 text-sm text-muted-foreground">
+                <p>
+                  Created GTM tags, triggers, and variables from this Auto Heal
+                  will be removed and a new container version will be published.
+                </p>
+                <p>The audit issue may reappear after you run the audit again.</p>
+                {rollbackError ? (
+                  <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-700">
+                    {rollbackError}
+                  </p>
+                ) : null}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-amber-600 hover:bg-amber-700"
+              disabled={Boolean(rollingBackRowKey)}
+              onClick={(e) => {
+                e.preventDefault()
+                void handleRollbackProceed()
+              }}
+            >
+              {rollingBackRowKey ? "Rolling back…" : "Roll Back"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
         open={healConfirmOpen}
         onOpenChange={(open) => {
           setHealConfirmOpen(open)
@@ -2465,9 +2645,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         implementationId={activeImplementationId}
         onOpenChange={setDeployDialogOpen}
         platformLabel={deployPlatformLabel(deployPlatform)}
-        onComplete={() => {
-          setSelectedIssuesByUrl({})
-        }}
+        onComplete={handleDeployComplete}
       />
 
       {scenariosLoading ? (
@@ -2851,7 +3029,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[180px]">Technical Fix</th>
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">Select</th>
                             <th
-                              className={`px-2 py-2 text-left text-xs font-semibold w-[96px] ${
+                              className={`px-2 py-2 text-left text-xs font-semibold min-w-[180px] ${
                                 deployConfigured ? "text-gray-600" : "text-gray-400"
                               }`}
                               title={!deployConfigured ? healConnectDisabledTitle : undefined}
@@ -3134,55 +3312,93 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   </td>
                                   <td className="px-4 py-3 align-top">
                                     {showHealNow ? (
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap disabled:opacity-50 ${
-                                          !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
-                                        }`}
-                                        disabled={
-                                          deployConfigured &&
-                                          (!projectId || !selectedIssuesByUrl[ug.url]?.[rowKey])
-                                        }
-                                        title={
-                                          !deployConfigured
-                                            ? healConnectDisabledTitle
-                                            : !projectId
-                                              ? "Project is required"
-                                              : !selectedIssuesByUrl[ug.url]?.[rowKey]
-                                                ? "Select the checkbox in this row to enable Auto Heal Now"
-                                                : `Open goals for this issue category: ${row.category || "—"}`
-                                        }
-                                        onClick={() => {
-                                          if (!deployConfigured) {
-                                            setGtmDialogOpen(true)
-                                            return
+                                      <div className="flex flex-col gap-1">
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap disabled:opacity-50 ${
+                                            !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
+                                          }`}
+                                          disabled={
+                                            deployConfigured &&
+                                            (!projectId || !selectedIssuesByUrl[ug.url]?.[rowKey])
                                           }
-                                          if (
-                                            !projectId ||
-                                            !selectedIssuesByUrl[ug.url]?.[rowKey]
-                                          ) {
-                                            return
+                                          title={
+                                            !deployConfigured
+                                              ? healConnectDisabledTitle
+                                              : !projectId
+                                                ? "Project is required"
+                                                : !selectedIssuesByUrl[ug.url]?.[rowKey]
+                                                  ? "Select the checkbox in this row to enable Auto Heal Now"
+                                                  : `Open goals for this issue category: ${row.category || "—"}`
                                           }
-                                          const rowForHeal = {
-                                            category: row.category,
-                                            scenario_id: row.scenario_id,
-                                            scenario_title: row.scenario_title,
-                                            details: row.raw_details || row.details,
-                                            status: row.status,
-                                            evidence: row.evidence,
-                                            recommendation: row.recommendation,
-                                          }
-                                          openHealConfirm(
+                                          onClick={() => {
+                                            if (!deployConfigured) {
+                                              setGtmDialogOpen(true)
+                                              return
+                                            }
+                                            if (
+                                              !projectId ||
+                                              !selectedIssuesByUrl[ug.url]?.[rowKey]
+                                            ) {
+                                              return
+                                            }
+                                            const rowForHeal = {
+                                              category: row.category,
+                                              scenario_id: row.scenario_id,
+                                              scenario_title: row.scenario_title,
+                                              details: row.raw_details || row.details,
+                                              status: row.status,
+                                              evidence: row.evidence,
+                                              recommendation: row.recommendation,
+                                            }
+                                            openHealConfirm(
+                                              ug.url,
+                                              [row.category].filter(Boolean),
+                                              [rowForHeal],
+                                              {
+                                                rowKeys: [
+                                                  healRecordStorageKey(ug.url, rowKey),
+                                                ],
+                                              }
+                                            )
+                                          }}
+                                        >
+                                          Auto Heal Now
+                                        </Button>
+                                        {(() => {
+                                          const healStorageKey = healRecordStorageKey(
                                             ug.url,
-                                            [row.category].filter(Boolean),
-                                            [rowForHeal]
+                                            rowKey
                                           )
-                                        }}
-                                      >
-                                        Auto Heal Now
-                                      </Button>
+                                          const healRecord = healRecords[healStorageKey]
+                                          if (
+                                            !healRecord ||
+                                            healRecord.rolledBack ||
+                                            deployPlatform !== "gtm"
+                                          ) {
+                                            return null
+                                          }
+                                          return (
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              className="h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50"
+                                              disabled={rollingBackRowKey === healStorageKey}
+                                              title="Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
+                                              onClick={() => {
+                                                openRollbackConfirm(healStorageKey)
+                                              }}
+                                            >
+                                              {rollingBackRowKey === healStorageKey
+                                                ? "Rolling back…"
+                                                : "Roll Back"}
+                                            </Button>
+                                          )
+                                        })()}
+                                      </div>
                                     ) : (
                                       <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
                                     )}

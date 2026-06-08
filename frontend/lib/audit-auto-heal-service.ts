@@ -139,7 +139,8 @@ export async function runAuditAutoHealDeploy(
   projectId: number,
   auditCategories: string[],
   issueTypes: string[] = [],
-  auditType?: string | null
+  auditType?: string | null,
+  options?: { deployAllGoals?: boolean }
 ): Promise<{ implementationId: string; configId: number }> {
   const deployPlatform = normalizeDeployAuditType(auditType)
   const project = await ProjectsApi.getProjectById(projectId)
@@ -263,6 +264,9 @@ export async function runAuditAutoHealDeploy(
         body: JSON.stringify({
           config_id: latestConfig.id,
           project_id: projectId,
+          issue_types: issueTypes,
+          categories: auditCategories,
+          deploy_all_goals: options?.deployAllGoals === true,
         }),
       }
     )
@@ -332,4 +336,40 @@ export async function runAuditAutoHealDeploy(
     implementationId,
     configId: Number(latestConfig.id),
   }
+}
+
+export type GtmRollbackResult = {
+  status?: string
+  gtm_rollback_status?: string
+  db_save_status?: string
+  warning?: string
+  message?: string
+}
+
+export async function rollbackGtmAutoHealDeploy(
+  projectId: number,
+  configId: number,
+  implementationId: string,
+  options?: { includeBase?: boolean }
+): Promise<GtmRollbackResult> {
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/rollback`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      project_id: projectId,
+      config_id: configId,
+      implementation_id: implementationId,
+      include_base: options?.includeBase === true,
+    }),
+  })
+
+  const data = (await response.json().catch(() => ({}))) as GtmRollbackResult & {
+    detail?: string
+  }
+
+  if (!response.ok) {
+    throw new Error(data.detail || data.message || `Failed to roll back GTM deploy: ${response.status}`)
+  }
+
+  return data
 }
