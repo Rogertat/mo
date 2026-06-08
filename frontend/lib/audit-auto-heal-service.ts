@@ -7,7 +7,19 @@ import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import { API_CONFIG } from "@/lib/api-config"
-import { getAutotagByProject } from "@/lib/api/autotag-api"
+import {
+  getAutotagByProject,
+  triggerDynamicImplementation,
+  updateConfigDirect,
+} from "@/lib/api/autotag-api"
+import {
+  buildDeployCredentials,
+  buildDeployXdrConfig,
+} from "@/lib/audit-deploy-credentials"
+import {
+  normalizeDeployAuditType,
+  parseAutotagSchema,
+} from "@/lib/audit-deploy-connection"
 
 type KpiRelationshipData = {
   kpis: Array<{ kpi_id: number; kpi_name: string }>
@@ -126,8 +138,10 @@ function processKpiCategoriesForGoal(
 export async function runAuditAutoHealDeploy(
   projectId: number,
   auditCategories: string[],
-  issueTypes: string[] = []
+  issueTypes: string[] = [],
+  auditType?: string | null
 ): Promise<{ implementationId: string; configId: number }> {
+  const deployPlatform = normalizeDeployAuditType(auditType)
   const project = await ProjectsApi.getProjectById(projectId)
   const industryId = project.project_industry_id
   if (!industryId) {
@@ -231,30 +245,87 @@ export async function runAuditAutoHealDeploy(
   const autotagRes = await getAutotagByProject(projectId)
   const latestConfig = autotagRes?.configurations?.[0]
   if (!latestConfig?.id) {
-    throw new Error("GTM configuration not found. Connect GTM before Auto Heal.")
+    const label =
+      deployPlatform === "gtm"
+        ? "GTM"
+        : deployPlatform === "aep_websdk"
+          ? "AEP Web SDK"
+          : "Adobe Launch"
+    throw new Error(`${label} configuration not found. Connect ${label} before Auto Heal.`)
   }
 
-  const triggerResp = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      config_id: latestConfig.id,
-      project_id: projectId,
-    }),
+  if (deployPlatform === "gtm") {
+    const triggerResp = await fetch(
+      `${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          config_id: latestConfig.id,
+          project_id: projectId,
+        }),
+      }
+    )
+
+    if (!triggerResp.ok) {
+      const errorData = await triggerResp.json().catch(() => ({}))
+      throw new Error(
+        (errorData as { detail?: string }).detail ||
+          `Failed to start GTM deploy: ${triggerResp.status}`
+      )
+    }
+
+    const triggerData = await triggerResp.json()
+    const implementationId = String(triggerData.implementation_id || "")
+    if (!implementationId) {
+      throw new Error("GTM deploy started but no implementation id was returned.")
+    }
+
+    return {
+      implementationId,
+      configId: Number(latestConfig.id),
+    }
+  }
+
+  const schemaDetails = parseAutotagSchema(autotagRes) || {}
+  const projectDetails =
+    (latestConfig.auto_tag_project_details as Record<string, unknown>) || {}
+  const credentials = buildDeployCredentials(schemaDetails)
+  const xdrConfig = buildDeployXdrConfig(projectDetails, projectId, {
+    title: project.title || project.project_name,
+    domain: project.project_domain_url,
+    platform: project.project_platform,
   })
 
-  if (!triggerResp.ok) {
-    const errorData = await triggerResp.json().catch(() => ({}))
-    throw new Error(
-      (errorData as { detail?: string }).detail ||
-        `Failed to start GTM deploy: ${triggerResp.status}`
-    )
-  }
+  const sandboxName = String(
+    schemaDetails.x_sandbox_name || schemaDetails.sandbox_name || ""
+  ).trim()
 
-  const triggerData = await triggerResp.json()
-  const implementationId = String(triggerData.implementation_id || "")
+  await updateConfigDirect({
+    credentials,
+    xdr_config: {
+      ...xdrConfig,
+      project_details: null,
+      x_sandbox_name: sandboxName,
+    },
+  })
+
+  const isWebSdk = deployPlatform === "aep_websdk"
+  const dynamicResult = await triggerDynamicImplementation({
+    xdr_config: xdrConfig,
+    credentials,
+    config_structure: "auto",
+    credentials_structure: "auto",
+    report_suite_dev: isWebSdk ? "" : String(schemaDetails.report_suite_dev || ""),
+    report_suite_staging: isWebSdk
+      ? ""
+      : String(schemaDetails.report_suite_staging || ""),
+    report_suite_prod: isWebSdk ? "" : String(schemaDetails.report_suite_prod || ""),
+  })
+
+  const implementationId = String(dynamicResult.implementation_id || "")
   if (!implementationId) {
-    throw new Error("GTM deploy started but no implementation id was returned.")
+    throw new Error("Deploy started but no implementation id was returned.")
   }
 
   return {

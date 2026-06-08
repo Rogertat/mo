@@ -21,6 +21,8 @@ type GtmDeployProgressDialogProps = {
   implementationId: string | null
   onOpenChange: (open: boolean) => void
   onComplete?: () => void
+  /** Platform label for dialog title (default GTM). */
+  platformLabel?: string
 }
 
 export function GtmDeployProgressDialog({
@@ -28,6 +30,7 @@ export function GtmDeployProgressDialog({
   implementationId,
   onOpenChange,
   onComplete,
+  platformLabel = "GTM",
 }: GtmDeployProgressDialogProps) {
   const [status, setStatus] = useState<ImplementationStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -55,7 +58,7 @@ export function GtmDeployProgressDialog({
           const lastErr = response.logs
             ?.filter((l) => l.level === "ERROR")
             .pop()?.message
-          setError(lastErr || response.error || "GTM deploy failed.")
+          setError(lastErr || response.error || `${platformLabel} deploy failed.`)
         }
       } catch (err) {
         if (!cancelled) {
@@ -79,7 +82,7 @@ export function GtmDeployProgressDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>GTM Deploy in Progress</DialogTitle>
+          <DialogTitle>{platformLabel} Deploy in Progress</DialogTitle>
           <DialogDescription>
             Deploying tags for the selected Auto Heal issues. This may take a minute.
           </DialogDescription>

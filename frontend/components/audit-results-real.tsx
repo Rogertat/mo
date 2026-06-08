@@ -85,10 +85,19 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import { runAuditAutoHealDeploy } from "@/lib/audit-auto-heal-service"
 import {
+  autoHealConnectDisabledTitle,
+  deployConnectBannerText,
+  deployConnectButtonLabel,
+  deployConnectDialogTitle,
+  deployOptionForAuditType,
+  deployPlatformLabel,
+  isDeployConfigurationSaved,
+  normalizeDeployAuditType,
+} from "@/lib/audit-deploy-connection"
+import {
   clearGtmSessionData,
   GTM_CONNECT_RESUME_PARAM,
   hasGtmOAuthPendingForProject,
-  isGtmConfigurationSaved,
   peekGtmOAuthResumeProjectId,
   peekGtmOAuthResumeStep2,
   shouldResumeGtmConnectDialog,
@@ -433,7 +442,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }>(null)
   const [healTechnicalFixSnippets, setHealTechnicalFixSnippets] = useState<string[]>([])
   const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
-  const [gtmConfigured, setGtmConfigured] = useState(false)
+  const [deployConfigured, setDeployConfigured] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
 
   const resolveEffectiveProjectId = React.useCallback(
@@ -500,23 +509,37 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     [auditData?.technical_details]
   )
 
-  const autoHealGtmDisabledTitle = "Connect GTM to enable Auto Heal"
+  const deployPlatform = React.useMemo(
+    () => normalizeDeployAuditType(resolvedAuditType),
+    [resolvedAuditType]
+  )
+  const deployDefaultOption = React.useMemo(
+    () => deployOptionForAuditType(deployPlatform),
+    [deployPlatform]
+  )
+  const healConnectDisabledTitle = React.useMemo(
+    () => autoHealConnectDisabledTitle(deployPlatform),
+    [deployPlatform]
+  )
 
   useEffect(() => {
     if (!effectiveProjectId) {
-      setGtmConfigured(false)
+      setDeployConfigured(false)
       return
     }
     getAutotagByProject(effectiveProjectId)
-      .then((res) => setGtmConfigured(isGtmConfigurationSaved(res)))
-      .catch(() => setGtmConfigured(false))
-  }, [effectiveProjectId])
+      .then((res) =>
+        setDeployConfigured(isDeployConfigurationSaved(res, deployPlatform))
+      )
+      .catch(() => setDeployConfigured(false))
+  }, [effectiveProjectId, deployPlatform])
 
   const gtmResumeOpenedRef = useRef(gtmDialogOpen)
   const gtmUrlParamCleanedRef = useRef(false)
 
   useLayoutEffect(() => {
     if (!effectiveProjectId || typeof window === "undefined") return
+    if (deployPlatform !== "gtm") return
     if (!shouldResumeGtmConnectDialog(effectiveProjectId)) return
 
     if (!gtmResumeOpenedRef.current) {
@@ -534,7 +557,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       next.delete(GTM_CONNECT_RESUME_PARAM)
       setSearchParams(next, { replace: true })
     }
-  }, [effectiveProjectId, searchParams, setSearchParams])
+  }, [deployPlatform, effectiveProjectId, searchParams, setSearchParams])
 
   const getIssueTypesFromRows = React.useCallback((rows: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
     const types = new Set<string>()
@@ -1953,15 +1976,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return `${url.pathname}${url.search}${url.hash}`
   }, [effectiveProjectId])
 
-  const handleConnectGtm = React.useCallback(() => {
+  const handleConnectDeploy = React.useCallback(() => {
     gtmResumeOpenedRef.current = false
-    storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
-    const hasOAuthResume = Boolean(
-      effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
-    )
-    setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
+    if (deployPlatform === "gtm") {
+      storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
+      const hasOAuthResume = Boolean(
+        effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
+      )
+      setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
+    }
     setGtmDialogOpen(true)
-  }, [buildAuditReturnUrl, effectiveProjectId])
+  }, [buildAuditReturnUrl, deployPlatform, effectiveProjectId])
 
   const handleAutoHealProceed = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
@@ -1972,7 +1997,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const result = await runAuditAutoHealDeploy(
         healProjectId,
         pendingHeal.categories,
-        pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || []
+        pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || [],
+        deployPlatform
       )
       setHealConfirmOpen(false)
       setPendingHeal(null)
@@ -1987,10 +2013,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     } finally {
       setHealDeploying(false)
     }
-  }, [effectiveProjectId, projectId, pendingHeal, healDeploying])
+  }, [deployPlatform, effectiveProjectId, projectId, pendingHeal, healDeploying])
 
-  const handleGtmConfigurationSaved = React.useCallback(() => {
-    setGtmConfigured(true)
+  const handleDeployConfigurationSaved = React.useCallback(() => {
+    setDeployConfigured(true)
     setGtmSetupPhase("saved")
     gtmResumeOpenedRef.current = false
     setGtmDialogOpen(false)
@@ -2002,7 +2028,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     try {
       await disconnectGtmByProject(projectId)
       clearGtmSessionData()
-      setGtmConfigured(false)
+      setDeployConfigured(false)
       setSelectedIssuesByUrl({})
       setGtmDisconnectOpen(false)
     } catch (err) {
@@ -2265,12 +2291,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         open={gtmDialogOpen}
         onOpenChange={(open) => {
           if (open) {
-            storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
-            const resumingOAuth =
-              Boolean(effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)) ||
-              Boolean(effectiveProjectId && hasGtmOAuthPendingForProject(effectiveProjectId))
-            if (!resumingOAuth && gtmSetupPhase !== "configuration") {
-              setGtmSetupPhase("credentials")
+            if (deployPlatform === "gtm") {
+              storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
+              const resumingOAuth =
+                Boolean(effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)) ||
+                Boolean(effectiveProjectId && hasGtmOAuthPendingForProject(effectiveProjectId))
+              if (!resumingOAuth && gtmSetupPhase !== "configuration") {
+                setGtmSetupPhase("credentials")
+              }
             }
             setGtmDialogOpen(true)
             return
@@ -2281,17 +2309,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       >
         <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Connect GTM for Auto Heal</DialogTitle>
+            <DialogTitle>{deployConnectDialogTitle(deployPlatform)}</DialogTitle>
           </DialogHeader>
           {effectiveProjectId && gtmDialogOpen ? (
             <AutoTagConfigureForm
-              key={`gtm-connect-${effectiveProjectId}`}
+              key={`deploy-connect-${deployPlatform}-${effectiveProjectId}`}
               projectId={effectiveProjectId}
-              defaultDeployOption="gtm"
+              defaultDeployOption={deployDefaultOption}
               connectOnly
               oauthAuditReturnUrl={buildAuditReturnUrl()}
               onSetupPhaseChange={setGtmSetupPhase}
-              onConfigurationSaved={handleGtmConfigurationSaved}
+              onConfigurationSaved={handleDeployConfigurationSaved}
               onClose={() => {
                 gtmResumeOpenedRef.current = false
                 setGtmDialogOpen(false)
@@ -2436,6 +2464,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         open={deployDialogOpen}
         implementationId={activeImplementationId}
         onOpenChange={setDeployDialogOpen}
+        platformLabel={deployPlatformLabel(deployPlatform)}
         onComplete={() => {
           setSelectedIssuesByUrl({})
         }}
@@ -2557,9 +2586,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
               <div className="max-w-xl space-y-1">
                 <p className="text-xs text-gray-600">
-                  {gtmConfigured
-                    ? "GTM is connected. Select individual issues and use Auto Heal Now on each row."
-                    : "Connect GTM to enable Auto Heal."}
+                  {deployConnectBannerText(deployConfigured, deployPlatform)}
                 </p>
               </div>
               <Button
@@ -2567,30 +2594,34 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 size="sm"
                 variant="outline"
                 className={
-                  gtmConfigured
+                  deployConfigured && deployPlatform === "gtm"
                     ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
-                    : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                    : deployConfigured
+                      ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
+                      : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
                 }
                 disabled={gtmDisconnecting}
                 title={
-                  gtmConfigured
-                    ? "Remove saved GTM connection for this project"
-                    : "Connect GTM to enable Auto Heal"
+                  deployConfigured
+                    ? deployPlatform === "gtm"
+                      ? "Remove saved GTM connection for this project"
+                      : `Update ${deployPlatformLabel(deployPlatform)} connection`
+                    : healConnectDisabledTitle
                 }
                 onClick={() => {
-                  if (gtmConfigured) {
+                  if (deployConfigured && deployPlatform === "gtm") {
                     setGtmDisconnectOpen(true)
                     return
                   }
-                  handleConnectGtm()
+                  handleConnectDeploy()
                 }}
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                {gtmConfigured
-                  ? gtmDisconnecting
-                    ? "Disconnecting…"
-                    : "Disconnect GTM"
-                  : "Connect with GTM"}
+                {deployConnectButtonLabel(
+                  deployConfigured,
+                  deployPlatform,
+                  gtmDisconnecting
+                )}
               </Button>
             </div>
             <div className="grid gap-3 md:grid-cols-5">
@@ -2640,16 +2671,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               variant="outline"
               size="sm"
               disabled={healableIssueEntries.length === 0}
-              className={!gtmConfigured && healableIssueEntries.length > 0 ? "opacity-60" : undefined}
+              className={!deployConfigured && healableIssueEntries.length > 0 ? "opacity-60" : undefined}
               title={
-                !gtmConfigured
-                  ? autoHealGtmDisabledTitle
+                !deployConfigured
+                  ? healConnectDisabledTitle
                   : healableIssueEntries.length === 0
                     ? "No Mistracked or Dark Data issues to select"
                     : undefined
               }
               onClick={() => {
-                if (!gtmConfigured) {
+                if (!deployConfigured) {
                   setGtmDialogOpen(true)
                   return
                 }
@@ -2662,22 +2693,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             >
               {allHealableRowsSelected ? "Deselect All" : "Select All"}
             </Button>
-            {(hasHealSelections || !gtmConfigured) && (
+            {(hasHealSelections || !deployConfigured) && (
               <div
                 className={`relative overflow-hidden rounded-md ${
-                  gtmConfigured && hasHealSelections ? "animate-button-bounce" : ""
+                  deployConfigured && hasHealSelections ? "animate-button-bounce" : ""
                 }`}
               >
                 <Button
                   type="button"
                   size="sm"
                   className={`relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform disabled:opacity-50 ${
-                    !gtmConfigured ? "opacity-50 cursor-not-allowed" : ""
+                    !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
                   }`}
-                  disabled={gtmConfigured && (!projectId || !hasHealSelections)}
+                  disabled={deployConfigured && (!projectId || !hasHealSelections)}
                   title={
-                    !gtmConfigured
-                      ? autoHealGtmDisabledTitle
+                    !deployConfigured
+                      ? healConnectDisabledTitle
                       : !projectId
                         ? "Project is required"
                         : !hasHealSelections
@@ -2685,7 +2716,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                           : "Deploy all goals mapped to every selected issue"
                   }
                   onClick={() => {
-                    if (!gtmConfigured) {
+                    if (!deployConfigured) {
                       setGtmDialogOpen(true)
                       return
                     }
@@ -2694,7 +2725,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 >
                   Auto Heal All
                 </Button>
-                {gtmConfigured && hasHealSelections ? (
+                {deployConfigured && hasHealSelections ? (
                   <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
                 ) : null}
               </div>
@@ -2821,9 +2852,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">Select</th>
                             <th
                               className={`px-2 py-2 text-left text-xs font-semibold w-[96px] ${
-                                gtmConfigured ? "text-gray-600" : "text-gray-400"
+                                deployConfigured ? "text-gray-600" : "text-gray-400"
                               }`}
-                              title={!gtmConfigured ? autoHealGtmDisabledTitle : undefined}
+                              title={!deployConfigured ? healConnectDisabledTitle : undefined}
                             >
                               Auto Heal
                             </th>
@@ -3071,11 +3102,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         type="checkbox"
                                         className="h-4 w-4 disabled:cursor-not-allowed disabled:opacity-50"
                                         aria-label="Select issue"
-                                        disabled={!gtmConfigured}
-                                        title={!gtmConfigured ? autoHealGtmDisabledTitle : undefined}
+                                        disabled={!deployConfigured}
+                                        title={!deployConfigured ? healConnectDisabledTitle : undefined}
                                         checked={!!selectedIssuesByUrl[ug.url]?.[rowKey]}
                                         onChange={(e) => {
-                                          if (!gtmConfigured) return
+                                          if (!deployConfigured) return
                                           const checked = e.target.checked
                                           const url = String(ug?.url || "")
                                           if (!url) return
@@ -3108,15 +3139,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         size="sm"
                                         variant="outline"
                                         className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap disabled:opacity-50 ${
-                                          !gtmConfigured ? "opacity-50 cursor-not-allowed" : ""
+                                          !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
                                         }`}
                                         disabled={
-                                          gtmConfigured &&
+                                          deployConfigured &&
                                           (!projectId || !selectedIssuesByUrl[ug.url]?.[rowKey])
                                         }
                                         title={
-                                          !gtmConfigured
-                                            ? autoHealGtmDisabledTitle
+                                          !deployConfigured
+                                            ? healConnectDisabledTitle
                                             : !projectId
                                               ? "Project is required"
                                               : !selectedIssuesByUrl[ug.url]?.[rowKey]
@@ -3124,7 +3155,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 : `Open goals for this issue category: ${row.category || "—"}`
                                         }
                                         onClick={() => {
-                                          if (!gtmConfigured) {
+                                          if (!deployConfigured) {
                                             setGtmDialogOpen(true)
                                             return
                                           }

@@ -817,6 +817,7 @@ export default function Dashboard() {
     return resolveReAuditDialogTypesFromProject({
       id: createdProject.id,
       project_analytics_tool: createdProject.analyticsTool,
+      project_detected_tools: createdProject.detectedTools,
     });
   }, [createdProject, containerStep, scanResults]);
 
