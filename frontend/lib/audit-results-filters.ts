@@ -183,7 +183,11 @@ export function getRowHealState(record?: AuditHealRecord): RowHealState {
 }
 
 function eventActorKey(event: HealStatusEvent): string {
-  return formatActorLabel({ email: event.userEmail, name: event.userName })
+  return formatActorLabel({
+    email: event.userEmail,
+    name: event.userName,
+    role: event.userRole,
+  })
 }
 
 function eventDateInRange(

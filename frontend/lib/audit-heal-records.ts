@@ -4,11 +4,14 @@ export function healRecordStorageKey(url: string, rowKey: string): string {
   return `${url}::${rowKey}`
 }
 
+export const ADMIN_DISPLAY_NAME = "Admin User"
+
 export type HealStatusEvent = {
   action: "healed" | "rolled_back"
   at: string
   userEmail?: string
   userName?: string
+  userRole?: string
   implementationId?: string
 }
 
@@ -27,23 +30,117 @@ export type AuditHealRecord = {
 
 const storageKey = (projectId: number) => `audit_heal_records_${projectId}`
 
-export function getStoredActor(): { email?: string; name?: string } {
+export function getStoredActor(): { email?: string; name?: string; role?: string } {
   if (typeof window === "undefined") return {}
   try {
     const raw = sessionStorage.getItem("user") || localStorage.getItem("user")
     if (!raw) return {}
-    const parsed = JSON.parse(raw) as { email?: string; name?: string }
+    const parsed = JSON.parse(raw) as { email?: string; name?: string; role?: string }
     return {
       email: String(parsed?.email || "").trim() || undefined,
       name: String(parsed?.name || "").trim() || undefined,
+      role: String(parsed?.role || "").trim().toLowerCase() || undefined,
     }
   } catch {
     return {}
   }
 }
 
-export function formatActorLabel(actor?: { email?: string; name?: string }): string {
+/** Default admin login used by the app (matches backend DEFAULT_ADMIN_EMAIL). */
+const LEGACY_ADMIN_EMAILS = new Set(["tkadmin@xerago.com"])
+
+export function isAdminActor(actor?: {
+  email?: string
+  name?: string
+  role?: string
+}): boolean {
+  if (!actor) return false
+  if (String(actor.role || "").toLowerCase() === "admin") return true
+  if (String(actor.name || "").trim() === ADMIN_DISPLAY_NAME) return true
+  const email = String(actor.email || "").trim().toLowerCase()
+  return email.length > 0 && LEGACY_ADMIN_EMAILS.has(email)
+}
+
+export function formatActorLabel(actor?: {
+  email?: string
+  name?: string
+  role?: string
+}): string {
+  if (isAdminActor(actor)) return ADMIN_DISPLAY_NAME
   return actor?.name || actor?.email || "Unknown user"
+}
+
+function normalizeHealEvent(event: HealStatusEvent): HealStatusEvent {
+  if (!isAdminActor({ email: event.userEmail, name: event.userName, role: event.userRole })) {
+    return event
+  }
+  return {
+    ...event,
+    userName: ADMIN_DISPLAY_NAME,
+    userRole: "admin",
+    userEmail: undefined,
+  }
+}
+
+function healEventDedupeKey(event: HealStatusEvent): string {
+  const implId = String(event.implementationId || "").trim()
+  if (!implId) {
+    return `${event.action}::${event.at}`
+  }
+  return `${event.action}::${implId}`
+}
+
+function mergeDuplicateHealEvents(
+  existing: HealStatusEvent,
+  incoming: HealStatusEvent
+): HealStatusEvent {
+  const existingAt = new Date(existing.at).getTime()
+  const incomingAt = new Date(incoming.at).getTime()
+  const merged: HealStatusEvent = {
+    action: existing.action,
+    implementationId: existing.implementationId || incoming.implementationId,
+    at: incomingAt >= existingAt ? incoming.at : existing.at,
+    userEmail: existing.userEmail || incoming.userEmail,
+    userName: existing.userName || incoming.userName,
+    userRole: existing.userRole || incoming.userRole,
+  }
+  return normalizeHealEvent(merged)
+}
+
+/** One healed + one rolled_back entry per implementation id. */
+function consolidateHealHistory(history: HealStatusEvent[]): HealStatusEvent[] {
+  const merged: HealStatusEvent[] = []
+  for (const event of history) {
+    const normalized = normalizeHealEvent(event)
+    const key = healEventDedupeKey(normalized)
+    const index = merged.findIndex((item) => healEventDedupeKey(item) === key)
+    if (index < 0) {
+      merged.push(normalized)
+      continue
+    }
+    merged[index] = mergeDuplicateHealEvents(merged[index], normalized)
+  }
+  return merged.sort((a, b) => new Date(a.at).getTime() - new Date(b.at).getTime())
+}
+
+function normalizeHealRecord(record: AuditHealRecord): AuditHealRecord {
+  if (!record.history?.length) return record
+  return {
+    ...record,
+    history: consolidateHealHistory(record.history),
+  }
+}
+
+function healActorEventFields(): Pick<HealStatusEvent, "userEmail" | "userName" | "userRole"> {
+  const actor = getStoredActor()
+  if (isAdminActor(actor)) {
+    return { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
+  }
+  return {
+    userEmail: actor.email,
+    userName: actor.name,
+    userRole: actor.role,
+  }
 }
 
 export function formatHealEventTime(iso: string): string {
@@ -68,7 +165,12 @@ export function readHealRecords(projectId: number): Record<string, AuditHealReco
   try {
     const raw = localStorage.getItem(storageKey(projectId))
     const parsed = raw ? JSON.parse(raw) : {}
-    return parsed && typeof parsed === "object" ? parsed : {}
+    if (!parsed || typeof parsed !== "object") return {}
+    const records = parsed as Record<string, AuditHealRecord>
+    Object.keys(records).forEach((key) => {
+      records[key] = normalizeHealRecord(records[key])
+    })
+    return records
   } catch {
     return {}
   }
@@ -94,20 +196,6 @@ function parseStorageKey(storageKeyValue: string, fallbackUrl: string): { url: s
   return { url: fallbackUrl, rowKey: storageKeyValue }
 }
 
-function appendHistoryEvent(
-  history: HealStatusEvent[],
-  event: HealStatusEvent
-): HealStatusEvent[] {
-  const duplicate = history.some(
-    (item) =>
-      item.action === event.action &&
-      String(item.implementationId || "") === String(event.implementationId || "") &&
-      item.at === event.at
-  )
-  if (duplicate) return history
-  return [...history, event]
-}
-
 export function saveHealRecordsForBatch(
   projectId: number,
   batch: {
@@ -122,17 +210,19 @@ export function saveHealRecordsForBatch(
   if (!projectId || !batch.implementationId || batch.rowKeys.length === 0) return
   const existing = readHealRecords(projectId)
   const healedAt = new Date().toISOString()
-  const actor = getStoredActor()
+  const actorFields = healActorEventFields()
   batch.rowKeys.forEach((key) => {
     const { url, rowKey } = parseStorageKey(key, batch.url)
     const prior = existing[key]
-    const history = appendHistoryEvent(prior?.history || [], {
-      action: "healed",
-      at: healedAt,
-      userEmail: actor.email,
-      userName: actor.name,
-      implementationId: batch.implementationId,
-    })
+    const history = consolidateHealHistory([
+      ...(prior?.history || []),
+      {
+        action: "healed",
+        at: healedAt,
+        ...actorFields,
+        implementationId: batch.implementationId,
+      },
+    ])
     existing[key] = {
       rowKey,
       url,
@@ -157,15 +247,17 @@ export function recordHealRollback(
   const existing = readHealRecords(projectId)
   const record = existing[storageKeyValue]
   if (!record) return
-  const actor = getStoredActor()
+  const actorFields = healActorEventFields()
   const implId = implementationId || record.implementationId
-  const history = appendHistoryEvent(record.history || [], {
-    action: "rolled_back",
-    at: new Date().toISOString(),
-    userEmail: actor.email,
-    userName: actor.name,
-    implementationId: implId,
-  })
+  const history = consolidateHealHistory([
+    ...(record.history || []),
+    {
+      action: "rolled_back",
+      at: new Date().toISOString(),
+      ...actorFields,
+      implementationId: implId,
+    },
+  ])
   existing[storageKeyValue] = {
     rowKey: record.rowKey,
     url: record.url,
@@ -223,6 +315,7 @@ export function mergeHealRecordsFromBackend(
           manifest.healed_by_email ||
           ""
       ).trim() || undefined
+    const actorRole = String((item as { actor_role?: string }).actor_role || "").trim() || undefined
     const healedAt =
       String(
         (item as { completed_at?: string }).completed_at || manifest.healed_at || ""
@@ -232,7 +325,7 @@ export function mergeHealRecordsFromBackend(
     const rolledBackAt = manifest.rolled_back_at
       ? String(manifest.rolled_back_at)
       : undefined
-    const rolledBackBy =
+    const rolledBackByEmail =
       String(manifest.rolled_back_by_email || "").trim() || undefined
     const issueTypes = Array.isArray(healCtx.issue_types)
       ? healCtx.issue_types.map((value) => String(value))
@@ -244,21 +337,30 @@ export function mergeHealRecordsFromBackend(
     for (const key of [...new Set(rowKeys)]) {
       const prior = merged[key]
       const { url, rowKey } = parseStorageKey(key, prior?.url || "")
-      let history = [...(prior?.history || [])]
-      history = appendHistoryEvent(history, {
-        action: "healed",
-        at: healedAt,
-        userEmail: actorEmail,
-        implementationId: implId,
-      })
+      const healedActor = isAdminActor({ email: actorEmail, role: actorRole })
+        ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
+        : { userEmail: actorEmail, userRole: actorRole }
+      const events: HealStatusEvent[] = [
+        ...(prior?.history || []),
+        {
+          action: "healed",
+          at: healedAt,
+          ...healedActor,
+          implementationId: implId,
+        },
+      ]
       if (rolledBack) {
-        history = appendHistoryEvent(history, {
+        const rollbackActor = isAdminActor({ email: rolledBackByEmail })
+          ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
+          : { userEmail: rolledBackByEmail }
+        events.push({
           action: "rolled_back",
           at: rolledBackAt || healedAt,
-          userEmail: rolledBackBy,
+          ...rollbackActor,
           implementationId: implId,
         })
       }
+      const history = consolidateHealHistory(events)
 
       const hasActiveLocalHeal =
         !!prior?.implementationId && prior.rolledBack !== true
@@ -281,6 +383,10 @@ export function mergeHealRecordsFromBackend(
       }
     }
   }
+
+  Object.keys(merged).forEach((key) => {
+    merged[key] = normalizeHealRecord(merged[key])
+  })
 
   if (projectId) {
     writeHealRecords(projectId, merged)
