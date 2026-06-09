@@ -32,6 +32,7 @@ from schemas import (
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from jwt_auth import create_access_token, get_current_user
+from services.activity_log_service import log_activity, log_activity_for_actor, safe_json_string
 from services.comprehensive_audit_service import ComprehensiveAuditService
 import json
 import traceback
@@ -336,46 +337,6 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
 # -----------------------------------------------------------------------------
 # Activity logging (global)
 # -----------------------------------------------------------------------------
-
-def _safe_json_string(value: Any) -> str:
-    try:
-        return json.dumps(value, ensure_ascii=False, default=str)
-    except Exception:
-        try:
-            return str(value)
-        except Exception:
-            return ""
-
-
-def log_activity(
-    db: Session,
-    *,
-    actor: Optional[UserDB],
-    category: str,
-    action: str,
-    description: str,
-    details: Optional[Dict[str, Any]] = None,
-) -> None:
-    """
-    Best-effort activity write. Must never break the calling request.
-    """
-    try:
-        entry = ActivityLogDB(
-            actor_user_id=getattr(actor, "id", None) if actor else None,
-            actor_email=getattr(actor, "email", None) if actor else None,
-            category=str(category),
-            action=str(action),
-            description=str(description)[:500],
-            details=details or None,
-        )
-        db.add(entry)
-        db.commit()
-    except Exception as e:
-        try:
-            db.rollback()
-        except Exception:
-            pass
-        logger.warning(f"[activity] failed to write activity: {e}")
 
 # Sample data for metadata (unchanged)
 SAMPLE_METADATA = {
@@ -2028,7 +1989,7 @@ def get_activity_log(
         filtered = []
         for row in window:
             desc_text = (row.description or "").lower()
-            details_text = _safe_json_string(row.details or {}).lower()
+            details_text = safe_json_string(row.details or {}).lower()
             if q in desc_text or q in details_text:
                 filtered.append(row)
         window = filtered
@@ -3583,7 +3544,7 @@ async def run_audit_schedule_now(
         audit_depth=schedule.audit_depth or "single",
         audit_type=schedule.audit_type or "launch",
     )
-    response = await run_analytics_presence_audit(request, db)
+    response = await run_analytics_presence_audit(request, db, current_user)
     schedule.last_status = "manual_triggered"
     # Mark run start time so schedule status reconciliation can reliably
     # match this trigger to the resulting audit record.
@@ -3845,7 +3806,11 @@ def detect_launchers_endpoint(request: DetectLaunchersRequest):
 # ============================================================================
 
 @router.post("/api/analytics-presence-audit/run", response_model=AnalyticsPresenceAuditResponse, tags=["AnalyticsPresenceAudit"])
-async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, db: Session = Depends(get_db)):
+async def run_analytics_presence_audit(
+    request: AnalyticsPresenceAuditRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Run advanced analytics presence audit with real-time logs."""
     # Verify project exists
     project = db.get(ProjectDB, request.project_id)
@@ -3939,6 +3904,22 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         db.add(audit_record)
         db.commit()
         db.refresh(audit_record)  # Refresh to get the generated ID
+
+        log_activity(
+            db,
+            actor=current_user,
+            category="audit",
+            action="AUDIT_RUN_START",
+            description=f"Started analytics audit for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "url": normalized_url,
+                "audit_session_id": audit_session_id,
+                "audit_id": audit_record.id,
+                "audit_type": audit_type_for_record,
+                "audit_depth": getattr(request, "audit_depth", "single") or "single",
+            },
+        )
         
         # Return session ID and audit ID immediately
         response = AnalyticsPresenceAuditResponse(
@@ -3953,14 +3934,28 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         audit_type = audit_type_for_record or "adobe_launch"
         req_with_normalized = request.model_copy(update={"url": normalized_url, "audit_type": audit_type})
         loop = asyncio.get_event_loop()
-        loop.run_in_executor(None, _run_audit_in_thread, req_with_normalized, audit_session_id, audit_record.id)
+        loop.run_in_executor(
+            None,
+            _run_audit_in_thread,
+            req_with_normalized,
+            audit_session_id,
+            audit_record.id,
+            getattr(current_user, "id", None),
+            getattr(current_user, "email", None),
+        )
         
         return response
     except Exception as e:
         logger.error(f"Audit failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
 
-def _run_audit_in_thread(request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
+def _run_audit_in_thread(
+    request: AnalyticsPresenceAuditRequest,
+    audit_session_id: str,
+    audit_id: int,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+):
     """
     Run the full audit in a dedicated thread with its own event loop.
     On Windows, uses ProactorEventLoop so Playwright's create_subprocess_exec works.
@@ -3972,7 +3967,15 @@ def _run_audit_in_thread(request: AnalyticsPresenceAuditRequest, audit_session_i
         loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        loop.run_until_complete(run_audit_background(request, audit_session_id, audit_id))
+        loop.run_until_complete(
+            run_audit_background(
+                request,
+                audit_session_id,
+                audit_id,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+            )
+        )
     finally:
         try:
             loop.run_until_complete(loop.shutdown_asyncgens())
@@ -3981,7 +3984,14 @@ def _run_audit_in_thread(request: AnalyticsPresenceAuditRequest, audit_session_i
         loop.close()
 
 
-async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
+async def run_audit_background(
+    request: AnalyticsPresenceAuditRequest,
+    audit_session_id: str,
+    audit_id: int,
+    *,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+):
     """Run the actual audit in the background"""
     try:
         # Check for cancellation before starting
@@ -4023,10 +4033,46 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
             )
             
             logger.info(f"Background audit completed successfully for session: {audit_session_id}")
+            log_activity_for_actor(
+                background_db,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                category="audit",
+                action="AUDIT_RUN_COMPLETE",
+                description=f"Completed analytics audit for project {request.project_id}",
+                details={
+                    "project_id": request.project_id,
+                    "url": request.url,
+                    "audit_session_id": audit_session_id,
+                    "audit_id": audit_id,
+                    "audit_type": getattr(request, "audit_type", None) or "launch",
+                },
+            )
             return result
             
     except Exception as e:
         logger.error(f"Background audit failed: {e}")
+        try:
+            from database import get_db_session
+
+            with get_db_session() as fail_db:
+                log_activity_for_actor(
+                    fail_db,
+                    actor_user_id=actor_user_id,
+                    actor_email=actor_email,
+                    category="audit",
+                    action="AUDIT_RUN_FAILED",
+                    description=f"Analytics audit failed for project {request.project_id}",
+                    details={
+                        "project_id": request.project_id,
+                        "url": request.url,
+                        "audit_session_id": audit_session_id,
+                        "audit_id": audit_id,
+                        "error": str(e),
+                    },
+                )
+        except Exception:
+            pass
 
 
 # ============================================================================
@@ -4034,7 +4080,11 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
 # ============================================================================
 
 @router.post("/api/quick-analytics-scan", response_model=QuickAnalyticsScanStartResponse, tags=["QuickScan"])
-async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session = Depends(get_db)):
+async def quick_analytics_scan(
+    request: QuickAnalyticsScanRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Start a quick Adobe Analytics scan for a given URL
     
@@ -4070,6 +4120,22 @@ async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session =
         if not scan_url.startswith('http://') and not scan_url.startswith('https://'):
             scan_url = f"https://{scan_url}"
         
+        log_activity(
+            db,
+            actor=current_user,
+            category="audit",
+            action="QUICK_SCAN_START",
+            description=f"Started quick analytics scan for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "url": scan_url,
+                "scan_session_id": scan_session_id,
+            },
+        )
+
+        actor_user_id = getattr(current_user, "id", None)
+        actor_email = getattr(current_user, "email", None)
+
         # Run scan in a thread with its own event loop (ProactorEventLoop on Windows)
         # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.
         loop = asyncio.get_event_loop()
@@ -4077,9 +4143,48 @@ async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session =
             try:
                 results = run_quick_scan_in_thread(scan_url, scan_session_id)
                 scan_status_manager.complete_scan(scan_session_id, results)
+                try:
+                    from database import get_db_session
+
+                    with get_db_session() as bg_db:
+                        log_activity_for_actor(
+                            bg_db,
+                            actor_user_id=actor_user_id,
+                            actor_email=actor_email,
+                            category="audit",
+                            action="QUICK_SCAN_COMPLETE",
+                            description=f"Completed quick analytics scan for project {request.project_id}",
+                            details={
+                                "project_id": request.project_id,
+                                "url": scan_url,
+                                "scan_session_id": scan_session_id,
+                            },
+                        )
+                except Exception:
+                    pass
             except Exception as e:
                 logger.error(f"Background scan failed: {e}")
                 scan_status_manager.fail_scan(scan_session_id, str(e))
+                try:
+                    from database import get_db_session
+
+                    with get_db_session() as bg_db:
+                        log_activity_for_actor(
+                            bg_db,
+                            actor_user_id=actor_user_id,
+                            actor_email=actor_email,
+                            category="audit",
+                            action="QUICK_SCAN_FAILED",
+                            description=f"Quick analytics scan failed for project {request.project_id}",
+                            details={
+                                "project_id": request.project_id,
+                                "url": scan_url,
+                                "scan_session_id": scan_session_id,
+                                "error": str(e),
+                            },
+                        )
+                except Exception:
+                    pass
         
         loop.run_in_executor(None, run_scan_background)
         

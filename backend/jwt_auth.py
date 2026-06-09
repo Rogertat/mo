@@ -104,3 +104,15 @@ def get_current_user(
     if getattr(user, "is_active", True) is not True:
         raise HTTPException(status_code=401, detail="User is inactive")
     return user
+
+
+def get_optional_current_user(
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+    db: Session = Depends(get_db),
+) -> Optional[UserDB]:
+    if not creds or not creds.credentials:
+        return None
+    try:
+        return get_current_user(creds=creds, db=db)
+    except HTTPException:
+        return None

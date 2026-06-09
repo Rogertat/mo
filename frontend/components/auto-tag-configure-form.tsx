@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { ArrowRight, Database, Settings } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui/use-toast";
-import { API_CONFIG } from "@/lib/api-config";
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
 import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
@@ -1581,7 +1581,7 @@ export function AutoTagConfigureForm({
       if (isGtm(selectedAnalyticsTool)) {
         const triggerResp = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({
             config_id: latestConfig.id,
             project_id: projectId,

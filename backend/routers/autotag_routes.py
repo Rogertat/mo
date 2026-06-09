@@ -2,7 +2,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, B
 from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict, Any
 from database import get_db, engine
-from models import AutotagDB, ProjectDB, AutotagConfigureDB, ProjectCompleteDetailsDB
+from models import AutotagDB, ProjectDB, AutotagConfigureDB, ProjectCompleteDetailsDB, UserDB
+from jwt_auth import get_current_user
 from schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
 import httpx
 import logging
@@ -33,6 +34,7 @@ from services.gtm_workspace_utils import (
     resolve_or_create_deploy_workspace,
     workspace_api_base,
 )
+from services.activity_log_service import log_activity, log_activity_for_actor
 
 # Define dynamic implementation request model
 class DynamicImplementationRequest(BaseModel):
@@ -2399,7 +2401,10 @@ async def verify_project_endpoint(
 async def execute_autotag_implementation_with_db_update(
     implementation_id: str,
     implementation_request: ImplementationRequest,
-    config_id: int
+    config_id: int,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    project_id: Optional[int] = None,
 ):
     """Execute auto-tag implementation and update database with results"""
     # Create a new database session for the background task
@@ -2419,8 +2424,37 @@ async def execute_autotag_implementation_with_db_update(
         # Progress and results are now managed entirely by the database
         # The execute_implementation function updates the database directly
         logger.info(f" Implementation {implementation_id} completed successfully for config {config_id}")
+        log_activity_for_actor(
+            db,
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
+            category="deploy",
+            action="ADOBE_DEPLOY_COMPLETE",
+            description=f"Completed Adobe deploy for project {project_id or config_id}",
+            details={
+                "project_id": project_id,
+                "config_id": config_id,
+                "implementation_id": implementation_id,
+                "platform": "adobe",
+            },
+        )
         
     except Exception as e:
+        log_activity_for_actor(
+            db,
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
+            category="deploy",
+            action="ADOBE_DEPLOY_FAILED",
+            description=f"Adobe deploy failed for project {project_id or config_id}",
+            details={
+                "project_id": project_id,
+                "config_id": config_id,
+                "implementation_id": implementation_id,
+                "platform": "adobe",
+                "error": str(e),
+            },
+        )
         # Update the database record with the error
         try:
             config_to_update = db.get(AutotagConfigureDB, config_id)
@@ -3671,6 +3705,9 @@ def _execute_gtm_implementation_with_db_update(
     implementation_id: str,
     config_id: int,
     heal_context: Optional[Dict[str, Any]] = None,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    project_id: Optional[int] = None,
 ) -> None:
     db = Session(engine)
     logs: List[Dict[str, Any]] = []
@@ -4925,6 +4962,21 @@ def _execute_gtm_implementation_with_db_update(
                 logs=logs,
                 results=results,
             )
+            log_activity_for_actor(
+                db,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                category="deploy",
+                action="GTM_DEPLOY_COMPLETE",
+                description=f"Completed GTM deploy for project {project_id or config.project_id}",
+                details={
+                    "project_id": project_id or config.project_id,
+                    "config_id": config_id,
+                    "implementation_id": implementation_id,
+                    "platform": "gtm",
+                    "deploy_type": deploy_type,
+                },
+            )
     except Exception as e:
         try:
             config = db.get(AutotagConfigureDB, config_id)
@@ -4939,6 +4991,21 @@ def _execute_gtm_implementation_with_db_update(
                     logs=logs,
                     error=str(e),
                 )
+                log_activity_for_actor(
+                    db,
+                    actor_user_id=actor_user_id,
+                    actor_email=actor_email,
+                    category="deploy",
+                    action="GTM_DEPLOY_FAILED",
+                    description=f"GTM deploy failed for project {project_id or config.project_id}",
+                    details={
+                        "project_id": project_id or config.project_id,
+                        "config_id": config_id,
+                        "implementation_id": implementation_id,
+                        "platform": "gtm",
+                        "error": str(e),
+                    },
+                )
         except Exception:
             pass
     finally:
@@ -4950,6 +5017,7 @@ async def trigger_gtm_implementation(
     background_tasks: BackgroundTasks,
     request: GtmTriggerImplementationRequest,
     db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger GTM deployment process and expose progress via implementation status APIs."""
     try:
@@ -4971,11 +5039,30 @@ async def trigger_gtm_implementation(
             "categories": list(request.categories or []),
             "deploy_all_goals": bool(request.deploy_all_goals),
         }
+        log_activity(
+            db,
+            actor=current_user,
+            category="deploy",
+            action="GTM_DEPLOY_START",
+            description=f"Started GTM deploy for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "config_id": request.config_id,
+                "implementation_id": implementation_id,
+                "platform": "gtm",
+                "issue_types": heal_context.get("issue_types") or [],
+                "categories": heal_context.get("categories") or [],
+            },
+        )
+
         background_tasks.add_task(
             _execute_gtm_implementation_with_db_update,
             implementation_id,
             request.config_id,
             heal_context,
+            getattr(current_user, "id", None),
+            getattr(current_user, "email", None),
+            request.project_id,
         )
 
         return {
@@ -4996,6 +5083,7 @@ async def trigger_gtm_implementation(
 async def rollback_gtm_implementation(
     request: GtmRollbackRequest,
     db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
 ):
     """Remove GTM entities created by an Auto Heal deploy and publish a new container version."""
     try:
@@ -5015,9 +5103,36 @@ async def rollback_gtm_implementation(
             event_names=list(request.event_names or []) or None,
             include_base=bool(request.include_base),
         )
+        log_activity(
+            db,
+            actor=current_user,
+            category="deploy",
+            action="GTM_ROLLBACK",
+            description=f"Rolled back GTM deploy for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "config_id": request.config_id,
+                "implementation_id": request.implementation_id,
+                "platform": "gtm",
+            },
+        )
         return result
     except GtmRollbackDbSaveError as e:
         logger.warning("GTM rollback DB save failed after successful GTM changes: %s", e)
+        log_activity(
+            db,
+            actor=current_user,
+            category="deploy",
+            action="GTM_ROLLBACK",
+            description=f"Rolled back GTM deploy for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "config_id": request.config_id,
+                "implementation_id": request.implementation_id,
+                "platform": "gtm",
+                "db_save_status": "failed",
+            },
+        )
         return {
             **e.gtm_result,
             "db_save_status": "failed",
@@ -5039,6 +5154,7 @@ async def rollback_gtm_implementation(
 async def trigger_autotag_implementation(
     background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
     request: Dict[str, Any] = Body(..., 
         examples={
             "default": {
@@ -5098,12 +5214,29 @@ async def trigger_autotag_implementation(
         db.add(config)
         db.commit()
         
+        log_activity(
+            db,
+            actor=current_user,
+            category="deploy",
+            action="ADOBE_DEPLOY_START",
+            description=f"Started Adobe deploy for project {project_id}",
+            details={
+                "project_id": project_id,
+                "config_id": config_id,
+                "implementation_id": implementation_id,
+                "platform": "adobe",
+            },
+        )
+
         # Start implementation in background
         background_tasks.add_task(
             execute_autotag_implementation_with_db_update,
             implementation_id,
             implementation_request,
-            config_id
+            config_id,
+            getattr(current_user, "id", None),
+            getattr(current_user, "email", None),
+            project_id,
         )
         
         logger.info(f" Autotag implementation triggered for config {config_id} with ID {implementation_id}")

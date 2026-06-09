@@ -6,7 +6,7 @@ import {
 import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
-import { API_CONFIG } from "@/lib/api-config"
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
 import {
   getAutotagByProject,
   triggerDynamicImplementation,
@@ -260,7 +260,7 @@ export async function runAuditAutoHealDeploy(
       `${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`,
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: getAuthRequestHeaders(),
         body: JSON.stringify({
           config_id: latestConfig.id,
           project_id: projectId,
@@ -354,7 +354,7 @@ export async function rollbackGtmAutoHealDeploy(
 ): Promise<GtmRollbackResult> {
   const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/rollback`, {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
+    headers: getAuthRequestHeaders(),
     body: JSON.stringify({
       project_id: projectId,
       config_id: configId,
