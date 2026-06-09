@@ -140,7 +140,7 @@ export async function runAuditAutoHealDeploy(
   auditCategories: string[],
   issueTypes: string[] = [],
   auditType?: string | null,
-  options?: { deployAllGoals?: boolean }
+  options?: { deployAllGoals?: boolean; rowKeys?: string[] }
 ): Promise<{ implementationId: string; configId: number }> {
   const deployPlatform = normalizeDeployAuditType(auditType)
   const project = await ProjectsApi.getProjectById(projectId)
@@ -267,6 +267,7 @@ export async function runAuditAutoHealDeploy(
           issue_types: issueTypes,
           categories: auditCategories,
           deploy_all_goals: options?.deployAllGoals === true,
+          row_keys: options?.rowKeys || [],
         }),
       }
     )

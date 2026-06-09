@@ -192,6 +192,7 @@ class GtmTriggerImplementationRequest(BaseModel):
     issue_types: List[str] = Field(default_factory=list)
     categories: List[str] = Field(default_factory=list)
     deploy_all_goals: bool = False
+    row_keys: List[str] = Field(default_factory=list)
 
 
 class GtmRollbackRequest(BaseModel):
@@ -3824,6 +3825,9 @@ def _execute_gtm_implementation_with_db_update(
                 issue_types=heal_ctx.get("issue_types"),
                 categories=heal_ctx.get("categories"),
                 deploy_all_goals=bool(heal_ctx.get("deploy_all_goals")),
+                row_keys=heal_ctx.get("row_keys"),
+                healed_by_email=actor_email,
+                healed_by_user_id=actor_user_id,
                 event_names=[
                     str(e.get("event_name", "")).strip()
                     for e in event_definitions
@@ -4372,7 +4376,13 @@ def _execute_gtm_implementation_with_db_update(
                     "deploy_manifest": deploy_manifest,
                 }
                 logs.append(_gtm_log("SUCCESS", "Server Side GTM deploy implementation completed successfully"))
-                append_gtm_heal_history(config, implementation_id, deploy_manifest)
+                append_gtm_heal_history(
+                    config,
+                    implementation_id,
+                    deploy_manifest,
+                    actor_email=actor_email,
+                    actor_user_id=actor_user_id,
+                )
                 _save_gtm_progress(
                     db,
                     config,
@@ -4957,7 +4967,13 @@ def _execute_gtm_implementation_with_db_update(
                 "deploy_manifest": deploy_manifest,
             }
             logs.append(_gtm_log("SUCCESS", "GTM deploy implementation completed successfully"))
-            append_gtm_heal_history(config, implementation_id, deploy_manifest)
+            append_gtm_heal_history(
+                config,
+                implementation_id,
+                deploy_manifest,
+                actor_email=actor_email,
+                actor_user_id=actor_user_id,
+            )
             _save_gtm_progress(
                 db, config,
                 status="completed",
@@ -5043,6 +5059,7 @@ async def trigger_gtm_implementation(
             "issue_types": list(request.issue_types or []),
             "categories": list(request.categories or []),
             "deploy_all_goals": bool(request.deploy_all_goals),
+            "row_keys": list(request.row_keys or []),
         }
         log_activity(
             db,
@@ -5108,6 +5125,8 @@ async def rollback_gtm_implementation(
             project_id=request.project_id,
             event_names=list(request.event_names or []) or None,
             include_base=bool(request.include_base),
+            rolled_back_by_email=actor_email,
+            rolled_back_by_user_id=actor_user_id,
         )
         log_activity_fresh_session(
             actor_user_id=actor_user_id,

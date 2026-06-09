@@ -12,18 +12,24 @@ def new_deploy_manifest(
     categories: Optional[List[str]] = None,
     deploy_all_goals: bool = False,
     event_names: Optional[List[str]] = None,
+    row_keys: Optional[List[str]] = None,
+    healed_by_email: Optional[str] = None,
+    healed_by_user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     return {
         "heal_context": {
             "issue_types": list(issue_types or []),
             "categories": list(categories or []),
             "deploy_all_goals": bool(deploy_all_goals),
+            "row_keys": list(row_keys or []),
         },
         "event_names": list(event_names or []),
         "created": {"tags": [], "triggers": [], "variables": []},
         "updated": {"tags": [], "triggers": [], "variables": []},
         "rolled_back": False,
         "rolled_back_at": None,
+        "healed_by_email": healed_by_email,
+        "healed_by_user_id": healed_by_user_id,
     }
 
 

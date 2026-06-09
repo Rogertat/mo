@@ -221,6 +221,8 @@ def execute_gtm_rollback(
     project_id: int,
     event_names: Optional[List[str]] = None,
     include_base: bool = False,
+    rolled_back_by_email: Optional[str] = None,
+    rolled_back_by_user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
     config = db.get(AutotagConfigureDB, config_id)
     if not config:
@@ -324,6 +326,10 @@ def execute_gtm_rollback(
     manifest["rolled_back"] = True
     manifest["rolled_back_at"] = datetime.now(timezone.utc).isoformat()
     manifest["rollback_workspace_id"] = workspace_id
+    if rolled_back_by_email:
+        manifest["rolled_back_by_email"] = rolled_back_by_email
+    if rolled_back_by_user_id is not None:
+        manifest["rolled_back_by_user_id"] = rolled_back_by_user_id
 
     gtm_result = {
         "implementation_id": implementation_id,
@@ -401,6 +407,9 @@ def append_gtm_heal_history(
     config: AutotagConfigureDB,
     implementation_id: str,
     deploy_manifest: Dict[str, Any],
+    *,
+    actor_email: Optional[str] = None,
+    actor_user_id: Optional[int] = None,
 ) -> None:
     try:
         schema = json.loads(config.auto_tag_schema_details or "{}")
@@ -414,10 +423,15 @@ def append_gtm_heal_history(
         for item in history
         if str((item or {}).get("implementation_id") or "") != str(implementation_id)
     ]
+    heal_context = deploy_manifest.get("heal_context") or {}
     history.append(
         {
             "implementation_id": str(implementation_id),
+            "config_id": config.id,
             "completed_at": datetime.now(timezone.utc).isoformat(),
+            "actor_email": actor_email or deploy_manifest.get("healed_by_email"),
+            "actor_user_id": actor_user_id or deploy_manifest.get("healed_by_user_id"),
+            "row_keys": list(heal_context.get("row_keys") or []),
             "deploy_manifest": deploy_manifest,
         }
     )

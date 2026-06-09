@@ -87,11 +87,22 @@ import {
   rollbackGtmAutoHealDeploy,
   runAuditAutoHealDeploy,
 } from "@/lib/audit-auto-heal-service"
+import { AuditHealStatusCell } from "@/components/audit-heal-status-cell"
+import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
 import {
-  clearHealRecord,
+  buildUrlGroupTableRows,
+  collectHealUsers,
+  defaultAuditResultsRowFilters,
+  filterAuditTableRows,
+  summarizeHealStates,
+  type AuditResultsRowFilters,
+} from "@/lib/audit-results-filters"
+import {
   healRecordStorageKey,
   isAlreadyRolledBackMessage,
+  mergeHealRecordsFromBackend,
   readHealRecords,
+  recordHealRollback,
   saveHealRecordsForBatch,
   type AuditHealRecord,
 } from "@/lib/audit-heal-records"
@@ -435,6 +446,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
   const [johariFilter, setJohariFilter] = useState<JohariFilter>("all")
+  const [rowFilters, setRowFilters] = useState<AuditResultsRowFilters>(
+    defaultAuditResultsRowFilters()
+  )
   type SelectedIssueRow = {
     key: string
     category: string
@@ -574,8 +588,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setHealRecords({})
       return
     }
-    setHealRecords(readHealRecords(effectiveProjectId))
-  }, [effectiveProjectId])
+    if (deployPlatform !== "gtm") {
+      setHealRecords(readHealRecords(effectiveProjectId))
+      return
+    }
+    getAutotagByProject(effectiveProjectId)
+      .then((res) => setHealRecords(mergeHealRecordsFromBackend(effectiveProjectId, res)))
+      .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
+  }, [effectiveProjectId, deployPlatform])
 
   const gtmResumeOpenedRef = useRef(gtmDialogOpen)
   const gtmUrlParamCleanedRef = useRef(false)
@@ -2126,7 +2146,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         pendingHeal.categories,
         pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || [],
         deployPlatform,
-        { deployAllGoals: pendingHeal.deployAllGoals === true }
+        {
+          deployAllGoals: pendingHeal.deployAllGoals === true,
+          rowKeys: pendingHeal.rowKeys,
+        }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
       setHealConfirmOpen(false)
@@ -2171,7 +2194,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const openRollbackConfirm = React.useCallback(
     (storageKey: string) => {
       const record = healRecords[storageKey]
-      if (!record || record.rolledBack || deployPlatform !== "gtm") return
+      if (!record || record.rolledBack || !record.implementationId || deployPlatform !== "gtm") {
+        return
+      }
       const selectedRow = selectedIssuesByUrl[record.url]?.[record.rowKey]
       setRollbackError(null)
       setPendingRollbackKey(storageKey)
@@ -2189,8 +2214,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
 
   const finalizeRollbackUi = React.useCallback(
-    (pid: number, storageKey: string) => {
-      clearHealRecord(pid, storageKey)
+    (pid: number, storageKey: string, implementationId?: string) => {
+      recordHealRollback(pid, storageKey, implementationId)
       setHealRecords(readHealRecords(pid))
       setRollbackConfirmOpen(false)
       setPendingRollbackKey(null)
@@ -2205,21 +2230,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const pid = effectiveProjectId ?? projectId
     if (!storageKey || !pid || rollingBackRowKey) return
     const record = healRecords[storageKey]
-    if (!record || record.rolledBack) return
+    if (!record || record.rolledBack || !record.implementationId || !record.configId) return
 
     setRollingBackRowKey(storageKey)
     setRollbackError(null)
+    const implementationId = record.implementationId
     try {
       const result = await rollbackGtmAutoHealDeploy(
         pid,
         record.configId,
-        record.implementationId,
+        implementationId,
         { includeBase: record.issueTypes.length === 0 }
       )
       const gtmOk =
         result.gtm_rollback_status === "completed" || result.status === "completed"
       if (gtmOk) {
-        finalizeRollbackUi(pid, storageKey)
+        finalizeRollbackUi(pid, storageKey, implementationId)
         if (result.db_save_status === "failed") {
           setRollbackError(
             result.warning ||
@@ -2233,7 +2259,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const message =
         err instanceof Error ? err.message : "Failed to roll back Auto Heal."
       if (isAlreadyRolledBackMessage(message)) {
-        finalizeRollbackUi(pid, storageKey)
+        finalizeRollbackUi(pid, storageKey, implementationId)
         return
       }
       setRollbackError(message)
@@ -2265,10 +2291,47 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
   }, [projectId, gtmDisconnecting])
 
+  const rowFilterMeta = React.useMemo(() => {
+    const interactionTypes = new Set<string>()
+    let total = 0
+    let showing = 0
+    let active = 0
+    let rolledBack = 0
+    let healed = 0
+
+    urlGroups.forEach((ug) => {
+      const url = String(ug.url || "")
+      const allRows = buildUrlGroupTableRows(
+        ug,
+        johariFilter,
+        goalMetrics,
+        resolvedAuditType
+      )
+      allRows.forEach((row) => interactionTypes.add(row.interactionType))
+      const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
+      const summary = summarizeHealStates(filteredRows, healRecords, url)
+      total += allRows.length
+      showing += filteredRows.length
+      active += summary.active
+      rolledBack += summary.rolledBack
+      healed += summary.healed
+    })
+
+    return {
+      interactionTypes: [...interactionTypes].sort(),
+      healUsers: collectHealUsers(healRecords),
+      summary: { total, showing, active, rolledBack, healed },
+    }
+  }, [urlGroups, johariFilter, goalMetrics, resolvedAuditType, rowFilters, healRecords])
+
   // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
     setIssueListPage(1)
   }, [urlGroups.length]);
+
+  useEffect(() => {
+    setScenarioPageByUrl({})
+  }, [rowFilters, johariFilter])
 
   const issueListTotalPages = React.useMemo(() => {
     return Math.max(1, Math.ceil(urlGroups.length / ISSUE_LIST_PAGE_SIZE))
@@ -3052,6 +3115,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             )}
           </div>
 
+          {urlGroups.length > 0 ? (
+            <AuditResultsFiltersPanel
+              filters={rowFilters}
+              onChange={setRowFilters}
+              interactionTypes={rowFilterMeta.interactionTypes}
+              healUsers={rowFilterMeta.healUsers}
+              summary={rowFilterMeta.summary}
+            />
+          ) : null}
+
           {urlGroups.length === 0 && (
             <div className="text-sm text-gray-500">No issues found across URLs.</div>
           )}
@@ -3100,34 +3173,27 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 </div>
               <div className="text-sm text-gray-500">
                 {(() => {
-                  const allCats = ug.allCategories || []
-                  // Match table row count: omit INFO iterations; apply same Johari filter as the scenario list.
-                  const allRowsUnfiltered = allCats.flatMap((c: any) =>
-                    (c.iterations || []).map((it: any) => ({ status: it.status }))
+                  const url = String(ug.url || "")
+                  const allRows = filterAuditTableRows(
+                    buildUrlGroupTableRows(
+                      ug,
+                      johariFilter,
+                      goalMetrics,
+                      resolvedAuditType
+                    ),
+                    rowFilters,
+                    healRecords,
+                    url
                   )
-                  const allRowsNoInfo = allRowsUnfiltered.filter(
-                    (r: any) => String(r?.status || "").toUpperCase() !== "INFO"
-                  )
-                  const allRows =
-                    johariFilter === "all"
-                      ? allRowsNoInfo
-                      : allRowsNoInfo.filter((r: any) => {
-                          const status = String(r.status || "").toUpperCase()
-                          if (johariFilter === "open") return status === "PASS"
-                          if (johariFilter === "blind") return status === "WARN"
-                          if (johariFilter === "hiddenUnknown") return status === "FAIL"
-                          if (johariFilter === "orphan") return status === "ORPHAN"
-                          return true
-                        })
                   const totalScenarios = allRows.length
                   const failScenarios = allRows.filter(
-                    (r: any) => String(r?.status || "").toUpperCase() === "FAIL"
+                    (r) => String(r?.status || "").toUpperCase() === "FAIL"
                   ).length
                   const warnScenarios = allRows.filter(
-                    (r: any) => String(r?.status || "").toUpperCase() === "WARN"
+                    (r) => String(r?.status || "").toUpperCase() === "WARN"
                   ).length
                   const orphanScenarios = allRows.filter(
-                    (r: any) => String(r?.status || "").toUpperCase() === "ORPHAN"
+                    (r) => String(r?.status || "").toUpperCase() === "ORPHAN"
                   ).length
                   const parts = [`${totalScenarios} scenario(s)`]
                   if (johariFilter === "blind") {
@@ -3178,50 +3244,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             >
                               Auto Heal
                             </th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[150px]">
+                              Heal Status
+                            </th>
                           </tr>
                         </thead>
                         <tbody>
                           {(() => {
-                            const allRowsUnfiltered = (ug.allCategories || []).flatMap((cat: any) =>
-                              (cat.iterations || []).map((it: any, idx: number) => ({
-                                key: buildIssueRowKey(
-                                  cat.category,
-                                  it.scenario_id,
-                                  it.scenario_title,
-                                  idx
-                                ),
-                                iterationIndex: idx,
-                                category: cat.category,
-                                scenario_id: it.scenario_id,
-                                scenario_title: it.scenario_title,
-                                status: it.status,
-                                details: getMistrackedDetailDisplay(
-                                  it.scenario_id,
-                                  it.ui_details,
-                                  it.details,
-                                  it.recommendation,
-                                  it.status
-                                ),
-                                raw_details: (it.details || '').toString(),
-                                evidence: Array.isArray(it.evidence) ? it.evidence : [],
-                                recommendation: (it.recommendation || '').toString(),
-                              }))
+                            const url = String(ug.url || "")
+                            const allRowsUnfiltered = buildUrlGroupTableRows(
+                              ug,
+                              johariFilter,
+                              goalMetrics,
+                              resolvedAuditType
                             )
-                            const allRowsNoInfo = allRowsUnfiltered.filter(
-                              (r: any) => String(r?.status || "").toUpperCase() !== "INFO"
+                            const allRows = filterAuditTableRows(
+                              allRowsUnfiltered,
+                              rowFilters,
+                              healRecords,
+                              url
                             )
-
-                            const allRows =
-                              johariFilter === "all"
-                                ? allRowsNoInfo
-                                : allRowsNoInfo.filter((r: any) => {
-                                    const status = String(r.status || "").toUpperCase()
-                                    if (johariFilter === "open") return status === "PASS"
-                                    if (johariFilter === "blind") return status === "WARN"
-                                    if (johariFilter === "hiddenUnknown") return status === "FAIL"
-                                    if (johariFilter === "orphan") return status === "ORPHAN"
-                                    return true
-                                  })
 
                             const currentPage = Math.max(1, scenarioPageByUrl[ug.url] || 1)
                             const totalPages = Math.max(1, Math.ceil(allRows.length / ISSUE_LIST_SCENARIO_PAGE_SIZE))
@@ -3232,6 +3274,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
                             return (
                               <>
+                                {allRows.length === 0 ? (
+                                  <tr>
+                                    <td colSpan={9} className="px-4 py-6 text-center text-sm text-gray-500">
+                                      {allRowsUnfiltered.length === 0
+                                        ? "No scenario rows found for this URL."
+                                        : "No rows match the current filters."}
+                                    </td>
+                                  </tr>
+                                ) : null}
                                 {pageRows.map((row: any, rIdx: number) => {
                               {/* const impact = getScenarioImpact(
                                 row.category,
@@ -3460,14 +3511,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           rowKey
                                         )
                                         const healRecord = healRecords[healStorageKey]
+                                        const rowSelected =
+                                          !!selectedIssuesByUrl[ug.url]?.[rowKey]
                                         const showRollback =
-                                          !!healRecord &&
+                                          !!healRecord?.implementationId &&
                                           !healRecord.rolledBack &&
                                           deployPlatform === "gtm"
 
                                         if (showRollback) {
-                                          const rowSelected =
-                                            !!selectedIssuesByUrl[ug.url]?.[rowKey]
                                           return (
                                             <Button
                                               type="button"
@@ -3518,15 +3569,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             }`}
                                             disabled={
                                               deployConfigured &&
-                                              (!projectId || !allHealableRowsSelected)
+                                              (!projectId || !rowSelected)
                                             }
                                             title={
                                               !deployConfigured
                                                 ? healConnectDisabledTitle
                                                 : !projectId
                                                   ? "Project is required"
-                                                  : !allHealableRowsSelected
-                                                    ? "Use Select All to enable Auto Heal Now"
+                                                  : !rowSelected
+                                                    ? "Select the checkbox in this row to enable Auto Heal Now"
                                                     : `Open goals for this issue category: ${row.category || "—"}`
                                             }
                                             onClick={() => {
@@ -3534,7 +3585,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 setGtmDialogOpen(true)
                                                 return
                                               }
-                                              if (!projectId || !allHealableRowsSelected) {
+                                              if (!projectId || !rowSelected) {
                                                 return
                                               }
                                               const rowForHeal = {
@@ -3564,12 +3615,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
                                     )}
                                   </td>
+                                  <td className="px-2 py-3 align-top">
+                                    <AuditHealStatusCell
+                                      events={healRecords[healRecordStorageKey(ug.url, rowKey)]?.history || []}
+                                    />
+                                  </td>
                                 </tr>
                               )
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={8} className="px-4 py-3">
+                                    <td colSpan={9} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios
