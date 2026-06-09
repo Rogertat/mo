@@ -2156,6 +2156,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setPendingHeal(null)
       setHealTechnicalFixSnippets([])
       setShowHealTechnicalFix(false)
+      setDeployDialogOpen(false)
+      setActiveImplementationId(null)
       setActiveImplementationId(result.implementationId)
       setDeployDialogOpen(true)
     } catch (err) {
@@ -2846,6 +2848,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       </AlertDialog>
 
       <GtmDeployProgressDialog
+        key={activeImplementationId || "gtm-deploy-idle"}
         open={deployDialogOpen}
         implementationId={activeImplementationId}
         onOpenChange={setDeployDialogOpen}

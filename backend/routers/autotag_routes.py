@@ -3344,6 +3344,7 @@ def _save_gtm_progress(
     error: Optional[str] = None,
 ) -> None:
     payload = {
+        "implementation_id": str(config.implementation_id or ""),
         "status": status,
         "current_step": current_step,
         "total_steps": total_steps,
@@ -5052,6 +5053,19 @@ async def trigger_gtm_implementation(
         config.implementation_id = implementation_id
         config.auto_tag_status = "implementing"
         config.updated_at = datetime.now(timezone.utc)
+        config.implementation_results = json.dumps(
+            {
+                "implementation_id": implementation_id,
+                "status": "running",
+                "current_step": 0,
+                "total_steps": 1,
+                "steps": [],
+                "results": {},
+            }
+        )
+        config.implementation_logs = json.dumps(
+            [_gtm_log("INFO", "GTM deploy queued and starting…")]
+        )
         db.add(config)
         db.commit()
 
@@ -5301,6 +5315,17 @@ async def get_implementation_status(
         except (json.JSONDecodeError, TypeError):
             implementation_results = {}
             
+        # Ignore stale progress from a prior deploy on the same config row.
+        stored_impl_id = str(implementation_results.get("implementation_id") or "").strip()
+        if stored_impl_id != str(implementation_id):
+            implementation_results = {
+                "implementation_id": implementation_id,
+                "status": "running",
+                "current_step": 0,
+                "total_steps": 1,
+                "steps": [],
+            }
+
         # Extract status information 
         current_step = implementation_results.get("current_step", 0)
         total_steps = implementation_results.get("total_steps", 0)

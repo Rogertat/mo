@@ -1,6 +1,6 @@
 "use client"
 
-import React, { useEffect, useState } from "react"
+import React, { useEffect, useRef, useState } from "react"
 import {
   Dialog,
   DialogContent,
@@ -25,6 +25,16 @@ type GtmDeployProgressDialogProps = {
   platformLabel?: string
 }
 
+function isValidCompletedStatus(
+  response: ImplementationStatus,
+  implementationId: string
+): boolean {
+  if (String(response.implementation_id || "") !== implementationId) return false
+  if (response.status !== "completed") return false
+  if (response.steps?.some((step) => step.status === "running")) return false
+  return true
+}
+
 export function GtmDeployProgressDialog({
   open,
   implementationId,
@@ -35,12 +45,17 @@ export function GtmDeployProgressDialog({
   const [status, setStatus] = useState<ImplementationStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  const completedImplRef = useRef<string | null>(null)
+
+  useEffect(() => {
+    setStatus(null)
+    setError(null)
+    setDone(false)
+    completedImplRef.current = null
+  }, [implementationId])
 
   useEffect(() => {
     if (!open || !implementationId) {
-      setStatus(null)
-      setError(null)
-      setDone(false)
       return
     }
 
@@ -50,19 +65,33 @@ export function GtmDeployProgressDialog({
       try {
         const response = await getImplementationStatus(implementationId)
         if (cancelled) return
+
         setStatus(response)
-        if (response.status === "completed") {
-          setDone(true)
-          onComplete?.()
-        } else if (response.status === "error") {
+
+        if (isValidCompletedStatus(response, implementationId)) {
+          if (completedImplRef.current !== implementationId) {
+            completedImplRef.current = implementationId
+            setDone(true)
+            onComplete?.()
+          }
+          return
+        }
+
+        if (response.status === "error") {
           const lastErr = response.logs
             ?.filter((l) => l.level === "ERROR")
             .pop()?.message
           setError(lastErr || response.error || `${platformLabel} deploy failed.`)
+          setDone(false)
+          return
         }
+
+        setDone(false)
+        setError(null)
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Failed to monitor deploy status.")
+          setDone(false)
         }
       }
     }
@@ -73,10 +102,16 @@ export function GtmDeployProgressDialog({
       cancelled = true
       clearInterval(interval)
     }
-  }, [open, implementationId, onComplete])
+  }, [open, implementationId, onComplete, platformLabel])
 
-  const progress = status?.progress ?? 0
+  const progress =
+    done && status?.status === "completed"
+      ? 100
+      : status?.status === "completed" && !done
+        ? Math.min(status?.progress ?? 0, 99)
+        : (status?.progress ?? 0)
   const steps = status?.steps ?? []
+  const showSuccess = done && status?.status === "completed"
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -97,9 +132,7 @@ export function GtmDeployProgressDialog({
             <Progress
               value={progress}
               className="h-2"
-              indicatorClassName={
-                done || status?.status === "completed" ? "bg-success" : undefined
-              }
+              indicatorClassName={showSuccess ? "bg-success" : undefined}
             />
           </div>
 
@@ -133,7 +166,11 @@ export function GtmDeployProgressDialog({
                 )
               })}
             </div>
-          ) : null}
+          ) : (
+            <div className="rounded-md border border-dashed px-3 py-4 text-center text-sm text-gray-500">
+              Preparing deploy…
+            </div>
+          )}
 
           {error ? (
             <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -141,7 +178,7 @@ export function GtmDeployProgressDialog({
             </div>
           ) : null}
 
-          {done ? (
+          {showSuccess ? (
             <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
               GTM deploy completed successfully.
             </div>
@@ -152,9 +189,9 @@ export function GtmDeployProgressDialog({
               type="button"
               variant="outline"
               onClick={() => onOpenChange(false)}
-              disabled={!done && !error}
+              disabled={!showSuccess && !error}
             >
-              {done || error ? "Close" : "Deploying…"}
+              {showSuccess || error ? "Close" : "Deploying…"}
             </Button>
           </div>
         </div>
