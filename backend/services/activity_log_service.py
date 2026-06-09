@@ -53,6 +53,16 @@ def log_activity_for_actor(
         logger.warning("[activity] failed to write activity: %s", e)
 
 
+def actor_fields(actor: Optional[UserDB]) -> tuple[Optional[int], Optional[str]]:
+    """Read actor id/email while the user may still be session-bound."""
+    if not actor:
+        return None, None
+    try:
+        return getattr(actor, "id", None), getattr(actor, "email", None)
+    except Exception:
+        return None, None
+
+
 def log_activity(
     db: Session,
     *,
@@ -62,12 +72,40 @@ def log_activity(
     description: str,
     details: Optional[Dict[str, Any]] = None,
 ) -> None:
+    actor_user_id, actor_email = actor_fields(actor)
     log_activity_for_actor(
         db,
-        actor_user_id=getattr(actor, "id", None) if actor else None,
-        actor_email=getattr(actor, "email", None) if actor else None,
+        actor_user_id=actor_user_id,
+        actor_email=actor_email,
         category=category,
         action=action,
         description=description,
         details=details,
     )
+
+
+def log_activity_fresh_session(
+    *,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+    category: str,
+    action: str,
+    description: str,
+    details: Optional[Dict[str, Any]] = None,
+) -> None:
+    """Write activity using a new DB session (safe after request session close)."""
+    try:
+        from database import get_db_session
+
+        with get_db_session() as db:
+            log_activity_for_actor(
+                db,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                category=category,
+                action=action,
+                description=description,
+                details=details,
+            )
+    except Exception as e:
+        logger.warning("[activity] failed to write activity (fresh session): %s", e)

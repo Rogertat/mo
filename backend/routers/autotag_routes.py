@@ -34,7 +34,12 @@ from services.gtm_workspace_utils import (
     resolve_or_create_deploy_workspace,
     workspace_api_base,
 )
-from services.activity_log_service import log_activity, log_activity_for_actor
+from services.activity_log_service import (
+    actor_fields,
+    log_activity,
+    log_activity_for_actor,
+    log_activity_fresh_session,
+)
 
 # Define dynamic implementation request model
 class DynamicImplementationRequest(BaseModel):
@@ -5086,6 +5091,7 @@ async def rollback_gtm_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Remove GTM entities created by an Auto Heal deploy and publish a new container version."""
+    actor_user_id, actor_email = actor_fields(current_user)
     try:
         config = find_config_by_implementation_id(db, request.implementation_id)
         if not config:
@@ -5103,9 +5109,9 @@ async def rollback_gtm_implementation(
             event_names=list(request.event_names or []) or None,
             include_base=bool(request.include_base),
         )
-        log_activity(
-            db,
-            actor=current_user,
+        log_activity_fresh_session(
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
             category="deploy",
             action="GTM_ROLLBACK",
             description=f"Rolled back GTM deploy for project {request.project_id}",
@@ -5119,9 +5125,9 @@ async def rollback_gtm_implementation(
         return result
     except GtmRollbackDbSaveError as e:
         logger.warning("GTM rollback DB save failed after successful GTM changes: %s", e)
-        log_activity(
-            db,
-            actor=current_user,
+        log_activity_fresh_session(
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
             category="deploy",
             action="GTM_ROLLBACK",
             description=f"Rolled back GTM deploy for project {request.project_id}",

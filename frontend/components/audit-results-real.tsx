@@ -88,8 +88,9 @@ import {
   runAuditAutoHealDeploy,
 } from "@/lib/audit-auto-heal-service"
 import {
+  clearHealRecord,
   healRecordStorageKey,
-  markHealRecordRolledBack,
+  isAlreadyRolledBackMessage,
   readHealRecords,
   saveHealRecordsForBatch,
   type AuditHealRecord,
@@ -2108,6 +2109,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     [deployPlatform, healRecords]
   )
 
+  const finalizeRollbackUi = React.useCallback(
+    (pid: number, storageKey: string) => {
+      clearHealRecord(pid, storageKey)
+      setHealRecords(readHealRecords(pid))
+      setRollbackConfirmOpen(false)
+      setPendingRollbackKey(null)
+      setRollbackError(null)
+    },
+    []
+  )
+
   const handleRollbackProceed = React.useCallback(async () => {
     const storageKey = pendingRollbackKey
     const pid = effectiveProjectId ?? projectId
@@ -2127,29 +2139,30 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const gtmOk =
         result.gtm_rollback_status === "completed" || result.status === "completed"
       if (gtmOk) {
-        markHealRecordRolledBack(pid, storageKey)
-        setHealRecords(readHealRecords(pid))
+        finalizeRollbackUi(pid, storageKey)
         if (result.db_save_status === "failed") {
           setRollbackError(
             result.warning ||
-              "GTM rollback completed, but saving status to the app failed. The Roll Back button is cleared on this page; refresh if needed."
+              "GTM rollback completed, but saving status to the app failed. Auto Heal is available again on this row."
           )
-          return
         }
-        setRollbackConfirmOpen(false)
-        setPendingRollbackKey(null)
         return
       }
       setRollbackError(result.message || "Failed to roll back Auto Heal.")
     } catch (err) {
-      setRollbackError(
+      const message =
         err instanceof Error ? err.message : "Failed to roll back Auto Heal."
-      )
+      if (isAlreadyRolledBackMessage(message)) {
+        finalizeRollbackUi(pid, storageKey)
+        return
+      }
+      setRollbackError(message)
     } finally {
       setRollingBackRowKey(null)
     }
   }, [
     effectiveProjectId,
+    finalizeRollbackUi,
     healRecords,
     pendingRollbackKey,
     projectId,

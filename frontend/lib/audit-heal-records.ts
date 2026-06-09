@@ -85,3 +85,15 @@ export function markHealRecordRolledBack(projectId: number, rowKey: string): voi
   }
   writeHealRecords(projectId, existing)
 }
+
+/** Remove heal record so the row shows Auto Heal Now again. */
+export function clearHealRecord(projectId: number, storageKey: string): void {
+  const existing = readHealRecords(projectId)
+  if (!existing[storageKey]) return
+  delete existing[storageKey]
+  writeHealRecords(projectId, existing)
+}
+
+export function isAlreadyRolledBackMessage(message: string): boolean {
+  return /already rolled back/i.test(message)
+}
