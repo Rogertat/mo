@@ -456,6 +456,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [rollingBackRowKey, setRollingBackRowKey] = useState<string | null>(null)
   const [rollbackConfirmOpen, setRollbackConfirmOpen] = useState(false)
   const [pendingRollbackKey, setPendingRollbackKey] = useState<string | null>(null)
+  const [pendingRollback, setPendingRollback] = useState<null | {
+    storageKey: string
+    issueTypes: string[]
+    categories: string[]
+    url: string
+    scenarioTitle?: string
+    issueDetail?: string
+  }>(null)
   const [rollbackError, setRollbackError] = useState<string | null>(null)
   const lastHealDeployRef = useRef<{
     batch: {
@@ -753,6 +761,74 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       bullets.push(
         "Eliminate duplicate / excessive firing so metrics don’t inflate and mislead performance decisions.",
         "Enforce once-per-interaction rules and consistent trigger conditions."
+      )
+    }
+
+    return bullets
+  }, [])
+
+  const getRollbackExplanationBullets = React.useCallback((issueTypes: string[]) => {
+    const bullets: string[] = []
+    const types = Array.isArray(issueTypes) ? issueTypes : []
+
+    if (types.includes("Button / CTA")) {
+      bullets.push(
+        "Remove GA4 event tags and triggers added for CTA click tracking on this issue."
+      )
+    }
+    if (types.includes("Form")) {
+      bullets.push(
+        "Remove form journey tags and triggers (start, error, submit) created for this heal.",
+        "Remove form context variables (form name, step, error reason) from GTM."
+      )
+    }
+    if (types.includes("Scroll depth")) {
+      bullets.push(
+        "Remove scroll milestone tags and triggers (25/50/75/100%) added by Auto Heal.",
+        "Remove scroll-related data layer variables tied to this issue."
+      )
+    }
+    if (types.includes("Internal search")) {
+      bullets.push(
+        "Remove internal search event tags and triggers created for this heal.",
+        "Remove search term and results-count variables from GTM."
+      )
+    }
+    if (types.includes("Error page")) {
+      bullets.push(
+        "Remove error-page tracking tags and triggers added for this issue.",
+        "Remove URL and referrer context variables from GTM."
+      )
+    }
+    if (types.includes("Tag presence")) {
+      bullets.push(
+        "Remove base tag or container validation entities added by this heal.",
+        "Revert GTM changes that enforced tag presence on affected pages."
+      )
+    }
+    if (types.includes("Library validation")) {
+      bullets.push(
+        "Remove library validation tags and variables added for stable dataLayer bootstrapping.",
+        "Revert timing and initialization fixes applied in GTM for this issue."
+      )
+    }
+    if (types.includes("Tracking stability")) {
+      bullets.push(
+        "Remove stability-related tags and triggers added to reduce missing parameters.",
+        "Revert GTM entities that standardized event delivery for this heal."
+      )
+    }
+    if (types.includes("Tag firing behavior")) {
+      bullets.push(
+        "Remove duplicate-firing prevention tags and triggers added by Auto Heal.",
+        "Revert once-per-interaction rules created in GTM for this issue."
+      )
+    }
+
+    if (!bullets.length) {
+      bullets.push(
+        "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
+        "Publish an updated GTM container version after the entities are deleted."
       )
     }
 
@@ -1976,12 +2052,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return true
   }, [healableIssueEntries, selectedIssuesByUrl])
 
-  const hasHealSelections = React.useMemo(
-    () =>
-      Object.values(selectedIssuesByUrl).some((m) => Object.keys(m || {}).length > 0),
-    [selectedIssuesByUrl]
-  )
-
   const selectAllHealableIssues = React.useCallback(() => {
     setSelectedIssuesByUrl((prev) => {
       const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
@@ -2102,11 +2172,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     (storageKey: string) => {
       const record = healRecords[storageKey]
       if (!record || record.rolledBack || deployPlatform !== "gtm") return
+      const selectedRow = selectedIssuesByUrl[record.url]?.[record.rowKey]
       setRollbackError(null)
       setPendingRollbackKey(storageKey)
+      setPendingRollback({
+        storageKey,
+        issueTypes: record.issueTypes || [],
+        categories: record.categories || [],
+        url: record.url,
+        scenarioTitle: selectedRow?.scenario_title || undefined,
+        issueDetail: selectedRow?.details || undefined,
+      })
       setRollbackConfirmOpen(true)
     },
-    [deployPlatform, healRecords]
+    [deployPlatform, healRecords, selectedIssuesByUrl]
   )
 
   const finalizeRollbackUi = React.useCallback(
@@ -2115,6 +2194,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setHealRecords(readHealRecords(pid))
       setRollbackConfirmOpen(false)
       setPendingRollbackKey(null)
+      setPendingRollback(null)
       setRollbackError(null)
     },
     []
@@ -2506,24 +2586,74 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           setRollbackConfirmOpen(open)
           if (!open) {
             setPendingRollbackKey(null)
+            setPendingRollback(null)
             setRollbackError(null)
           }
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
           <AlertDialogHeader>
-            <AlertDialogTitle>Roll back Auto Heal?</AlertDialogTitle>
+            <AlertDialogTitle>Roll back Auto Heal</AlertDialogTitle>
             <AlertDialogDescription asChild>
-              <div className="space-y-2 text-sm text-muted-foreground">
-                <p>
-                  Created GTM tags, triggers, and variables from this Auto Heal
-                  will be removed.
-                </p>
-                {rollbackError ? (
-                  <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-700">
-                    {rollbackError}
-                  </p>
-                ) : null}
+              <div className="text-sm text-muted-foreground">
+                <div className="max-h-[58vh] overflow-y-auto pr-2">
+                  <div className="mb-2">
+                    {pendingRollback?.issueTypes?.length ||
+                    pendingRollback?.categories?.length ? (
+                      <>
+                        You selected:{" "}
+                        <span className="font-medium text-foreground">
+                          {(pendingRollback.issueTypes?.length
+                            ? pendingRollback.issueTypes
+                            : pendingRollback.categories || []
+                          ).join(", ")}
+                        </span>
+                        .
+                      </>
+                    ) : (
+                      <>You selected an issue to roll back.</>
+                    )}
+                  </div>
+                  <div>
+                    We will remove the GTM tags, triggers, and variables created
+                    by Auto Heal for this issue and publish an updated container
+                    version.
+                  </div>
+                  {pendingRollback?.scenarioTitle ? (
+                    <div className="mt-2 text-foreground">
+                      <span className="font-medium">Issue:</span>{" "}
+                      {pendingRollback.scenarioTitle}
+                    </div>
+                  ) : null}
+                  {pendingRollback?.issueDetail ? (
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {pendingRollback.issueDetail}
+                    </div>
+                  ) : null}
+                  {rollbackError ? (
+                    <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                      {rollbackError}
+                    </div>
+                  ) : null}
+                  {(() => {
+                    const bullets = getRollbackExplanationBullets(
+                      pendingRollback?.issueTypes || []
+                    )
+                    if (!bullets.length) return null
+                    return (
+                      <div className="mt-4 rounded-md border bg-background px-4 py-3">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
+                          What we will roll back
+                        </div>
+                        <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+                          {bullets.map((b, idx) => (
+                            <li key={`rollback-${idx}-${b.slice(0, 24)}`}>{b}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )
+                  })()}
+                </div>
               </div>
             </AlertDialogDescription>
           </AlertDialogHeader>
@@ -2883,10 +3013,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             >
               {allHealableRowsSelected ? "Deselect All" : "Select All"}
             </Button>
-            {(hasHealSelections || !deployConfigured) && (
+            {(allHealableRowsSelected || !deployConfigured) && (
               <div
                 className={`relative overflow-hidden rounded-md ${
-                  deployConfigured && hasHealSelections ? "animate-button-bounce" : ""
+                  deployConfigured && allHealableRowsSelected ? "animate-button-bounce" : ""
                 }`}
               >
                 <Button
@@ -2895,14 +3025,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   className={`relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform disabled:opacity-50 ${
                     !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
                   }`}
-                  disabled={deployConfigured && (!projectId || !hasHealSelections)}
+                  disabled={deployConfigured && (!projectId || !allHealableRowsSelected)}
                   title={
                     !deployConfigured
                       ? healConnectDisabledTitle
                       : !projectId
                         ? "Project is required"
-                        : !hasHealSelections
-                          ? "Select at least one issue to Auto Heal All"
+                        : !allHealableRowsSelected
+                          ? "Use Select All to enable Auto Heal All"
                           : "Deploy all goals mapped to every selected issue"
                   }
                   onClick={() => {
@@ -2915,7 +3045,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 >
                   Auto Heal All
                 </Button>
-                {deployConfigured && hasHealSelections ? (
+                {deployConfigured && allHealableRowsSelected ? (
                   <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
                 ) : null}
               </div>
@@ -3336,15 +3466,38 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           deployPlatform === "gtm"
 
                                         if (showRollback) {
+                                          const rowSelected =
+                                            !!selectedIssuesByUrl[ug.url]?.[rowKey]
                                           return (
                                             <Button
                                               type="button"
                                               size="sm"
                                               variant="outline"
-                                              className="h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50"
-                                              disabled={rollingBackRowKey === healStorageKey}
-                                              title="Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
+                                              className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
+                                                !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
+                                              }`}
+                                              disabled={
+                                                rollingBackRowKey === healStorageKey ||
+                                                (deployConfigured &&
+                                                  (!projectId || !rowSelected))
+                                              }
+                                              title={
+                                                !deployConfigured
+                                                  ? healConnectDisabledTitle
+                                                  : !projectId
+                                                    ? "Project is required"
+                                                    : !rowSelected
+                                                      ? "Select the checkbox in this row to enable Roll Back"
+                                                      : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
+                                              }
                                               onClick={() => {
+                                                if (
+                                                  !deployConfigured ||
+                                                  !projectId ||
+                                                  !rowSelected
+                                                ) {
+                                                  return
+                                                }
                                                 openRollbackConfirm(healStorageKey)
                                               }}
                                             >
@@ -3365,15 +3518,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             }`}
                                             disabled={
                                               deployConfigured &&
-                                              (!projectId || !selectedIssuesByUrl[ug.url]?.[rowKey])
+                                              (!projectId || !allHealableRowsSelected)
                                             }
                                             title={
                                               !deployConfigured
                                                 ? healConnectDisabledTitle
                                                 : !projectId
                                                   ? "Project is required"
-                                                  : !selectedIssuesByUrl[ug.url]?.[rowKey]
-                                                    ? "Select the checkbox in this row to enable Auto Heal Now"
+                                                  : !allHealableRowsSelected
+                                                    ? "Use Select All to enable Auto Heal Now"
                                                     : `Open goals for this issue category: ${row.category || "—"}`
                                             }
                                             onClick={() => {
@@ -3381,10 +3534,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 setGtmDialogOpen(true)
                                                 return
                                               }
-                                              if (
-                                                !projectId ||
-                                                !selectedIssuesByUrl[ug.url]?.[rowKey]
-                                              ) {
+                                              if (!projectId || !allHealableRowsSelected) {
                                                 return
                                               }
                                               const rowForHeal = {
