@@ -1,5 +1,5 @@
 // Direct Python backend API calls for validation with environment detection
-import { API_CONFIG, getEnvironmentInfo } from '../api-config';
+import { API_CONFIG, getAuthRequestHeaders, getEnvironmentInfo } from '../api-config';
 
 export interface ValidationRequest {
   project_id?: number;
@@ -84,7 +84,7 @@ class PythonApiClient {
     
     const config: RequestInit = {
       headers: {
-        'Content-Type': 'application/json',
+        ...getAuthRequestHeaders(),
         ...options.headers,
       },
       ...options,

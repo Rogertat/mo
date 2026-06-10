@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { ArrowRight, Database, Settings } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui/use-toast";
-import { API_CONFIG } from "@/lib/api-config";
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
 import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
@@ -26,11 +26,14 @@ import {
 import {
   clearGtmOAuthResumeStep2,
   hasGtmOAuthPendingForProject,
-  isGtmConfigurationSaved,
   peekGtmOAuthResumeStep2,
   saveGtmOAuthResumeStep2,
   storeGtmOAuthAuditReturnUrl,
 } from "@/lib/audit-gtm-connection";
+import {
+  deployPlatformLabel,
+  isDeployConfigurationSaved,
+} from "@/lib/audit-deploy-connection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
@@ -472,7 +475,13 @@ export function AutoTagConfigureForm({
         setAdobeStep2Hydrated(true);
       }
       storeSchemaInSession(schemaDetails);
-      if (isGtmConfigurationSaved(existingConfig)) {
+      const deployAuditType =
+        defaultDeployOption === "gtm"
+          ? "gtm"
+          : defaultDeployOption === "websdk"
+            ? "aep_websdk"
+            : "adobe_launch";
+      if (isDeployConfigurationSaved(existingConfig, deployAuditType)) {
         setConfigSaved(true);
       }
     } catch (error) {
@@ -1572,7 +1581,7 @@ export function AutoTagConfigureForm({
       if (isGtm(selectedAnalyticsTool)) {
         const triggerResp = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({
             config_id: latestConfig.id,
             project_id: projectId,
@@ -2416,7 +2425,13 @@ export function AutoTagConfigureForm({
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
                   <p className="text-sm text-green-700 font-medium">
                     {connectOnly
-                      ? "GTM configuration saved. Auto Heal is now enabled."
+                      ? `${deployPlatformLabel(
+                          deployOption === "gtm"
+                            ? "gtm"
+                            : deployOption === "websdk"
+                              ? "aep_websdk"
+                              : "adobe_launch"
+                        )} configuration saved. Auto Heal is now enabled.`
                       : "Configuration saved successfully! You can now implement Deploy."}
                   </p>
                 </div>

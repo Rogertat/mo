@@ -18,9 +18,17 @@ import {
   Tag,
   CircleCheck,
   Settings2,
+  ClipboardList,
 } from "lucide-react"
 
-export type ActivityCategory = "auth" | "project" | "user" | "deploy" | "validate" | "integration"
+export type ActivityCategory =
+  | "auth"
+  | "project"
+  | "user"
+  | "audit"
+  | "deploy"
+  | "validate"
+  | "integration"
 
 export interface ActivityLogRow {
   id: string | number
@@ -72,6 +80,12 @@ function CategoryIcon({ category }: { category: ActivityCategory }) {
       return (
         <div className={wrap}>
           <UserCog className="h-4 w-4 text-muted-foreground" />
+        </div>
+      )
+    case "audit":
+      return (
+        <div className={wrap}>
+          <ClipboardList className="h-4 w-4 text-muted-foreground" />
         </div>
       )
     case "deploy":
@@ -292,6 +306,7 @@ export function SettingsActivityLog() {
             <SelectItem value="auth">Login</SelectItem>
             <SelectItem value="project">Project</SelectItem>
             <SelectItem value="user">User management</SelectItem>
+            <SelectItem value="audit">Audit</SelectItem>
             <SelectItem value="deploy">Deploy</SelectItem>
             <SelectItem value="validate">Validate</SelectItem>
             <SelectItem value="integration">Integration</SelectItem>

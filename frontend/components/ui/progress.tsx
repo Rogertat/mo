@@ -5,10 +5,14 @@ import * as ProgressPrimitive from "@radix-ui/react-progress"
 
 import { cn } from "@/lib/utils"
 
+type ProgressProps = React.ComponentPropsWithoutRef<typeof ProgressPrimitive.Root> & {
+  indicatorClassName?: string
+}
+
 const Progress = React.forwardRef<
   React.ElementRef<typeof ProgressPrimitive.Root>,
-  React.ComponentPropsWithoutRef<typeof ProgressPrimitive.Root>
->(({ className, value, ...props }, ref) => (
+  ProgressProps
+>(({ className, value, indicatorClassName, ...props }, ref) => (
   <ProgressPrimitive.Root
     ref={ref}
     className={cn("relative h-[6px] w-full overflow-hidden rounded-full bg-gray-200", className)}
@@ -23,11 +27,12 @@ const Progress = React.forwardRef<
     <ProgressPrimitive.Indicator
       className={cn(
         "h-full w-full flex-1 transition-all",
-        (value || 0) <= 50
-          ? "bg-success"
-          : (value || 0) <= 80
-            ? "bg-warning"
-            : "bg-danger"
+        indicatorClassName ??
+          ((value || 0) <= 50
+            ? "bg-success"
+            : (value || 0) <= 80
+              ? "bg-warning"
+              : "bg-danger")
       )}
       style={{ transform: `translateX(-${100 - (value || 0)}%)` }}
     />

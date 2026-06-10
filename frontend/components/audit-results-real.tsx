@@ -83,12 +83,43 @@ import {
 } from "@/components/ui/dialog"
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
-import { runAuditAutoHealDeploy } from "@/lib/audit-auto-heal-service"
+import {
+  rollbackGtmAutoHealDeploy,
+  runAuditAutoHealDeploy,
+} from "@/lib/audit-auto-heal-service"
+import { AuditHealStatusCell } from "@/components/audit-heal-status-cell"
+import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
+import {
+  buildUrlGroupTableRows,
+  collectHealUsers,
+  defaultAuditResultsRowFilters,
+  filterAuditTableRows,
+  summarizeHealStates,
+  type AuditResultsRowFilters,
+} from "@/lib/audit-results-filters"
+import {
+  healRecordStorageKey,
+  isAlreadyRolledBackMessage,
+  mergeHealRecordsFromBackend,
+  readHealRecords,
+  recordHealRollback,
+  saveHealRecordsForBatch,
+  type AuditHealRecord,
+} from "@/lib/audit-heal-records"
+import {
+  autoHealConnectDisabledTitle,
+  deployConnectBannerText,
+  deployConnectButtonLabel,
+  deployConnectDialogTitle,
+  deployOptionForAuditType,
+  deployPlatformLabel,
+  isDeployConfigurationSaved,
+  normalizeDeployAuditType,
+} from "@/lib/audit-deploy-connection"
 import {
   clearGtmSessionData,
   GTM_CONNECT_RESUME_PARAM,
   hasGtmOAuthPendingForProject,
-  isGtmConfigurationSaved,
   peekGtmOAuthResumeProjectId,
   peekGtmOAuthResumeStep2,
   shouldResumeGtmConnectDialog,
@@ -415,6 +446,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
   const [johariFilter, setJohariFilter] = useState<JohariFilter>("all")
+  const [rowFilters, setRowFilters] = useState<AuditResultsRowFilters>(
+    defaultAuditResultsRowFilters()
+  )
   type SelectedIssueRow = {
     key: string
     category: string
@@ -429,11 +463,35 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     categories: string[]
     issueTypes: string[]
     url: string
+    rowKeys: string[]
     deployAllGoals?: boolean
   }>(null)
+  const [healRecords, setHealRecords] = useState<Record<string, AuditHealRecord>>({})
+  const [rollingBackRowKey, setRollingBackRowKey] = useState<string | null>(null)
+  const [rollbackConfirmOpen, setRollbackConfirmOpen] = useState(false)
+  const [pendingRollbackKey, setPendingRollbackKey] = useState<string | null>(null)
+  const [pendingRollback, setPendingRollback] = useState<null | {
+    storageKey: string
+    issueTypes: string[]
+    categories: string[]
+    url: string
+    scenarioTitle?: string
+    issueDetail?: string
+  }>(null)
+  const [rollbackError, setRollbackError] = useState<string | null>(null)
+  const lastHealDeployRef = useRef<{
+    batch: {
+      rowKeys: string[]
+      url: string
+      issueTypes: string[]
+      categories: string[]
+      deployAllGoals?: boolean
+    }
+    result: { implementationId: string; configId: number }
+  } | null>(null)
   const [healTechnicalFixSnippets, setHealTechnicalFixSnippets] = useState<string[]>([])
   const [showHealTechnicalFix, setShowHealTechnicalFix] = useState(false)
-  const [gtmConfigured, setGtmConfigured] = useState(false)
+  const [deployConfigured, setDeployConfigured] = useState(false)
   const [searchParams, setSearchParams] = useSearchParams()
 
   const resolveEffectiveProjectId = React.useCallback(
@@ -500,23 +558,51 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     [auditData?.technical_details]
   )
 
-  const autoHealGtmDisabledTitle = "Connect GTM to enable Auto Heal"
+  const deployPlatform = React.useMemo(
+    () => normalizeDeployAuditType(resolvedAuditType),
+    [resolvedAuditType]
+  )
+  const deployDefaultOption = React.useMemo(
+    () => deployOptionForAuditType(deployPlatform),
+    [deployPlatform]
+  )
+  const healConnectDisabledTitle = React.useMemo(
+    () => autoHealConnectDisabledTitle(deployPlatform),
+    [deployPlatform]
+  )
 
   useEffect(() => {
     if (!effectiveProjectId) {
-      setGtmConfigured(false)
+      setDeployConfigured(false)
       return
     }
     getAutotagByProject(effectiveProjectId)
-      .then((res) => setGtmConfigured(isGtmConfigurationSaved(res)))
-      .catch(() => setGtmConfigured(false))
-  }, [effectiveProjectId])
+      .then((res) =>
+        setDeployConfigured(isDeployConfigurationSaved(res, deployPlatform))
+      )
+      .catch(() => setDeployConfigured(false))
+  }, [effectiveProjectId, deployPlatform])
+
+  useEffect(() => {
+    if (!effectiveProjectId) {
+      setHealRecords({})
+      return
+    }
+    if (deployPlatform !== "gtm") {
+      setHealRecords(readHealRecords(effectiveProjectId))
+      return
+    }
+    getAutotagByProject(effectiveProjectId)
+      .then((res) => setHealRecords(mergeHealRecordsFromBackend(effectiveProjectId, res)))
+      .catch(() => setHealRecords(readHealRecords(effectiveProjectId)))
+  }, [effectiveProjectId, deployPlatform])
 
   const gtmResumeOpenedRef = useRef(gtmDialogOpen)
   const gtmUrlParamCleanedRef = useRef(false)
 
   useLayoutEffect(() => {
     if (!effectiveProjectId || typeof window === "undefined") return
+    if (deployPlatform !== "gtm") return
     if (!shouldResumeGtmConnectDialog(effectiveProjectId)) return
 
     if (!gtmResumeOpenedRef.current) {
@@ -534,7 +620,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       next.delete(GTM_CONNECT_RESUME_PARAM)
       setSearchParams(next, { replace: true })
     }
-  }, [effectiveProjectId, searchParams, setSearchParams])
+  }, [deployPlatform, effectiveProjectId, searchParams, setSearchParams])
 
   const getIssueTypesFromRows = React.useCallback((rows: Array<{ category?: string; scenario_title?: string; details?: string }>) => {
     const types = new Set<string>()
@@ -588,9 +674,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         evidence?: string[]
         recommendation?: string
       }>,
-      options?: { deployAllGoals?: boolean }
+      options?: { deployAllGoals?: boolean; rowKeys?: string[] }
     ) => {
       const issueTypes = getIssueTypesFromRows(rowsForTypes)
+      const rowKeys =
+        options?.rowKeys && options.rowKeys.length > 0
+          ? options.rowKeys
+          : rowsForTypes.map((r, idx) =>
+              healRecordStorageKey(
+                url,
+                buildIssueRowKey(
+                  String(r.category || ""),
+                  r.scenario_id,
+                  r.scenario_title,
+                  idx
+                )
+              )
+            )
       const snippets = rowsForTypes
         .map((r) =>
           enrichAuditRow(
@@ -617,6 +717,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         url,
         categories,
         issueTypes,
+        rowKeys,
         deployAllGoals: options?.deployAllGoals === true,
       })
       setHealConfirmOpen(true)
@@ -680,6 +781,74 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       bullets.push(
         "Eliminate duplicate / excessive firing so metrics don’t inflate and mislead performance decisions.",
         "Enforce once-per-interaction rules and consistent trigger conditions."
+      )
+    }
+
+    return bullets
+  }, [])
+
+  const getRollbackExplanationBullets = React.useCallback((issueTypes: string[]) => {
+    const bullets: string[] = []
+    const types = Array.isArray(issueTypes) ? issueTypes : []
+
+    if (types.includes("Button / CTA")) {
+      bullets.push(
+        "Remove GA4 event tags and triggers added for CTA click tracking on this issue."
+      )
+    }
+    if (types.includes("Form")) {
+      bullets.push(
+        "Remove form journey tags and triggers (start, error, submit) created for this heal.",
+        "Remove form context variables (form name, step, error reason) from GTM."
+      )
+    }
+    if (types.includes("Scroll depth")) {
+      bullets.push(
+        "Remove scroll milestone tags and triggers (25/50/75/100%) added by Auto Heal.",
+        "Remove scroll-related data layer variables tied to this issue."
+      )
+    }
+    if (types.includes("Internal search")) {
+      bullets.push(
+        "Remove internal search event tags and triggers created for this heal.",
+        "Remove search term and results-count variables from GTM."
+      )
+    }
+    if (types.includes("Error page")) {
+      bullets.push(
+        "Remove error-page tracking tags and triggers added for this issue.",
+        "Remove URL and referrer context variables from GTM."
+      )
+    }
+    if (types.includes("Tag presence")) {
+      bullets.push(
+        "Remove base tag or container validation entities added by this heal.",
+        "Revert GTM changes that enforced tag presence on affected pages."
+      )
+    }
+    if (types.includes("Library validation")) {
+      bullets.push(
+        "Remove library validation tags and variables added for stable dataLayer bootstrapping.",
+        "Revert timing and initialization fixes applied in GTM for this issue."
+      )
+    }
+    if (types.includes("Tracking stability")) {
+      bullets.push(
+        "Remove stability-related tags and triggers added to reduce missing parameters.",
+        "Revert GTM entities that standardized event delivery for this heal."
+      )
+    }
+    if (types.includes("Tag firing behavior")) {
+      bullets.push(
+        "Remove duplicate-firing prevention tags and triggers added by Auto Heal.",
+        "Revert once-per-interaction rules created in GTM for this issue."
+      )
+    }
+
+    if (!bullets.length) {
+      bullets.push(
+        "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
+        "Publish an updated GTM container version after the entities are deleted."
       )
     }
 
@@ -1903,12 +2072,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return true
   }, [healableIssueEntries, selectedIssuesByUrl])
 
-  const hasHealSelections = React.useMemo(
-    () =>
-      Object.values(selectedIssuesByUrl).some((m) => Object.keys(m || {}).length > 0),
-    [selectedIssuesByUrl]
-  )
-
   const selectAllHealableIssues = React.useCallback(() => {
     setSelectedIssuesByUrl((prev) => {
       const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
@@ -1941,7 +2104,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       .filter(([, m]) => Object.keys(m || {}).length > 0)
       .map(([u]) => u)
     const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] || "__all__"
-    openHealConfirm(healUrl, categoriesToHeal, rows, { deployAllGoals: true })
+    const rowKeys = Object.entries(selectedIssuesByUrl).flatMap(([u, m]) =>
+      Object.keys(m || {}).map((key) => `${u}::${key}`)
+    )
+    openHealConfirm(healUrl, categoriesToHeal, rows, {
+      deployAllGoals: true,
+      rowKeys,
+    })
   }, [selectedIssuesByUrl, projectId, openHealConfirm])
 
   const buildAuditReturnUrl = React.useCallback(() => {
@@ -1953,15 +2122,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return `${url.pathname}${url.search}${url.hash}`
   }, [effectiveProjectId])
 
-  const handleConnectGtm = React.useCallback(() => {
+  const handleConnectDeploy = React.useCallback(() => {
     gtmResumeOpenedRef.current = false
-    storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
-    const hasOAuthResume = Boolean(
-      effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
-    )
-    setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
+    if (deployPlatform === "gtm") {
+      storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
+      const hasOAuthResume = Boolean(
+        effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
+      )
+      setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
+    }
     setGtmDialogOpen(true)
-  }, [buildAuditReturnUrl, effectiveProjectId])
+  }, [buildAuditReturnUrl, deployPlatform, effectiveProjectId])
 
   const handleAutoHealProceed = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
@@ -1969,15 +2140,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     setHealDeploying(true)
     setHealDeployError(null)
     try {
+      const healSnapshot = { ...pendingHeal }
       const result = await runAuditAutoHealDeploy(
         healProjectId,
         pendingHeal.categories,
-        pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || []
+        pendingHeal.deployAllGoals ? [] : pendingHeal.issueTypes || [],
+        deployPlatform,
+        {
+          deployAllGoals: pendingHeal.deployAllGoals === true,
+          rowKeys: pendingHeal.rowKeys,
+        }
       )
+      lastHealDeployRef.current = { batch: healSnapshot, result }
       setHealConfirmOpen(false)
       setPendingHeal(null)
       setHealTechnicalFixSnippets([])
       setShowHealTechnicalFix(false)
+      setDeployDialogOpen(false)
+      setActiveImplementationId(null)
       setActiveImplementationId(result.implementationId)
       setDeployDialogOpen(true)
     } catch (err) {
@@ -1987,14 +2167,115 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     } finally {
       setHealDeploying(false)
     }
-  }, [effectiveProjectId, projectId, pendingHeal, healDeploying])
+  }, [deployPlatform, effectiveProjectId, projectId, pendingHeal, healDeploying])
 
-  const handleGtmConfigurationSaved = React.useCallback(() => {
-    setGtmConfigured(true)
+  const handleDeployConfigurationSaved = React.useCallback(() => {
+    setDeployConfigured(true)
     setGtmSetupPhase("saved")
     gtmResumeOpenedRef.current = false
     setGtmDialogOpen(false)
   }, [])
+
+  const handleDeployComplete = React.useCallback(() => {
+    const payload = lastHealDeployRef.current
+    const pid = effectiveProjectId ?? projectId
+    if (!payload || !pid || deployPlatform !== "gtm") return
+    saveHealRecordsForBatch(pid, {
+      rowKeys: payload.batch.rowKeys,
+      url: payload.batch.url,
+      implementationId: payload.result.implementationId,
+      configId: payload.result.configId,
+      issueTypes: payload.batch.issueTypes,
+      categories: payload.batch.categories,
+    })
+    setHealRecords(readHealRecords(pid))
+    setSelectedIssuesByUrl({})
+    lastHealDeployRef.current = null
+  }, [deployPlatform, effectiveProjectId, projectId])
+
+  const openRollbackConfirm = React.useCallback(
+    (storageKey: string) => {
+      const record = healRecords[storageKey]
+      if (!record || record.rolledBack || !record.implementationId || deployPlatform !== "gtm") {
+        return
+      }
+      const selectedRow = selectedIssuesByUrl[record.url]?.[record.rowKey]
+      setRollbackError(null)
+      setPendingRollbackKey(storageKey)
+      setPendingRollback({
+        storageKey,
+        issueTypes: record.issueTypes || [],
+        categories: record.categories || [],
+        url: record.url,
+        scenarioTitle: selectedRow?.scenario_title || undefined,
+        issueDetail: selectedRow?.details || undefined,
+      })
+      setRollbackConfirmOpen(true)
+    },
+    [deployPlatform, healRecords, selectedIssuesByUrl]
+  )
+
+  const finalizeRollbackUi = React.useCallback(
+    (pid: number, storageKey: string, implementationId?: string) => {
+      recordHealRollback(pid, storageKey, implementationId)
+      setHealRecords(readHealRecords(pid))
+      setRollbackConfirmOpen(false)
+      setPendingRollbackKey(null)
+      setPendingRollback(null)
+      setRollbackError(null)
+    },
+    []
+  )
+
+  const handleRollbackProceed = React.useCallback(async () => {
+    const storageKey = pendingRollbackKey
+    const pid = effectiveProjectId ?? projectId
+    if (!storageKey || !pid || rollingBackRowKey) return
+    const record = healRecords[storageKey]
+    if (!record || record.rolledBack || !record.implementationId || !record.configId) return
+
+    setRollingBackRowKey(storageKey)
+    setRollbackError(null)
+    const implementationId = record.implementationId
+    try {
+      const result = await rollbackGtmAutoHealDeploy(
+        pid,
+        record.configId,
+        implementationId,
+        { includeBase: record.issueTypes.length === 0 }
+      )
+      const gtmOk =
+        result.gtm_rollback_status === "completed" || result.status === "completed"
+      if (gtmOk) {
+        finalizeRollbackUi(pid, storageKey, implementationId)
+        if (result.db_save_status === "failed") {
+          setRollbackError(
+            result.warning ||
+              "GTM rollback completed, but saving status to the app failed. Auto Heal is available again on this row."
+          )
+        }
+        return
+      }
+      setRollbackError(result.message || "Failed to roll back Auto Heal.")
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : "Failed to roll back Auto Heal."
+      if (isAlreadyRolledBackMessage(message)) {
+        finalizeRollbackUi(pid, storageKey, implementationId)
+        return
+      }
+      setRollbackError(message)
+    } finally {
+      setRollingBackRowKey(null)
+    }
+  }, [
+    effectiveProjectId,
+    finalizeRollbackUi,
+    healRecords,
+    pendingRollbackKey,
+    projectId,
+    rollingBackRowKey,
+  ])
 
   const handleDisconnectGtm = React.useCallback(async () => {
     if (!projectId || gtmDisconnecting) return
@@ -2002,7 +2283,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     try {
       await disconnectGtmByProject(projectId)
       clearGtmSessionData()
-      setGtmConfigured(false)
+      setDeployConfigured(false)
       setSelectedIssuesByUrl({})
       setGtmDisconnectOpen(false)
     } catch (err) {
@@ -2012,10 +2293,47 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
   }, [projectId, gtmDisconnecting])
 
+  const rowFilterMeta = React.useMemo(() => {
+    const interactionTypes = new Set<string>()
+    let total = 0
+    let showing = 0
+    let active = 0
+    let rolledBack = 0
+    let healed = 0
+
+    urlGroups.forEach((ug) => {
+      const url = String(ug.url || "")
+      const allRows = buildUrlGroupTableRows(
+        ug,
+        johariFilter,
+        goalMetrics,
+        resolvedAuditType
+      )
+      allRows.forEach((row) => interactionTypes.add(row.interactionType))
+      const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
+      const summary = summarizeHealStates(filteredRows, healRecords, url)
+      total += allRows.length
+      showing += filteredRows.length
+      active += summary.active
+      rolledBack += summary.rolledBack
+      healed += summary.healed
+    })
+
+    return {
+      interactionTypes: [...interactionTypes].sort(),
+      healUsers: collectHealUsers(healRecords),
+      summary: { total, showing, active, rolledBack, healed },
+    }
+  }, [urlGroups, johariFilter, goalMetrics, resolvedAuditType, rowFilters, healRecords])
+
   // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
     setIssueListPage(1)
   }, [urlGroups.length]);
+
+  useEffect(() => {
+    setScenarioPageByUrl({})
+  }, [rowFilters, johariFilter])
 
   const issueListTotalPages = React.useMemo(() => {
     return Math.max(1, Math.ceil(urlGroups.length / ISSUE_LIST_PAGE_SIZE))
@@ -2265,12 +2583,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         open={gtmDialogOpen}
         onOpenChange={(open) => {
           if (open) {
-            storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
-            const resumingOAuth =
-              Boolean(effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)) ||
-              Boolean(effectiveProjectId && hasGtmOAuthPendingForProject(effectiveProjectId))
-            if (!resumingOAuth && gtmSetupPhase !== "configuration") {
-              setGtmSetupPhase("credentials")
+            if (deployPlatform === "gtm") {
+              storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
+              const resumingOAuth =
+                Boolean(effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)) ||
+                Boolean(effectiveProjectId && hasGtmOAuthPendingForProject(effectiveProjectId))
+              if (!resumingOAuth && gtmSetupPhase !== "configuration") {
+                setGtmSetupPhase("credentials")
+              }
             }
             setGtmDialogOpen(true)
             return
@@ -2281,17 +2601,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       >
         <DialogContent className="sm:max-w-[900px] max-h-[90vh] overflow-y-auto">
           <DialogHeader>
-            <DialogTitle>Connect GTM for Auto Heal</DialogTitle>
+            <DialogTitle>{deployConnectDialogTitle(deployPlatform)}</DialogTitle>
           </DialogHeader>
           {effectiveProjectId && gtmDialogOpen ? (
             <AutoTagConfigureForm
-              key={`gtm-connect-${effectiveProjectId}`}
+              key={`deploy-connect-${deployPlatform}-${effectiveProjectId}`}
               projectId={effectiveProjectId}
-              defaultDeployOption="gtm"
+              defaultDeployOption={deployDefaultOption}
               connectOnly
               oauthAuditReturnUrl={buildAuditReturnUrl()}
               onSetupPhaseChange={setGtmSetupPhase}
-              onConfigurationSaved={handleGtmConfigurationSaved}
+              onConfigurationSaved={handleDeployConfigurationSaved}
               onClose={() => {
                 gtmResumeOpenedRef.current = false
                 setGtmDialogOpen(false)
@@ -2320,6 +2640,101 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               }}
             >
               {gtmDisconnecting ? "Disconnecting…" : "Disconnect GTM"}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={rollbackConfirmOpen}
+        onOpenChange={(open) => {
+          setRollbackConfirmOpen(open)
+          if (!open) {
+            setPendingRollbackKey(null)
+            setPendingRollback(null)
+            setRollbackError(null)
+          }
+        }}
+      >
+        <AlertDialogContent className="w-[92vw] max-w-[900px] max-h-[85vh] overflow-hidden">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Roll back Auto Heal</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="text-sm text-muted-foreground">
+                <div className="max-h-[58vh] overflow-y-auto pr-2">
+                  <div className="mb-2">
+                    {pendingRollback?.issueTypes?.length ||
+                    pendingRollback?.categories?.length ? (
+                      <>
+                        You selected:{" "}
+                        <span className="font-medium text-foreground">
+                          {(pendingRollback.issueTypes?.length
+                            ? pendingRollback.issueTypes
+                            : pendingRollback.categories || []
+                          ).join(", ")}
+                        </span>
+                        .
+                      </>
+                    ) : (
+                      <>You selected an issue to roll back.</>
+                    )}
+                  </div>
+                  <div>
+                    We will remove the GTM tags, triggers, and variables created
+                    by Auto Heal for this issue and publish an updated container
+                    version.
+                  </div>
+                  {pendingRollback?.scenarioTitle ? (
+                    <div className="mt-2 text-foreground">
+                      <span className="font-medium">Issue:</span>{" "}
+                      {pendingRollback.scenarioTitle}
+                    </div>
+                  ) : null}
+                  {pendingRollback?.issueDetail ? (
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {pendingRollback.issueDetail}
+                    </div>
+                  ) : null}
+                  {rollbackError ? (
+                    <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+                      {rollbackError}
+                    </div>
+                  ) : null}
+                  {(() => {
+                    const bullets = getRollbackExplanationBullets(
+                      pendingRollback?.issueTypes || []
+                    )
+                    if (!bullets.length) return null
+                    return (
+                      <div className="mt-4 rounded-md border bg-background px-4 py-3">
+                        <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
+                          What we will roll back
+                        </div>
+                        <ul className="list-disc pl-5 text-sm text-muted-foreground space-y-1">
+                          {bullets.map((b, idx) => (
+                            <li key={`rollback-${idx}-${b.slice(0, 24)}`}>{b}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )
+                  })()}
+                </div>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={Boolean(rollingBackRowKey)}>
+              Cancel
+            </AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-red-600 hover:bg-red-700"
+              disabled={Boolean(rollingBackRowKey)}
+              onClick={(e) => {
+                e.preventDefault()
+                void handleRollbackProceed()
+              }}
+            >
+              {rollingBackRowKey ? "Rolling back…" : "Roll Back"}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -2433,12 +2848,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       </AlertDialog>
 
       <GtmDeployProgressDialog
+        key={activeImplementationId || "gtm-deploy-idle"}
         open={deployDialogOpen}
         implementationId={activeImplementationId}
         onOpenChange={setDeployDialogOpen}
-        onComplete={() => {
-          setSelectedIssuesByUrl({})
-        }}
+        platformLabel={deployPlatformLabel(deployPlatform)}
+        onComplete={handleDeployComplete}
       />
 
       {scenariosLoading ? (
@@ -2557,9 +2972,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
               <div className="max-w-xl space-y-1">
                 <p className="text-xs text-gray-600">
-                  {gtmConfigured
-                    ? "GTM is connected. Select individual issues and use Auto Heal Now on each row."
-                    : "Connect GTM to enable Auto Heal."}
+                  {deployConnectBannerText(deployConfigured, deployPlatform)}
                 </p>
               </div>
               <Button
@@ -2567,30 +2980,34 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 size="sm"
                 variant="outline"
                 className={
-                  gtmConfigured
+                  deployConfigured && deployPlatform === "gtm"
                     ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
-                    : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+                    : deployConfigured
+                      ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
+                      : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
                 }
                 disabled={gtmDisconnecting}
                 title={
-                  gtmConfigured
-                    ? "Remove saved GTM connection for this project"
-                    : "Connect GTM to enable Auto Heal"
+                  deployConfigured
+                    ? deployPlatform === "gtm"
+                      ? "Remove saved GTM connection for this project"
+                      : `Update ${deployPlatformLabel(deployPlatform)} connection`
+                    : healConnectDisabledTitle
                 }
                 onClick={() => {
-                  if (gtmConfigured) {
+                  if (deployConfigured && deployPlatform === "gtm") {
                     setGtmDisconnectOpen(true)
                     return
                   }
-                  handleConnectGtm()
+                  handleConnectDeploy()
                 }}
               >
                 <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                {gtmConfigured
-                  ? gtmDisconnecting
-                    ? "Disconnecting…"
-                    : "Disconnect GTM"
-                  : "Connect with GTM"}
+                {deployConnectButtonLabel(
+                  deployConfigured,
+                  deployPlatform,
+                  gtmDisconnecting
+                )}
               </Button>
             </div>
             <div className="grid gap-3 md:grid-cols-5">
@@ -2640,16 +3057,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               variant="outline"
               size="sm"
               disabled={healableIssueEntries.length === 0}
-              className={!gtmConfigured && healableIssueEntries.length > 0 ? "opacity-60" : undefined}
+              className={!deployConfigured && healableIssueEntries.length > 0 ? "opacity-60" : undefined}
               title={
-                !gtmConfigured
-                  ? autoHealGtmDisabledTitle
+                !deployConfigured
+                  ? healConnectDisabledTitle
                   : healableIssueEntries.length === 0
                     ? "No Mistracked or Dark Data issues to select"
                     : undefined
               }
               onClick={() => {
-                if (!gtmConfigured) {
+                if (!deployConfigured) {
                   setGtmDialogOpen(true)
                   return
                 }
@@ -2662,30 +3079,30 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             >
               {allHealableRowsSelected ? "Deselect All" : "Select All"}
             </Button>
-            {(hasHealSelections || !gtmConfigured) && (
+            {(allHealableRowsSelected || !deployConfigured) && (
               <div
                 className={`relative overflow-hidden rounded-md ${
-                  gtmConfigured && hasHealSelections ? "animate-button-bounce" : ""
+                  deployConfigured && allHealableRowsSelected ? "animate-button-bounce" : ""
                 }`}
               >
                 <Button
                   type="button"
                   size="sm"
                   className={`relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform disabled:opacity-50 ${
-                    !gtmConfigured ? "opacity-50 cursor-not-allowed" : ""
+                    !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
                   }`}
-                  disabled={gtmConfigured && (!projectId || !hasHealSelections)}
+                  disabled={deployConfigured && (!projectId || !allHealableRowsSelected)}
                   title={
-                    !gtmConfigured
-                      ? autoHealGtmDisabledTitle
+                    !deployConfigured
+                      ? healConnectDisabledTitle
                       : !projectId
                         ? "Project is required"
-                        : !hasHealSelections
-                          ? "Select at least one issue to Auto Heal All"
+                        : !allHealableRowsSelected
+                          ? "Use Select All to enable Auto Heal All"
                           : "Deploy all goals mapped to every selected issue"
                   }
                   onClick={() => {
-                    if (!gtmConfigured) {
+                    if (!deployConfigured) {
                       setGtmDialogOpen(true)
                       return
                     }
@@ -2694,12 +3111,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 >
                   Auto Heal All
                 </Button>
-                {gtmConfigured && hasHealSelections ? (
+                {deployConfigured && allHealableRowsSelected ? (
                   <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
                 ) : null}
               </div>
             )}
           </div>
+
+          {urlGroups.length > 0 ? (
+            <AuditResultsFiltersPanel
+              filters={rowFilters}
+              onChange={setRowFilters}
+              interactionTypes={rowFilterMeta.interactionTypes}
+              healUsers={rowFilterMeta.healUsers}
+              summary={rowFilterMeta.summary}
+            />
+          ) : null}
 
           {urlGroups.length === 0 && (
             <div className="text-sm text-gray-500">No issues found across URLs.</div>
@@ -2749,34 +3176,27 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 </div>
               <div className="text-sm text-gray-500">
                 {(() => {
-                  const allCats = ug.allCategories || []
-                  // Match table row count: omit INFO iterations; apply same Johari filter as the scenario list.
-                  const allRowsUnfiltered = allCats.flatMap((c: any) =>
-                    (c.iterations || []).map((it: any) => ({ status: it.status }))
+                  const url = String(ug.url || "")
+                  const allRows = filterAuditTableRows(
+                    buildUrlGroupTableRows(
+                      ug,
+                      johariFilter,
+                      goalMetrics,
+                      resolvedAuditType
+                    ),
+                    rowFilters,
+                    healRecords,
+                    url
                   )
-                  const allRowsNoInfo = allRowsUnfiltered.filter(
-                    (r: any) => String(r?.status || "").toUpperCase() !== "INFO"
-                  )
-                  const allRows =
-                    johariFilter === "all"
-                      ? allRowsNoInfo
-                      : allRowsNoInfo.filter((r: any) => {
-                          const status = String(r.status || "").toUpperCase()
-                          if (johariFilter === "open") return status === "PASS"
-                          if (johariFilter === "blind") return status === "WARN"
-                          if (johariFilter === "hiddenUnknown") return status === "FAIL"
-                          if (johariFilter === "orphan") return status === "ORPHAN"
-                          return true
-                        })
                   const totalScenarios = allRows.length
                   const failScenarios = allRows.filter(
-                    (r: any) => String(r?.status || "").toUpperCase() === "FAIL"
+                    (r) => String(r?.status || "").toUpperCase() === "FAIL"
                   ).length
                   const warnScenarios = allRows.filter(
-                    (r: any) => String(r?.status || "").toUpperCase() === "WARN"
+                    (r) => String(r?.status || "").toUpperCase() === "WARN"
                   ).length
                   const orphanScenarios = allRows.filter(
-                    (r: any) => String(r?.status || "").toUpperCase() === "ORPHAN"
+                    (r) => String(r?.status || "").toUpperCase() === "ORPHAN"
                   ).length
                   const parts = [`${totalScenarios} scenario(s)`]
                   if (johariFilter === "blind") {
@@ -2820,57 +3240,33 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[180px]">Technical Fix</th>
                             <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">Select</th>
                             <th
-                              className={`px-2 py-2 text-left text-xs font-semibold w-[96px] ${
-                                gtmConfigured ? "text-gray-600" : "text-gray-400"
+                              className={`px-2 py-2 text-left text-xs font-semibold min-w-[180px] ${
+                                deployConfigured ? "text-gray-600" : "text-gray-400"
                               }`}
-                              title={!gtmConfigured ? autoHealGtmDisabledTitle : undefined}
+                              title={!deployConfigured ? healConnectDisabledTitle : undefined}
                             >
                               Auto Heal
+                            </th>
+                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[150px]">
+                              Heal Status
                             </th>
                           </tr>
                         </thead>
                         <tbody>
                           {(() => {
-                            const allRowsUnfiltered = (ug.allCategories || []).flatMap((cat: any) =>
-                              (cat.iterations || []).map((it: any, idx: number) => ({
-                                key: buildIssueRowKey(
-                                  cat.category,
-                                  it.scenario_id,
-                                  it.scenario_title,
-                                  idx
-                                ),
-                                iterationIndex: idx,
-                                category: cat.category,
-                                scenario_id: it.scenario_id,
-                                scenario_title: it.scenario_title,
-                                status: it.status,
-                                details: getMistrackedDetailDisplay(
-                                  it.scenario_id,
-                                  it.ui_details,
-                                  it.details,
-                                  it.recommendation,
-                                  it.status
-                                ),
-                                raw_details: (it.details || '').toString(),
-                                evidence: Array.isArray(it.evidence) ? it.evidence : [],
-                                recommendation: (it.recommendation || '').toString(),
-                              }))
+                            const url = String(ug.url || "")
+                            const allRowsUnfiltered = buildUrlGroupTableRows(
+                              ug,
+                              johariFilter,
+                              goalMetrics,
+                              resolvedAuditType
                             )
-                            const allRowsNoInfo = allRowsUnfiltered.filter(
-                              (r: any) => String(r?.status || "").toUpperCase() !== "INFO"
+                            const allRows = filterAuditTableRows(
+                              allRowsUnfiltered,
+                              rowFilters,
+                              healRecords,
+                              url
                             )
-
-                            const allRows =
-                              johariFilter === "all"
-                                ? allRowsNoInfo
-                                : allRowsNoInfo.filter((r: any) => {
-                                    const status = String(r.status || "").toUpperCase()
-                                    if (johariFilter === "open") return status === "PASS"
-                                    if (johariFilter === "blind") return status === "WARN"
-                                    if (johariFilter === "hiddenUnknown") return status === "FAIL"
-                                    if (johariFilter === "orphan") return status === "ORPHAN"
-                                    return true
-                                  })
 
                             const currentPage = Math.max(1, scenarioPageByUrl[ug.url] || 1)
                             const totalPages = Math.max(1, Math.ceil(allRows.length / ISSUE_LIST_SCENARIO_PAGE_SIZE))
@@ -2881,6 +3277,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
                             return (
                               <>
+                                {allRows.length === 0 ? (
+                                  <tr>
+                                    <td colSpan={9} className="px-4 py-6 text-center text-sm text-gray-500">
+                                      {allRowsUnfiltered.length === 0
+                                        ? "No scenario rows found for this URL."
+                                        : "No rows match the current filters."}
+                                    </td>
+                                  </tr>
+                                ) : null}
                                 {pageRows.map((row: any, rIdx: number) => {
                               {/* const impact = getScenarioImpact(
                                 row.category,
@@ -3071,11 +3476,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         type="checkbox"
                                         className="h-4 w-4 disabled:cursor-not-allowed disabled:opacity-50"
                                         aria-label="Select issue"
-                                        disabled={!gtmConfigured}
-                                        title={!gtmConfigured ? autoHealGtmDisabledTitle : undefined}
+                                        disabled={!deployConfigured}
+                                        title={!deployConfigured ? healConnectDisabledTitle : undefined}
                                         checked={!!selectedIssuesByUrl[ug.url]?.[rowKey]}
                                         onChange={(e) => {
-                                          if (!gtmConfigured) return
+                                          if (!deployConfigured) return
                                           const checked = e.target.checked
                                           const url = String(ug?.url || "")
                                           if (!url) return
@@ -3103,65 +3508,127 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   </td>
                                   <td className="px-4 py-3 align-top">
                                     {showHealNow ? (
-                                      <Button
-                                        type="button"
-                                        size="sm"
-                                        variant="outline"
-                                        className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap disabled:opacity-50 ${
-                                          !gtmConfigured ? "opacity-50 cursor-not-allowed" : ""
-                                        }`}
-                                        disabled={
-                                          gtmConfigured &&
-                                          (!projectId || !selectedIssuesByUrl[ug.url]?.[rowKey])
-                                        }
-                                        title={
-                                          !gtmConfigured
-                                            ? autoHealGtmDisabledTitle
-                                            : !projectId
-                                              ? "Project is required"
-                                              : !selectedIssuesByUrl[ug.url]?.[rowKey]
-                                                ? "Select the checkbox in this row to enable Auto Heal Now"
-                                                : `Open goals for this issue category: ${row.category || "—"}`
-                                        }
-                                        onClick={() => {
-                                          if (!gtmConfigured) {
-                                            setGtmDialogOpen(true)
-                                            return
-                                          }
-                                          if (
-                                            !projectId ||
-                                            !selectedIssuesByUrl[ug.url]?.[rowKey]
-                                          ) {
-                                            return
-                                          }
-                                          const rowForHeal = {
-                                            category: row.category,
-                                            scenario_id: row.scenario_id,
-                                            scenario_title: row.scenario_title,
-                                            details: row.raw_details || row.details,
-                                            status: row.status,
-                                            evidence: row.evidence,
-                                            recommendation: row.recommendation,
-                                          }
-                                          openHealConfirm(
-                                            ug.url,
-                                            [row.category].filter(Boolean),
-                                            [rowForHeal]
+                                      (() => {
+                                        const healStorageKey = healRecordStorageKey(
+                                          ug.url,
+                                          rowKey
+                                        )
+                                        const healRecord = healRecords[healStorageKey]
+                                        const rowSelected =
+                                          !!selectedIssuesByUrl[ug.url]?.[rowKey]
+                                        const showRollback =
+                                          !!healRecord?.implementationId &&
+                                          !healRecord.rolledBack &&
+                                          deployPlatform === "gtm"
+
+                                        if (showRollback) {
+                                          return (
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap border-amber-200 text-amber-800 hover:bg-amber-50 disabled:opacity-50 ${
+                                                !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
+                                              }`}
+                                              disabled={
+                                                rollingBackRowKey === healStorageKey ||
+                                                (deployConfigured &&
+                                                  (!projectId || !rowSelected))
+                                              }
+                                              title={
+                                                !deployConfigured
+                                                  ? healConnectDisabledTitle
+                                                  : !projectId
+                                                    ? "Project is required"
+                                                    : !rowSelected
+                                                      ? "Select the checkbox in this row to enable Roll Back"
+                                                      : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
+                                              }
+                                              onClick={() => {
+                                                if (
+                                                  !deployConfigured ||
+                                                  !projectId ||
+                                                  !rowSelected
+                                                ) {
+                                                  return
+                                                }
+                                                openRollbackConfirm(healStorageKey)
+                                              }}
+                                            >
+                                              {rollingBackRowKey === healStorageKey
+                                                ? "Rolling back…"
+                                                : "Roll Back"}
+                                            </Button>
                                           )
-                                        }}
-                                      >
-                                        Auto Heal Now
-                                      </Button>
+                                        }
+
+                                        return (
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap disabled:opacity-50 ${
+                                              !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
+                                            }`}
+                                            disabled={
+                                              deployConfigured &&
+                                              (!projectId || !rowSelected)
+                                            }
+                                            title={
+                                              !deployConfigured
+                                                ? healConnectDisabledTitle
+                                                : !projectId
+                                                  ? "Project is required"
+                                                  : !rowSelected
+                                                    ? "Select the checkbox in this row to enable Auto Heal Now"
+                                                    : `Open goals for this issue category: ${row.category || "—"}`
+                                            }
+                                            onClick={() => {
+                                              if (!deployConfigured) {
+                                                setGtmDialogOpen(true)
+                                                return
+                                              }
+                                              if (!projectId || !rowSelected) {
+                                                return
+                                              }
+                                              const rowForHeal = {
+                                                category: row.category,
+                                                scenario_id: row.scenario_id,
+                                                scenario_title: row.scenario_title,
+                                                details: row.raw_details || row.details,
+                                                status: row.status,
+                                                evidence: row.evidence,
+                                                recommendation: row.recommendation,
+                                              }
+                                              openHealConfirm(
+                                                ug.url,
+                                                [row.category].filter(Boolean),
+                                                [rowForHeal],
+                                                {
+                                                  rowKeys: [healStorageKey],
+                                                }
+                                              )
+                                            }}
+                                          >
+                                            Auto Heal Now
+                                          </Button>
+                                        )
+                                      })()
                                     ) : (
                                       <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
                                     )}
+                                  </td>
+                                  <td className="px-2 py-3 align-top">
+                                    <AuditHealStatusCell
+                                      events={healRecords[healRecordStorageKey(ug.url, rowKey)]?.history || []}
+                                    />
                                   </td>
                                 </tr>
                               )
                                 })}
                                 {allRows.length > ISSUE_LIST_SCENARIO_PAGE_SIZE && (
                                   <tr>
-                                    <td colSpan={8} className="px-4 py-3">
+                                    <td colSpan={9} className="px-4 py-3">
                                       <div className="flex items-center justify-between text-xs text-gray-500">
                                         <span>
                                           Showing {Math.min(start + 1, allRows.length)}–{Math.min(end, allRows.length)} of {allRows.length} scenarios

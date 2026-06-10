@@ -58,7 +58,7 @@ class ActivityLogDB(SQLModel, table=True):
     actor_user_id: Optional[int] = Field(default=None, foreign_key="users.id", index=True)
     actor_email: Optional[str] = Field(default=None, max_length=255, index=True)
 
-    category: str = Field(max_length=50, index=True)  # auth | user | project | deploy | validate | integration
+    category: str = Field(max_length=50, index=True)  # auth | user | project | audit | deploy | validate | integration
     action: str = Field(max_length=80, index=True)  # stable action code (e.g., AUTH_LOGIN, PROJECT_CREATE)
     description: str = Field(max_length=500, index=True)
 
