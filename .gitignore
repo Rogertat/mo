@@ -41,9 +41,9 @@ backend/logs/system/adobe_aep_integration.jsonl
 # OS files
 .DS_Store
 Thumbs.db
-backend/__pycache__/*
-backend/__pycache__/*
-backend/routers/__pycache__/*
-backend/services/__pycache__/*
-backend/tests/__pycache__/*
-backend/venv1/*
+
+# Virtual environments
+backend/venv/
+backend/venv1/
+.venv/
+backend/venv/*
