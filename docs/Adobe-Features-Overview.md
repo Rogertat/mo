@@ -1,10 +1,14 @@
 # Adobe Analytics Platform Features — Overview
 
-**Version:** 1.0.0  
+**Version:** 1.2.0  
 **Date:** 2026-06-11  
 **Status:** Active  
 
-This document is the entry point for Adobe-related features in Accelerator XDR. Adobe is exposed in the product as **Diagnostics** (audit) today; **Auto-Heal** (automated remediation via Adobe Launch or AEP Web SDK) has partial backend/frontend code but is not at parity with GTM Auto-Heal.
+This document is the entry point for Adobe-related features in Accelerator XDR.
+
+**Adobe Auto-Heal goal:** Detect tracking issues on pages → deploy Adobe fixes → verify on the same pages → improve health score. The implementation differs from GTM (Launch rules vs GTM tags), but the **outcome** is the same.
+
+> **Priority:** **Adobe Launch first.** Close the detect → plan → fix → verify → score loop for `adobe_launch` before AEP Web SDK Auto-Heal. See [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md).
 
 ---
 
@@ -12,8 +16,31 @@ This document is the entry point for Adobe-related features in Accelerator XDR. 
 
 | Module | Status | Purpose | Detailed doc |
 |--------|--------|---------|--------------|
-| **1. Adobe Analytics Diagnostics** | **Production** | Playwright audit of Adobe Launch / AppMeasurement / AEP Web SDK | [Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md) |
-| **2. Adobe Auto-Heal** | **Partial / design** | Map audit issues → XDR goals → deploy Adobe tags | [Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md) |
+| **0. Adobe Launch Priority** | **Active** | Launch-first roadmap, gaps, and manual workflow | [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md) |
+| **1. Adobe Analytics Diagnostics** | **Production** | Detect issues on live pages (Phase 1 of outcome loop) | [Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md) |
+| **2. Adobe Auto-Heal** | **Partial (Launch)** | Plan, fix, verify, and score improvement (Phases 2–5) | [Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md) |
+
+---
+
+## The Outcome Loop
+
+```mermaid
+flowchart LR
+  A[1. Detect] --> B[2. Plan]
+  B --> C[3. Fix]
+  C --> D[4. Verify]
+  D --> E[5. Score improves]
+```
+
+| Phase | Module | Status |
+|-------|--------|--------|
+| 1. Detect | Diagnostics | **Live** |
+| 2. Plan | Auto-Heal | Partial (goal mapping yes; scenario plan no) |
+| 3. Fix | Auto-Heal | Partial (full deploy yes; scoped deploy no) |
+| 4. Verify | Auto-Heal | Manual re-audit only |
+| 5. Score | Diagnostics + heal record | Manual compare only |
+
+See [Adobe-Auto-Heal.md §2–7](./Adobe-Auto-Heal.md) for full phase documentation.
 
 ---
 
@@ -24,7 +51,9 @@ This document is the entry point for Adobe-related features in Accelerator XDR. 
 | Adobe Launch | `adobe_launch` | `launch` | `AdvancedAnalyticsAuditEngine` |
 | AEP Web SDK | `aep_websdk` | `aep_websdk` | `AepWebSdkAuditEngine` |
 
-GTM audits use a separate engine and are documented in [GTM-Features-Overview.md](./GTM-Features-Overview.md).
+**Implementation priority:** Launch (`adobe_launch`) — diagnostics live, Auto-Heal partial. AEP Web SDK diagnostics live; Auto-Heal deferred until Launch loop is closed. See [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md).
+
+GTM audits are documented in [GTM-Features-Overview.md](./GTM-Features-Overview.md).
 
 ---
 
@@ -32,39 +61,59 @@ GTM audits use a separate engine and are documented in [GTM-Features-Overview.md
 
 ```mermaid
 flowchart TB
-  subgraph Diagnostics["1. Adobe Analytics Diagnostics (live)"]
-    D1[Audit Page UI] --> D2[ComprehensiveAuditService]
+  subgraph Diagnostics["1. Detect (live)"]
+    D1[Audit Page] --> D2[ComprehensiveAuditService]
     D2 --> D3{audit_type}
     D3 -->|launch| D4[AdvancedAnalyticsAuditEngine]
     D3 -->|aep_websdk| D5[AepWebSdkAuditEngine]
-    D4 --> D6[Playwright: beacons, Launch, CTA, forms, scroll]
+    D4 --> D6[Scenarios + health score]
     D5 --> D6
-    D6 --> D7[Scenario results in DB]
   end
 
-  subgraph AutoHeal["2. Adobe Auto-Heal (partial)"]
-    H1[Audit Results: FAIL/WARN rows] --> H2[runAuditAutoHealDeploy]
-    H2 --> H3[Map categories → goals → KPIs]
-    H3 --> H4[saveProjectCompleteDetails]
-    H4 --> H5[triggerDynamicImplementation / trigger-implementation]
-    H5 --> H6[autotag_main.execute_implementation]
-    H6 --> H7[Adobe Reactor API / AEP Schema API]
+  subgraph AutoHeal["2–5. Plan / Fix / Verify / Score (partial)"]
+    H1[Audit Results FAIL/WARN] --> H2[Plan from goals + scenario_ids]
+    H2 --> H3[autotag_main → Reactor / AEP APIs]
+    H3 --> H4[Re-audit same URLs]
+    H4 --> H5[Health score delta]
   end
 
-  D7 --> H1
+  D6 --> H1
 ```
 
 ---
 
-## End-to-End User Journey (Today)
+## End-to-End User Journey
 
-| Step | Module | User action | System outcome |
-|------|--------|-------------|----------------|
-| 1 | Diagnostics | Run Adobe Launch or AEP Web SDK audit | FAIL/WARN/PASS scenario rows |
-| 2 | Diagnostics | Review Audit Results, export Excel | Weighted health score, category breakdown |
-| 3 | Auto-Heal | Connect Adobe Launch / AEP (optional) | Config saved in `AutotagConfigureDB` |
-| 4 | Auto-Heal | Select issues → Auto Heal Now | **Partial:** deploy may start but heal records/rollback not wired like GTM |
-| 5 | Diagnostics | Re-run audit | Verify fixes manually |
+### Today
+
+| Step | Action | Outcome |
+|------|--------|---------|
+| 1 | Run Adobe audit | FAIL/WARN scenarios + health score |
+| 2 | Review Audit Results | Identify issues |
+| 3 | (Optional) Connect Adobe | Saved in `AutotagConfigureDB` |
+| 4 | Auto Heal Now | Full deploy may start; no auto verify |
+| 5 | Manually re-run audit | User confirms if fixed |
+
+### Target
+
+| Step | Action | Outcome |
+|------|--------|---------|
+| 1 | Run Adobe audit | Baseline score + failing scenarios |
+| 2 | Select issues → Auto Heal | Scoped deploy to existing property |
+| 3 | Auto verify | Re-audit healed URLs |
+| 4 | UI updates | **Healed ✓ Verified**, score 52 → 71 |
+| 5 | (Optional) Rollback | Revert Launch changes if verify fails |
+
+---
+
+## Adobe vs GTM (same outcome)
+
+| | GTM | Adobe |
+|---|-----|-------|
+| Detect | GA4 hits + GTM presence | `/b/ss/` or alloy XDM |
+| Fix | GTM tags/triggers publish | Launch rules/library publish |
+| Verify | Re-audit scenarios | Same engine, same URLs |
+| Score | PRD weighted | Same PRD weighted |
 
 ---
 
@@ -74,46 +123,44 @@ flowchart TB
 
 | File | Role |
 |------|------|
-| `frontend/app/audit/page.tsx` | Audit type selection (`adobe_launch`, `aep_websdk`) |
-| `frontend/components/audit-results-real.tsx` | Results UI, heal selection, connect deploy |
-| `frontend/components/auto-tag-configure-form.tsx` | Adobe IMS credentials and property setup |
-| `frontend/lib/audit-auto-heal-service.ts` | Auto-Heal orchestration (Adobe path uses `triggerDynamicImplementation`) |
-| `frontend/lib/audit-deploy-connection.ts` | `isAdobeLaunchConfigurationSaved`, `isAepWebSdkConfigurationSaved` |
-| `frontend/lib/audit-deploy-credentials.ts` | Build credentials + XDR config for deploy |
-| `frontend/lib/constants/audit-to-goal-mapping.ts` | Shared category → goal mapping (also used by GTM heal) |
+| `frontend/app/audit/page.tsx` | Audit type selection |
+| `frontend/components/audit-results-real.tsx` | Results, heal selection, connect |
+| `frontend/lib/audit-auto-heal-service.ts` | Heal orchestration |
+| `frontend/lib/audit-deploy-connection.ts` | Adobe config saved checks |
+| `frontend/lib/constants/audit-to-goal-mapping.ts` | Category → goal mapping |
 
 ### Backend
 
 | File | Role |
 |------|------|
-| `backend/services/comprehensive_audit_service.py` | Audit orchestration, engine routing, live persist |
-| `backend/services/advanced_analytics_audit_engine.py` | Adobe Launch / AppMeasurement diagnostics |
-| `backend/services/aep_websdk_audit_engine.py` | AEP Web SDK (`alloy`) diagnostics |
-| `backend/services/form_tracking_engine.py` | Form beacon analysis (Adobe + AEP) |
-| `backend/services/cta_tracking_engine.py` | CTA click analysis |
-| `backend/services/scroll_depth_analyzer.py` | Scroll depth (Adobe AA + Web SDK modes) |
-| `backend/services/page404_tracking_engine.py` | 404 page tagging |
-| `backend/autotag_main.py` | Adobe Launch / AEP implementation engine |
-| `backend/routers/autotag_routes.py` | Configure, `dynamic-implementations`, `trigger-implementation` |
+| `backend/services/advanced_analytics_audit_engine.py` | Launch diagnostics |
+| `backend/services/aep_websdk_audit_engine.py` | AEP Web SDK diagnostics |
+| `backend/autotag_main.py` | Launch / AEP deploy engine |
+| `backend/routers/autotag_routes.py` | Configure, dynamic-implementations |
 
 ---
 
-## Diagnostics vs Auto-Heal
+## Capability Matrix
 
-| Capability | Adobe Diagnostics | Adobe Auto-Heal (current) | Adobe Auto-Heal (target — see design doc) |
-|------------|--------------------|-----------------------------|-------------------------------------------|
-| Read live site | Yes | — | — |
-| Adobe API writes | No | Partial (full property deploy) | Scoped rule/element deploy |
-| Issue → goal mapping | — | Yes (shared with GTM) | Yes |
-| Heal records in UI | — | No (GTM only) | Yes |
-| Rollback | — | No | Yes (manifest-based) |
-| Progress polling | Live audit stream | Yes (`implementation-status`) | Yes |
+| Capability | Diagnostics | Auto-Heal today | Auto-Heal target |
+|------------|-------------|-----------------|------------------|
+| Read live pages | Yes | — | — |
+| Identify issues (scenarios) | Yes | Uses audit output | Same |
+| Map to XDR goals | — | Yes | Yes |
+| Scoped fix by scenario | — | No | Yes |
+| Adobe API deploy | — | Full XDR | Scoped rules/elements |
+| Auto re-audit verify | — | No | Yes |
+| Health score delta | Yes (per audit) | No | Yes (on heal record) |
+| Heal status in UI | — | No (GTM only) | Yes |
+| Site prerequisite validation (Launch) | — | **Yes** (4 checks + popup) | Yes |
+| Rollback | — | No | Optional |
 
 ---
 
 ## Related Documentation
 
-- [GTM-Features-Overview.md](./GTM-Features-Overview.md) — GTM audit + GTM Auto-Heal (reference implementation)
-- [TAD-Updated.md](./TAD-Updated.md) — Platform architecture §3.4–3.5
-- [../md-files/Adobe-Autotag.md](../md-files/Adobe-Autotag.md) — Auto-Tag product concept
-- [../md-files/Adobe-Autotag-Technical-Architecture.md](../md-files/Adobe-Autotag-Technical-Architecture.md) — Adobe Launch integration architecture
+- [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md) — **Launch-first** roadmap, gaps, manual workflow
+- [Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md) — Full outcome loop (detect → plan → fix → verify → score)
+- [Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md) — Phase 1 detail
+- [GTM-Features-Overview.md](./GTM-Features-Overview.md) — GTM equivalent
+- [TAD-Updated.md](./TAD-Updated.md) — Platform architecture

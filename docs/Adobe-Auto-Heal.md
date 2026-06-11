@@ -1,322 +1,409 @@
 # Module 2: Adobe Auto-Heal
 
-**Version:** 1.0.0  
+**Version:** 1.2.0  
 **Date:** 2026-06-11  
 **Parent:** [Adobe-Features-Overview.md](./Adobe-Features-Overview.md)
+
+> **Launch first:** This module is being delivered **Adobe Launch before AEP Web SDK**. P0–P4 below apply to `adobe_launch` only; AEP scoped heal is P6+. See [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md) for gaps, prerequisites, issue→fix mapping, and manual workflow.
 
 ---
 
 ## 1. Overview and Purpose
 
-**Adobe Auto-Heal** is the remediation loop that turns diagnostic FAIL/WARN rows into deployed Adobe tracking configuration (Launch rules, data elements, extensions — or AEP schemas/datasets for Web SDK).
+**Adobe Auto-Heal** closes the loop from audit findings to verified tracking improvements on live pages. The **final outcome** is the same as GTM Auto-Heal:
+
+1. **Detect** tracking issues on pages  
+2. **Fix** them by deploying the right Adobe configuration  
+3. **Verify** fixes by re-checking the same pages  
+4. **Improve** the weighted health score automatically  
+
+Adobe uses a **different implementation** than GTM (Launch rules / data elements / library publish, or AEP schema + alloy — not GTM tags). The mechanism differs; the result does not.
 
 ### Current product state
 
+| Outcome step | Status |
+|--------------|--------|
+| **Detect** | Production — [Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md) |
+| **Plan** | Partial — category → goal mapping exists; per-scenario deploy plan not built |
+| **Fix** | Partial — `autotag_main.execute_implementation()` deploys full XDR; not scoped to selected issues |
+| **Verify** | Manual — user re-runs audit; no automated post-heal check |
+| **Score delta** | Manual — compare audits; no before/after stored on heal record |
+
 | Area | Status |
 |------|--------|
-| **Diagnostics** | Production-ready ([Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md)) |
-| **Adobe connection UI** | Available via `AutoTagConfigureForm` (`adobe` / `websdk` deploy options) |
-| **Heal orchestration (frontend)** | `runAuditAutoHealDeploy()` supports Adobe Launch and AEP Web SDK |
-| **Deploy engine (backend)** | `autotag_main.execute_implementation()` — full property/AEP flow |
-| **Heal records + rollback UI** | **GTM only** today (`deployPlatform === "gtm"` gates) |
-| **Scoped heal context** | **GTM only** (`heal_context` on trigger); Adobe deploys full XDR config |
-| **Audit → Adobe entity mapping** | Shared goal mapping; no per-scenario deploy manifest |
-
-**In practice:** Adobe supports **Diagnostics** end-to-end. Auto-Heal **code paths exist** but are not at GTM parity. The sections below document **what works today** and a **target design** to reach GTM-level Auto-Heal.
-
-**Purpose (target):** From Audit Results, select failed scenarios → automatically create or update only the Launch rules / data elements (or AEP XDM fields) needed to fix those issues — without manual Reactor work.
+| Adobe connection UI | `AutoTagConfigureForm` (`adobe` / `websdk`) |
+| Heal orchestration | `runAuditAutoHealDeploy()` → `triggerDynamicImplementation` |
+| Heal records in UI | GTM only today (`deployPlatform === "gtm"`) |
+| Rollback | Not implemented for Adobe |
 
 ---
 
-## 2. End-to-End Functionality Flow
+## 2. The Outcome Loop
 
-### 2A. Current flow (as implemented)
-
-```
-Audit Results UI
-    │
-    ├─ User selects FAIL/WARN rows
-    ├─ deployPlatform = adobe_launch | aep_websdk (from audit type)
-    │
-    ▼
-openHealConfirm() → pendingHeal { categories, issueTypes, rowKeys }
-    │
-    ├─ [Gate] isAdobeLaunchConfigurationSaved() | isAepWebSdkConfigurationSaved()
-    │      No  → AutoTagConfigureForm (Connect Adobe Launch / AEP)
-    │
-    ▼
-runAuditAutoHealDeploy()
-    │
-    ├─ 1. getGoalNamesFromAuditCategories(categories)
-    ├─ 2. Load industry goals → KPIs → relationships
-    ├─ 3. Filter metrics by issueTypes (metricMatchesAuditIssueTypes)
-    ├─ 4. saveProjectCompleteDetailsAction() → ProjectCompleteDetailsDB
-    ├─ 5. getAutotagByProject() → latest AutotagConfigureDB
-    ├─ 6. updateConfigDirect() — sync credentials + XDR to config
-    └─ 7. triggerDynamicImplementation()  → POST /dynamic-implementations
-              │
-              ▼
-         execute_autotag_implementation_with_db_update()
-              │
-              ▼
-         autotag_main.execute_implementation()
-              ├── Adobe Launch: auth → property → extensions → data elements → rules → environments
-              └── AEP Web SDK: auth → tenant → datatypes → field group → schema → dataset
-    │
-    ▼
-GtmDeployProgressDialog (generic) polls GET /implementation-status/{id}
-    │
-    ▼
-handleDeployComplete() — **skips heal records when deployPlatform ≠ gtm**
+```mermaid
+flowchart LR
+  A[1. Detect] --> B[2. Plan]
+  B --> C[3. Fix]
+  C --> D[4. Verify]
+  D --> E[5. Score improves]
+  E -.->|optional rollback| C
 ```
 
-### 2B. Target flow (design — GTM parity)
+| Phase | Question answered | Adobe mechanism | GTM mechanism (for comparison) |
+|-------|-------------------|-----------------|------------------------------|
+| **Detect** | What is wrong? | Playwright + `/b/ss/` or alloy `/ee` XDM | Playwright + GA4 hits |
+| **Plan** | What to deploy? | Rules + data elements from XDR + `scenario_ids` | Tags + triggers from goals |
+| **Fix** | Make tracking fire | Library build + publish to environment | GTM version publish |
+| **Verify** | Did it work? | Re-audit same URLs / scenarios | Same |
+| **Score** | Did we improve? | Same PRD weighted formula | Same |
 
-```
-Audit Results → runAuditAutoHealDeploy()
-    │
-    ▼
-POST /api/autotag/adobe/trigger-implementation   (new dedicated endpoint)
-    body: {
-      config_id, project_id,
-      issue_types, categories, deploy_all_goals, row_keys,
-      audit_type: "launch" | "aep_websdk",
-      scenario_ids: ["form_tracking_start", ...]   // NEW
-    }
-    │
-    ▼
-Background: execute_scoped_adobe_heal(implementation_id, config_id, heal_context)
-    │
-    ├─ Load ProjectCompleteDetails + existing property_id from config
-    ├─ build_adobe_deploy_plan(heal_context) → rules/elements OR AEP modules only
-    ├─ Upsert Reactor rules/DEs (Launch) OR patch AEP artifacts (Web SDK)
-    ├─ Create library + build (Launch) OR validate dataset (AEP)
-    ├─ Record adobe_deploy_manifest (created/updated entity IDs)
-    └─ Publish / approve (environment-specific)
-    │
-    ▼
-UI: saveHealRecordsForBatch() for Adobe + rollback via manifest
-```
+**Site prerequisite (both platforms):** The page must load the tag manager (Launch/alloy or GTM) and push a **data layer** (or XDM-compatible object). Auto-Heal fixes **Adobe configuration**; it does not edit the CMS HTML unless embed guidance is provided as a separate step.
 
 ---
 
-## 3. Operations and Execution Process
+## 3. Phase 1 — Detect Issues (production)
 
-### 3.1 Shared heal selection (works today)
+Diagnostics is documented in [Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md). Summary:
 
-Same as GTM — from `audit-results-real.tsx`:
+1. User runs **Adobe Launch** or **AEP Web SDK** audit on one or more URLs.
+2. Playwright captures beacons, scripts, and interaction evidence.
+3. Interaction engines test forms, CTAs, scroll, and 404 pages.
+4. Each check becomes a **scenario** (`scenario_id`, PASS/WARN/FAIL, evidence, recommendation).
+5. Scenarios roll into **PRD categories** and a **weighted health score**.
 
-| Operation | Behavior |
-|-----------|----------|
-| Row eligibility | FAIL/WARN only (`isHealableAuditStatus`) |
-| Category → goal | `AUDIT_CATEGORY_TO_GOAL_MAPPING` |
-| Issue type → metrics | `AUDIT_ISSUE_TYPE_TO_METRIC_PATTERNS` |
-| Bulk heal | Toolbar **Auto Heal Now** with `deployAllGoals: true` |
+**Heal input:** FAIL/WARN rows on Audit Results (e.g. `form_tracking_start`, `button_click_tracking`, `aep_page_view`).
 
-### 3.2 Adobe Launch deploy (backend — full deploy today)
+---
 
-`execute_implementation()` steps when **not** AEP Web SDK:
+## 4. Phase 2 — Plan Fixes
 
-| Step | ID | Adobe API action |
-|------|-----|----------------|
-| 1 | `auth` | IMS JWT → access token |
-| 2 | `property` | Create Launch property (`reactor.adobe.io`) |
-| 3 | `extensions` | Analytics, Common Plugins, Client Data Layer |
-| 4 | `data_elements` | From XDR dimensions / data layer paths |
-| 5 | `rules` | From XDR metrics/events (pageload, click, custom) |
-| 6 | `environments` | Dev / staging / prod embed codes |
+When the user selects issues and clicks **Auto Heal Now**:
 
-Naming conventions (from `autotag_main.py`):
+### 4.1 Map audit → business goals (implemented)
 
-- Properties: `{auto-increment}|{domain}|{platform}`
+From `audit-to-goal-mapping.ts`:
+
+```
+Audit category "Form & Engagement Tracking Audit"
+  → industry goal (form/conversion)
+  → KPIs / metrics / events / data_layer_path from Define Goals
+```
+
+`issueTypes` (Form, Button/CTA, Scroll depth, …) filter metrics via `metricMatchesAuditIssueTypes()` unless `deployAllGoals: true`.
+
+### 4.2 Map scenarios → Adobe artifacts (target)
+
+| Diagnostic signal | Fixed when page shows | Launch action | AEP Web SDK action |
+|-------------------|----------------------|---------------|-------------------|
+| No beacons / page load | Page load beacon or page view XDM | Page Load rule + Analytics extension | alloy `sendEvent` page view |
+| Form start missing | Form start in beacon/XDM | Focus/click rule + eVar/event from data layer | Form datatype + `formStart` in rule |
+| CTA not tracked | Click with link/CTA context | Click rule + eVars | `web.webInteraction` XDM |
+| Scroll depth missing | Milestone scroll events | Scroll plugin + rules 25/50/75/100% | Scroll events in XDM |
+| 404 not tracked | Event on error page | Conditional page load rule | 404 `sendEvent` |
+| Missing RSID | Correct suite in beacon | Analytics extension RSID config | Datastream ID in alloy config |
+| Duplicate beacons | Single fire per action | Rule conditions / dedupe | Dedupe alloy send rules |
+| No Launch on page | Launch script loads | **Embed guidance** + property/env setup | alloy embed via Launch |
+
+### 4.3 Heal plan object (target)
+
+```json
+{
+  "urls": ["https://site.com/apply"],
+  "scenario_ids": ["form_tracking_start"],
+  "issue_types": ["Form"],
+  "property_id": "PR...",
+  "actions": [
+    { "type": "data_element", "path": "form.name" },
+    { "type": "rule", "trigger": "click", "event": "formStart" },
+    { "type": "library_build", "environment": "staging" }
+  ]
+}
+```
+
+Built by `build_adobe_deploy_plan(project_data, heal_context)` filtering `autotag_service.extract_rules()` and `extract_data_elements()`.
+
+---
+
+## 5. Phase 3 — Fix Issues (deploy)
+
+### 5.1 Adobe Launch fix pipeline (target)
+
+```mermaid
+sequenceDiagram
+  participant UI as Audit Results
+  participant API as Auto-Heal API
+  participant AT as autotag_main
+  participant IMS as Adobe IMS
+  participant RX as Reactor API
+
+  UI->>API: Heal selected issues
+  API->>AT: execute_scoped_adobe_heal()
+  AT->>IMS: Access token
+  AT->>RX: Ensure extensions (Analytics, Plugins, Data Layer)
+  AT->>RX: Create/update data elements
+  AT->>RX: Create/update rules (scoped by plan)
+  AT->>RX: Create library + build
+  AT->>RX: Publish to staging or prod
+  AT-->>UI: implementation_id + manifest
+```
+
+| Issue type | Launch actions |
+|------------|----------------|
+| Page load / presence | Analytics extension; Page Load rule (pageName, eVars); RSIDs |
+| Form | Data elements for `form.*`; rules on focus/click/submit |
+| CTA | Click rules; link tracking; CTA eVars |
+| Scroll | Common Analytics Plugins; scroll reach events |
+| 404 | Rule on URL/title match; custom event |
+
+After **library build + publish**, the live site picks up changes on next page load (per environment).
+
+**Naming conventions** (`autotag_main.py`):
+
 - Rules: `{auto-increment}|{event_scope}|{event_trigger_type}|Adobe Analytics|{event_name}`
 - Data elements: `{auto-increment}|{evar_scope}|{dimension_name}`
 
-### 3.3 AEP Web SDK deploy (backend — full deploy today)
+### 5.2 AEP Web SDK fix pipeline (target)
 
-| Step | ID | AEP API action |
-|------|-----|----------------|
-| 1 | `auth` | IMS token |
-| 2 | `tenant_id` | Schema registry tenant |
-| 3 | `datatypes` | Form / search / webInteraction modules from goals |
-| 4 | `fieldgroup` | Tenant field group |
-| 5 | `schema` | Web Event Schema |
-| 6 | `dataset` | Dataset bound to schema |
+```mermaid
+sequenceDiagram
+  participant AT as autotag_main
+  participant AEP as AEP Schema API
+  participant RX as Launch alloy
 
-Module detection: `_detect_aep_modules_from_goals(config_data)` — form, search, webInteraction flags.
+  AT->>AEP: Ensure datatypes (form, search, webInteraction)
+  AT->>AEP: Update field group + Web Event Schema if needed
+  AT->>AEP: Ensure dataset
+  AT->>RX: Update alloy rules to sendEvent with correct XDM
+  AT->>RX: Library build + publish
+```
 
-### 3.4 Gaps vs GTM Auto-Heal
+**Outcome:** `/ee` payloads contain XDM fields diagnostics expect.
 
-| GTM capability | Adobe today |
-|----------------|-------------|
-| `heal_context` on trigger | Not passed |
-| Deploy manifest for rollback | Not implemented |
-| Per-row heal status in UI | Disabled (`handleDeployComplete` GTM-only) |
-| Rollback API | None |
-| Scoped deploy (only failed scenarios) | Full XDR deploy |
-| Use existing property (no new property) | Partial — configure form can select existing property; dynamic path may create new config row |
+### 5.3 Full deploy today (current code path)
+
+`runAuditAutoHealDeploy()` → `triggerDynamicImplementation()` → `execute_implementation()`:
+
+**Adobe Launch (6 steps):** auth → property → extensions → data elements → rules → environments  
+
+**AEP Web SDK (6 steps):** auth → tenant_id → datatypes → fieldgroup → schema → dataset  
+
+This deploys the **full XDR catalog**, not only failed scenarios. Target heal should use **existing property** and **scoped plan**.
+
+### 5.4 Current implementation flow
+
+```
+Audit Results → runAuditAutoHealDeploy()
+    ├─ saveProjectCompleteDetailsAction()
+    ├─ updateConfigDirect()
+    └─ POST /dynamic-implementations
+         → execute_autotag_implementation_with_db_update()
+         → autotag_main.execute_implementation()
+GtmDeployProgressDialog polls GET /implementation-status/{id}
+handleDeployComplete() — skips heal records when deployPlatform ≠ gtm
+```
 
 ---
 
-## 4. Configuration and Setup Details
+## 6. Phase 4 — Verify Fixes
+
+Verification means **re-run diagnostics on the same pages** and compare scenarios — not trusting the deploy API alone.
+
+### 6.1 Verification flow (target)
+
+```mermaid
+flowchart TB
+  H[Heal deploy completed] --> V1{Auto verification?}
+  V1 -->|Yes| V2[Re-audit healed URLs only]
+  V1 -->|No| V3[User re-runs audit manually]
+  V2 --> V4[Compare scenario status before vs after]
+  V3 --> V4
+  V4 --> V5{Target scenarios PASS?}
+  V5 -->|Yes| V6[Mark Healed + verified]
+  V5 -->|No| V7[Mark partial/failed + show evidence]
+  V6 --> V8[Store health score delta]
+```
+
+### 6.2 Comparison rules
+
+| Before | After re-audit | Heal result |
+|--------|----------------|-------------|
+| FAIL | PASS | Verified |
+| FAIL | FAIL | Fix failed — show new evidence |
+| WARN | PASS | Verified |
+| FAIL | WARN | Partial — may need data layer or embed on site |
+
+### 6.3 Verification modes
+
+| Mode | Description | Use case |
+|------|-------------|----------|
+| **Targeted re-check** | Re-run only engines for healed `scenario_ids` on healed URLs | Fast feedback after deploy |
+| **Full re-audit** | Same audit type and depth as original | Sign-off and score reporting |
+| **Scheduled** | Re-audit after N minutes | Allow Launch/CDN propagation |
+
+### 6.4 Heal verification record (target)
+
+```json
+{
+  "scenario_id": "form_tracking_start",
+  "url": "https://site.com/apply",
+  "before_status": "FAIL",
+  "after_status": "PASS",
+  "before_health_score": 52,
+  "after_health_score": 71,
+  "implementation_id": "adobe_impl_...",
+  "verified_at": "2026-06-11T12:00:00Z"
+}
+```
+
+### 6.5 Pre-publish validation (deploy-time)
+
+| Step | Launch | AEP Web SDK |
+|------|--------|-------------|
+| Build | Reactor library build — fail on compiler errors | Schema validation |
+| Publish | Deploy to staging (or prod per policy) | Sandbox dataset check (optional) |
+| Post-publish | Trigger re-audit for `row_keys` URLs | Same |
+
+**Today:** Verification is **manual** (user re-runs audit from Audit page). **Target:** Auto-trigger in `handleDeployComplete` for Adobe.
+
+---
+
+## 7. Phase 5 — Health Score Improvement
+
+Health score uses the **same PRD weighted formula** as diagnostics (`_calculate_weighted_score`):
+
+| PRD category | Weight | Example scenarios |
+|--------------|--------|-------------------|
+| Tag Presence Audit | 1.5× | `adobe_launch`, `adobe_analytics_beacons` |
+| Library Validation | 1.4× | `rsid_detection`, `pagename_detection` |
+| Interaction Tracking Audit | 1.2× | `button_click_tracking` |
+| Form & Engagement Tracking Audit | 1.2× | `form_tracking_*`, `scroll_depth_tracking` |
+| Error Detection | 1.3× | `page404_error_tagging` |
+| Tag Firing Behavior | 1.3× | `multiple_server_calls`, `multiple_report_suite` |
+
+| Status | Points |
+|--------|--------|
+| PASS | 1.0 |
+| WARN | 0.5 |
+| FAIL / ORPHAN | 0.0 |
+
+When healed scenarios flip **FAIL → PASS**, their categories gain points and **overall health score rises**.
+
+### Example score impact
+
+| Scenario | Category | Before | After |
+|----------|----------|--------|-------|
+| `form_tracking_start` | Form & Engagement | FAIL (0) | PASS (1.0) |
+| `button_click_tracking` | Interaction | FAIL (0) | PASS (1.0) |
+| `adobe_launch` | Tag Presence | PASS | PASS |
+
+**UI target:** Show **Health score 52 → 71 (+19)** and per-row **Healed ✓ Verified** with before/after status.
+
+---
+
+## 8. End-to-End User Journey (target)
+
+**Scenario:** Form start not tracked on `/contact-us` (Adobe Launch audit).
+
+| Step | What happens |
+|------|----------------|
+| 1. **Detect** | Audit → `form_tracking_start` **FAIL** → user selects row |
+| 2. **Plan** | Category → Form goal → "Form Start" metric → `datalayer_path` `form.name` → plan: 1 data element + 1 rule |
+| 3. **Fix** | Upsert rule on existing property → library build → publish staging |
+| 4. **Verify** | Auto re-audit `/contact-us` → form engine sees `/b/ss/` with form start → **PASS** |
+| 5. **Score** | Form & Engagement category improves; overall score ↑; row shows **Healed and verified** |
+
+**If Launch snippet missing:** Heal returns embed code + environment URL; verification runs after snippet is on the page.
+
+---
+
+## 9. Adobe vs GTM — Same Outcome, Different Mechanism
+
+| Concern | GTM Auto-Heal | Adobe Auto-Heal |
+|---------|---------------|-----------------|
+| Config container | GTM workspace | Launch property + library |
+| Deploy unit | Tag, trigger, variable | Rule, data element, extension settings |
+| Publish | GTM container version | Launch library build + environment |
+| Proof of fix | GA4 hit / dataLayer event | `/b/ss/` beacon or `/ee` XDM |
+| Score engine | PRD weighted | Same PRD weighted |
+| Cannot fix via API alone | GTM snippet on page | Launch/alloy embed + data layer on page |
+
+You do **not** need identical rollback/manifest patterns to GTM unless desired. You **do** need: scoped deploy, heal records, automated verification, and score delta.
+
+---
+
+## 10. Detection → Remediation Mapping
+
+### 10.1 Adobe Launch
+
+| scenario_id | Issue type | Remediation (Launch) |
+|-------------|------------|------------------------|
+| `adobe_launch` | Tag presence | Embed guidance + property/env; cannot inject CMS via API |
+| `adobe_analytics_beacons` | Tag presence | Analytics extension + page load rule |
+| `adobe_analytics_js` | Library validation | Analytics extension + library build |
+| `rsid_detection` | Library validation | Extension report suites from config |
+| `pagename_detection` | Library validation | Page Load rule — pageName from data layer or URL |
+| `multiple_report_suite` | Tag firing | WARN-only — human review |
+| `multiple_server_calls` | Tag firing | Dedupe rules / conditions |
+| `button_click_tracking` | Button / CTA | Click rule + eVars/events from XDR |
+| `form_tracking_*` | Form | Form start/submit/error rules |
+| `scroll_depth_tracking` | Scroll depth | Scroll plugin + milestone rules |
+| `page404_error_tagging` | Error page | 404 pageload / custom event rule |
+
+### 10.2 AEP Web SDK
+
+| scenario_id | Remediation (AEP) |
+|-------------|-------------------|
+| `aep_alloy_launch` | Verify alloy in Launch; embed guidance if missing |
+| `aep_config_id` | Validate datastream ID in alloy config |
+| `aep_page_view` | `sendEvent` page view XDM |
+| `aep_click_tracking_classified` | `web.webInteraction` from data layer |
+| `aep_form_start_tracking` | Form datatype + `formStart` in rule |
+| `aep_internal_search_classified` | Search datatype + search events |
+| `aep_scroll_depth` | Scroll milestone XDM events |
+| `aep_duplicate_events` | Dedupe alloy send rules |
+| `page404_error_tagging` | 404 `sendEvent` with error page XDM |
+
+---
+
+## 11. Configuration and Setup
 
 ### Adobe Launch (`isAdobeLaunchConfigurationSaved`)
 
-Required in `auto_tag_schema_details`:
-
 | Field | Purpose |
 |-------|---------|
-| `client_id`, `client_secret` | Adobe IMS OAuth |
-| `organization_id`, `company_id` | Reactor API headers |
+| `client_id`, `client_secret` | Adobe IMS |
+| `organization_id`, `company_id` | Reactor API |
 | `property_id` or `property_name` | Target Launch property |
-| `report_suite_dev`, `report_suite_staging`, `report_suite_prod` | Analytics extension RSIDs |
+| `report_suite_dev`, `report_suite_staging`, `report_suite_prod` | Analytics RSIDs |
 
 ### AEP Web SDK (`isAepWebSdkConfigurationSaved`)
 
 | Field | Purpose |
 |-------|---------|
-| `client_id`, `client_secret`, `organization_id`, `company_id` | IMS |
+| IMS credentials + org/company | Authentication |
 | `property_id` or `property_name` | Launch property hosting alloy |
 | `x_sandbox_name` or `sandbox_name` | AEP sandbox |
 
 ### Define Goals prerequisite
 
-Same as GTM — heal deploy reads `ProjectCompleteDetailsDB.project_data`:
-
-- KPI metrics with events (`event_name`, `event_trigger_type`, `datalayer_path`)
-- Dimensions with eVars / data layer paths
-- For AEP: `aep_xdm_path` on events where applicable
-
-### Connection UI
-
-- `AutoTagConfigureForm` with `defaultDeployOption="adobe"` or `"websdk"`
-- Opened from Audit Results **Connect Adobe Launch** / **Connect AEP Web SDK**
-- Reconfigure when already connected (no GTM-style disconnect for Adobe)
+- Events with `datalayer_event_name`, `event_trigger_type`, `datalayer_path`
+- Dimensions with eVar data layer paths
+- AEP: `aep_xdm_path` where applicable
 
 ---
 
-## 5. Backend Processing and Data Handling
-
-### Current data path
-
-| Store | Role in heal |
-|-------|--------------|
-| `ProjectCompleteDetailsDB.project_data` | Scoped goals saved by heal |
-| `AutotagConfigureDB` | Credentials, property, RSIDs, implementation progress |
-| `implementation_results` / `implementation_logs` | Step progress (shared with GTM polling endpoint) |
-
-### Dynamic implementation quirk
-
-`POST /dynamic-implementations` creates a **new** `AutotagConfigureDB` row per call, while heal first uses `getAutotagByProject()` latest config. Target design should use **`POST /trigger-implementation`** with existing `config_id` + heal context (mirroring GTM).
-
-### Target: Adobe deploy manifest (design)
-
-```json
-{
-  "heal_context": {
-    "issue_types": ["Form"],
-    "categories": ["Form & Engagement Tracking Audit"],
-    "scenario_ids": ["form_tracking_start"],
-    "deploy_all_goals": false,
-    "row_keys": ["..."]
-  },
-  "platform": "adobe_launch",
-  "property_id": "PRxxx",
-  "environment_id": "ENxxx",
-  "created": {
-    "rules": [{ "id": "RLxxx", "name": "...", "event_name": "formStart" }],
-    "data_elements": [{ "id": "DExxx", "name": "...", "path": "form.name" }],
-    "extensions": []
-  },
-  "updated": { "rules": [], "data_elements": [] },
-  "library_build_id": "LBxxx",
-  "rolled_back": false
-}
-```
-
----
-
-## 6. APIs, Services, and Integrations
+## 12. APIs and Target Design
 
 ### Current APIs
 
-| Endpoint | Used by heal? | Notes |
-|----------|---------------|-------|
-| `POST /api/autotag/configure` | Connect flow | Saves config |
-| `POST /api/autotag/dynamic-implementations` | **Yes** (Adobe heal) | Creates new config + starts deploy |
-| `POST /api/autotag/trigger-implementation` | Manual autotag | Uses existing config_id; no heal_context |
-| `GET /api/autotag/implementation-status/{id}` | Progress polling | Shared |
-| `POST /api/autotag/extensions/create-all` | Configure wizard | Extension setup |
+| Endpoint | Role in heal |
+|----------|--------------|
+| `POST /api/autotag/configure` | Save Adobe connection |
+| `POST /api/autotag/dynamic-implementations` | **Current** heal trigger (creates new config row) |
+| `POST /api/autotag/trigger-implementation` | Manual deploy with existing `config_id` |
+| `GET /api/autotag/implementation-status/{id}` | Progress polling |
 
-### External integrations
-
-| System | API base | Heal usage |
-|--------|----------|------------|
-| Adobe IMS | `ims-na1.adobelogin.com` | OAuth token |
-| Adobe Launch / Reactor | `reactor.adobe.io` | Properties, extensions, rules, DEs, environments, libraries |
-| AEP Schema Registry | Platform APIs | Datatypes, schemas, field groups |
-| AEP Catalog | Platform APIs | Datasets |
-
-### Key backend services
-
-| Service | File |
-|---------|------|
-| Implementation orchestration | `backend/autotag_main.py` |
-| Route layer | `backend/routers/autotag_routes.py` |
-| Extension creation | `create_single_extension`, `EXTENSION_CONFIGS` |
-
----
-
-## 7. Detection Logic → Remediation Mapping (Design)
-
-This is the core of Adobe Auto-Heal: map **diagnostic scenario_id** + **issue types** to **concrete Launch/AEP artifacts**.
-
-### 7.1 Adobe Launch mapping table
-
-| scenario_id (Diagnostics) | Issue type | Root cause | Remediation (Launch) |
-|---------------------------|------------|------------|----------------------|
-| `adobe_launch` | Tag presence | No Launch snippet | **Cannot auto-fix on site** — requires CMS embed; heal can create property + environments and output embed code |
-| `adobe_analytics_beacons` | Tag presence | No `/b/ss/` | Install Analytics extension + page load rule |
-| `adobe_analytics_js` | Library validation | No `s` object | Analytics extension + library build |
-| `rsid_detection` | Library validation | Missing RSID | Configure extension report suites from config |
-| `pagename_detection` | Library validation | Missing pageName | Page Load rule: Set Variables — `pageName` from data layer or URL |
-| `multiple_report_suite` | Tag firing | Multiple RSIDs | WARN-only heal — document; do not auto-change RSID without review |
-| `multiple_server_calls` | Tag firing | Duplicate beacons | Add rule conditions / suppress duplicate pageload rules |
-| `button_click_tracking` | Button / CTA | Missing click tracking | Create Click rule + AA Set Variables (eVars/events) from XDR |
-| `form_tracking_*` | Form | Missing form events | Create rules: form start, submit, error from `form_tracking_engine` expected events |
-| `scroll_depth_tracking` | Scroll depth | Missing scroll events | Plugin + scroll reach rules at 25/50/75/100% |
-| `page404_error_tagging` | Error page | No 404 event | Custom pageload rule on 404 page pattern |
-
-### 7.2 AEP Web SDK mapping table
-
-| scenario_id | Remediation (AEP) |
-|-------------|-------------------|
-| `aep_alloy_launch` | Verify Launch rule loads alloy; output embed guidance if missing on site |
-| `aep_config_id` | Validate datastream ID in alloy config extension |
-| `aep_page_view` | `sendEvent` web.webpagedetails.pageViews on view |
-| `aep_click_tracking_classified` | XDM `web.webInteraction` on click from data layer |
-| `aep_form_start_tracking` | Form module datatype + `formStart` in XDM |
-| `aep_internal_search_classified` | Search datatype fields + search event mapping |
-| `aep_scroll_depth` | Scroll milestone events in XDM |
-| `aep_duplicate_events` | Rule/event deduplication in Launch alloy config |
-| `page404_error_tagging` | Custom 404 `sendEvent` with error page XDM |
-
-### 7.3 Validation after heal (design)
-
-| Step | Launch | AEP Web SDK |
-|------|--------|-------------|
-| 1. Library build | Reactor `libraries` + `build` API — fail fast on compiler errors | Schema validation API |
-| 2. Staging publish | Deploy to staging environment | Sandbox dataset ingestion test (optional) |
-| 3. Re-audit hook | Trigger targeted re-audit for `row_keys` URLs | Same |
-| 4. Pass criteria | Previously FAIL scenarios → PASS | Same |
-
----
-
-## 8. Target Implementation Design (Detailed)
-
-### 8.1 New API: `POST /api/autotag/adobe/trigger-implementation`
-
-Mirror `GtmTriggerImplementationRequest`:
+### Target API: `POST /api/autotag/adobe/trigger-implementation`
 
 ```python
 class AdobeTriggerImplementationRequest(BaseModel):
@@ -328,188 +415,122 @@ class AdobeTriggerImplementationRequest(BaseModel):
     scenario_ids: List[str] = []
     deploy_all_goals: bool = False
     row_keys: List[str] = []
+    auto_verify: bool = True  # trigger post-heal re-audit
 ```
 
-Handler responsibilities:
+Handler: queue `execute_scoped_adobe_heal_with_db_update(..., heal_context)` → on success optionally queue verification job for `row_keys` URLs.
 
-1. Validate config + project match (same as GTM)
-2. Set `implementation_id = f"adobe_impl_{config_id}_{timestamp}"`
-3. Queue `execute_scoped_adobe_heal_with_db_update(..., heal_context)`
-4. Log `ADOBE_HEAL_DEPLOY_START` with issue_types, categories, scenario_ids
+### Target deploy manifest
 
-### 8.2 Scoped deploy engine
-
-```
-execute_scoped_adobe_heal()
-    │
-    ├─ auth (IMS)
-    ├─ resolve property_id from config (do NOT create new property on heal)
-    ├─ ensure extensions installed (idempotent)
-    ├─ plan = build_adobe_deploy_plan(project_data, heal_context)
-    │       filter rules/elements by scenario_ids + issue_types
-    ├─ for each planned data element: POST or PUT reactor API
-    ├─ for each planned rule: POST or PUT reactor API
-    ├─ create library + add resources + build
-    ├─ publish to staging (or prod per config flag)
-    ├─ manifest = record all created/updated IDs
-    └─ save manifest to implementation_results + adobe_heal_history on schema
+```json
+{
+  "heal_context": {
+    "issue_types": ["Form"],
+    "scenario_ids": ["form_tracking_start"],
+    "row_keys": ["..."]
+  },
+  "platform": "adobe_launch",
+  "property_id": "PRxxx",
+  "created": { "rules": [], "data_elements": [] },
+  "verification": {
+    "before_health_score": 52,
+    "after_health_score": 71,
+    "scenario_results": [{ "scenario_id": "form_tracking_start", "before": "FAIL", "after": "PASS" }]
+  }
+}
 ```
 
-`build_adobe_deploy_plan()` should reuse:
-
-- `autotag_service.extract_data_elements(xdr_config)`
-- `autotag_service.extract_rules(xdr_config)`
-- New filter: `filter_xdr_by_heal_context(plan, issue_types, scenario_ids)`
-
-### 8.3 Frontend changes
+### Frontend changes (target)
 
 | File | Change |
 |------|--------|
-| `audit-auto-heal-service.ts` | Call `/adobe/trigger-implementation` with `scenario_ids` derived from selected rows |
-| `audit-results-real.tsx` | `handleDeployComplete` — save heal records for `adobe_launch` and `aep_websdk` |
-| `audit-heal-status-cell.tsx` | Show healed/rolled back for Adobe |
-| `audit-heal-records.ts` | No change (platform-agnostic storage) |
-| New: `adobe-deploy-progress-dialog.tsx` | Optional rename; reuse polling |
-
-### 8.4 Rollback (design)
-
-`POST /api/autotag/adobe/rollback`
-
-1. Load `adobe_deploy_manifest` by `implementation_id`
-2. Delete created rules, data elements (reverse dependency order)
-3. Build + publish library without deleted resources
-4. Mark manifest `rolled_back: true`
-5. Mirror `gtm_rollback_service.py` patterns (fresh DB session, retries)
-
-**Limitation:** Cannot rollback Analytics extension RSID changes without snapshot — manifest should store prior extension settings when updating.
-
-### 8.5 Scenario ID extraction (frontend)
-
-Extend `openHealConfirm` to collect:
-
-```typescript
-scenario_ids: rowsForTypes
-  .map((r) => r.scenario_id)
-  .filter(Boolean)
-```
-
-Pass through `runAuditAutoHealDeploy` → backend heal_context.
+| `audit-auto-heal-service.ts` | Pass `scenario_ids`; call `/adobe/trigger-implementation` |
+| `audit-results-real.tsx` | `handleDeployComplete` for Adobe; show score delta |
+| `audit-heal-status-cell.tsx` | Healed / verified / failed states |
+| `openHealConfirm` | Collect `scenario_ids` from selected rows |
+| `audit-adobe-heal-validation.ts` | Site prerequisite checks before Adobe heal |
+| `audit-adobe-heal-blockers-dialog.tsx` | Popup when Launch / data layer / CMS checks fail |
 
 ---
 
-## 9. Error Handling and Recovery
+## 13. Error Handling and Recovery
 
-### Current
-
-| Failure | Behavior |
-|---------|----------|
-| Adobe not connected | Error from `runAuditAutoHealDeploy` |
-| No goals/metrics | Error before deploy |
-| IMS auth failure | Step `auth` → ERROR in progress dialog |
-| Reactor API 429/5xx | Step fails; `auto_tag_status = failed` |
-| Partial rule creation | Today: entire implementation may fail mid-flow |
-
-### Target
-
-| Mechanism | Behavior |
-|-----------|----------|
-| Idempotent upsert | Match rules/DEs by naming convention before POST |
-| Compiler errors | Surface Reactor build errors in `implementation_logs` |
-| Heal without property | Block with message: connect property first |
-| Rollback | Manifest-based delete + rebuild library |
-| Re-audit verification | Optional auto-trigger audit for healed URLs |
+| Failure | Current | Target |
+|---------|---------|--------|
+| Launch script not on site | **Popup** — `launch_script_missing` check | Same + embed guidance in heal record |
+| Data layer paths missing in Define Goals | **Popup** — `data_layer_values_missing` check | Same |
+| No forms/buttons on page | **Popup** — `form_button_data_missing` check | Same |
+| CMS / app code changes required | **Popup** — `cms_code_changes_required` check | Same |
+| Adobe not connected | Error before deploy | Same |
+| No goals/metrics | Error before deploy | Same |
+| IMS / Reactor failure | Step ERROR in progress | Same + manifest partial state |
+| Heal without property | May create new property | Block — use existing property |
+| Fix did not verify | Not detected | Mark heal **failed**; show after evidence |
+| Regression after heal | N/A | Optional rollback via manifest |
 
 ---
 
-## 10. Real-Time Usage Examples
+## 14. Usage Examples
 
-### Example A — Diagnostics only (today — primary path)
+### Example A — Diagnostics only (today)
 
-1. User runs **Adobe Launch** audit → `form_tracking_start` **FAIL**
-2. User reads recommendation in Audit Results
-3. Manually updates Launch rules in Adobe UI
-4. Re-runs audit → **PASS**
+1. Audit → `form_tracking_start` **FAIL**
+2. User fixes Launch manually
+3. Re-runs audit → **PASS**
 
-### Example B — Heal attempt (current partial path)
+### Example B — Heal without verification (today)
 
-1. User connects Adobe Launch in Audit Results
-2. Selects form FAIL row → **Auto Heal Now**
-3. System saves scoped goals → `triggerDynamicImplementation`
-4. Progress dialog shows: auth → property → extensions → rules…
-5. **Gap:** row does not show "Healed"; no rollback; may create broad deploy beyond single issue
+1. Connect Adobe Launch → select FAIL row → Auto Heal Now
+2. Full deploy runs via `dynamic-implementations`
+3. **Gap:** no heal record, no auto verify, may over-deploy
 
-### Example C — Target scoped heal (design)
+### Example C — Full outcome loop (target)
 
-1. User selects `form_tracking_start` FAIL on `/apply`
-2. Heal sends `scenario_ids: ["form_tracking_start"]`, `issue_types: ["Form"]`
-3. Engine upserts only form start rule + related data elements on **existing** property
-4. Library built and published to staging
-5. UI marks row **Healed**; user re-audits → **PASS**
-6. If wrong: **Rollback** removes manifest rules
+1. Select `form_tracking_start` FAIL on `/apply`
+2. Scoped heal deploys form start rule only
+3. Auto re-audit → **PASS**
+4. UI: **Healed ✓ Verified**, score 52 → 71
 
-### Example D — AEP Web SDK heal (design)
+### Example D — AEP Web SDK (target)
 
 1. `aep_form_start_tracking` FAIL
-2. Heal ensures form datatype + field group refs exist
-3. Updates alloy Launch rules to send `formStart` XDM
-4. Re-audit validates `/ee` payloads contain form fields
+2. Heal updates form datatype + alloy rule
+3. Re-audit validates `/ee` XDM contains form fields → **PASS**
 
 ---
 
-## 11. Logs, Monitoring, and Debugging
+## 15. Implementation Roadmap (Launch-first)
 
-| Location | Current | Target |
-|----------|---------|--------|
-| `implementation_logs` | Adobe deploy steps | + per-rule create/PUT lines |
-| Activity log | `ADOBE_DEPLOY_START`, `ADOBE_DEPLOY_COMPLETE` | + `ADOBE_HEAL_DEPLOY_START`, `ADOBE_ROLLBACK` |
-| `autotag_main` logger | Extension/rule IDs | + manifest JSON |
-| Reactor UI | Manual verification | Compare `AA\|*` naming (align with GTM `AA\|TRG\|` pattern) |
+**Scope:** P0–P4 = **Adobe Launch** (`adobe_launch`). Defer AEP until Launch closed loop ships.
 
-**Debug checklist (current):**
+| Phase | Deliverable | Outcome enabled | Platform |
+|-------|-------------|-----------------|----------|
+| **P0** | `POST /adobe/trigger-implementation` + `heal_context` on existing `config_id` | Reliable fix trigger | Launch |
+| **P0** | Scoped deploy — filter rules/DEs by `scenario_ids` + `issue_types` | Fix only what failed | Launch |
+| **P0** | Library build + publish after rule/DE upsert | Rules live in staging/prod | Launch |
+| **P1** | Heal records + status cell for `adobe_launch` | Visible heal state | Launch |
+| **P1** | Auto post-heal re-audit for `row_keys` URLs | **Verify** | Launch |
+| **P2** | Before/after scenario + health score on heal record | **Score delta** | Launch |
+| **P3** | Optional rollback manifest | Safe undo | Launch |
+| **P6** | AEP scoped module deploy | Web SDK parity | AEP (later) |
 
-1. Confirm `isAdobeLaunchConfigurationSaved` passes
-2. Check `dynamic-implementations` response for `implementation_id`
-3. Poll `/implementation-status/{id}` — which step failed?
-4. Verify IMS credentials not expired
-5. Confirm report suites match site RSID expectations
-
----
-
-## 12. Dependencies, Limitations, and Edge Cases
-
-### Dependencies
-
-- Adobe IMS technical account with Reactor + AEP permissions
-- Existing Launch property (target heal) or permission to create (current full deploy)
-- XDR Define Goals with event/dimension mappings
-- Site must load Launch / alloy (heal cannot inject CMS snippets)
-
-### Limitations
-
-- **Diagnostics-only** is the supported production workflow today for issue discovery
-- Full property deploy on heal is heavy — not suitable per-row quick fix
-- No Adobe rollback in UI
-- AEP heal requires sandbox permissions (`SMS-2010-403` avoided by current tenant_id flow)
-- Multi-suite / duplicate beacon issues often need human judgment (WARN, not auto-fix)
-
-### Edge cases
-
-- Hybrid Launch + GTM site: heal one platform does not fix the other
-- `deploy_all_goals: true` deploys entire goal catalog (same as GTM)
-- Challenge pages during diagnostics do not imply heal will fix presence — embed still required
-- Form heal when page has no forms: diagnostics omits form scenarios; heal should no-op with clear message
+Full Launch priority guide: [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md).
 
 ---
 
-## 13. Implementation Roadmap (Suggested)
+## 16. Dependencies and Limitations
 
-| Phase | Deliverable |
-|-------|-------------|
-| **P0** | `POST /adobe/trigger-implementation` + heal_context; use existing `config_id` |
-| **P1** | `build_adobe_deploy_plan` — filter rules/DEs by scenario_ids |
-| **P2** | Heal records + status cell for Adobe in Audit Results |
-| **P3** | `adobe_deploy_manifest` + rollback API |
-| **P4** | Post-heal re-audit trigger for selected URLs |
-| **P5** | AEP scoped module deploy (datatype/schema delta only) |
+- Adobe IMS technical account with Reactor (+ AEP for Web SDK)
+- Launch/alloy must load on site; data layer must match XDR paths
+- Tag presence failures may require CMS embed before verify can PASS
+- Multi-RSID / duplicate beacon issues often need human review (WARN)
+- Hybrid Launch + GTM: healing Adobe does not fix GTM issues
 
-Use [Google-GTM-Integration-Deployment.md](./Google-GTM-Integration-Deployment.md) and [Auto-Heal.md](./Auto-Heal.md) (GTM) as the reference patterns for manifest, rollback, and progress persistence.
+---
+
+## Related Documentation
+
+- [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md) — Launch-first roadmap, gaps, manual workflow
+- [Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md) — Phase 1 (Detect)
+- [Adobe-Features-Overview.md](./Adobe-Features-Overview.md) — Platform index
+- [Auto-Heal.md](./Auto-Heal.md) — GTM Auto-Heal (reference for UI patterns)

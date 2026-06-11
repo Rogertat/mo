@@ -1,8 +1,10 @@
 # Module 1: Adobe Analytics Diagnostics
 
-**Version:** 1.0.0  
+**Version:** 1.1.0  
 **Date:** 2026-06-11  
 **Parent:** [Adobe-Features-Overview.md](./Adobe-Features-Overview.md)
+
+> **Launch first:** **Adobe Launch** diagnostics (`audit_type=launch`) are production-ready and are the **first priority** for the full outcome loop. AEP Web SDK diagnostics are supported but Auto-Heal for AEP is deferred. See [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md).
 
 ---
 
@@ -335,3 +337,15 @@ Scenarios are grouped for weighted scoring:
 - Challenge page → presence scenarios **WARN** with retry guidance
 - No forms on page → form scenarios omitted (not FAIL)
 - Scroll on Launch: checks AA `pev2` scroll vs generic scroll events
+
+---
+
+## Next step in the outcome loop
+
+Diagnostics is **Phase 1 (Detect)** of Adobe Auto-Heal. FAIL/WARN rows from this module are the input to:
+
+- **Launch priority:** What works today, gaps, and P0–P3 build order — [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md)  
+- **Phase 2–3:** Plan and deploy Adobe fixes — [Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md) §4–5  
+- **Phase 4–5:** Verify fixes and health score improvement — [Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md) §6–7  
+
+See [Adobe-Features-Overview.md](./Adobe-Features-Overview.md) for the full five-phase outcome loop.

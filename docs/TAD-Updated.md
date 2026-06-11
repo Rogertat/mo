@@ -131,6 +131,7 @@ and module docs [GTM-Analytics-Audit.md](./GTM-Analytics-Audit.md),
 [Auto-Heal.md](./Auto-Heal.md).
 
 **Detailed Adobe feature documentation:** See [Adobe-Features-Overview.md](./Adobe-Features-Overview.md),
+[Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md) (Launch-first roadmap),
 [Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md),
 [Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md).
 
@@ -156,6 +157,8 @@ from audit results is documented in [Auto-Heal.md](./Auto-Heal.md).
 Adobe Launch and AEP Web SDK diagnostics (`audit_type: "launch"` /
 `aep_websdk`) are documented in
 [Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md).
+**Adobe Launch is prioritized first** for Auto-Heal (see
+[Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md)).
 Adobe Auto-Heal (partial + target design) is in
 [Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md).
 

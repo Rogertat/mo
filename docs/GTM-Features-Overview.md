@@ -106,4 +106,5 @@ flowchart TB
 - [TAD-Updated.md](./TAD-Updated.md) — Platform technical architecture (§3.4 Deployment Integrations)
 - [PRD-updated.md](./PRD-updated.md) — Product requirements
 - [Adobe-Features-Overview.md](./Adobe-Features-Overview.md) — Adobe Diagnostics + Auto-Heal (parallel doc set)
+- [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md) — Adobe Launch-first roadmap (high priority)
 - [../md-files/Adobe-Autotag.md](../md-files/Adobe-Autotag.md) — Auto-Tag product concept (Adobe + GTM)
