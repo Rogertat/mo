@@ -125,6 +125,15 @@ Deployment orchestration lives primarily under
   live flows also support **direct** configure-and-trigger execution
   where the product exposes it.
 
+**Detailed GTM feature documentation:** See [GTM-Features-Overview.md](./GTM-Features-Overview.md)
+and module docs [GTM-Analytics-Audit.md](./GTM-Analytics-Audit.md),
+[Google-GTM-Integration-Deployment.md](./Google-GTM-Integration-Deployment.md),
+[Auto-Heal.md](./Auto-Heal.md).
+
+**Detailed Adobe feature documentation:** See [Adobe-Features-Overview.md](./Adobe-Features-Overview.md),
+[Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md),
+[Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md).
+
 ### 3.5 Scan, Validation, and Audit Services
 
 Key modules include:
@@ -139,6 +148,16 @@ Key modules include:
   `services/real_time_audit_monitor.py` for live logging.
 - `services/advanced_analytics_audit_engine.py` — optional proxy routing
   and `enable_proxy_rotation`.
+
+GTM audit mode (`audit_type: "gtm"`) is documented in
+[GTM-Analytics-Audit.md](./GTM-Analytics-Audit.md). Auto-Heal remediation
+from audit results is documented in [Auto-Heal.md](./Auto-Heal.md).
+
+Adobe Launch and AEP Web SDK diagnostics (`audit_type: "launch"` /
+`aep_websdk`) are documented in
+[Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md).
+Adobe Auto-Heal (partial + target design) is in
+[Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md).
 
 ### 3.6 Realtime and Scheduler
 
