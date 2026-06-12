@@ -1,6 +1,6 @@
 # Adobe Analytics Platform Features — Overview
 
-**Version:** 1.2.0  
+**Version:** 1.3.0  
 **Date:** 2026-06-11  
 **Status:** Active  
 
@@ -9,6 +9,8 @@ This document is the entry point for Adobe-related features in Accelerator XDR.
 **Adobe Auto-Heal goal:** Detect tracking issues on pages → deploy Adobe fixes → verify on the same pages → improve health score. The implementation differs from GTM (Launch rules vs GTM tags), but the **outcome** is the same.
 
 > **Priority:** **Adobe Launch first.** Close the detect → plan → fix → verify → score loop for `adobe_launch` before AEP Web SDK Auto-Heal. See [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md).
+
+> **Dynamic responses:** All heal outputs (validation, plan, deploy, verify, score, messaging) must be **runtime-computed** from audit rows, URLs, form index/phase, and Define Goals — never static canned answers. See [Adobe-Auto-Heal.md §1.1](./Adobe-Auto-Heal.md#11-dynamic-vs-static-response-model).
 
 ---
 
@@ -35,10 +37,10 @@ flowchart LR
 | Phase | Module | Status |
 |-------|--------|--------|
 | 1. Detect | Diagnostics | **Live** |
-| 2. Plan | Auto-Heal | Partial (goal mapping yes; scenario plan no) |
-| 3. Fix | Auto-Heal | Partial (full deploy yes; scoped deploy no) |
-| 4. Verify | Auto-Heal | Manual re-audit only |
-| 5. Score | Diagnostics + heal record | Manual compare only |
+| 2. Plan | Auto-Heal | Partial — goal mapping yes; **dynamic** per-`scenario_id` plan not built |
+| 3. Fix | Auto-Heal | Partial — deploy runs; **static** full XDR today, **dynamic** scoped target |
+| 4. Verify | Auto-Heal | Manual re-audit; target = dynamic re-check per `row_keys` |
+| 5. Score | Diagnostics + heal record | Manual compare; target = dynamic delta per healed scenarios |
 
 See [Adobe-Auto-Heal.md §2–7](./Adobe-Auto-Heal.md) for full phase documentation.
 
@@ -152,13 +154,15 @@ flowchart TB
 | Auto re-audit verify | — | No | Yes |
 | Health score delta | Yes (per audit) | No | Yes (on heal record) |
 | Heal status in UI | — | No (GTM only) | Yes |
-| Site prerequisite validation (Launch) | — | **Yes** (4 checks + popup) | Yes |
+| Site prerequisite validation (Launch) | — | **Yes** (4 dynamic checks + popup) | Yes |
+| Dynamic form heal (all phases / indices) | — | Detect dynamic IDs; heal not scoped yet | Yes |
 | Rollback | — | No | Optional |
 
 ---
 
 ## Related Documentation
 
+- [Adobe-Launch-Website-Integration.md](./Adobe-Launch-Website-Integration.md) — **Complete guide**: website embed, Launch ↔ Analytics flow, three modules, GTM comparison
 - [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md) — **Launch-first** roadmap, gaps, manual workflow
 - [Adobe-Auto-Heal.md](./Adobe-Auto-Heal.md) — Full outcome loop (detect → plan → fix → verify → score)
 - [Adobe-Analytics-Diagnostics.md](./Adobe-Analytics-Diagnostics.md) — Phase 1 detail

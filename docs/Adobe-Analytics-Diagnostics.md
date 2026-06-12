@@ -1,10 +1,12 @@
 # Module 1: Adobe Analytics Diagnostics
 
-**Version:** 1.1.0  
+**Version:** 1.2.0  
 **Date:** 2026-06-11  
 **Parent:** [Adobe-Features-Overview.md](./Adobe-Features-Overview.md)
 
 > **Launch first:** **Adobe Launch** diagnostics (`audit_type=launch`) are production-ready and are the **first priority** for the full outcome loop. AEP Web SDK diagnostics are supported but Auto-Heal for AEP is deferred. See [Adobe-Launch-Priority.md](./Adobe-Launch-Priority.md).
+
+> **Dynamic diagnostics:** Scenario rows, evidence, recommendations, and form scenarios are **generated per URL, per form, and per phase** at audit runtime — not from static templates. Auto-Heal must consume these dynamic IDs. See [Adobe-Auto-Heal.md §1.1](./Adobe-Auto-Heal.md#11-dynamic-vs-static-response-model).
 
 ---
 
@@ -129,7 +131,7 @@ From `aep_websdk_audit_engine.py`:
 | Engine | File | What it simulates |
 |--------|------|-------------------|
 | CTA | `cta_tracking_engine.py` | Visible buttons/links; expects tracking beacons/XDM |
-| Form | `form_tracking_engine.py` | Form focus/start/submit; Adobe Launch + alloy checks |
+| Form | `form_tracking_engine.py` | **Dynamic** per-form, per-phase simulation; classifies `formStart`, `formSubmit`, `fieldError` in beacons/XDM |
 | Scroll | `scroll_depth_analyzer.py` | Milestones 25/50/75/100% |
 | 404 | `page404_tracking_engine.py` | Synthetic 404 navigation on base URL |
 
@@ -213,7 +215,10 @@ Scenarios are grouped for weighted scoring:
 | `pagename_detection` | pageName in beacons |
 | `button_click_tracking` | Aggregate CTA scenario |
 | `scroll_depth_tracking` | AA scroll events / pev2 |
-| `form_tracking_*` | Per-form scenarios from form engine |
+| `form_tracking_{n}_formStart` | Form *n* — start/focus beacon missing or present |
+| `form_tracking_{n}_formSubmit` | Form *n* — submit beacon (when phase enabled) |
+| `form_tracking_{n}_fieldError` | Form *n* — validation/error beacon (when phase enabled) |
+| `form_tracking_analysis` | Summary when form engine could not run (WARN) |
 | `page404_error_tagging` | 404 page beacon |
 
 ### Key scenario IDs — AEP Web SDK
@@ -226,12 +231,64 @@ Scenarios are grouped for weighted scoring:
 | `aep_page_view` | Valid page view XDM |
 | `aep_click_tracking_classified` | CTA / web.webInteraction |
 | `aep_internal_search_classified` | Search events |
-| `aep_form_submit_classified` / `aep_form_start_tracking` | Form journey |
+| `aep_form_start_tracking` | Dynamic — aggregates per-form formStart attempts vs AEP `/ee` hits |
+| `aep_form_submit_classified` | Form submit events in XDM |
 | `aep_scroll_depth` | Scroll milestones via Web SDK |
 | `aep_duplicate_events` | Duplicate XDM sends |
 | `aep_multiple_datastreams` | Multiple config IDs |
 | `aep_excessive_firing` | High event volume |
 | `page404_error_tagging` | 404 XDM/beacon |
+
+---
+
+## 5.1 Dynamic form scenario model (all form types)
+
+The form engine does **not** emit one static `form_tracking_start` row. It discovers **visible forms** on each URL and emits **one scenario per form per tested phase**.
+
+### Scenario ID format
+
+```
+form_tracking_{formIndex}_{phase}
+```
+
+| Field | Source | Example |
+|-------|--------|---------|
+| `formIndex` | 1-based order of visible `<form>` on page | `1`, `2`, `3` |
+| `phase` | Interaction simulated + beacon class expected | `formStart`, `formSubmit`, `fieldError` |
+
+### Event classification (`form_tracking_engine.py`)
+
+| Phase | Classified when beacon/XDM contains |
+|-------|-------------------------------------|
+| **formStart** | `formStart`, `form_start`, `formbegin`, `pe=lnk_o`, form start in Launch |
+| **formSubmit** | `formSubmit`, `form_submit`, `formcomplete`, submit in events |
+| **fieldError** | `fieldError`, `validationerror`, `formvalidation` |
+
+### Dynamic row fields (used by Auto-Heal)
+
+| Field | Dynamic content |
+|-------|-----------------|
+| `scenario_id` | `form_tracking_2_formStart` |
+| `scenario_title` | `Form 2 - Form Start` |
+| `details` | `Form 2 did not trigger formStart tracking event` |
+| `evidence` | Beacon URL snippets when PASS; empty or exception text when FAIL |
+| `recommendation` | Context-specific (working vs add tracking vs fix execution error) |
+| `source_url` | Page where form was found |
+
+### Multiple forms example
+
+Page with contact form (index 1) and newsletter form (index 2):
+
+| scenario_id | status | Meaning |
+|-------------|--------|---------|
+| `form_tracking_1_formStart` | FAIL | Contact form start not tracked |
+| `form_tracking_2_formStart` | PASS | Newsletter form start tracked |
+
+Auto-Heal on row 1 must deploy **only** start tracking for form 1 — not form 2.
+
+### AEP form dynamics
+
+`aep_form_start_tracking` aggregates counts from per-form simulation (`forms_found`, AEP hits per `formStart`). Details list how many forms were detected vs how many produced valid AEP events — response text changes per audit run.
 
 ---
 
@@ -273,12 +330,12 @@ Scenarios are grouped for weighted scoring:
 3. Results: `adobe_launch` **FAIL**, `adobe_analytics_beacons` **FAIL**, health score critical
 4. Category **Tag Presence Audit** drives score down (1.5× weight)
 
-### Example B — Form start not tracked (Launch)
+### Example B — Form start not tracked (Launch, dynamic)
 
-1. Page has visible contact form
-2. Form engine simulates focus; no `event1` / form start in beacons
-3. `form_tracking_start` (or related) **FAIL** under **Form & Engagement Tracking Audit**
-4. Row appears in Auto-Heal selection (remediation is separate module)
+1. Page has two visible forms (contact = index 1, search = index 2)
+2. Form engine simulates start on each; contact form has no `formStart` in `/b/ss/`
+3. Dynamic rows: `form_tracking_1_formStart` **FAIL**, `form_tracking_2_formStart` **PASS**
+4. User selects **only** the FAIL row → Auto-Heal plan scoped to form 1 + formStart phase
 
 ### Example C — AEP Web SDK missing page view
 

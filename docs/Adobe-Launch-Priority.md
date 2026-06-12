@@ -1,9 +1,11 @@
 # Adobe Launch — Priority Implementation Guide
 
-**Version:** 1.0.0  
+**Version:** 1.1.0  
 **Date:** 2026-06-11  
 **Status:** Active  
 **Parent:** [Adobe-Features-Overview.md](./Adobe-Features-Overview.md)
+
+> **Dynamic responses only:** Validation, heal plans, deploy scope, verify results, and user messages must be **computed per audit row, URL, form index, and phase** — not static templates. See [Adobe-Auto-Heal.md §1.1](./Adobe-Auto-Heal.md#11-dynamic-vs-static-response-model).
 
 ---
 
@@ -107,7 +109,36 @@ Until P0–P1 are implemented, treat **Diagnostics as production** and **Launch 
 
 ---
 
-## 3.1 Site Prerequisite Validation (implemented)
+## 3.1 Dynamic response requirements (all heal outputs)
+
+Every Auto-Heal output must be **dynamic** — derived from live context, not hardcoded.
+
+| Output | Dynamic source | Must NOT be static |
+|--------|----------------|-------------------|
+| Prerequisite checks | `urlGroups` + `adobe_launch` status per URL; Define Goals metrics; row `evidence` | Same pass/fail message for every project |
+| Heal plan | Selected `scenario_ids`, `row_keys`, parsed form phase | Deploy all XDR rules every time |
+| Technical fix snippet | `findMatchingGoalMetric(row)` per selected row | One generic `dataLayer.push` for all forms |
+| Deploy manifest | Scoped actions list from plan | Full property + all goals |
+| Verify result | Re-audit same `scenario_id` + URL | “Healed” without checking that row |
+| Score delta | PRD categories affected by healed scenarios | Fixed +N points |
+
+### Dynamic form types (all phases)
+
+Launch audit generates **one scenario per form per phase**:
+
+| Phase | `scenario_id` pattern | Heal deploys (target) |
+|-------|----------------------|------------------------|
+| Form start | `form_tracking_{n}_formStart` | Focus/click rule + form start metric from Define Goals |
+| Form submit | `form_tracking_{n}_formSubmit` | Submit rule + form complete/submit metric |
+| Field error | `form_tracking_{n}_fieldError` | Validation/error rule + error eVars |
+| Form load | `form_tracking_{n}_formLoad` (target) | Page load / form load event |
+| Form abandon | `form_tracking_{n}_formAbandon` (target) | Abandonment rule + abandon metric |
+
+`{n}` = 1-based index of visible form on page (from `form_tracking_engine.py`). Selecting heal on form 2 must not change form 1 rules unless form 1 rows are also selected.
+
+---
+
+## 3.2 Site Prerequisite Validation (implemented — partial dynamic)
 
 Before Adobe Launch Auto Heal proceeds, the UI runs **four site prerequisite checks** and shows a popup when any fail.
 
@@ -165,8 +196,8 @@ flowchart TB
 
 **Outcome (same as GTM, Launch-specific mechanics):**
 
-1. **Detect** — audit finds e.g. `form_tracking_start` FAIL  
-2. **Plan** — map to Form goal → metric "Form Start" → data layer path `form.name`  
+1. **Detect** — audit finds e.g. `form_tracking_2_formStart` FAIL on `/contact`  
+2. **Plan** — parse form `2` + phase `formStart` → match Form Start metric → paths `form.name`, etc.  
 3. **Fix** — upsert **only** that rule + data elements on **existing** property → build library → publish staging  
 4. **Verify** — re-audit same URL → expect `/b/ss/` with form start event  
 5. **Score** — Form & Engagement category improves → health score increases  
@@ -190,7 +221,9 @@ flowchart TB
 | Audit failure | What Launch heal should deploy | What the site must do |
 |---------------|-------------------------------|------------------------|
 | `adobe_analytics_beacons` / page load | Page Load rule + Analytics extension | Launch loaded; RSID correct |
-| `form_tracking_*` | Click/focus rule + form events/eVars | `dataLayer` push on form start |
+| `form_tracking_{n}_formStart` | Focus/click rule for form *n* + start event/eVars | `dataLayer.push` with `formStart` for that form |
+| `form_tracking_{n}_formSubmit` | Submit rule for form *n* | `dataLayer.push` with submit/complete event |
+| `form_tracking_{n}_fieldError` | Error rule for form *n* | `dataLayer.push` with validation/error fields |
 | `button_click_tracking` | Click rule + link tracking / events | CTA click pushes event or link vars |
 | `scroll_depth_tracking` | Scroll plugin + milestone rules | Scroll events in beacon |
 | `rsid_detection` | Analytics extension RSID config | Match production suite |
@@ -235,16 +268,16 @@ Use this workflow when Auto-Heal closed loop is not yet available:
 
 ## 9. Worked Example (Launch Only)
 
-**Problem:** `/contact` — `form_tracking_start` FAIL, health score 48.
+**Problem:** `/contact` — `form_tracking_1_formStart` FAIL (form index 1), health score 48.
 
 | Step | Action |
 |------|--------|
-| **Detect** | Audit found missing form-start beacon |
-| **Plan** | Form category → Form Start metric → `datalayer_event_name: formStart`, path `form.name` |
-| **Fix** | Upsert data element `form.name` + click/focus rule on **existing** property → publish staging library |
-| **Site** | Launch script on page; `dataLayer.push({ event: 'formStart', form: { name: 'contact' } })` on first interaction |
-| **Verify** | Re-audit `/contact` → `form_tracking_start` PASS |
-| **Score** | Form & Engagement ↑ → overall e.g. 48 → 65 |
+| **Detect** | Form engine simulated form 1; no `formStart` in `/b/ss/` beacons |
+| **Plan** | Parse `form_index=1`, `phase=formStart` → match Form Start metric → `datalayer_event_name: formStart`, paths from Define Goals |
+| **Fix** | Upsert only DEs + focus rule for form 1 start on **existing** property → publish staging library |
+| **Site** | Launch on page; dynamic snippet e.g. `dataLayer.push({ event: 'formStart', form: { name: 'contact', step: '1' } })` |
+| **Verify** | Re-audit `/contact` → **only** `form_tracking_1_formStart` must PASS (form 2 unchanged if not selected) |
+| **Score** | Form & Engagement category recalculated → overall e.g. 48 → 65 |
 
 ---
 
