@@ -289,10 +289,13 @@ AutoTagConfigureForm (defaultDeployOption="adobe", connectOnly=true)
     │     Client ID, Client Secret (Adobe IMS API key)
     │     POST /api/adobe/auth/token/dynamic → access token
     │
-    ├─ Step 2 — Configuration
-    │     Organization ID, Company ID
+    ├─ Step 2 — Adobe Launch Configuration (`AdobeLaunchConfigureSection`)
     │     Property: create new OR select existing (Reactor list)
-    │     Report suites: dev, staging, production
+    │     Adobe Analytics: dev / staging / prod report suites
+    │     Extensions: required list + live status from Reactor
+    │     Environments: library URLs + embed script per stage
+    │     Data elements & rules: preview from Define Goals
+    │     POST /adobe/reactor/properties/{id}/launch-setup-summary
     │
     └─ POST /api/autotag → save AutotagConfigureDB
           isAdobeLaunchConfigurationSaved() → deployConfigured = true
