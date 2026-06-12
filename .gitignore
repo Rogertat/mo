@@ -47,3 +47,5 @@ backend/venv/
 backend/venv1/
 .venv/
 backend/venv/*
+frontend/dist/index.html
+frontend/dist/*
