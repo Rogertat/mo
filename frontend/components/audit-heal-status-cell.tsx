@@ -33,18 +33,18 @@ function eventActorLabel(event: HealStatusEvent): string {
 
 function HealHistoryEntry({ event }: { event: HealStatusEvent }) {
   return (
-    <li className="border-b border-gray-700 pb-2 last:border-0 last:pb-0">
+    <li className="border-b border-gray-200 pb-2 last:border-0 last:pb-0">
       <p
         className={
-          event.action === "rolled_back" ? "text-amber-300" : "text-emerald-300"
+          event.action === "rolled_back" ? "text-amber-700" : "text-emerald-700"
         }
       >
         {healStatusLabel(event)}
       </p>
-      <p className="text-gray-300">{eventActorLabel(event)}</p>
-      <p className="text-gray-400">{formatHealEventTime(event.at)}</p>
+      <p className="text-gray-700">{eventActorLabel(event)}</p>
+      <p className="text-gray-500">{formatHealEventTime(event.at)}</p>
       {event.implementationId ? (
-        <p className="truncate text-gray-500" title={event.implementationId}>
+        <p className="truncate text-gray-400" title={event.implementationId}>
           {event.implementationId}
         </p>
       ) : null}
@@ -80,16 +80,16 @@ function AuditHealHistoryFloatingPanel({
       aria-labelledby="audit-heal-history-title"
       aria-modal="false"
     >
-      <div className="overflow-hidden rounded-xl border border-gray-700 bg-gray-900 text-white shadow-2xl">
-        <div className="flex items-start justify-between gap-3 border-b border-gray-700 px-4 py-3">
+      <div className="overflow-hidden rounded-xl border border-gray-200 bg-white text-gray-900 shadow-2xl">
+        <div className="flex items-start justify-between gap-3 border-b border-gray-200 px-4 py-3">
           <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <History className="h-4 w-4 shrink-0 text-gray-400" aria-hidden />
-              <p id="audit-heal-history-title" className="text-sm font-semibold">
+              <History className="h-4 w-4 shrink-0 text-gray-500" aria-hidden />
+              <p id="audit-heal-history-title" className="text-sm font-semibold text-gray-900">
                 Auto Heal history
               </p>
             </div>
-            <p className="mt-0.5 pl-6 text-[0.65rem] text-gray-400">
+            <p className="mt-0.5 pl-6 text-[0.65rem] text-gray-500">
               {sorted.length} event{sorted.length === 1 ? "" : "s"} · newest first
             </p>
           </div>
@@ -97,7 +97,7 @@ function AuditHealHistoryFloatingPanel({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-7 w-7 shrink-0 text-gray-400 hover:bg-gray-800 hover:text-white"
+            className="h-7 w-7 shrink-0 text-gray-500 hover:bg-gray-100 hover:text-gray-900"
             onClick={onClose}
             aria-label="Close Auto Heal history"
           >
@@ -120,7 +120,7 @@ function AuditHealHistoryFloatingPanel({
         </div>
 
         {sorted.length > 4 ? (
-          <div className="border-t border-gray-700 px-4 py-2 text-[0.65rem] text-gray-500">
+          <div className="border-t border-gray-200 px-4 py-2 text-[0.65rem] text-gray-500">
             Scroll for older events
           </div>
         ) : null}

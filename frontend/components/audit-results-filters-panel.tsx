@@ -1,5 +1,6 @@
 "use client"
 
+import { useEffect } from "react"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -16,8 +17,10 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import {
+  applyHealDateRangeChange,
   defaultAuditResultsRowFilters,
   isRowFiltersActive,
+  normalizeHealDateRange,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
 import { Calendar, Filter, Search, X } from "lucide-react"
@@ -79,23 +82,32 @@ const toolbarButtonClass =
 const rollbackToolbarButtonClass =
   "h-8 border-amber-600 text-amber-700 hover:bg-amber-50 hover:text-amber-800"
 
-function formatDateLabel(value: string): string {
+function formatDateLabel(
+  value: string,
+  options?: { omitYear?: boolean }
+): string {
   if (!value) return ""
   const date = new Date(`${value}T00:00:00`)
   if (Number.isNaN(date.getTime())) return value
   return date.toLocaleDateString(undefined, {
     month: "short",
     day: "numeric",
-    year: "numeric",
+    ...(options?.omitYear ? {} : { year: "numeric" }),
   })
 }
 
 function getDateRangeLabel(healFrom: string, healTo: string): string {
-  if (healFrom && healTo) {
-    return `${formatDateLabel(healFrom)} – ${formatDateLabel(healTo)}`
+  const { healFrom: from, healTo: to } = normalizeHealDateRange(healFrom, healTo)
+  if (from && to) {
+    const fromYear = from.slice(0, 4)
+    const toYear = to.slice(0, 4)
+    if (fromYear === toYear) {
+      return `${formatDateLabel(from, { omitYear: true })} – ${formatDateLabel(to)}`
+    }
+    return `${formatDateLabel(from)} – ${formatDateLabel(to)}`
   }
-  if (healFrom) return `From ${formatDateLabel(healFrom)}`
-  if (healTo) return `Until ${formatDateLabel(healTo)}`
+  if (from) return `From ${formatDateLabel(from)}`
+  if (to) return `Until ${formatDateLabel(to)}`
   return "Select date range"
 }
 
@@ -138,11 +150,39 @@ export function AuditResultsFiltersPanel({
   showRollBackAllShimmer = false,
 }: AuditResultsFiltersPanelProps) {
   const active = isRowFiltersActive(filters)
-  const dateRangeLabel = getDateRangeLabel(filters.healFrom, filters.healTo)
+  const { healFrom, healTo } = normalizeHealDateRange(
+    filters.healFrom,
+    filters.healTo
+  )
+  const dateRangeLabel = getDateRangeLabel(healFrom, healTo)
 
   const update = (patch: Partial<AuditResultsRowFilters>) => {
     onChange({ ...filters, ...patch })
   }
+
+  const updateHealDateRange = (
+    field: "healFrom" | "healTo",
+    value: string
+  ) => {
+    const base = normalizeHealDateRange(filters.healFrom, filters.healTo)
+    onChange({
+      ...filters,
+      ...applyHealDateRangeChange(base, field, value),
+    })
+  }
+
+  useEffect(() => {
+    if (
+      filters.healFrom &&
+      filters.healTo &&
+      filters.healFrom > filters.healTo
+    ) {
+      onChange({
+        ...filters,
+        ...normalizeHealDateRange(filters.healFrom, filters.healTo),
+      })
+    }
+  }, [filters.healFrom, filters.healTo])
 
   return (
     <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
@@ -379,17 +419,22 @@ export function AuditResultsFiltersPanel({
           </Select>
         </div>
 
-        <div className="space-y-1">
+        <div className="min-w-0 space-y-1">
           <label className="text-xs font-medium text-gray-900">Date range</label>
           <Popover>
             <PopoverTrigger asChild>
               <Button
                 type="button"
                 variant="outline"
-                className="h-9 w-full justify-start bg-white px-3 text-sm font-normal text-gray-700"
+                className="h-9 w-full min-w-0 justify-start overflow-hidden bg-white px-3 text-sm font-normal text-gray-700"
+                title={dateRangeLabel}
               >
                 <Calendar className="mr-2 h-4 w-4 shrink-0 text-gray-500" aria-hidden />
-                <span className={filters.healFrom || filters.healTo ? "text-gray-900" : "text-gray-500"}>
+                <span
+                  className={`min-w-0 flex-1 truncate text-left ${
+                    healFrom || healTo ? "text-gray-900" : "text-gray-500"
+                  }`}
+                >
                   {dateRangeLabel}
                 </span>
               </Button>
@@ -401,8 +446,9 @@ export function AuditResultsFiltersPanel({
                   <Input
                     type="date"
                     className="h-8 bg-white text-xs"
-                    value={filters.healFrom}
-                    onChange={(e) => update({ healFrom: e.target.value })}
+                    value={healFrom}
+                    max={healTo || undefined}
+                    onChange={(e) => updateHealDateRange("healFrom", e.target.value)}
                   />
                 </div>
                 <div className="space-y-1">
@@ -410,11 +456,12 @@ export function AuditResultsFiltersPanel({
                   <Input
                     type="date"
                     className="h-8 bg-white text-xs"
-                    value={filters.healTo}
-                    onChange={(e) => update({ healTo: e.target.value })}
+                    value={healTo}
+                    min={healFrom || undefined}
+                    onChange={(e) => updateHealDateRange("healTo", e.target.value)}
                   />
                 </div>
-                {filters.healFrom || filters.healTo ? (
+                {healFrom || healTo ? (
                   <Button
                     type="button"
                     variant="ghost"

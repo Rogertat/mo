@@ -72,6 +72,37 @@ export function isRowFiltersActive(filters: AuditResultsRowFilters): boolean {
   )
 }
 
+/** Ensures healFrom is never after healTo (e.g. stale or pasted filter state). */
+export function normalizeHealDateRange(
+  healFrom: string,
+  healTo: string
+): { healFrom: string; healTo: string } {
+  if (healFrom && healTo && healFrom > healTo) {
+    return { healFrom: healTo, healTo: healFrom }
+  }
+  return { healFrom, healTo }
+}
+
+/** Applies a From/To edit and keeps the range chronologically valid. */
+export function applyHealDateRangeChange(
+  current: Pick<AuditResultsRowFilters, "healFrom" | "healTo">,
+  field: "healFrom" | "healTo",
+  value: string
+): Pick<AuditResultsRowFilters, "healFrom" | "healTo"> {
+  let healFrom = field === "healFrom" ? value : current.healFrom
+  let healTo = field === "healTo" ? value : current.healTo
+
+  if (healFrom && healTo && healFrom > healTo) {
+    if (field === "healFrom") {
+      healTo = healFrom
+    } else {
+      healFrom = healTo
+    }
+  }
+
+  return { healFrom, healTo }
+}
+
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
   const status = String(rawStatus || "").toUpperCase()
   if (johariFilter === "all") return status !== "INFO"
@@ -248,7 +279,11 @@ export function rowMatchesAuditResultsFilters(
   }
 
   if (filters.healUser !== "all" || filters.healFrom || filters.healTo) {
-    if (!historyMatchesUser(history, filters.healUser, filters.healFrom, filters.healTo)) {
+    const { healFrom, healTo } = normalizeHealDateRange(
+      filters.healFrom,
+      filters.healTo
+    )
+    if (!historyMatchesUser(history, filters.healUser, healFrom, healTo)) {
       return false
     }
   }
