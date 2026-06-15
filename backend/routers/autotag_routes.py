@@ -2497,13 +2497,17 @@ async def execute_autotag_implementation_with_db_update(
                 actor_user_id=actor_user_id,
                 actor_email=actor_email,
                 category="deploy",
-                action="ADOBE_DEPLOY_COMPLETE",
-                description=f"Completed Adobe deploy for project {project_id or config_id}",
+                action="ADOBE_HEAL_COMPLETE" if heal_context else "ADOBE_DEPLOY_COMPLETE",
+                description=(
+                    f"Completed Adobe Launch Auto-Heal for project {project_id or config_id}"
+                    if heal_context
+                    else f"Completed Adobe deploy for project {project_id or config_id}"
+                ),
                 details={
                     "project_id": project_id,
                     "config_id": config_id,
                     "implementation_id": implementation_id,
-                    "platform": "adobe",
+                    "platform": "adobe_launch" if heal_context else "adobe",
                 },
             )
 
@@ -5227,9 +5231,14 @@ async def trigger_adobe_implementation(
             )
 
         launch_credentials = SimpleDataProcessor.normalize_credentials(schema_details)
-        await AutotagService().verify_launch_deploy_access(
+        access_token = await AutotagService().verify_launch_deploy_access(
             launch_credentials,
             property_id=property_id,
+        )
+        await AutotagService().verify_launch_heal_publish_readiness(
+            access_token,
+            launch_credentials,
+            property_id,
         )
 
         complete_details = db.exec(
@@ -5265,6 +5274,7 @@ async def trigger_adobe_implementation(
             raise HTTPException(status_code=400, detail=validation_error)
 
         implementation_id = f"adobe_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
+        heal_deploy_step_count = 7
         config.implementation_id = implementation_id
         config.auto_tag_status = "implementing"
         config.updated_at = datetime.now(timezone.utc)
@@ -5273,7 +5283,7 @@ async def trigger_adobe_implementation(
                 "implementation_id": implementation_id,
                 "status": "running",
                 "current_step": 0,
-                "total_steps": 1,
+                "total_steps": heal_deploy_step_count,
                 "steps": [],
                 "results": {},
             }

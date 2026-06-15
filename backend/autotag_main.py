@@ -373,6 +373,64 @@ def find_launch_environment_id(
     return ""
 
 
+def launch_environment_host_id(env_payload: Dict[str, Any]) -> str:
+    """Return the host id assigned to a Launch environment, when present."""
+    env_data = env_payload.get("data") if isinstance(env_payload.get("data"), dict) else env_payload
+    if not isinstance(env_data, dict):
+        return ""
+    rel = (env_data.get("relationships") or {}).get("host") or {}
+    host_data = rel.get("data") if isinstance(rel.get("data"), dict) else {}
+    return str(host_data.get("id") or "").strip()
+
+
+def launch_environment_display_name(env_payload: Dict[str, Any]) -> str:
+    env_data = env_payload.get("data") if isinstance(env_payload.get("data"), dict) else env_payload
+    if not isinstance(env_data, dict):
+        return "environment"
+    attrs = env_data.get("attributes") or {}
+    return str(attrs.get("name") or attrs.get("stage") or "environment").strip()
+
+
+def find_launch_environment_payload(
+    environments_result: List[Dict[str, Any]], stage: str
+) -> Optional[Dict[str, Any]]:
+    """Return the full environment payload for a stage (development, staging, production)."""
+    env_id = find_launch_environment_id(environments_result, stage)
+    if not env_id:
+        return None
+    for env in environments_result:
+        env_data = env.get("data") if isinstance(env.get("data"), dict) else env
+        if not isinstance(env_data, dict):
+            continue
+        if str(env_data.get("id") or "").strip() == env_id:
+            return env if isinstance(env.get("data"), dict) else {"data": env_data}
+    return None
+
+
+def validate_launch_publish_readiness(
+    environments_result: List[Dict[str, Any]],
+) -> Optional[str]:
+    """
+    Return an error when development or staging environments cannot accept a library build.
+
+    Used before heal deploy to fail fast instead of surfacing host errors only from Reactor builds.
+    """
+    for stage in ("development", "staging"):
+        env_payload = find_launch_environment_payload(environments_result, stage)
+        if not env_payload:
+            return (
+                f"Adobe Launch {stage} environment is missing on this property. "
+                f"Add a {stage} environment in Adobe Tags before Auto Heal can publish healed rules."
+            )
+        if not launch_environment_host_id(env_payload):
+            env_name = launch_environment_display_name(env_payload)
+            return (
+                f'Adobe Launch environment "{env_name}" ({stage}) has no host assigned. '
+                "Assign an Akamai-managed or SFTP host in Adobe Tags before Auto Heal can build a library."
+            )
+    return None
+
+
 def extract_reactor_data_resource_id(payload: Optional[Dict[str, Any]]) -> str:
     """Return the resource id from a Reactor JSON:API payload's top-level data object."""
     if not isinstance(payload, dict):
@@ -530,7 +588,9 @@ def launch_resource_has_pending_publish_changes(
     True when a Launch resource has unpublished changes that must be added to a library.
 
     Resources whose working copy is clean and already revisioned are inherited from the
-    upstream publishing baseline; explicitly adding them causes build failures.
+    upstream publishing baseline when they are published alone. Dependent extension
+    revisions must still be added when rules or data elements are published in the
+    same library.
 
     When the working copy is clean with revision_number 0, pass existing_revisions from
     Reactor so a published revision chain is not mistaken for a brand-new resource.
@@ -1821,6 +1881,27 @@ class AutotagService:
                 raise HTTPException(status_code=400, detail=REACTOR_COMPANY_ORG_MISMATCH_DETAIL)
         return token
 
+    async def verify_launch_heal_publish_readiness(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+    ) -> None:
+        """Fail fast when dev/staging environments are missing or lack a host for library publish."""
+        prop_id = str(property_id or "").strip()
+        if not prop_id:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Adobe Launch property is not configured. Select an existing Launch property "
+                    "in Auto-Tag configuration and save before Auto Heal."
+                ),
+            )
+        environments = await self.list_property_environments(access_token, credentials, prop_id)
+        readiness_error = validate_launch_publish_readiness(environments)
+        if readiness_error:
+            raise HTTPException(status_code=400, detail=readiness_error)
+
     async def iter_company_properties(
         self,
         access_token: str,
@@ -2939,6 +3020,147 @@ class AutotagService:
         )
         return library_revision_id
 
+    async def _launch_resource_existing_revisions_if_needed(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        resource_type: str,
+        head_id: str,
+        head_attrs: Dict[str, Any],
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Load revision snapshots when a clean working copy may already be published."""
+        if head_attrs.get("dirty") is True:
+            return None
+        try:
+            head_revision_number = int(head_attrs.get("revision_number") or 0)
+        except (TypeError, ValueError):
+            head_revision_number = 0
+        if head_revision_number != 0:
+            return None
+        return await self.list_launch_resource_revisions(
+            access_token,
+            credentials,
+            resource_type,
+            head_id,
+        )
+
+    async def resolve_launch_library_revision_id(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        resource_type: str,
+        resource_id: str,
+    ) -> str:
+        """
+        Return the revision id to add to a Launch library.
+
+        Unlike revise_launch_resource, this also returns the latest published revision
+        for clean resources that must be included because dependent rules or data
+        elements are being published in the same library.
+        """
+        resource_payload = await self.get_launch_resource(
+            access_token, credentials, resource_type, resource_id
+        )
+        resource_data = resource_payload.get("data") or {}
+        if is_launch_resource_library_ready(resource_data):
+            return str(resource_data.get("id") or "").strip()
+
+        head_id = launch_resource_origin_id(resource_data)
+        if str(resource_data.get("id") or "").strip() != head_id:
+            head_payload = await self.get_launch_resource(
+                access_token, credentials, resource_type, head_id
+            )
+            head_data = head_payload.get("data") or {}
+        else:
+            head_data = resource_data
+        head_attrs = head_data.get("attributes") or {}
+        resource_name = str(head_attrs.get("name") or "").strip()
+        existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+            access_token,
+            credentials,
+            resource_type,
+            head_id,
+            head_attrs,
+        )
+
+        if launch_resource_has_pending_publish_changes(
+            head_data,
+            existing_revisions=existing_revisions,
+        ):
+            await self._patch_launch_resource_revision(
+                access_token,
+                credentials,
+                resource_type,
+                head_id,
+                head_attrs,
+                resource_name,
+            )
+            revisions = await self.list_launch_resource_revisions(
+                access_token,
+                credentials,
+                resource_type,
+                head_id,
+            )
+        else:
+            revisions = existing_revisions or await self.list_launch_resource_revisions(
+                access_token,
+                credentials,
+                resource_type,
+                head_id,
+            )
+
+        library_revision_id = select_latest_launch_revision_id(revisions)
+        if not library_revision_id:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Launch {resource_type} '{resource_name or head_id}' has no revision "
+                    "snapshot available for library publish."
+                ),
+            )
+        logger.info(
+            "Resolved Launch %s '%s' revision %s for library publish (head %s)",
+            resource_type,
+            resource_name or head_id,
+            library_revision_id,
+            head_id,
+        )
+        return library_revision_id
+
+    async def collect_launch_resource_extension_dependency_ids(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        rule_ids: List[str],
+        data_element_ids: List[str],
+    ) -> List[str]:
+        """Return extension ids required by the given Launch rules and data elements."""
+        extension_ids: set[str] = set()
+        for resource_type, resource_ids in (
+            ("data_elements", data_element_ids),
+            ("rules", rule_ids),
+        ):
+            for resource_id in resource_ids:
+                resource_payload = await self.get_launch_resource(
+                    access_token,
+                    credentials,
+                    resource_type,
+                    resource_id,
+                )
+                extension_id = launch_resource_extension_id(resource_payload.get("data") or {})
+                if extension_id:
+                    extension_ids.add(extension_id)
+
+        for rule_id in rule_ids:
+            for component in await self.list_launch_rule_components(
+                access_token, credentials, rule_id
+            ):
+                extension_id = launch_resource_extension_id(component)
+                if extension_id:
+                    extension_ids.add(extension_id)
+
+        return sorted(extension_ids)
+
     async def _launch_resource_working_copy(
         self,
         access_token: str,
@@ -2966,9 +3188,51 @@ class AutotagService:
         credentials: AdobeCredentials,
         resources: Dict[str, List[str]],
     ) -> Dict[str, List[str]]:
-        """Revise deploy-scoped Launch resources that are still dirty before library inclusion."""
+        """Revise deploy-scoped Launch resources and include required extension revisions."""
         prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
-        for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES:
+
+        extension_candidate_ids: set[str] = {
+            str(extension_id).strip()
+            for extension_id in (resources.get("extensions") or [])
+            if str(extension_id).strip()
+        }
+        extension_candidate_ids.update(
+            await self.collect_launch_resource_extension_dependency_ids(
+                access_token,
+                credentials,
+                list(resources.get("rules") or []),
+                list(resources.get("data_elements") or []),
+            )
+        )
+
+        for extension_id in sorted(extension_candidate_ids):
+            head_data = await self._launch_resource_working_copy(
+                access_token,
+                credentials,
+                "extensions",
+                extension_id,
+            )
+            head_id = launch_resource_origin_id(head_data)
+            head_attrs = head_data.get("attributes") or {}
+            existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+                access_token,
+                credentials,
+                "extensions",
+                head_id,
+                head_attrs,
+            )
+            if launch_resource_has_pending_publish_changes(
+                head_data,
+                existing_revisions=existing_revisions,
+            ):
+                await self.resolve_launch_library_revision_id(
+                    access_token,
+                    credentials,
+                    "extensions",
+                    extension_id,
+                )
+
+        for resource_type in ("rules", "data_elements"):
             for resource_id in resources.get(resource_type) or []:
                 head_data = await self._launch_resource_working_copy(
                     access_token,
@@ -2979,20 +3243,13 @@ class AutotagService:
                 head_id = launch_resource_origin_id(head_data)
                 head_attrs = head_data.get("attributes") or {}
                 resource_name = str(head_attrs.get("name") or "").strip()
-
-                existing_revisions: Optional[List[Dict[str, Any]]] = None
-                if head_attrs.get("dirty") is not True:
-                    try:
-                        head_revision_number = int(head_attrs.get("revision_number") or 0)
-                    except (TypeError, ValueError):
-                        head_revision_number = 0
-                    if head_revision_number == 0:
-                        existing_revisions = await self.list_launch_resource_revisions(
-                            access_token,
-                            credentials,
-                            resource_type,
-                            head_id,
-                        )
+                existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+                    access_token,
+                    credentials,
+                    resource_type,
+                    head_id,
+                    head_attrs,
+                )
 
                 if not launch_resource_has_pending_publish_changes(
                     head_data,
@@ -3014,6 +3271,52 @@ class AutotagService:
                     resource_id,
                 )
                 prepared[resource_type].append(revised_id)
+
+        extensions_to_include: set[str] = set()
+        if prepared["rules"] or prepared["data_elements"]:
+            extensions_to_include.update(
+                await self.collect_launch_resource_extension_dependency_ids(
+                    access_token,
+                    credentials,
+                    prepared["rules"],
+                    prepared["data_elements"],
+                )
+            )
+        for extension_id in sorted(extension_candidate_ids):
+            head_data = await self._launch_resource_working_copy(
+                access_token,
+                credentials,
+                "extensions",
+                extension_id,
+            )
+            head_id = launch_resource_origin_id(head_data)
+            head_attrs = head_data.get("attributes") or {}
+            existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+                access_token,
+                credentials,
+                "extensions",
+                head_id,
+                head_attrs,
+            )
+            if launch_resource_has_pending_publish_changes(
+                head_data,
+                existing_revisions=existing_revisions,
+            ):
+                extensions_to_include.add(extension_id)
+
+        seen_extension_revisions: set[str] = set()
+        for extension_id in sorted(extensions_to_include):
+            revision_id = await self.resolve_launch_library_revision_id(
+                access_token,
+                credentials,
+                "extensions",
+                extension_id,
+            )
+            if revision_id in seen_extension_revisions:
+                continue
+            seen_extension_revisions.add(revision_id)
+            prepared["extensions"].append(revision_id)
+
         return prepared
 
     async def disable_launch_resource_for_rollback(
@@ -3095,18 +3398,12 @@ class AutotagService:
         a rollback library. Adobe blocks hard deletes until upstream revisions are
         superseded in a published library.
         """
+        readiness_error = validate_launch_publish_readiness(environments_result)
+        if readiness_error:
+            raise HTTPException(status_code=400, detail=readiness_error)
+
         development_env_id = find_launch_environment_id(environments_result, "development")
         staging_env_id = find_launch_environment_id(environments_result, "staging")
-        if not development_env_id:
-            raise HTTPException(
-                status_code=400,
-                detail="Development environment not found; cannot publish Launch rollback library.",
-            )
-        if not staging_env_id:
-            raise HTTPException(
-                status_code=400,
-                detail="Staging environment not found; cannot publish Launch rollback library.",
-            )
 
         resources = {
             "rules": list(rollback_resource_ids.get("rules") or []),
@@ -3223,26 +3520,14 @@ class AutotagService:
             for extension_id in (resources.get("extensions") or [])
             if str(extension_id).strip()
         }
-
-        for resource_type in ("data_elements", "rules"):
-            for resource_id in resources.get(resource_type) or []:
-                resource_payload = await self.get_launch_resource(
-                    access_token,
-                    credentials,
-                    resource_type,
-                    resource_id,
-                )
-                extension_id = launch_resource_extension_id(resource_payload.get("data") or {})
-                if extension_id:
-                    extension_ids.add(extension_id)
-
-        for rule_id in resources.get("rules") or []:
-            for component in await self.list_launch_rule_components(
-                access_token, credentials, rule_id
-            ):
-                extension_id = launch_resource_extension_id(component)
-                if extension_id:
-                    extension_ids.add(extension_id)
+        extension_ids.update(
+            await self.collect_launch_resource_extension_dependency_ids(
+                access_token,
+                credentials,
+                list(resources.get("rules") or []),
+                list(resources.get("data_elements") or []),
+            )
+        )
 
         if not extension_ids:
             return resources
@@ -3641,18 +3926,12 @@ class AutotagService:
         Follows the Adobe publishing flow:
         development library -> dev build -> submit -> staging build.
         """
+        readiness_error = validate_launch_publish_readiness(environments_result)
+        if readiness_error:
+            raise HTTPException(status_code=400, detail=readiness_error)
+
         development_env_id = find_launch_environment_id(environments_result, "development")
         staging_env_id = find_launch_environment_id(environments_result, "staging")
-        if not development_env_id:
-            raise HTTPException(
-                status_code=400,
-                detail="Development environment not found; cannot publish Launch library.",
-            )
-        if not staging_env_id:
-            raise HTTPException(
-                status_code=400,
-                detail="Staging environment not found; cannot publish Launch library.",
-            )
 
         await self.release_launch_environment(access_token, credentials, development_env_id)
         await self.release_launch_environment(access_token, credentials, staging_env_id)

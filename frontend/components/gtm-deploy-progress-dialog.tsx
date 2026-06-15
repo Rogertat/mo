@@ -42,19 +42,34 @@ function normalizeDeployErrorText(raw: string): string {
   return httpPrefix?.[1]?.trim() || text
 }
 
+function formatDeployErrorForDisplay(raw: string): string {
+  const text = normalizeDeployErrorText(raw)
+  const launchBuildPrefix = /^Launch build [^\s]+ failed with status '[^']+'\.\s*/i
+  const withoutPrefix = text.replace(launchBuildPrefix, "").trim()
+  const detailSource = withoutPrefix || text
+  const parts = detailSource
+    .split(/;\s+/)
+    .map((part) => part.trim())
+    .filter(Boolean)
+  if (parts.length <= 1) {
+    return text
+  }
+  return ["Launch library build failed:", ...parts.map((part) => `• ${part}`)].join("\n")
+}
+
 function extractDeployFailureMessage(
   response: ImplementationStatus,
   platformLabel: string
 ): string {
   if (response.error?.trim()) {
-    return normalizeDeployErrorText(response.error)
+    return formatDeployErrorForDisplay(response.error)
   }
 
   const stepError = [...(response.steps || [])]
     .reverse()
     .find((step) => step.status === "error" && step.error?.trim())
   if (stepError?.error) {
-    return normalizeDeployErrorText(stepError.error)
+    return formatDeployErrorForDisplay(stepError.error)
   }
 
   const logError = [...(response.logs || [])]

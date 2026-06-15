@@ -5,41 +5,24 @@ import pytest
 from fastapi import HTTPException
 
 from autotag_main import (
-
     AdobeCredentials,
-
     AutotagService,
-
     collect_deploy_run_resource_ids,
-
     extract_launch_build_artifact_url,
-
     extract_launch_build_failure_details,
-
     extract_reactor_data_resource_id,
-
     find_launch_environment_id,
-
     is_launch_library_currently_live,
-
     is_launch_resource_library_ready,
-
     launch_resource_has_pending_publish_changes,
-
     launch_library_publishing_state,
-
     launch_resource_extension_id,
-
     manifest_created_resource_ids,
-
     manifest_deploy_resource_ids,
-
     merge_launch_library_resource_ids,
-
     revision_attributes_for_launch_resource,
-
     select_latest_launch_revision_id,
-
+    validate_launch_publish_readiness,
 )
 
 
@@ -63,6 +46,49 @@ def test_find_launch_environment_id_matches_stage_case_insensitively():
     assert find_launch_environment_id(environments, "staging") == "EN_STG"
 
     assert find_launch_environment_id(environments, "production") == ""
+
+
+def test_validate_launch_publish_readiness_requires_hosts_on_dev_and_staging():
+    environments = [
+        {
+            "data": {
+                "id": "EN_DEV",
+                "attributes": {"stage": "development", "name": "Development"},
+                "relationships": {"host": {"data": {"id": "HOST1", "type": "hosts"}}},
+            }
+        },
+        {
+            "data": {
+                "id": "EN_STG",
+                "attributes": {"stage": "staging", "name": "Staging"},
+                "relationships": {"host": {"data": None}},
+            }
+        },
+    ]
+    message = validate_launch_publish_readiness(environments)
+    assert message is not None
+    assert "Staging" in message
+    assert "host" in message.lower()
+
+
+def test_validate_launch_publish_readiness_passes_when_dev_and_staging_have_hosts():
+    environments = [
+        {
+            "data": {
+                "id": "EN_DEV",
+                "attributes": {"stage": "development", "name": "Development"},
+                "relationships": {"host": {"data": {"id": "HOST1", "type": "hosts"}}},
+            }
+        },
+        {
+            "data": {
+                "id": "EN_STG",
+                "attributes": {"stage": "staging", "name": "Staging"},
+                "relationships": {"host": {"data": {"id": "HOST2", "type": "hosts"}}},
+            }
+        },
+    ]
+    assert validate_launch_publish_readiness(environments) is None
 
 
 
@@ -282,7 +308,7 @@ def test_launch_resource_has_pending_publish_changes_skips_clean_head_with_revis
     )
 
 
-def test_prepare_launch_resources_for_library_skips_upstream_extensions():
+def test_prepare_launch_resources_for_library_includes_extension_dependencies():
     service = AutotagService()
     credentials = AdobeCredentials(
         client_secret="secret",
@@ -299,7 +325,7 @@ def test_prepare_launch_resources_for_library_skips_upstream_extensions():
                 "id": resource_id,
                 "type": "extensions",
                 "attributes": {
-                    "name": "Adobe Analytics",
+                    "name": "Adobe Client Data Layer",
                     "dirty": False,
                     "revision_number": 1,
                 },
@@ -323,8 +349,53 @@ def test_prepare_launch_resources_for_library_skips_upstream_extensions():
                 "revision_number": 0,
             },
             "relationships": {
-                "origin": {"data": {"id": resource_id, "type": resource_type}}
+                "origin": {"data": {"id": resource_id, "type": resource_type}},
+                "extension": {"data": {"id": "EX_UPSTREAM", "type": "extensions"}},
             },
+        }
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        if resource_type == "extensions" and resource_id == "EX_UPSTREAM":
+            return {
+                "data": {
+                    "id": resource_id,
+                    "type": "extensions",
+                    "attributes": {
+                        "name": "Adobe Client Data Layer",
+                        "dirty": False,
+                        "revision_number": 1,
+                    },
+                }
+            }
+        if resource_type == "extensions" and resource_id == "EX_RESET_HEAD":
+            return {
+                "data": {
+                    "id": resource_id,
+                    "type": "extensions",
+                    "attributes": {
+                        "name": "Core",
+                        "dirty": False,
+                        "revision_number": 0,
+                    },
+                    "relationships": {
+                        "origin": {"data": {"id": resource_id, "type": "extensions"}}
+                    },
+                }
+            }
+        return {
+            "data": {
+                "id": resource_id,
+                "type": resource_type,
+                "attributes": {
+                    "name": "Heal Rule",
+                    "dirty": True,
+                    "revision_number": 0,
+                },
+                "relationships": {
+                    "origin": {"data": {"id": resource_id, "type": resource_type}},
+                    "extension": {"data": {"id": "EX_UPSTREAM", "type": "extensions"}},
+                },
+            }
         }
 
     async def fake_list_revisions(_token, _creds, resource_type, resource_id):
@@ -341,9 +412,21 @@ def test_prepare_launch_resources_for_library_skips_upstream_extensions():
         revised.append((resource_type, resource_id))
         return f"{resource_id}_REV1"
 
+    async def fake_components(_token, _creds, _rule_id):
+        return [
+            {
+                "id": "RC1",
+                "relationships": {
+                    "extension": {"data": {"id": "EX_UPSTREAM", "type": "extensions"}}
+                },
+            }
+        ]
+
     service._launch_resource_working_copy = fake_working_copy  # type: ignore[method-assign]
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
     service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
     service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
+    service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
 
     prepared = asyncio.run(
         service.prepare_launch_resources_for_library(
@@ -359,7 +442,7 @@ def test_prepare_launch_resources_for_library_skips_upstream_extensions():
     assert prepared == {
         "rules": ["RL1_REV1"],
         "data_elements": ["DE1_REV1"],
-        "extensions": [],
+        "extensions": ["EX_UPSTREAM"],
     }
     assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
 
@@ -401,8 +484,24 @@ def test_publish_launch_library_to_staging_skips_when_no_publishable_changes():
             credentials,
             "PR_TEST",
             [
-                {"id": "EN_DEV", "attributes": {"stage": "development"}},
-                {"id": "EN_STG", "attributes": {"stage": "staging"}},
+                {
+                    "data": {
+                        "id": "EN_DEV",
+                        "attributes": {"stage": "development", "name": "Development"},
+                        "relationships": {
+                            "host": {"data": {"id": "HOST_DEV", "type": "hosts"}}
+                        },
+                    }
+                },
+                {
+                    "data": {
+                        "id": "EN_STG",
+                        "attributes": {"stage": "staging", "name": "Staging"},
+                        "relationships": {
+                            "host": {"data": {"id": "HOST_STG", "type": "hosts"}}
+                        },
+                    }
+                },
             ],
             "Auto Heal Test",
             deploy_resource_ids={"rules": ["RL1"], "data_elements": ["DE1"], "extensions": []},
