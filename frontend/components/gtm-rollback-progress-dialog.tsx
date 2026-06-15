@@ -1,0 +1,228 @@
+"use client"
+
+import React, { useEffect, useMemo, useState } from "react"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Progress } from "@/components/ui/progress"
+import { Button } from "@/components/ui/button"
+import { AlertCircle, CheckCircle, Clock, RefreshCw } from "lucide-react"
+
+export type GtmRollbackPhase = "idle" | "running" | "success" | "error"
+
+type RollbackStep = {
+  id: string
+  name: string
+  description: string
+}
+
+const ROLLBACK_STEPS: RollbackStep[] = [
+  {
+    id: "validate_auth",
+    name: "Validate Authentication",
+    description: "Validate OAuth refresh-token flow",
+  },
+  {
+    id: "load_manifest",
+    name: "Load Deploy Manifest",
+    description: "Load entities created by Auto Heal deploy",
+  },
+  {
+    id: "verify_workspace",
+    name: "Verify Workspace",
+    description: "Resolve GTM workspace for rollback edits",
+  },
+  {
+    id: "remove_tags",
+    name: "Remove GTM Tags",
+    description: "Delete Auto Heal tags from the workspace",
+  },
+  {
+    id: "remove_triggers",
+    name: "Remove Triggers",
+    description: "Delete Auto Heal triggers from the workspace",
+  },
+  {
+    id: "remove_variables",
+    name: "Remove Variables",
+    description: "Delete Auto Heal variables from the workspace",
+  },
+  {
+    id: "publish_version",
+    name: "Publish Container",
+    description: "Publish rolled-back GTM container version",
+  },
+  {
+    id: "save_status",
+    name: "Save Rollback Status",
+    description: "Update heal history in the application",
+  },
+]
+
+type GtmRollbackProgressDialogProps = {
+  open: boolean
+  phase: GtmRollbackPhase
+  error?: string | null
+  warning?: string | null
+  onOpenChange: (open: boolean) => void
+  platformLabel?: string
+}
+
+type StepStatus = "pending" | "running" | "completed" | "error"
+
+export function GtmRollbackProgressDialog({
+  open,
+  phase,
+  error,
+  warning,
+  onOpenChange,
+  platformLabel = "GTM",
+}: GtmRollbackProgressDialogProps) {
+  const [activeStepIndex, setActiveStepIndex] = useState(0)
+
+  useEffect(() => {
+    if (!open) {
+      setActiveStepIndex(0)
+    }
+  }, [open])
+
+  useEffect(() => {
+    if (!open || phase !== "running") return
+
+    const interval = window.setInterval(() => {
+      setActiveStepIndex((prev) => Math.min(prev + 1, ROLLBACK_STEPS.length - 2))
+    }, 2200)
+
+    return () => window.clearInterval(interval)
+  }, [open, phase])
+
+  useEffect(() => {
+    if (phase === "success") {
+      setActiveStepIndex(ROLLBACK_STEPS.length - 1)
+    }
+  }, [phase])
+
+  const steps = useMemo(() => {
+    return ROLLBACK_STEPS.map((step, index) => {
+      let status: StepStatus = "pending"
+
+      if (phase === "success") {
+        status = "completed"
+      } else if (phase === "error") {
+        if (index < activeStepIndex) status = "completed"
+        else if (index === activeStepIndex) status = "error"
+        else status = "pending"
+      } else if (phase === "running") {
+        if (index < activeStepIndex) status = "completed"
+        else if (index === activeStepIndex) status = "running"
+        else status = "pending"
+      }
+
+      return { ...step, status }
+    })
+  }, [activeStepIndex, phase])
+
+  const progress =
+    phase === "success"
+      ? 100
+      : phase === "error"
+        ? Math.round((activeStepIndex / ROLLBACK_STEPS.length) * 100)
+        : Math.round(
+            ((activeStepIndex + (phase === "running" ? 0.35 : 0)) / ROLLBACK_STEPS.length) * 100
+          )
+
+  const showSuccess = phase === "success"
+  const showError = phase === "error"
+  const rollbackProgressColor = showError || progress >= 70 ? "bg-red-500" : undefined
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next && phase === "running") return
+        onOpenChange(next)
+      }}
+    >
+      <DialogContent className="sm:max-w-lg">
+        <DialogHeader>
+          <DialogTitle>{platformLabel} Rollback in Progress</DialogTitle>
+          <DialogDescription>
+            Removing Auto Heal tags, triggers, and variables from GTM. This may take a minute.
+          </DialogDescription>
+        </DialogHeader>
+
+        <div className="space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center justify-between text-sm text-gray-600">
+              <span>Progress</span>
+              <span>{Math.round(progress)}%</span>
+            </div>
+            <Progress
+              value={progress}
+              className="h-2"
+              indicatorClassName={rollbackProgressColor}
+            />
+          </div>
+
+          <div className="max-h-48 space-y-2 overflow-y-auto rounded-md border p-3">
+            {steps.map((step) => {
+              const isDone = step.status === "completed"
+              const isErr = step.status === "error"
+              const isRunning = step.status === "running"
+              const Icon = isDone ? CheckCircle : isErr ? AlertCircle : isRunning ? RefreshCw : Clock
+              const iconClass = isDone
+                ? "text-green-500"
+                : isErr
+                  ? "text-red-500"
+                  : isRunning
+                    ? "text-blue-500 animate-spin"
+                    : "text-gray-400"
+              return (
+                <div key={step.id} className="flex items-start gap-2 text-sm">
+                  <Icon className={`mt-0.5 h-4 w-4 shrink-0 ${iconClass}`} />
+                  <div>
+                    <div className="font-medium text-gray-800">{step.name}</div>
+                    <div className="text-xs text-gray-500">{step.description}</div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          {error ? (
+            <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+              {error}
+            </div>
+          ) : null}
+
+          {warning ? (
+            <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
+              {warning}
+            </div>
+          ) : null}
+
+          {showSuccess ? (
+            <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
+              GTM rollback completed successfully.
+            </div>
+          ) : null}
+
+          <div className="flex justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => onOpenChange(false)}
+              disabled={phase === "running"}
+            >
+              {showSuccess || showError ? "Close" : "Rolling back…"}
+            </Button>
+          </div>
+        </div>
+      </DialogContent>
+    </Dialog>
+  )
+}
