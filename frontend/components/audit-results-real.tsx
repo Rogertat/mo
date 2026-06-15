@@ -33,6 +33,8 @@ import {
   LayoutGrid,
   EyeOff,
   Sparkles,
+  Calendar,
+  FileText,
 } from "lucide-react"
 import {
   Tooltip,
@@ -1654,6 +1656,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }
 
   const scoreAngle = overallScore !== null ? (overallScore / 100) * 180 : 0
+
+  const diagnosisTimestamp = React.useMemo(() => {
+    const raw = auditData?.created_date || new Date().toISOString()
+    const timezoneRegex = /[+-]\d{2}:\d{2}$/
+    if (raw && !raw.endsWith("Z") && !timezoneRegex.exec(raw)) {
+      return new Date(raw.endsWith("T") ? `${raw}00:00:00Z` : `${raw}Z`)
+    }
+    return new Date(raw)
+  }, [auditData?.created_date])
+
+  const diagnosisDateLabel = diagnosisTimestamp.toLocaleDateString(undefined, {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  })
+  const diagnosisTimeLabel = diagnosisTimestamp.toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: true,
+  })
 
   const AEP_UI_EXCLUDED_SCENARIO_IDS = new Set([
     'aep_websdk_ee_detected',
@@ -3647,100 +3669,122 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       ) : null}
 
       <div className="mb-4">
-        <Card className="min-w-0">
-          {isAdminUser && hasMultipleAudits && projectId ? (
-            <CardHeader className="pb-2 pt-4">
-              <div className="flex justify-end">
-                <Button
-                  size="sm"
-                  variant="outline"
-                  className="h-8"
-                  onClick={() => {
-                    navigate(`/audit-trends/${projectId}`)
-                  }}
-                  title="Open periodic analysis for this project"
-                >
-                  <FileBarChart className="mr-2 h-4 w-4" />
-                  Periodic Analysis
-                </Button>
-              </div>
-            </CardHeader>
-          ) : null}
+        <div className="rounded-lg border border-gray-200 border-t-[3px] border-t-primary bg-white shadow-md">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 pb-3 pt-4">
+            <CardTitle className="text-2xl font-bold text-gray-900 flex flex-wrap items-center gap-2">
+              Diagnostic
+              {auditData?.technical_details?.audit_type === "aep_websdk" && (
+                <Badge variant="secondary" className="text-xs">AEP</Badge>
+              )}
+            </CardTitle>
+            {isAdminUser && hasMultipleAudits && projectId ? (
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-8 shrink-0 border-primary text-primary hover:bg-primary/5"
+                onClick={() => {
+                  navigate(`/audit-trends/${projectId}`)
+                }}
+                title="Open periodic analysis for this project"
+              >
+                <FileBarChart className="mr-2 h-4 w-4" />
+                Periodic Analysis
+              </Button>
+            ) : null}
+          </div>
 
-          <CardContent className="p-0">
-            <div className="grid gap-0 xl:grid-cols-[minmax(200px,280px)_minmax(260px,1fr)] items-stretch">
-              {/* Diagnostic title + Score (centered as one column) */}
-              <div className="min-w-0 border-b xl:border-b-0 xl:border-r border-gray-100 px-4 pb-4 pt-4 xl:pt-3 flex flex-col items-center">
-                <CardTitle className="text-3xl font-bold text-gray-900 flex flex-wrap items-center justify-center gap-2 text-center">
-                  Diagnostic
-                  {auditData?.technical_details?.audit_type === "aep_websdk" && (
-                    <Badge variant="secondary" className="text-xs">AEP</Badge>
-                  )}
-                </CardTitle>
+          <div className="grid grid-cols-1 gap-4 px-5 pb-5 sm:grid-cols-2 xl:grid-cols-4">
+            <Card className="min-w-0">
+              <CardContent className="flex h-full flex-col p-0">
+                <div className="mb-3 flex items-start justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                    Diagnostic Score
+                  </p>
+                  {overallScore !== null ? (
+                    <Badge className={`shrink-0 text-[10px] font-medium ${scoreStatus.bgColor} ${scoreStatus.textColor}`}>
+                      {scoreStatus.label}
+                    </Badge>
+                  ) : null}
+                </div>
+                <div className="flex flex-1 items-center justify-center pt-2">
+                  <svg width="180" height="90" viewBox="0 0 240 120" className="overflow-visible">
+                    <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
+                    {overallScore !== null && (
+                      <path
+                        d={getArcPath(0, scoreAngle)}
+                        fill="none"
+                        stroke={
+                          overallScore >= 90 ? "#22c55e" :
+                          overallScore >= 75 ? "#84cc16" :
+                          overallScore >= 60 ? "#eab308" :
+                          overallScore >= 40 ? "#f97316" :
+                          "#ef4444"
+                        }
+                        strokeWidth="20"
+                        strokeLinecap="round"
+                      />
+                    )}
+                    <text x="120" y="82" textAnchor="middle" className="text-5xl font-bold" fill="#1f2937">
+                      {overallScore !== null ? overallScore : "--"}
+                    </text>
+                    <text x="120" y="102" textAnchor="middle" className="text-base" fill="#6b7280">
+                      {overallScore !== null ? "out of 100" : ""}
+                    </text>
+                  </svg>
+                </div>
+              </CardContent>
+            </Card>
 
-                <div className="mt-5 w-full max-w-[220px]">
-                  <div className="mb-2">
-                    <h2 className="text-lg font-bold leading-none text-gray-900 text-center">Score</h2>
-                  </div>
-
-                  <div className="flex items-center justify-center">
-                    <div className="flex flex-col items-center w-full">
-                      <div className="relative w-full flex justify-center">
-                        <svg width="160" height="80" viewBox="0 0 240 120" className="overflow-visible">
-                          <path d={getArcPath(0, 180)} fill="none" stroke="#e5e7eb" strokeWidth="20" strokeLinecap="round" />
-
-                          {overallScore !== null && (
-                            <path
-                              d={getArcPath(0, scoreAngle)}
-                              fill="none"
-                              stroke={
-                                overallScore >= 90 ? "#22c55e" :
-                                overallScore >= 75 ? "#84cc16" :
-                                overallScore >= 60 ? "#eab308" :
-                                overallScore >= 40 ? "#f97316" :
-                                "#ef4444"
-                              }
-                              strokeWidth="20"
-                              strokeLinecap="round"
-                            />
-                          )}
-
-                          <text x="120" y="82" textAnchor="middle" className="text-4xl font-bold" fill="#1f2937">
-                            {overallScore !== null ? overallScore : '--'}
-                          </text>
-                          <text x="120" y="100" textAnchor="middle" className="text-sm" fill="#6b7280">
-                            {overallScore !== null ? 'out of 100' : ''}
-                          </text>
-                        </svg>
-                      </div>
-                    </div>
+            <Card className="min-w-0">
+              <CardContent className="flex h-full min-h-[140px] flex-col p-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Total Pages Scanned
+                </p>
+                <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+                  <p className="text-5xl font-bold leading-none text-gray-900">
+                    {auditMetrics.totalPagesScanned}
+                  </p>
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-green-50">
+                    <FileText className="h-6 w-6 text-primary" aria-hidden />
                   </div>
                 </div>
-              </div>
+              </CardContent>
+            </Card>
 
-              {/* Audit Summary */}
-              <div className="min-w-0 p-4">
-                <div className="mb-3">
-                  <div className="text-base font-bold">Audit Summary</div>
-                </div>
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between border-b border-gray-100 pb-2">
-                    <span className="text-sm text-gray-600">Total Pages Scanned</span>
-                    <span className="text-sm font-semibold text-gray-900">{auditMetrics.totalPagesScanned}</span>
-                  </div>
-                  <div className="flex items-center justify-between border-b border-gray-100 pb-2">
-                    <span className="text-sm text-gray-600">Total Issues Found</span>
-                    <span className="text-sm font-semibold text-red-600">{auditMetrics.totalIssuesFound}</span>
-                  </div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-sm text-gray-600">Diagnosis on</span>
-                    <span className="text-xs font-semibold text-gray-900">{formatAuditDate(auditData?.created_date || new Date().toISOString())}</span>
+            <Card className="min-w-0">
+              <CardContent className="flex h-full min-h-[140px] flex-col p-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Total Issues Found
+                </p>
+                <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+                  <p className="text-5xl font-bold leading-none text-red-600">
+                    {auditMetrics.totalIssuesFound}
+                  </p>
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-red-50">
+                    <AlertCircle className="h-6 w-6 text-red-600" aria-hidden />
                   </div>
                 </div>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+              </CardContent>
+            </Card>
+
+            <Card className="min-w-0">
+              <CardContent className="flex h-full min-h-[140px] flex-col p-0">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Diagnosis On
+                </p>
+                <div className="mt-auto flex items-center justify-between gap-3 pt-4">
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="text-xl font-bold leading-tight text-gray-900">{diagnosisDateLabel}</p>
+                    <p className="text-xl font-bold leading-tight text-gray-900">{diagnosisTimeLabel}</p>
+                  </div>
+                  <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-green-50">
+                    <Calendar className="h-6 w-6 text-primary" aria-hidden />
+                  </div>
+                </div>
+              </CardContent>
+            </Card>
+          </div>
+        </div>
       </div>
 
       {/* Row 2: Issue List - Full Width with Lazy Loading */}
