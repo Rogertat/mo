@@ -112,6 +112,11 @@ export function GtmDeployProgressDialog({
         : (status?.progress ?? 0)
   const steps = status?.steps ?? []
   const showSuccess = done && status?.status === "completed"
+  const deployProgressColor = error
+    ? "bg-red-500"
+    : progress >= 75
+      ? "bg-success"
+      : undefined
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -132,7 +137,7 @@ export function GtmDeployProgressDialog({
             <Progress
               value={progress}
               className="h-2"
-              indicatorClassName={showSuccess ? "bg-success" : undefined}
+              indicatorClassName={deployProgressColor}
             />
           </div>
 
