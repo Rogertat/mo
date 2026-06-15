@@ -2198,7 +2198,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [selectedIssuesByUrl, healRecords, deployPlatform])
 
   const showRunActionsButton =
-    selectedHealCount > 1 && !allHealableRowsSelected
+    selectedHealCount >= 1 && !allHealableRowsSelected
 
   const showRollBackActionsButton =
     selectedRollbackCount > 1 && !allRollbackRowsSelected
@@ -4383,8 +4383,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           rowKey
                                         )
                                         const healRecord = healRecords[healStorageKey]
-                                        const rowSelected =
-                                          !!selectedIssuesByUrl[ug.url]?.[rowKey]
                                         const showRollback =
                                           !!healRecord?.implementationId &&
                                           !healRecord.rolledBack &&
@@ -4431,23 +4429,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 }`}
                                                 disabled={
                                                   rollingBackRowKey === healStorageKey ||
-                                                  (deployConfigured &&
-                                                    (!effectiveProjectId || !rowSelected))
+                                                  (deployConfigured && !effectiveProjectId)
                                                 }
                                                 title={
                                                   !deployConfigured
                                                     ? healConnectDisabledTitle
                                                     : !effectiveProjectId
                                                       ? "Project is required"
-                                                      : !rowSelected
-                                                        ? "Select the checkbox in this row to enable Roll Back"
-                                                        : "Remove Adobe Launch rules and data elements created by Auto Heal for this issue"
+                                                      : "Remove Adobe Launch rules and data elements created by Auto Heal for this issue"
                                                 }
                                                 onClick={() => {
                                                   if (
                                                     !deployConfigured ||
-                                                    !effectiveProjectId ||
-                                                    !rowSelected
+                                                    !effectiveProjectId
                                                   ) {
                                                     return
                                                   }
@@ -4473,23 +4467,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               }`}
                                               disabled={
                                                 rollingBackRowKey === healStorageKey ||
-                                                (deployConfigured &&
-                                                  (!effectiveProjectId || !rowSelected))
+                                                (deployConfigured && !effectiveProjectId)
                                               }
                                               title={
                                                 !deployConfigured
                                                   ? healConnectDisabledTitle
                                                   : !effectiveProjectId
                                                     ? "Project is required"
-                                                    : !rowSelected
-                                                      ? "Select the checkbox in this row to enable Roll Back"
-                                                      : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
+                                                    : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
                                               }
                                               onClick={() => {
                                                 if (
                                                   !deployConfigured ||
-                                                  !effectiveProjectId ||
-                                                  !rowSelected
+                                                  !effectiveProjectId
                                                 ) {
                                                   return
                                                 }
@@ -4512,24 +4502,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                               !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
                                             }`}
                                             disabled={
-                                              deployConfigured &&
-                                              (!effectiveProjectId || !rowSelected)
+                                              deployConfigured && !effectiveProjectId
                                             }
                                             title={
                                               !deployConfigured
                                                 ? healConnectDisabledTitle
                                                 : !effectiveProjectId
                                                   ? "Project is required"
-                                                  : !rowSelected
-                                                    ? "Select the checkbox in this row to enable Auto Heal Now"
-                                                    : `Open goals for this issue category: ${row.category || "—"}`
+                                                  : `Open goals for this issue category: ${row.category || "—"}`
                                             }
                                             onClick={() => {
                                               if (!deployConfigured) {
                                                 setGtmDialogOpen(true)
                                                 return
                                               }
-                                              if (!effectiveProjectId || !rowSelected) {
+                                              if (!effectiveProjectId) {
                                                 return
                                               }
                                               const rowForHeal = {
