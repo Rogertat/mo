@@ -93,20 +93,37 @@ def filter_manifest_for_rollback(
     out = deepcopy(manifest)
     scenario_filter = {str(s).strip().lower() for s in (scenario_ids or []) if str(s).strip()}
 
-    def keep_rule(item: Dict[str, Any]) -> bool:
-        if item.get("is_global") and not include_base:
+    def is_global_entity(item: Dict[str, Any]) -> bool:
+        if item.get("is_global"):
+            return True
+        return "|Global|" in str(item.get("name") or "")
+
+    def keep_entity(item: Dict[str, Any]) -> bool:
+        if is_global_entity(item) and not include_base:
             return False
         sid = str(item.get("scenario_id") or "").strip().lower()
         if not scenario_filter:
             return True
         if sid and sid in scenario_filter:
             return True
-        return not item.get("is_global")
+        return not is_global_entity(item)
 
-    created_rules = out.get("created", {}).get("rules", [])
-    out.setdefault("created", {})["rules"] = [
-        item for item in created_rules if keep_rule(item)
+    created = out.setdefault("created", {})
+    created["rules"] = [item for item in created.get("rules", []) if keep_entity(item)]
+    created["data_elements"] = [
+        item for item in created.get("data_elements", []) if keep_entity(item)
     ]
+    return out
 
-    # Data elements are always heal-scoped when created during a heal deploy.
+
+def manifest_rollback_resource_ids(
+    created: Dict[str, List[Dict[str, str]]],
+) -> Dict[str, List[str]]:
+    """Convert manifest created entities into Launch resource id buckets."""
+    out: Dict[str, List[str]] = {"rules": [], "data_elements": [], "extensions": []}
+    for resource_type in ("rules", "data_elements"):
+        for item in created.get(resource_type) or []:
+            resource_id = str(item.get("id") or "").strip()
+            if resource_id:
+                out[resource_type].append(resource_id)
     return out

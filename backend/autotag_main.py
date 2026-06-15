@@ -2084,6 +2084,7 @@ class AutotagService:
                         "data_elements",
                         str(element_data.get("id") or ""),
                         element_name,
+                        is_global="|Global|" in element_name,
                     )
 
         return created_elements
@@ -2923,6 +2924,173 @@ class AutotagService:
                 )
                 prepared[resource_type].append(revised_id)
         return prepared
+
+    async def disable_launch_resource_for_rollback(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        resource_type: str,
+        resource_id: str,
+    ) -> str:
+        """Disable a Launch resource and return a library-ready revision id."""
+        resource_payload = await self.get_launch_resource(
+            access_token, credentials, resource_type, resource_id
+        )
+        resource_data = resource_payload.get("data") or {}
+        head_id = launch_resource_origin_id(resource_data)
+        head_attrs = resource_data.get("attributes") or {}
+        resource_name = str(head_attrs.get("name") or "").strip()
+
+        disable_attributes: Dict[str, Any] = {"enabled": False}
+        if resource_type == "rules" and resource_name:
+            disable_attributes["name"] = resource_name
+        elif resource_type == "data_elements" and resource_name:
+            disable_attributes["name"] = resource_name
+
+        url = f"{self.base_url}/{resource_type}/{head_id}"
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        patch_payload = {
+            "data": {
+                "id": head_id,
+                "type": resource_type,
+                "attributes": disable_attributes,
+                "meta": {"action": "revise"},
+            }
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.patch(url, json=patch_payload, headers=headers)
+        if response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=400,
+                detail=_reactor_error_detail(
+                    f"Failed to disable Launch {resource_type} '{resource_name or head_id}' for rollback",
+                    response,
+                ),
+            )
+        return await self.revise_launch_resource(
+            access_token, credentials, resource_type, head_id
+        )
+
+    async def prepare_launch_rollback_resources(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        resources: Dict[str, List[str]],
+    ) -> Dict[str, List[str]]:
+        """Disable heal resources and resolve library-ready revision ids for rollback publish."""
+        prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
+        for resource_type in ("rules", "data_elements"):
+            for resource_id in resources.get(resource_type) or []:
+                revised_id = await self.disable_launch_resource_for_rollback(
+                    access_token,
+                    credentials,
+                    resource_type,
+                    resource_id,
+                )
+                prepared[resource_type].append(revised_id)
+        return prepared
+
+    async def publish_launch_rollback_to_staging(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        environments_result: List[Dict[str, Any]],
+        library_name: str,
+        rollback_resource_ids: Dict[str, List[str]],
+    ) -> Dict[str, Any]:
+        """
+        Remove heal resources from the staging build by disabling them and publishing
+        a rollback library. Adobe blocks hard deletes until upstream revisions are
+        superseded in a published library.
+        """
+        development_env_id = find_launch_environment_id(environments_result, "development")
+        staging_env_id = find_launch_environment_id(environments_result, "staging")
+        if not development_env_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Development environment not found; cannot publish Launch rollback library.",
+            )
+        if not staging_env_id:
+            raise HTTPException(
+                status_code=400,
+                detail="Staging environment not found; cannot publish Launch rollback library.",
+            )
+
+        resources = {
+            "rules": list(rollback_resource_ids.get("rules") or []),
+            "data_elements": list(rollback_resource_ids.get("data_elements") or []),
+            "extensions": [],
+        }
+        total_resources = len(resources["rules"]) + len(resources["data_elements"])
+        if total_resources == 0:
+            return {"skipped": True, "reason": "no_resources"}
+
+        await self.release_launch_environment(access_token, credentials, development_env_id)
+        await self.release_launch_environment(access_token, credentials, staging_env_id)
+
+        resources = await self.prepare_launch_rollback_resources(
+            access_token, credentials, resources
+        )
+        total_resources = len(resources["rules"]) + len(resources["data_elements"])
+        if total_resources == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="No Launch heal resources could be prepared for rollback publish.",
+            )
+
+        library_data = await self.create_launch_library(
+            access_token, credentials, property_id, library_name
+        )
+        library_id = str((library_data.get("data") or {}).get("id") or "")
+        if not library_id:
+            raise HTTPException(status_code=500, detail="Launch rollback library was created without an id.")
+
+        for resource_type in ("rules", "data_elements"):
+            await self.add_resources_to_launch_library(
+                access_token,
+                credentials,
+                library_id,
+                resource_type,
+                list(resources.get(resource_type) or []),
+            )
+
+        await self.assign_launch_library_environment(
+            access_token, credentials, library_id, development_env_id
+        )
+        dev_build = await self.create_launch_library_build(access_token, credentials, library_id)
+        dev_build_id = str((dev_build.get("data") or {}).get("id") or "")
+        await self.wait_for_launch_build(access_token, credentials, dev_build_id)
+
+        await self.transition_launch_library(access_token, credentials, library_id, "submit")
+        await self.assign_launch_library_environment(
+            access_token, credentials, library_id, staging_env_id
+        )
+
+        staging_build = await self.create_launch_library_build(access_token, credentials, library_id)
+        staging_build_id = str((staging_build.get("data") or {}).get("id") or "")
+        completed_staging_build = await self.wait_for_launch_build(
+            access_token, credentials, staging_build_id
+        )
+        library_url = extract_launch_build_artifact_url(completed_staging_build)
+        if not library_url:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Rollback staging build {staging_build_id} succeeded but no artifact URL was returned.",
+            )
+
+        return {
+            "environment": "staging",
+            "library_id": library_id,
+            "library_name": library_name,
+            "library_url": library_url,
+            "development_build_id": dev_build_id,
+            "staging_build_id": staging_build_id,
+            "resources_disabled": {
+                "rules": len(resources.get("rules") or []),
+                "data_elements": len(resources.get("data_elements") or []),
+            },
+        }
 
     async def list_launch_rule_components(
         self,

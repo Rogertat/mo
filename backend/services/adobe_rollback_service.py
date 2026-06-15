@@ -14,7 +14,7 @@ from sqlmodel import Session, select
 from autotag_main import AdobeCredentials, autotag_service, resolve_adobe_credentials_from_storage
 from database import engine
 from models import AutotagConfigureDB
-from services.adobe_deploy_manifest import filter_manifest_for_rollback
+from services.adobe_deploy_manifest import filter_manifest_for_rollback, manifest_rollback_resource_ids
 from services.adobe_heal_history import load_adobe_manifest_from_config, mark_adobe_manifest_rolled_back
 
 logger = logging.getLogger(__name__)
@@ -198,28 +198,42 @@ async def execute_adobe_rollback(
         logger.debug("Adobe rollback read-session cleanup skipped", exc_info=True)
 
     access_token = await autotag_service.authenticate(credentials)
-    deleted, errors = await _delete_manifest_entities(access_token, credentials, created)
-
-    if errors and not any(deleted.values()):
-        raise RuntimeError("; ".join(errors[:8]))
+    rollback_resource_ids = manifest_rollback_resource_ids(created)
 
     library_build: Dict[str, Any] = {}
-    environments = await autotag_service.list_property_environments(
-        access_token, credentials, property_id
-    )
-    library_name = f"Auto Heal Rollback {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-    library_build = await autotag_service.publish_launch_library_to_staging(
-        access_token,
-        credentials,
-        property_id,
-        environments,
-        library_name,
-    )
+    library_publish_error: Optional[str] = None
+    try:
+        environments = await autotag_service.list_property_environments(
+            access_token, credentials, property_id
+        )
+        library_name = f"Auto Heal Rollback {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
+        library_build = await autotag_service.publish_launch_rollback_to_staging(
+            access_token,
+            credentials,
+            property_id,
+            environments,
+            library_name,
+            rollback_resource_ids,
+        )
+    except Exception as exc:
+        library_publish_error = str(exc)
+        logger.warning("Adobe rollback library publish failed: %s", exc)
+
+    deleted, errors = await _delete_manifest_entities(access_token, credentials, created)
+
+    if library_publish_error and errors and not any(deleted.values()):
+        raise RuntimeError(
+            f"Rollback library publish failed: {library_publish_error}; "
+            + "; ".join(errors[:8])
+        )
+    if errors and not any(deleted.values()) and not library_build.get("library_id"):
+        raise RuntimeError("; ".join(errors[:8]))
 
     rollback_result = {
         "deleted": deleted,
         "errors": errors,
         "library_build": library_build,
+        "library_publish_error": library_publish_error,
         "property_id": property_id,
     }
 
