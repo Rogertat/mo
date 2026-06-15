@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { getProjectById, type Project, updateProjectStatus } from "@/app/actions";
 import {
   Card,
@@ -47,6 +47,28 @@ import {
   resolveConfiguredLaunchPropertyId,
 } from "@/lib/adobe-launch-setup";
 import { buildDeployCredentials } from "@/lib/audit-deploy-credentials";
+
+function FormFieldLabel({
+  htmlFor,
+  children,
+  required,
+  optional,
+}: {
+  htmlFor?: string;
+  children: ReactNode;
+  required?: boolean;
+  optional?: boolean;
+}) {
+  return (
+    <Label htmlFor={htmlFor}>
+      {children}
+      {required ? <span className="text-red-500"> *</span> : null}
+      {!required && optional ? (
+        <span className="text-xs font-normal text-muted-foreground"> (optional)</span>
+      ) : null}
+    </Label>
+  );
+}
 
 // Interface for Adobe IMS OAuth response
 interface AdobeOAuthResponse {
@@ -1804,6 +1826,9 @@ export function AutoTagConfigureForm({
                 ) : isGtm(selectedAnalyticsTool) ? (
                   // GTM fields
                   <>
+                    <p className="text-xs text-muted-foreground">
+                      Fields marked with <span className="text-red-500">*</span> are required.
+                    </p>
                     <div className="flex justify-end">
                       <div className="rounded-lg border bg-muted/30 px-3 py-2">
                         <div className="flex items-center gap-3">
@@ -1840,7 +1865,9 @@ export function AutoTagConfigureForm({
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <Label htmlFor="gtmClientId">Client ID</Label>
+                        <FormFieldLabel htmlFor="gtmClientId" required>
+                          Client ID
+                        </FormFieldLabel>
                         <Input
                           id="gtmClientId"
                           name="gtm_client_id"
@@ -1859,7 +1886,9 @@ export function AutoTagConfigureForm({
                         />
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmClientSecret">Client Secret</Label>
+                        <FormFieldLabel htmlFor="gtmClientSecret" required>
+                          Client Secret
+                        </FormFieldLabel>
                         <Input
                           id="gtmClientSecret"
                           name="gtm_client_secret"
@@ -1880,7 +1909,7 @@ export function AutoTagConfigureForm({
                       </div>
                     </div>
                     <div className="space-y-2">
-                      <Label>Google OAuth Consent</Label>
+                      <FormFieldLabel required>Google OAuth Consent</FormFieldLabel>
                       <div className="flex flex-col md:flex-row md:items-center gap-3">
                         <Button
                           type="button"
@@ -1976,6 +2005,9 @@ export function AutoTagConfigureForm({
               <CardContent className="space-y-4">
                 {isGtm(selectedAnalyticsTool) && (
                   <>
+                    <p className="text-xs text-muted-foreground">
+                      Fields marked with <span className="text-red-500">*</span> are required. Optional fields are labeled accordingly; provide workspace ID or workspace name (at least one).
+                    </p>
                     {gtmListError && (
                       <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
                         {gtmListError}
@@ -1983,7 +2015,9 @@ export function AutoTagConfigureForm({
                     )}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <Label htmlFor="gtmAccountSelect">GTM account</Label>
+                        <FormFieldLabel htmlFor="gtmAccountSelect" required>
+                          GTM account
+                        </FormFieldLabel>
                         <Select
                           value={gtmAccountId || undefined}
                           onValueChange={(v) => {
@@ -2026,7 +2060,9 @@ export function AutoTagConfigureForm({
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmContainerSelect">GTM container</Label>
+                        <FormFieldLabel htmlFor="gtmContainerSelect" required>
+                          GTM container
+                        </FormFieldLabel>
                         <Select
                           value={gtmContainerId || undefined}
                           onValueChange={setGtmContainerId}
@@ -2060,15 +2096,15 @@ export function AutoTagConfigureForm({
                           </SelectContent>
                         </Select>
                         <p className="text-xs text-muted-foreground">
-                          Container numeric ID is set when you choose a row (name and public ID shown).
+                          Required unless you provide a container name below. Container numeric ID is set when you choose a row (name and public ID shown).
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmContainerName">
+                        <FormFieldLabel htmlFor="gtmContainerName" optional>
                           {gtmDeployType === "server"
                             ? "Create server GTM container (by name)"
                             : "Or create web container by name"}
-                        </Label>
+                        </FormFieldLabel>
                         <Input
                           id="gtmContainerName"
                           placeholder={
@@ -2081,25 +2117,31 @@ export function AutoTagConfigureForm({
                         />
                         <p className="text-xs text-muted-foreground">
                           {gtmDeployType === "server"
-                            ? "Optional. If you do not pick a server container above, this name is used to find or create the server-side GTM container."
-                            : "Optional. If container is not selected, this name will be used to reuse or create a web GTM container."}
+                            ? "If you do not pick a server container above, this name is used to find or create the server-side GTM container."
+                            : "If container is not selected above, this name will be used to reuse or create a web GTM container."}
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmWorkspaceId">Workspace ID (Use Existing)</Label>
+                        <FormFieldLabel htmlFor="gtmWorkspaceId" optional>
+                          Workspace ID (Use Existing)
+                        </FormFieldLabel>
                         <Input id="gtmWorkspaceId" placeholder="Enter Existing GTM Workspace ID" value={gtmWorkspaceId} onChange={(e) => setGtmWorkspaceId(e.target.value)} />
-                        <p className="text-xs text-muted-foreground">If provided, this workspace ID will be used directly.</p>
+                        <p className="text-xs text-muted-foreground">Required if workspace name is not provided. If provided, this workspace ID will be used directly.</p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmWorkspaceName">Workspace Name</Label>
+                        <FormFieldLabel htmlFor="gtmWorkspaceName" optional>
+                          Workspace Name
+                        </FormFieldLabel>
                         <Input id="gtmWorkspaceName" placeholder="Enter GTM Workspace Name (for create/reuse)" value={gtmWorkspaceName} onChange={(e) => setGtmWorkspaceName(e.target.value)} />
-                        <p className="text-xs text-muted-foreground">Used only when workspace ID is not provided.</p>
+                        <p className="text-xs text-muted-foreground">Required if workspace ID is not provided. Used to create or reuse a workspace.</p>
                       </div>
                     </div>
                     {gtmDeployType === "server" && (
                       <div className="space-y-4">
                         <div className="space-y-2">
-                          <Label htmlFor="gtmWebContainerSelect">Client-side (web) container for server client</Label>
+                          <FormFieldLabel htmlFor="gtmWebContainerSelect" required>
+                            Client-side (web) container for server client
+                          </FormFieldLabel>
                           <Select
                             value={gtmWebContainerPublicId || undefined}
                             onValueChange={(v) => setGtmWebContainerPublicId(v)}
@@ -2142,7 +2184,9 @@ export function AutoTagConfigureForm({
                           Server GTM client is created or updated at save/deploy using the Tag Manager clients API with your selected web container allowed to load scripts from the tagging server.
                         </p>
                         <div className="space-y-2">
-                          <Label htmlFor="gtmServerTaggingUrl">Server container URL (tagging server)</Label>
+                          <FormFieldLabel htmlFor="gtmServerTaggingUrl" optional>
+                            Server container URL (tagging server)
+                          </FormFieldLabel>
                           <Input
                             id="gtmServerTaggingUrl"
                             type="url"
@@ -2151,13 +2195,15 @@ export function AutoTagConfigureForm({
                             onChange={(e) => setGtmServerTaggingUrl(e.target.value)}
                           />
                           <p className="text-xs text-muted-foreground">
-                            Optional. Sent to GTM as taggingServerUrls on this server container (same as Container settings in the GTM UI). Use your sGTM endpoint; must include https:// or http:// and a host.
+                            Sent to GTM as taggingServerUrls on this server container (same as Container settings in the GTM UI). Use your sGTM endpoint; must include https:// or http:// and a host.
                           </p>
                         </div>
                       </div>
                     )}
                     <div className="space-y-2">
-                      <Label htmlFor="gtmMeasurementId">Measurement ID</Label>
+                      <FormFieldLabel htmlFor="gtmMeasurementId" required>
+                        Measurement ID
+                      </FormFieldLabel>
                       <Input id="gtmMeasurementId" placeholder="G-XXXXXXXXXX" value={gtmMeasurementId} onChange={(e) => setGtmMeasurementId(e.target.value)} required />
                       <p className="text-xs text-muted-foreground">
                         GA4 measurement ID in the form G- followed by letters and digits. Required for GA4 event tags created in this workspace.

@@ -23,6 +23,7 @@ export type AuditResultsRowFilters = {
   interactionType: string
   healStatus: string
   healUser: string
+  issueType: string
   healFrom: string
   healTo: string
   searchText: string
@@ -52,6 +53,7 @@ export function defaultAuditResultsRowFilters(): AuditResultsRowFilters {
     interactionType: "all",
     healStatus: "all",
     healUser: "all",
+    issueType: "all",
     healFrom: "",
     healTo: "",
     searchText: "",
@@ -63,6 +65,7 @@ export function isRowFiltersActive(filters: AuditResultsRowFilters): boolean {
     filters.interactionType !== "all" ||
     filters.healStatus !== "all" ||
     filters.healUser !== "all" ||
+    filters.issueType !== "all" ||
     Boolean(filters.healFrom) ||
     Boolean(filters.healTo) ||
     Boolean(filters.searchText.trim())
@@ -227,6 +230,10 @@ export function rowMatchesAuditResultsFilters(
     return false
   }
 
+  if (filters.issueType !== "all" && row.issueTypeLabel !== filters.issueType) {
+    return false
+  }
+
   const record = getRowHealRecord(healRecords, url, row.key)
   const healState = getRowHealState(record)
   const history = record?.history || []
@@ -278,6 +285,10 @@ export function filterAuditTableRows(
 
 export function collectInteractionTypes(rows: AuditTableRow[]): string[] {
   return [...new Set(rows.map((row) => row.interactionType).filter(Boolean))].sort()
+}
+
+export function collectIssueTypes(rows: AuditTableRow[]): string[] {
+  return [...new Set(rows.map((row) => row.issueTypeLabel).filter(Boolean))].sort()
 }
 
 export function collectHealUsers(healRecords: Record<string, AuditHealRecord>): string[] {

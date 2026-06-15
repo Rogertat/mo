@@ -96,7 +96,7 @@ import {
   runAuditAutoHealDeploy,
   persistAdobeHealVerification,
 } from "@/lib/audit-auto-heal-service"
-import { AuditHealStatusCell } from "@/components/audit-heal-status-cell"
+import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audit-heal-status-cell"
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
 import {
   buildUrlGroupTableRows,
@@ -144,6 +144,10 @@ import {
   storeGtmOAuthAuditReturnUrl,
 } from "@/lib/audit-gtm-connection"
 import { GtmDeployProgressDialog } from "@/components/gtm-deploy-progress-dialog"
+import {
+  GtmRollbackProgressDialog,
+  type GtmRollbackPhase,
+} from "@/components/gtm-rollback-progress-dialog"
 import { AuditAdobeHealBlockersDialog } from "@/components/audit-adobe-heal-blockers-dialog"
 import {
   validateAdobeHealPrerequisites,
@@ -381,6 +385,17 @@ function isHealableAuditStatus(rawStatus: string): boolean {
   return u === "FAIL" || u === "WARN"
 }
 
+function isRowActiveHealReadyForRollback(
+  healRecords: Record<string, AuditHealRecord>,
+  url: string,
+  rowKey: string,
+  deployPlatform: string
+): boolean {
+  if (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch") return false
+  const record = healRecords[healRecordStorageKey(url, rowKey)]
+  return Boolean(record?.implementationId && !record.rolledBack)
+}
+
 /** Per-row selection key. scenario_id alone is shared across many CTA/form instances. */
 function buildIssueRowKey(
   category: string,
@@ -507,6 +522,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [rollingBackRowKey, setRollingBackRowKey] = useState<string | null>(null)
   const [rollbackConfirmOpen, setRollbackConfirmOpen] = useState(false)
   const [pendingRollbackKey, setPendingRollbackKey] = useState<string | null>(null)
+  const [pendingBulkRollbackKeys, setPendingBulkRollbackKeys] = useState<string[] | null>(null)
   const [pendingRollback, setPendingRollback] = useState<null | {
     storageKey: string
     issueTypes: string[]
@@ -516,6 +532,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     issueDetail?: string
   }>(null)
   const [rollbackError, setRollbackError] = useState<string | null>(null)
+  const [rollbackDialogOpen, setRollbackDialogOpen] = useState(false)
+  const [rollbackPhase, setRollbackPhase] = useState<GtmRollbackPhase>("idle")
+  const [rollbackProgressError, setRollbackProgressError] = useState<string | null>(null)
+  const [rollbackProgressWarning, setRollbackProgressWarning] = useState<string | null>(null)
   const [healVerifyRunning, setHealVerifyRunning] = useState(false)
   const [healVerifyError, setHealVerifyError] = useState<string | null>(null)
   const [healScoreDeltaBanner, setHealScoreDeltaBanner] = useState<string | null>(null)
@@ -2081,30 +2101,102 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     [urlGroups, johariFilter],
   )
 
+  const selectableForAutoHealEntries = React.useMemo(
+    () =>
+      healableIssueEntries.filter(
+        (entry) =>
+          !isRowActiveHealReadyForRollback(
+            healRecords,
+            entry.url,
+            entry.key,
+            deployPlatform
+          )
+      ),
+    [healableIssueEntries, healRecords, deployPlatform]
+  )
+
+  const rollbackReadyEntries = React.useMemo(
+    () =>
+      healableIssueEntries.filter((entry) =>
+        isRowActiveHealReadyForRollback(
+          healRecords,
+          entry.url,
+          entry.key,
+          deployPlatform
+        )
+      ),
+    [healableIssueEntries, healRecords, deployPlatform]
+  )
+
   const allHealableIssueEntries = React.useMemo(
     () => collectHealableIssueEntries(urlGroups, "all"),
     [urlGroups],
   )
 
   const allHealableRowsSelected = React.useMemo(() => {
-    if (healableIssueEntries.length === 0) return false
-    for (const e of healableIssueEntries) {
+    if (selectableForAutoHealEntries.length === 0) return false
+    for (const e of selectableForAutoHealEntries) {
       if (!selectedIssuesByUrl[e.url]?.[e.key]) return false
     }
     return true
-  }, [healableIssueEntries, selectedIssuesByUrl])
+  }, [selectableForAutoHealEntries, selectedIssuesByUrl])
+
+  const allRollbackRowsSelected = React.useMemo(() => {
+    if (rollbackReadyEntries.length === 0) return false
+    for (const e of rollbackReadyEntries) {
+      if (!selectedIssuesByUrl[e.url]?.[e.key]) return false
+    }
+    return true
+  }, [rollbackReadyEntries, selectedIssuesByUrl])
+
+  const selectedHealCount = React.useMemo(() => {
+    let count = 0
+    Object.entries(selectedIssuesByUrl).forEach(([url, rows]) => {
+      Object.keys(rows || {}).forEach((key) => {
+        if (
+          !isRowActiveHealReadyForRollback(healRecords, url, key, deployPlatform)
+        ) {
+          count += 1
+        }
+      })
+    })
+    return count
+  }, [selectedIssuesByUrl, healRecords, deployPlatform])
+
+  const selectedRollbackCount = React.useMemo(() => {
+    let count = 0
+    Object.entries(selectedIssuesByUrl).forEach(([url, rows]) => {
+      Object.keys(rows || {}).forEach((key) => {
+        if (isRowActiveHealReadyForRollback(healRecords, url, key, deployPlatform)) {
+          count += 1
+        }
+      })
+    })
+    return count
+  }, [selectedIssuesByUrl, healRecords, deployPlatform])
+
+  const showRunActionsButton =
+    selectedHealCount > 1 && !allHealableRowsSelected
+
+  const showRollBackActionsButton =
+    selectedRollbackCount > 1 && !allRollbackRowsSelected
 
   const selectAllHealableIssues = React.useCallback(() => {
     setSelectedIssuesByUrl((prev) => {
       const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
-      healableIssueEntries.forEach(({ url, key, row }) => {
+      healableIssueEntries.forEach(({ url, key }) => {
+        const perUrl = { ...(next[url] || {}) }
+        delete perUrl[key]
+        next[url] = perUrl
+      })
+      selectableForAutoHealEntries.forEach(({ url, key, row }) => {
         const perUrl = { ...(next[url] || {}) }
         perUrl[key] = row
         next[url] = perUrl
       })
       return next
     })
-  }, [healableIssueEntries])
+  }, [healableIssueEntries, selectableForAutoHealEntries])
 
   const clearAllHealableSelections = React.useCallback(() => {
     setSelectedIssuesByUrl((prev) => {
@@ -2117,6 +2209,47 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       return next
     })
   }, [healableIssueEntries])
+
+  const selectAllRollbackReadyIssues = React.useCallback(() => {
+    setSelectedIssuesByUrl((prev) => {
+      const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
+      healableIssueEntries.forEach(({ url, key }) => {
+        const perUrl = { ...(next[url] || {}) }
+        delete perUrl[key]
+        next[url] = perUrl
+      })
+      rollbackReadyEntries.forEach(({ url, key, row }) => {
+        const perUrl = { ...(next[url] || {}) }
+        perUrl[key] = row
+        next[url] = perUrl
+      })
+      return next
+    })
+  }, [healableIssueEntries, rollbackReadyEntries])
+
+  const clearAllRollbackSelections = React.useCallback(() => {
+    setSelectedIssuesByUrl((prev) => {
+      const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
+      rollbackReadyEntries.forEach(({ url, key }) => {
+        const perUrl = { ...(next[url] || {}) }
+        delete perUrl[key]
+        next[url] = perUrl
+      })
+      return next
+    })
+  }, [rollbackReadyEntries])
+
+  const getSelectedRollbackStorageKeys = React.useCallback(() => {
+    const keys: string[] = []
+    Object.entries(selectedIssuesByUrl).forEach(([url, rows]) => {
+      Object.keys(rows || {}).forEach((key) => {
+        if (isRowActiveHealReadyForRollback(healRecords, url, key, deployPlatform)) {
+          keys.push(healRecordStorageKey(url, key))
+        }
+      })
+    })
+    return keys
+  }, [selectedIssuesByUrl, healRecords, deployPlatform])
 
   const openHealConfirmInternal = React.useCallback(
     (
@@ -2327,6 +2460,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     )
     void openHealConfirm(healUrl, categoriesToHeal, rows, {
       deployAllGoals: true,
+      rowKeys,
+    })
+  }, [selectedIssuesByUrl, effectiveProjectId, openHealConfirm])
+
+  const handleRunActions = React.useCallback(() => {
+    const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m || {}))
+    if (rows.length === 0 || !effectiveProjectId) return
+    const categoriesToHeal = Array.from(new Set(rows.map((r) => r.category).filter(Boolean)))
+    const urlsWithSelection = Object.entries(selectedIssuesByUrl)
+      .filter(([, m]) => Object.keys(m || {}).length > 0)
+      .map(([u]) => u)
+    const healUrl = urlsWithSelection.length > 1 ? "__all__" : urlsWithSelection[0] || "__all__"
+    const rowKeys = Object.entries(selectedIssuesByUrl).flatMap(([u, m]) =>
+      Object.keys(m || {}).map((key) => `${u}::${key}`)
+    )
+    void openHealConfirm(healUrl, categoriesToHeal, rows, {
+      deployAllGoals: false,
       rowKeys,
     })
   }, [selectedIssuesByUrl, effectiveProjectId, openHealConfirm])
@@ -2543,7 +2693,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   ])
 
   const openRollbackConfirm = React.useCallback(
-    (storageKey: string) => {
+    (
+      storageKey: string,
+      rowContext?: { scenario_title?: string; details?: string }
+    ) => {
       const record = healRecords[storageKey]
       if (
         !record ||
@@ -2555,18 +2708,33 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }
       const selectedRow = selectedIssuesByUrl[record.url]?.[record.rowKey]
       setRollbackError(null)
+      setPendingBulkRollbackKeys(null)
       setPendingRollbackKey(storageKey)
       setPendingRollback({
         storageKey,
         issueTypes: record.issueTypes || [],
         categories: record.categories || [],
         url: record.url,
-        scenarioTitle: selectedRow?.scenario_title || undefined,
-        issueDetail: selectedRow?.details || undefined,
+        scenarioTitle:
+          rowContext?.scenario_title || selectedRow?.scenario_title || undefined,
+        issueDetail: rowContext?.details || selectedRow?.details || undefined,
       })
       setRollbackConfirmOpen(true)
     },
     [deployPlatform, healRecords, selectedIssuesByUrl]
+  )
+
+  const openBulkRollbackConfirm = React.useCallback(
+    (storageKeys: string[]) => {
+      const uniqueKeys = [...new Set(storageKeys.filter(Boolean))]
+      if (uniqueKeys.length === 0 || deployPlatform !== "gtm") return
+      setRollbackError(null)
+      setPendingRollbackKey(null)
+      setPendingRollback(null)
+      setPendingBulkRollbackKeys(uniqueKeys)
+      setRollbackConfirmOpen(true)
+    },
+    [deployPlatform]
   )
 
   const finalizeRollbackUi = React.useCallback(
@@ -2575,66 +2743,189 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setHealRecords(readHealRecords(pid))
       setRollbackConfirmOpen(false)
       setPendingRollbackKey(null)
+      setPendingBulkRollbackKeys(null)
       setPendingRollback(null)
       setRollbackError(null)
     },
     []
   )
 
-  const handleRollbackProceed = React.useCallback(async () => {
-    const storageKey = pendingRollbackKey
-    const pid = effectiveProjectId ?? projectId
-    if (!storageKey || !pid || rollingBackRowKey) return
-    const record = healRecords[storageKey]
-    if (!record || record.rolledBack || !record.implementationId || !record.configId) return
-
-    setRollingBackRowKey(storageKey)
-    setRollbackError(null)
-    const implementationId = record.implementationId
-    try {
-      const result =
-        deployPlatform === "adobe_launch"
-          ? await rollbackAdobeAutoHealDeploy(pid, record.configId, implementationId, {
-              includeBase: record.issueTypes.length === 0,
-            })
-          : await rollbackGtmAutoHealDeploy(pid, record.configId, implementationId, {
-              includeBase: record.issueTypes.length === 0,
-            })
-      const rollbackOk =
-        deployPlatform === "adobe_launch"
-          ? (result as { adobe_rollback_status?: string; status?: string }).adobe_rollback_status ===
-              "completed" || result.status === "completed"
-          : (result as { gtm_rollback_status?: string; status?: string }).gtm_rollback_status ===
-              "completed" || result.status === "completed"
-      if (rollbackOk) {
-        finalizeRollbackUi(pid, storageKey, implementationId)
-        if (result.db_save_status === "failed") {
-          setRollbackError(
-            result.warning ||
-              (deployPlatform === "adobe_launch"
-                ? "Adobe Launch rollback completed, but saving status to the app failed. Auto Heal is available again on this row."
-                : "GTM rollback completed, but saving status to the app failed. Auto Heal is available again on this row.")
-          )
+  const finalizeRollbackBatchUi = React.useCallback(
+    (pid: number, implementationId: string) => {
+      const latest = readHealRecords(pid)
+      Object.entries(latest).forEach(([storageKey, record]) => {
+        if (record.implementationId === implementationId && !record.rolledBack) {
+          recordHealRollback(pid, storageKey, implementationId)
         }
+      })
+      setHealRecords(readHealRecords(pid))
+      setSelectedIssuesByUrl((prev) => {
+        const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
+        Object.entries(latest).forEach(([storageKey, record]) => {
+          if (record.implementationId !== implementationId) return
+          const perUrl = { ...(next[record.url] || {}) }
+          delete perUrl[record.rowKey]
+          next[record.url] = perUrl
+        })
+        return next
+      })
+    },
+    []
+  )
+
+  const handleToolbarRollBack = React.useCallback(() => {
+    openBulkRollbackConfirm(getSelectedRollbackStorageKeys())
+  }, [getSelectedRollbackStorageKeys, openBulkRollbackConfirm])
+
+  const handleRollbackProceed = React.useCallback(async () => {
+    const pid = effectiveProjectId ?? projectId
+    if (!pid || rollingBackRowKey) return
+
+    const storageKeys =
+      pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 0
+        ? pendingBulkRollbackKeys
+        : pendingRollbackKey
+          ? [pendingRollbackKey]
+          : []
+    if (storageKeys.length === 0) return
+
+    if (deployPlatform === "adobe_launch") {
+      const storageKey = storageKeys[0]
+      const record = healRecords[storageKey]
+      if (!record || record.rolledBack || !record.implementationId || !record.configId) {
         return
       }
-      setRollbackError(result.message || "Failed to roll back Auto Heal.")
-    } catch (err) {
-      const message =
-        err instanceof Error ? err.message : "Failed to roll back Auto Heal."
-      if (isAlreadyRolledBackMessage(message)) {
-        finalizeRollbackUi(pid, storageKey, implementationId)
-        return
+
+      setRollingBackRowKey(storageKey)
+      setRollbackError(null)
+      const implementationId = record.implementationId
+      try {
+        const result = await rollbackAdobeAutoHealDeploy(pid, record.configId, implementationId, {
+          includeBase: record.issueTypes.length === 0,
+        })
+        const rollbackOk =
+          (result as { adobe_rollback_status?: string; status?: string }).adobe_rollback_status ===
+            "completed" || result.status === "completed"
+        if (rollbackOk) {
+          finalizeRollbackUi(pid, storageKey, implementationId)
+          if (result.db_save_status === "failed") {
+            setRollbackError(
+              result.warning ||
+                "Adobe Launch rollback completed, but saving status to the app failed. Auto Heal is available again on this row."
+            )
+          }
+          return
+        }
+        setRollbackError(result.message || "Failed to roll back Auto Heal.")
+      } catch (err) {
+        const message =
+          err instanceof Error ? err.message : "Failed to roll back Auto Heal."
+        if (isAlreadyRolledBackMessage(message)) {
+          finalizeRollbackUi(pid, storageKey, implementationId)
+          return
+        }
+        setRollbackError(message)
+      } finally {
+        setRollingBackRowKey(null)
       }
-      setRollbackError(message)
+      return
+    }
+
+    const implGroups = new Map<
+      string,
+      { configId: number; includeBase: boolean; storageKeys: string[] }
+    >()
+    for (const storageKey of storageKeys) {
+      const record = healRecords[storageKey]
+      if (!record || record.rolledBack || !record.implementationId || !record.configId) {
+        continue
+      }
+      const implId = record.implementationId
+      const existing = implGroups.get(implId)
+      if (existing) {
+        existing.storageKeys.push(storageKey)
+        existing.includeBase =
+          existing.includeBase || record.issueTypes.length === 0
+      } else {
+        implGroups.set(implId, {
+          configId: record.configId,
+          includeBase: record.issueTypes.length === 0,
+          storageKeys: [storageKey],
+        })
+      }
+    }
+
+    if (implGroups.size === 0) return
+
+    setRollingBackRowKey(storageKeys[0])
+    setRollbackError(null)
+    setRollbackProgressError(null)
+    setRollbackProgressWarning(null)
+    setRollbackConfirmOpen(false)
+    setRollbackDialogOpen(true)
+    setRollbackPhase("running")
+
+    const warnings: string[] = []
+    let hadError = false
+
+    try {
+      for (const [implementationId, group] of implGroups) {
+        try {
+          const result = await rollbackGtmAutoHealDeploy(
+            pid,
+            group.configId,
+            implementationId,
+            { includeBase: group.includeBase }
+          )
+          const gtmOk =
+            result.gtm_rollback_status === "completed" || result.status === "completed"
+          if (gtmOk) {
+            finalizeRollbackBatchUi(pid, implementationId)
+            if (result.db_save_status === "failed") {
+              warnings.push(
+                result.warning ||
+                  "GTM rollback completed, but saving status to the app failed for one or more issues."
+              )
+            }
+            continue
+          }
+          hadError = true
+          setRollbackProgressError(result.message || "Failed to roll back Auto Heal.")
+          break
+        } catch (err) {
+          const message =
+            err instanceof Error ? err.message : "Failed to roll back Auto Heal."
+          if (isAlreadyRolledBackMessage(message)) {
+            finalizeRollbackBatchUi(pid, implementationId)
+            continue
+          }
+          hadError = true
+          setRollbackProgressError(message)
+          break
+        }
+      }
+
+      if (!hadError) {
+        setRollbackPhase("success")
+        if (warnings.length > 0) {
+          setRollbackProgressWarning(warnings[0])
+        }
+        setPendingBulkRollbackKeys(null)
+        setPendingRollbackKey(null)
+        setPendingRollback(null)
+      } else {
+        setRollbackPhase("error")
+      }
     } finally {
       setRollingBackRowKey(null)
     }
   }, [
     deployPlatform,
     effectiveProjectId,
+    finalizeRollbackBatchUi,
     finalizeRollbackUi,
     healRecords,
+    pendingBulkRollbackKeys,
     pendingRollbackKey,
     projectId,
     rollingBackRowKey,
@@ -2658,6 +2949,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const rowFilterMeta = React.useMemo(() => {
     const interactionTypes = new Set<string>()
+    const issueTypes = new Set<string>()
     let total = 0
     let showing = 0
     let active = 0
@@ -2672,7 +2964,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         goalMetrics,
         resolvedAuditType
       )
-      allRows.forEach((row) => interactionTypes.add(row.interactionType))
+      allRows.forEach((row) => {
+        interactionTypes.add(row.interactionType)
+        issueTypes.add(row.issueTypeLabel)
+      })
       const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
       const summary = summarizeHealStates(filteredRows, healRecords, url)
       total += allRows.length
@@ -2684,6 +2979,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     return {
       interactionTypes: [...interactionTypes].sort(),
+      issueTypes: [...issueTypes].sort(),
       healUsers: collectHealUsers(healRecords),
       summary: { total, showing, active, rolledBack, healed },
     }
@@ -2923,6 +3219,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       : "completed pages so far"
 
   return (
+    <AuditHealHistoryProvider>
     <div className="px-8 pt-4 pb-8">
       <Button variant="ghost" onClick={onBack} className="mb-3">
         <ArrowLeft className="mr-2 h-4 w-4" />
@@ -3014,6 +3311,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           setRollbackConfirmOpen(open)
           if (!open) {
             setPendingRollbackKey(null)
+            setPendingBulkRollbackKeys(null)
             setPendingRollback(null)
             setRollbackError(null)
           }
@@ -3025,6 +3323,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <AlertDialogDescription asChild>
               <div className="text-sm text-muted-foreground">
                 <div className="max-h-[58vh] overflow-y-auto pr-2">
+                  {pendingBulkRollbackKeys && pendingBulkRollbackKeys.length > 1 ? (
+                    <div className="mb-2">
+                      You selected{" "}
+                      <span className="font-medium text-foreground">
+                        {pendingBulkRollbackKeys.length} issues
+                      </span>{" "}
+                      to roll back. Issues healed in the same deploy batch are rolled back together.
+                    </div>
+                  ) : (
                   <div className="mb-2">
                     {pendingRollback?.issueTypes?.length ||
                     pendingRollback?.categories?.length ? (
@@ -3042,6 +3349,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       <>You selected an issue to roll back.</>
                     )}
                   </div>
+                  )}
                   <div>
                     {deployPlatform === "adobe_launch"
                       ? "We will remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated staging library."
@@ -3263,6 +3571,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         onDeployFailed={(message) => {
           setDeployFailureMessage(message)
         }}
+      />
+
+      <GtmRollbackProgressDialog
+        open={rollbackDialogOpen}
+        phase={rollbackPhase}
+        error={rollbackProgressError}
+        warning={rollbackProgressWarning}
+        onOpenChange={(open) => {
+          setRollbackDialogOpen(open)
+          if (!open) {
+            setRollbackPhase("idle")
+            setRollbackProgressError(null)
+            setRollbackProgressWarning(null)
+          }
+        }}
+        platformLabel={deployPlatformLabel(deployPlatform)}
       />
 
       <AlertDialog
@@ -3506,23 +3830,30 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center justify-end gap-2 pt-3">
-            <Button variant="outline" size="sm" onClick={toggleAllUrls}>
-              {areAllExpanded ? "Collapse All" : "Expand All"}
-            </Button>
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={healableIssueEntries.length === 0}
-              className={!deployConfigured && healableIssueEntries.length > 0 ? "opacity-60" : undefined}
-              title={
+          {urlGroups.length > 0 ? (
+            <AuditResultsFiltersPanel
+              filters={rowFilters}
+              onChange={setRowFilters}
+              interactionTypes={rowFilterMeta.interactionTypes}
+              issueTypes={rowFilterMeta.issueTypes}
+              healUsers={rowFilterMeta.healUsers}
+              summary={{
+                active: rowFilterMeta.summary.active,
+                rolledBack: rowFilterMeta.summary.rolledBack,
+                healed: rowFilterMeta.summary.healed,
+              }}
+              collapseAllLabel={areAllExpanded ? "Collapse All" : "Expand All"}
+              onCollapseAll={toggleAllUrls}
+              selectAllLabel={allHealableRowsSelected ? "Deselect All" : "Select All"}
+              selectAllDisabled={selectableForAutoHealEntries.length === 0}
+              selectAllTitle={
                 !deployConfigured
                   ? healConnectDisabledTitle
-                  : healableIssueEntries.length === 0
-                    ? "No Mistracked or Dark Data issues to select"
+                  : selectableForAutoHealEntries.length === 0
+                    ? "No issues available for Auto Heal (already healed rows are excluded)"
                     : undefined
               }
-              onClick={() => {
+              onSelectAll={() => {
                 if (!deployConfigured) {
                   setGtmDialogOpen(true)
                   return
@@ -3533,55 +3864,92 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   selectAllHealableIssues()
                 }
               }}
-            >
-              {allHealableRowsSelected ? "Deselect All" : "Select All"}
-            </Button>
-            {(allHealableRowsSelected || !deployConfigured) && (
-              <div
-                className={`relative overflow-hidden rounded-md ${
-                  deployConfigured && allHealableRowsSelected ? "animate-button-bounce" : ""
-                }`}
-              >
-                <Button
-                  type="button"
-                  size="sm"
-                  className={`relative h-8 px-6 text-xs bg-gradient-to-r from-emerald-500 to-indigo-600 hover:from-emerald-600 hover:to-indigo-700 text-white z-10 transition-transform disabled:opacity-50 ${
-                    !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
-                  }`}
-                  disabled={deployConfigured && (!effectiveProjectId || !allHealableRowsSelected)}
-                  title={
-                    !deployConfigured
-                      ? healConnectDisabledTitle
-                      : !effectiveProjectId
-                        ? "Project is required"
-                        : !allHealableRowsSelected
-                          ? "Use Select All to enable Auto Heal All"
-                          : "Deploy all goals mapped to every selected issue"
-                  }
-                  onClick={() => {
-                    if (!deployConfigured) {
-                      setGtmDialogOpen(true)
-                      return
+              selectHealedLabel={
+                allRollbackRowsSelected ? "Deselect Healed" : "Select Healed"
+              }
+              onSelectHealed={
+                rollbackReadyEntries.length > 0
+                  ? () => {
+                      if (!deployConfigured) {
+                        setGtmDialogOpen(true)
+                        return
+                      }
+                      if (allRollbackRowsSelected) {
+                        clearAllRollbackSelections()
+                      } else {
+                        selectAllRollbackReadyIssues()
+                      }
                     }
-                    handleToolbarHealNow()
-                  }}
-                >
-                  Auto Heal All
-                </Button>
-                {deployConfigured && allHealableRowsSelected ? (
-                  <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
-                ) : null}
-              </div>
-            )}
-          </div>
-
-          {urlGroups.length > 0 ? (
-            <AuditResultsFiltersPanel
-              filters={rowFilters}
-              onChange={setRowFilters}
-              interactionTypes={rowFilterMeta.interactionTypes}
-              healUsers={rowFilterMeta.healUsers}
-              summary={rowFilterMeta.summary}
+                  : undefined
+              }
+              selectHealedDisabled={rollbackReadyEntries.length === 0}
+              selectHealedTitle={
+                !deployConfigured
+                  ? healConnectDisabledTitle
+                  : rollbackReadyEntries.length === 0
+                    ? "No auto-healed issues available to roll back"
+                    : undefined
+              }
+              allRowsSelected={allHealableRowsSelected}
+              showRunActions={showRunActionsButton}
+              selectedCount={selectedHealCount}
+              onAutoHealAll={() => {
+                if (!deployConfigured) {
+                  setGtmDialogOpen(true)
+                  return
+                }
+                handleToolbarHealNow()
+              }}
+              onRunActions={() => {
+                if (!deployConfigured) {
+                  setGtmDialogOpen(true)
+                  return
+                }
+                handleRunActions()
+              }}
+              autoHealDisabled={!effectiveProjectId}
+              autoHealTitle={
+                !effectiveProjectId
+                  ? "Project is required"
+                  : "Deploy all goals mapped to every selected issue"
+              }
+              runActionsDisabled={!effectiveProjectId}
+              runActionsTitle={
+                !effectiveProjectId
+                  ? "Project is required"
+                  : `Run auto heal for ${selectedHealCount} selected issues`
+              }
+              showAutoHealShimmer={deployConfigured && allHealableRowsSelected}
+              showRollBackActions={showRollBackActionsButton}
+              rollbackSelectedCount={selectedRollbackCount}
+              onRollBackActions={() => {
+                if (!deployConfigured) {
+                  setGtmDialogOpen(true)
+                  return
+                }
+                handleToolbarRollBack()
+              }}
+              rollBackActionsDisabled={!effectiveProjectId}
+              rollBackActionsTitle={
+                !effectiveProjectId
+                  ? "Project is required"
+                  : `Roll back ${selectedRollbackCount} selected issues`
+              }
+              allRollbackRowsSelected={allRollbackRowsSelected}
+              onRollBackAll={() => {
+                if (!deployConfigured) {
+                  setGtmDialogOpen(true)
+                  return
+                }
+                handleToolbarRollBack()
+              }}
+              rollBackAllDisabled={!effectiveProjectId}
+              rollBackAllTitle={
+                !effectiveProjectId
+                  ? "Project is required"
+                  : "Roll back all selected auto-healed issues"
+              }
+              showRollBackAllShimmer={deployConfigured && allRollbackRowsSelected}
             />
           ) : null}
 
@@ -4288,5 +4656,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       </Card>
 
     </div>
+    </AuditHealHistoryProvider>
   )
 }
