@@ -1,7 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, BackgroundTasks, Body
 from sqlmodel import Session, select, desc, text
 from typing import List, Optional, Dict, Any
-from database import get_db, engine
+from database import get_db, engine, DatabaseSessionManager
 from models import AutotagDB, ProjectDB, AutotagConfigureDB, ProjectCompleteDetailsDB, UserDB
 from jwt_auth import get_current_user
 from schemas import AutotagCreate, AutotagUpdate, Autotag, AutotagCompletionResponse, AutotagScriptResponse
@@ -18,8 +18,18 @@ import uuid
 import urllib.parse
 
 # Import from autotag_main for implementation
-from autotag_main import ImplementationRequest, AdobeCredentials
+from autotag_main import (
+    AdobeCredentials,
+    AutotagService,
+    ImplementationRequest,
+    is_usable_launch_property_id,
+    resolve_adobe_credentials_from_storage,
+    resolve_configured_launch_property_id,
+)
 from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+from services.adobe_heal_plan import build_adobe_deploy_plan, scope_project_data_for_heal
+from services.adobe_heal_history import append_adobe_heal_history, update_adobe_heal_verification
+from services.adobe_rollback_service import AdobeRollbackDbSaveError, execute_adobe_rollback
 from services.gtm_deploy_manifest import new_deploy_manifest, record_created, record_updated
 from services.gtm_rollback_service import (
     GtmRollbackDbSaveError,
@@ -99,29 +109,8 @@ class SimpleDataProcessor:
     
     @staticmethod
     def normalize_credentials(raw_data: Dict[str, Any]) -> AdobeCredentials:
-        """Normalize credentials from various structures"""
-        # Handle standard Adobe credentials structure
-        if 'client_secret' in raw_data and 'api_key' in raw_data:
-            return AdobeCredentials(
-                client_secret=raw_data.get('client_secret', ''),
-                api_key=raw_data.get('api_key', ''),
-                ims_org=raw_data.get('ims_org', ''),
-                technical_account_id=raw_data.get('technical_account_id', ''),
-                ims=raw_data.get('ims', 'ims-na1.adobelogin.com'),
-                scopes=raw_data.get('scopes', 'AdobeID,openid,read_organizations'),
-                company_id=raw_data.get('company_id', '')
-            )
-        
-        # Handle custom structure - try to map common fields
-        return AdobeCredentials(
-            client_secret=raw_data.get('client_secret', raw_data.get('secret', '')),
-            api_key=raw_data.get('api_key', raw_data.get('client_id', '')),
-            ims_org=raw_data.get('ims_org', raw_data.get('organization_id', '')),
-            technical_account_id=raw_data.get('technical_account_id', raw_data.get('account_id', '')),
-            ims=raw_data.get('ims', 'ims-na1.adobelogin.com'),
-            scopes=raw_data.get('scopes', 'AdobeID,openid,read_organizations'),
-            company_id=raw_data.get('company_id', '')
-        )
+        """Normalize credentials from saved schema or API credential payloads."""
+        return resolve_adobe_credentials_from_storage(raw_data)
     
     @staticmethod
     def detect_structure_type(data: Dict[str, Any]) -> str:
@@ -195,11 +184,41 @@ class GtmTriggerImplementationRequest(BaseModel):
     row_keys: List[str] = Field(default_factory=list)
 
 
+class AdobeTriggerImplementationRequest(BaseModel):
+    config_id: int
+    project_id: int
+    audit_type: str = "launch"
+    issue_types: List[str] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)
+    scenario_ids: List[str] = Field(default_factory=list)
+    deploy_all_goals: bool = False
+    row_keys: List[str] = Field(default_factory=list)
+    auto_verify: bool = True
+
+
+class AdobeHealVerificationRequest(BaseModel):
+    config_id: int
+    project_id: int
+    implementation_id: str
+    verification_audit_id: Optional[int] = None
+    before_health_score: Optional[int] = None
+    after_health_score: Optional[int] = None
+    score_delta: Optional[int] = None
+    row_results: List[Dict[str, Any]] = Field(default_factory=list)
+
+
 class GtmRollbackRequest(BaseModel):
     implementation_id: str
     config_id: int
     project_id: int
     event_names: List[str] = Field(default_factory=list)
+    include_base: bool = False
+
+
+class AdobeRollbackRequest(BaseModel):
+    implementation_id: str
+    config_id: int
+    project_id: int
     include_base: bool = False
 
 
@@ -1387,7 +1406,11 @@ def get_autotag_by_project(
         ).all()
         
         if not autotag_configs:
-            raise HTTPException(status_code=404, detail=f"No autotag configuration found for project {project_id}")
+            return {
+                "project_id": project_id,
+                "configurations": [],
+                "total_configurations": 0,
+            }
         
         # Convert configurations to dictionaries
         configurations = []
@@ -2412,73 +2435,90 @@ async def execute_autotag_implementation_with_db_update(
     actor_email: Optional[str] = None,
     project_id: Optional[int] = None,
 ):
-    """Execute auto-tag implementation and update database with results"""
-    # Create a new database session for the background task
-    from database import get_db
-    db = next(get_db())
-    
+    """Execute auto-tag implementation and update database with results."""
     try:
-        from autotag_main import autotag_service, execute_implementation
-        
-        # Initialize progress tracking in database
-        # The execute_implementation function now handles all progress tracking via database
-        # No need for in-memory progress initialization
-        
-        # Execute the implementation
-        await execute_implementation(implementation_id, implementation_request, db, config_id)
+        from autotag_main import execute_implementation
 
-        # Progress and results are now managed entirely by the database
-        # The execute_implementation function updates the database directly
+        await execute_implementation(implementation_id, implementation_request, config_id)
+
+        heal_context = implementation_request.heal_context or {}
+        if heal_context:
+            with DatabaseSessionManager() as db:
+                config = db.get(AutotagConfigureDB, config_id)
+                if config:
+                    raw_completion = config.completion_details
+                    if isinstance(raw_completion, dict):
+                        completion = raw_completion
+                    elif isinstance(raw_completion, str):
+                        try:
+                            completion = json.loads(raw_completion)
+                        except json.JSONDecodeError:
+                            completion = {}
+                    else:
+                        completion = {}
+                    deploy_manifest = (completion or {}).get("deploy_manifest") or {}
+                    heal_manifest = {
+                        "heal_context": heal_context,
+                        "heal_plan": (completion or {}).get("heal_plan") or {},
+                        "library_build": (completion or {}).get("library_build") or {},
+                        "property_id": (completion or {}).get("property_id"),
+                        "healed_by_email": actor_email,
+                        "healed_by_user_id": actor_user_id,
+                        "rolled_back": False,
+                    }
+                    if isinstance(deploy_manifest, dict):
+                        heal_manifest.update(
+                            {
+                                "created": deploy_manifest.get("created") or {"rules": [], "data_elements": []},
+                                "updated": deploy_manifest.get("updated") or {"rules": [], "data_elements": []},
+                                "property_id": deploy_manifest.get("property_id")
+                                or heal_manifest.get("property_id"),
+                            }
+                        )
+                    append_adobe_heal_history(
+                        config,
+                        implementation_id,
+                        heal_manifest,
+                        actor_email=actor_email,
+                        actor_user_id=actor_user_id,
+                    )
+                    db.add(config)
+
         logger.info(f" Implementation {implementation_id} completed successfully for config {config_id}")
-        log_activity_for_actor(
-            db,
-            actor_user_id=actor_user_id,
-            actor_email=actor_email,
-            category="deploy",
-            action="ADOBE_DEPLOY_COMPLETE",
-            description=f"Completed Adobe deploy for project {project_id or config_id}",
-            details={
-                "project_id": project_id,
-                "config_id": config_id,
-                "implementation_id": implementation_id,
-                "platform": "adobe",
-            },
-        )
-        
+        with DatabaseSessionManager() as db:
+            log_activity_for_actor(
+                db,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                category="deploy",
+                action="ADOBE_DEPLOY_COMPLETE",
+                description=f"Completed Adobe deploy for project {project_id or config_id}",
+                details={
+                    "project_id": project_id,
+                    "config_id": config_id,
+                    "implementation_id": implementation_id,
+                    "platform": "adobe",
+                },
+            )
+
     except Exception as e:
-        log_activity_for_actor(
-            db,
-            actor_user_id=actor_user_id,
-            actor_email=actor_email,
-            category="deploy",
-            action="ADOBE_DEPLOY_FAILED",
-            description=f"Adobe deploy failed for project {project_id or config_id}",
-            details={
-                "project_id": project_id,
-                "config_id": config_id,
-                "implementation_id": implementation_id,
-                "platform": "adobe",
-                "error": str(e),
-            },
-        )
-        # Update the database record with the error
-        try:
-            config_to_update = db.get(AutotagConfigureDB, config_id)
-            if config_to_update:
-                config_to_update.auto_tag_status = "failed"
-                config_to_update.error_details = json.dumps({
-                    "error": "Critical execution failure",
-                    "details": str(e)
-                })
-                config_to_update.updated_at = datetime.now(timezone.utc)
-                db.add(config_to_update)
-                db.commit()
-                logger.error(f"Updated config {config_id} with critical failure state.", exc_info=True)
-        except Exception as db_error:
-            logger.error(f"Failed to update database with critical failure for config {config_id}: {db_error}", exc_info=True)
-    finally:
-        # Close the database session
-        db.close()
+        with DatabaseSessionManager() as db:
+            log_activity_for_actor(
+                db,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                category="deploy",
+                action="ADOBE_DEPLOY_FAILED",
+                description=f"Adobe deploy failed for project {project_id or config_id}",
+                details={
+                    "project_id": project_id,
+                    "config_id": config_id,
+                    "implementation_id": implementation_id,
+                    "platform": "adobe",
+                    "error": str(e),
+                },
+            )
+        logger.error(f"Adobe deploy failed for config {config_id}: {e}", exc_info=True)
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(
@@ -2525,20 +2565,54 @@ async def save_autotag_configuration(
         project = db.get(ProjectDB, project_id)
         if not project:
             raise HTTPException(status_code=404, detail=f"Project with ID {project_id} not found")
-        
-        # Create new autotag configuration
-        autotag_config = AutotagConfigureDB(
-            project_id=project_id,
-            auto_tag_schema_details=json.dumps(auto_tag_schema_details),
-            auto_tag_project_details=json.dumps(auto_tag_project_details),
-            auto_tag_status="configured",
-            created_at=datetime.now(timezone.utc),
-            updated_at=datetime.now(timezone.utc)
-        )
-        
-        db.add(autotag_config)
-        db.commit()
-        db.refresh(autotag_config)
+
+        property_mode = str(auto_tag_schema_details.get("property_mode") or "").strip().lower()
+        if property_mode == "existing":
+            property_id = resolve_configured_launch_property_id(auto_tag_schema_details)
+            if not is_usable_launch_property_id(property_id):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "Select an existing Adobe Launch property before saving. "
+                        "Auto Heal deploys to a connected Reactor property id (PR…), not a property name."
+                    ),
+                )
+            launch_credentials = resolve_adobe_credentials_from_storage(auto_tag_schema_details)
+            await AutotagService().verify_launch_deploy_access(
+                launch_credentials,
+                property_id=property_id,
+            )
+        elif property_mode == "new":
+            auto_tag_schema_details["property_id"] = ""
+            auto_tag_schema_details["selected_existing_property"] = ""
+
+        existing_config = db.exec(
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.project_id == project_id)
+            .order_by(desc(AutotagConfigureDB.created_at))
+        ).first()
+
+        if existing_config:
+            existing_config.auto_tag_schema_details = json.dumps(auto_tag_schema_details)
+            existing_config.auto_tag_project_details = json.dumps(auto_tag_project_details)
+            existing_config.auto_tag_status = "configured"
+            existing_config.updated_at = datetime.now(timezone.utc)
+            db.add(existing_config)
+            db.commit()
+            db.refresh(existing_config)
+            autotag_config = existing_config
+        else:
+            autotag_config = AutotagConfigureDB(
+                project_id=project_id,
+                auto_tag_schema_details=json.dumps(auto_tag_schema_details),
+                auto_tag_project_details=json.dumps(auto_tag_project_details),
+                auto_tag_status="configured",
+                created_at=datetime.now(timezone.utc),
+                updated_at=datetime.now(timezone.utc),
+            )
+            db.add(autotag_config)
+            db.commit()
+            db.refresh(autotag_config)
         
         logger.info(f" Autotag configuration saved for project {project_id} with ID {autotag_config.id}")
         
@@ -5115,6 +5189,273 @@ async def trigger_gtm_implementation(
         raise HTTPException(status_code=500, detail=f"Error triggering GTM implementation: {str(e)}")
 
 
+@router.post("/adobe/trigger-implementation", response_model=Dict[str, Any])
+async def trigger_adobe_implementation(
+    background_tasks: BackgroundTasks,
+    request: AdobeTriggerImplementationRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Trigger scoped Adobe Launch Auto-Heal deploy on the connected property."""
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+
+        try:
+            schema_details = json.loads(config.auto_tag_schema_details or "{}")
+            project_details = json.loads(config.auto_tag_project_details or "{}")
+        except json.JSONDecodeError as e:
+            raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
+
+        property_id = resolve_configured_launch_property_id(schema_details)
+        if not is_usable_launch_property_id(property_id):
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Adobe Launch property is not configured. Select an existing Launch property "
+                    "in Auto-Tag configuration, save, then retry Auto-Heal."
+                ),
+            )
+
+        launch_credentials = SimpleDataProcessor.normalize_credentials(schema_details)
+        await AutotagService().verify_launch_deploy_access(
+            launch_credentials,
+            property_id=property_id,
+        )
+
+        complete_details = db.exec(
+            select(ProjectCompleteDetailsDB).where(
+                ProjectCompleteDetailsDB.project_id == request.project_id,
+                ProjectCompleteDetailsDB.is_active == True,
+            )
+        ).first()
+        project_data = (
+            complete_details.project_data
+            if complete_details and isinstance(complete_details.project_data, dict)
+            else {}
+        )
+        if not project_data.get("goals"):
+            project_data = project_details if isinstance(project_details, dict) else {}
+
+        heal_context = {
+            "issue_types": list(request.issue_types or []),
+            "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
+            "deploy_all_goals": bool(request.deploy_all_goals),
+            "row_keys": list(request.row_keys or []),
+            "auto_verify": bool(request.auto_verify),
+        }
+        heal_plan = build_adobe_deploy_plan(project_data, heal_context)
+        scoped_project_data = heal_plan.get("scoped_project_data") or scope_project_data_for_heal(
+            project_data, heal_context
+        )
+        if not scoped_project_data.get("goals"):
+            raise HTTPException(
+                status_code=400,
+                detail="No deployable Adobe Launch metrics found for the selected heal issues. Complete Define Goals and ensure data layer paths exist.",
+            )
+
+        implementation_id = f"adobe_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
+        config.implementation_id = implementation_id
+        config.auto_tag_status = "implementing"
+        config.updated_at = datetime.now(timezone.utc)
+        config.implementation_results = json.dumps(
+            {
+                "implementation_id": implementation_id,
+                "status": "running",
+                "current_step": 0,
+                "total_steps": 1,
+                "steps": [],
+                "results": {},
+            }
+        )
+        config.error_details = None
+        db.add(config)
+        db.commit()
+
+        implementation_request = ImplementationRequest(
+            credentials=SimpleDataProcessor.normalize_credentials(schema_details),
+            xdr_config={
+                **(project_details if isinstance(project_details, dict) else {}),
+                **scoped_project_data,
+            },
+            report_suite_dev=str(schema_details.get("report_suite_dev", "")),
+            report_suite_staging=str(schema_details.get("report_suite_staging", "")),
+            report_suite_prod=str(schema_details.get("report_suite_prod", "")),
+            heal_context=heal_context,
+            existing_property_id=property_id,
+        )
+
+        log_activity(
+            db,
+            actor=current_user,
+            category="deploy",
+            action="ADOBE_HEAL_START",
+            description=f"Started Adobe Launch Auto-Heal for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "config_id": request.config_id,
+                "implementation_id": implementation_id,
+                "platform": "adobe_launch",
+                "scenario_ids": heal_context.get("scenario_ids") or [],
+                "issue_types": heal_context.get("issue_types") or [],
+                "property_id": property_id,
+            },
+        )
+
+        background_tasks.add_task(
+            execute_autotag_implementation_with_db_update,
+            implementation_id,
+            implementation_request,
+            request.config_id,
+            getattr(current_user, "id", None),
+            getattr(current_user, "email", None),
+            request.project_id,
+        )
+
+        return {
+            "implementation_id": implementation_id,
+            "config_id": request.config_id,
+            "project_id": request.project_id,
+            "status": "started",
+            "message": "Adobe Launch Auto-Heal started successfully",
+            "heal_plan": {
+                "scenario_ids": heal_plan.get("scenario_ids"),
+                "form_contexts": heal_plan.get("form_contexts"),
+                "actions": heal_plan.get("actions"),
+            },
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error triggering Adobe implementation: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error triggering Adobe implementation: {str(e)}")
+
+
+@router.post("/adobe/heal-verification", response_model=Dict[str, Any])
+async def persist_adobe_heal_verification(
+    request: AdobeHealVerificationRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Persist post-heal verification results and score delta on the heal history record."""
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+
+        verification = {
+            "verified_at": datetime.now(timezone.utc).isoformat(),
+            "verification_audit_id": request.verification_audit_id,
+            "before_health_score": request.before_health_score,
+            "after_health_score": request.after_health_score,
+            "score_delta": request.score_delta,
+            "row_results": list(request.row_results or []),
+        }
+        update_adobe_heal_verification(config, request.implementation_id, verification)
+        db.add(config)
+        db.commit()
+
+        log_activity(
+            db,
+            actor=current_user,
+            category="deploy",
+            action="ADOBE_HEAL_VERIFY",
+            description=f"Stored Adobe heal verification for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "config_id": request.config_id,
+                "implementation_id": request.implementation_id,
+                "score_delta": request.score_delta,
+            },
+        )
+
+        return {
+            "status": "saved",
+            "implementation_id": request.implementation_id,
+            "score_delta": request.score_delta,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error persisting Adobe heal verification: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error persisting Adobe heal verification: {str(e)}")
+
+
+@router.post("/adobe/rollback", response_model=Dict[str, Any])
+async def rollback_adobe_implementation(
+    request: AdobeRollbackRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Remove Adobe Launch rules and data elements created by an Auto Heal deploy."""
+    actor_user_id, actor_email = actor_fields(current_user)
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Project ID does not match configuration")
+
+        result = await execute_adobe_rollback(
+            db,
+            implementation_id=request.implementation_id,
+            config_id=request.config_id,
+            project_id=request.project_id,
+            include_base=bool(request.include_base),
+            rolled_back_by_email=actor_email,
+            rolled_back_by_user_id=actor_user_id,
+        )
+        log_activity_fresh_session(
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
+            category="deploy",
+            action="ADOBE_ROLLBACK",
+            description=f"Rolled back Adobe Launch deploy for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "config_id": request.config_id,
+                "implementation_id": request.implementation_id,
+                "platform": "adobe_launch",
+            },
+        )
+        return result
+    except AdobeRollbackDbSaveError as e:
+        logger.warning("Adobe rollback DB save failed after successful Launch changes: %s", e)
+        log_activity_fresh_session(
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
+            category="deploy",
+            action="ADOBE_ROLLBACK",
+            description=f"Rolled back Adobe Launch deploy for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "config_id": request.config_id,
+                "implementation_id": request.implementation_id,
+                "platform": "adobe_launch",
+                "db_save_status": "failed",
+            },
+        )
+        return {
+            **e.adobe_result,
+            "db_save_status": "failed",
+            "warning": str(e),
+            "message": "Adobe Launch rollback completed, but saving status to the app failed.",
+        }
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e)) from e
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error rolling back Adobe implementation: {str(e)}")
+        raise HTTPException(status_code=500, detail=f"Error rolling back Adobe implementation: {str(e)}")
+
+
 @router.post("/gtm/rollback", response_model=Dict[str, Any])
 async def rollback_gtm_implementation(
     request: GtmRollbackRequest,
@@ -5234,22 +5575,25 @@ async def trigger_autotag_implementation(
         
         # Create implementation request
         implementation_request = ImplementationRequest(
-            credentials=AdobeCredentials(
-                client_secret=schema_details.get("client_secret", ""),
-                api_key=schema_details.get("client_id", ""),
-                ims_org=schema_details.get("organization_id", ""),
-                technical_account_id=schema_details.get("company_id", ""),
-                ims="ims-na1.adobelogin.com",
-                scopes=schema_details.get("scope", "AdobeID,openid,read_organizations"),
-                company_id=schema_details.get("company_id", "")
-            ),
-            xdr_config=project_details
+            credentials=SimpleDataProcessor.normalize_credentials(schema_details),
+            xdr_config=project_details,
         )
         
         # Update config status
         config.auto_tag_status = "implementing"
         config.implementation_id = implementation_id
         config.updated_at = datetime.now(timezone.utc)
+        config.implementation_results = json.dumps(
+            {
+                "implementation_id": implementation_id,
+                "status": "running",
+                "current_step": 0,
+                "total_steps": 1,
+                "steps": [],
+                "results": {},
+            }
+        )
+        config.error_details = None
         db.add(config)
         db.commit()
         
@@ -5315,11 +5659,20 @@ async def get_implementation_status(
         except (json.JSONDecodeError, TypeError):
             implementation_results = {}
             
-        # Ignore stale progress from a prior deploy on the same config row.
+        # Ignore stale progress only when results are explicitly tagged with another run id.
         stored_impl_id = str(implementation_results.get("implementation_id") or "").strip()
-        if stored_impl_id != str(implementation_id):
+        requested_impl_id = str(implementation_id).strip()
+        if stored_impl_id and stored_impl_id != requested_impl_id:
             implementation_results = {
-                "implementation_id": implementation_id,
+                "implementation_id": requested_impl_id,
+                "status": "running",
+                "current_step": 0,
+                "total_steps": 1,
+                "steps": [],
+            }
+        elif not implementation_results:
+            implementation_results = {
+                "implementation_id": requested_impl_id,
                 "status": "running",
                 "current_step": 0,
                 "total_steps": 1,
@@ -5359,6 +5712,20 @@ async def get_implementation_status(
             except json.JSONDecodeError:
                 logs = []
         
+        error_message = implementation_results.get("error")
+        if not error_message and config.error_details:
+            try:
+                error_payload = json.loads(config.error_details)
+                if isinstance(error_payload, dict):
+                    error_message = error_payload.get("details") or error_payload.get("error")
+            except (json.JSONDecodeError, TypeError):
+                pass
+        if not error_message:
+            for step in reversed(formatted_steps):
+                if step.get("status") == "error" and step.get("error"):
+                    error_message = step.get("error")
+                    break
+
         # Prepare response
         response = {
             "implementation_id": implementation_id,
@@ -5368,8 +5735,8 @@ async def get_implementation_status(
             "total_steps": total_steps,
             "steps": formatted_steps,
             "started_at": config.created_at.isoformat() if config.created_at else None,
-            "completed_at": config.updated_at.isoformat() if status in ["completed", "error"] else None,
-            "error": implementation_results.get("error"),
+            "completed_at": config.updated_at.isoformat() if status in ["completed", "error", "failed"] else None,
+            "error": error_message,
             "results": implementation_results.get("results", {}),
             "logs": logs
         }

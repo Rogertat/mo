@@ -1,0 +1,415 @@
+import {
+  collectMetricDataLayerPaths,
+  listHealReadyGoalMetrics,
+  metricHasHealableDataLayerContract,
+} from "@/lib/define-goals-contract"
+import {
+  healSelectionRequiresDataLayerContract,
+  type HealScenarioRow,
+} from "@/lib/audit-heal-scenario-registry"
+import {
+  deriveInteractionType,
+  findMatchingGoalMetric,
+  type GoalMetricSpec,
+} from "@/lib/audit-interaction-utils"
+
+export type AdobeHealBlockerId =
+  | "launch_script_missing"
+  | "data_layer_values_missing"
+  | "form_button_data_missing"
+  | "cms_code_changes_required"
+
+export type AdobeHealValidationCheck = {
+  id: AdobeHealBlockerId
+  label: string
+  passed: boolean
+  message: string
+  urls?: string[]
+}
+
+export type AdobeHealValidationResult = {
+  checks: AdobeHealValidationCheck[]
+  blockers: AdobeHealValidationCheck[]
+  hasBlockers: boolean
+}
+
+export type AdobeHealValidationRow = HealScenarioRow & {
+  details?: string
+  status?: string
+  evidence?: string[]
+  recommendation?: string
+}
+
+type UrlGroupLike = {
+  url?: string
+  allCategories?: Array<{
+    iterations?: Array<{
+      scenario_id?: string
+      status?: string
+      details?: string
+      ui_details?: string
+      evidence?: string[]
+      recommendation?: string
+    }>
+  }>
+}
+
+const LAUNCH_PRESENCE_SCENARIO_IDS = new Set(["adobe_launch", "aep_alloy_launch"])
+
+const MISSING_ON_PAGE_INTERACTION_SCENARIO_IDS = new Set(["button_tracking_summary"])
+
+const FORM_INTERACTION_TYPES = new Set(["Form"])
+const CLICK_INTERACTION_TYPES = new Set(["Click"])
+
+function normalizeStatus(status: string | undefined): string {
+  return String(status || "").trim().toUpperCase()
+}
+
+function interactionTypeForRow(row: AdobeHealValidationRow): string {
+  return deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
+}
+
+function isFormOrButtonHealRow(row: AdobeHealValidationRow): boolean {
+  const interactionType = interactionTypeForRow(row)
+  return FORM_INTERACTION_TYPES.has(interactionType) || CLICK_INTERACTION_TYPES.has(interactionType)
+}
+
+function collectUrlsForHeal(
+  healUrl: string,
+  rows: AdobeHealValidationRow[],
+  urlGroups: ReadonlyArray<UrlGroupLike>
+): string[] {
+  if (healUrl && healUrl !== "__all__") {
+    return [healUrl]
+  }
+  const fromRows = rows
+    .map((r) => String((r as { source_url?: string }).source_url || "").trim())
+    .filter(Boolean)
+  if (fromRows.length) return Array.from(new Set(fromRows))
+  return urlGroups.map((g) => String(g.url || "").trim()).filter(Boolean)
+}
+
+function findScenarioOnUrls(
+  urlGroups: ReadonlyArray<UrlGroupLike>,
+  urls: string[],
+  scenarioIds: Set<string>
+): Array<{ url: string; scenarioId: string; status: string }> {
+  const urlSet = new Set(urls.map((u) => u.trim()).filter(Boolean))
+  const matches: Array<{ url: string; scenarioId: string; status: string }> = []
+
+  urlGroups.forEach((group) => {
+    const groupUrl = String(group.url || "").trim()
+    if (!groupUrl || (urlSet.size > 0 && !urlSet.has(groupUrl))) return
+
+    ;(group.allCategories || []).forEach((cat) => {
+      ;(cat.iterations || []).forEach((iter) => {
+        const scenarioId = String(iter.scenario_id || "").toLowerCase()
+        if (!scenarioIds.has(scenarioId)) return
+        matches.push({
+          url: groupUrl,
+          scenarioId,
+          status: normalizeStatus(iter.status),
+        })
+      })
+    })
+  })
+
+  return matches
+}
+
+function checkLaunchScriptInstalled(
+  urlGroups: ReadonlyArray<UrlGroupLike>,
+  urls: string[]
+): AdobeHealValidationCheck {
+  const launchRows = findScenarioOnUrls(urlGroups, urls, LAUNCH_PRESENCE_SCENARIO_IDS)
+  const failing = launchRows.filter((r) => r.status === "FAIL" || r.status === "WARN")
+
+  if (failing.length === 0) {
+    return {
+      id: "launch_script_missing",
+      label: "Adobe Launch script on website",
+      passed: true,
+      message: "Adobe Launch (or alloy via Launch) is detected on the audited page(s).",
+    }
+  }
+
+  const failingUrls = Array.from(new Set(failing.map((r) => r.url)))
+  return {
+    id: "launch_script_missing",
+    label: "Adobe Launch script on website",
+    passed: false,
+    message:
+      "Adobe Launch is not installed on the website (or did not load during audit). Add the Launch embed snippet to your site template before tracking can fire.",
+    urls: failingUrls,
+  }
+}
+
+function scopeMetricsForHealSelection(
+  goalMetrics: GoalMetricSpec[],
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): GoalMetricSpec[] {
+  const healRows: AdobeHealValidationRow[] =
+    rows.length > 0
+      ? rows
+      : scenarioIds.map((scenario_id) => ({ scenario_id }))
+
+  const matched = new Map<number, GoalMetricSpec>()
+  for (const row of healRows) {
+    const metric = findMatchingGoalMetric(goalMetrics, row)
+    if (metric && !matched.has(metric.metricId)) {
+      matched.set(metric.metricId, metric)
+    }
+  }
+
+  return Array.from(matched.values())
+}
+
+function checkDataLayerValuesDefined(
+  goalMetrics: GoalMetricSpec[],
+  goalsLoaded: boolean,
+  goalsConfigured: boolean,
+  goalsAutoSelectable: boolean,
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): AdobeHealValidationCheck {
+  const requiresDataLayer = healSelectionRequiresDataLayerContract(rows, scenarioIds)
+  const goalsAvailable = goalsConfigured || goalsAutoSelectable
+
+  if (!goalsLoaded) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: false,
+      message:
+        "Define Goals data is still loading. Wait for the project contract to finish loading before Auto Heal.",
+    }
+  }
+
+  if (!goalsAvailable) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: false,
+      message:
+        "No Define Goals are available for this project. Link the audit to a project with an industry, then open Define Goals or retry Auto Heal to auto-select KPIs for the selected scenarios.",
+    }
+  }
+
+  if (!goalsConfigured && goalsAutoSelectable && !requiresDataLayer) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: true,
+      message:
+        "Define Goals are not saved yet. Auto Heal will auto-select industry KPI metrics for the selected Launch or library scenarios when you proceed.",
+    }
+  }
+
+  if (!goalsConfigured && goalsAutoSelectable && requiresDataLayer) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: false,
+      message:
+        "Interaction heals require saved Define Goals with datalayer_event_name and data layer paths. Open Define Goals and save those fields, or heal Launch/library scenarios first.",
+    }
+  }
+
+  if (!requiresDataLayer) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: true,
+      message:
+        "Selected issues are Launch or library configuration fixes. Saved or auto-selected Define Goals will be used without requiring site data layer pushes for this heal.",
+    }
+  }
+
+  const healReadyMetrics = listHealReadyGoalMetrics(goalMetrics)
+  if (healReadyMetrics.length === 0) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: false,
+      message:
+        "Define Goals are saved but no metrics include both a datalayer_event_name and at least one data layer path. Complete those fields for interaction KPIs you want to heal.",
+    }
+  }
+
+  const metricsToCheck = scopeMetricsForHealSelection(healReadyMetrics, rows, scenarioIds)
+  if (metricsToCheck.length === 0) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: false,
+      message:
+        "No heal-ready Define Goals metrics match the selected audit rows. Add or update metrics in Define Goals for these scenarios, including datalayer_event_name and data layer paths.",
+    }
+  }
+
+  const missingContract = metricsToCheck.filter((metric) => !metricHasHealableDataLayerContract(metric))
+  if (missingContract.length > 0) {
+    const sample = missingContract
+      .slice(0, 3)
+      .map((metric) => metric.metricName)
+      .join(", ")
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: false,
+      message: `Required data layer values are incomplete in Define Goals for: ${sample}${
+        missingContract.length > 3 ? ", …" : ""
+      }. Each heal metric needs datalayer_event_name and at least one data layer path.`,
+    }
+  }
+
+  const missingPaths = metricsToCheck.filter((metric) => collectMetricDataLayerPaths(metric).length === 0)
+  if (missingPaths.length > 0) {
+    const sample = missingPaths
+      .slice(0, 3)
+      .map((metric) => metric.metricName)
+      .join(", ")
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: false,
+      message: `Data layer paths are missing in Define Goals for: ${sample}${
+        missingPaths.length > 3 ? ", …" : ""
+      }. Add data_layer_path values on metric events or dimension eVars.`,
+    }
+  }
+
+  return {
+    id: "data_layer_values_missing",
+    label: "Required data layer values (Define Goals)",
+    passed: true,
+    message: "Define Goals includes data layer event names and paths for the selected audit rows.",
+  }
+}
+
+function rowIndicatesMissingOnPageElements(row: AdobeHealValidationRow): boolean {
+  const scenarioId = String(row.scenario_id || "").trim()
+  if (!MISSING_ON_PAGE_INTERACTION_SCENARIO_IDS.has(scenarioId)) {
+    return false
+  }
+  const status = normalizeStatus(row.status)
+  return status === "FAIL" || status === "WARN" || status === "ORPHAN"
+}
+
+function checkFormButtonDataOnPage(rows: AdobeHealValidationRow[]): AdobeHealValidationCheck {
+  const candidateRows = rows.filter(isFormOrButtonHealRow)
+
+  if (candidateRows.length === 0) {
+    return {
+      id: "form_button_data_missing",
+      label: "Form / button data on website",
+      passed: true,
+      message: "No form or button heal selection requires on-page element checks.",
+    }
+  }
+
+  const missingRows = candidateRows.filter(rowIndicatesMissingOnPageElements)
+
+  if (missingRows.length === 0) {
+    return {
+      id: "form_button_data_missing",
+      label: "Form / button data on website",
+      passed: true,
+      message: "Forms or buttons were found on the page during audit (tracking may still be misconfigured).",
+    }
+  }
+
+  return {
+    id: "form_button_data_missing",
+    label: "Form / button data on website",
+    passed: false,
+    message:
+      "The website does not expose the required form or button elements (or they were blocked during audit). Ensure forms/CTAs exist in the page HTML and are not hidden behind consent overlays.",
+    urls: undefined,
+  }
+}
+
+function checkCmsCodeChangesRequired(
+  launchCheck: AdobeHealValidationCheck,
+  dataLayerCheck: AdobeHealValidationCheck,
+  formButtonCheck: AdobeHealValidationCheck,
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): AdobeHealValidationCheck {
+  const siteSideReasons: string[] = []
+  const requiresDataLayer = healSelectionRequiresDataLayerContract(rows, scenarioIds)
+
+  if (!launchCheck.passed) {
+    siteSideReasons.push("install the Adobe Launch embed snippet")
+  }
+  if (!dataLayerCheck.passed && requiresDataLayer) {
+    siteSideReasons.push("define and push required data layer values from site code")
+  }
+  if (!formButtonCheck.passed) {
+    siteSideReasons.push("expose form/button markup on the page")
+  }
+
+  if (siteSideReasons.length === 0) {
+    return {
+      id: "cms_code_changes_required",
+      label: "CMS / application code changes",
+      passed: true,
+      message: "No site-side CMS or application code changes are required before Adobe Launch deploy.",
+    }
+  }
+
+  const uniqueReasons = Array.from(new Set(siteSideReasons))
+  return {
+    id: "cms_code_changes_required",
+    label: "CMS / application code changes",
+    passed: false,
+    message: `This issue requires CMS or application code changes: ${uniqueReasons.join(
+      "; "
+    )}. Auto Heal can update Adobe Launch rules, but the website must be updated for fixes to take effect.`,
+    urls: launchCheck.urls,
+  }
+}
+
+export function validateAdobeHealPrerequisites(input: {
+  healUrl: string
+  rows: AdobeHealValidationRow[]
+  scenarioIds?: string[]
+  urlGroups: ReadonlyArray<UrlGroupLike>
+  goalMetrics: GoalMetricSpec[]
+  goalsLoaded: boolean
+  goalsConfigured?: boolean
+  goalsAutoSelectable?: boolean
+}): AdobeHealValidationResult {
+  const urls = collectUrlsForHeal(input.healUrl, input.rows, input.urlGroups)
+  const scenarioIds = input.scenarioIds || []
+  const goalsConfigured = input.goalsConfigured === true
+  const goalsAutoSelectable = input.goalsAutoSelectable === true
+
+  const launchCheck = checkLaunchScriptInstalled(input.urlGroups, urls)
+  const dataLayerCheck = checkDataLayerValuesDefined(
+    input.goalMetrics,
+    input.goalsLoaded,
+    goalsConfigured,
+    goalsAutoSelectable,
+    input.rows,
+    scenarioIds
+  )
+  const formButtonCheck = checkFormButtonDataOnPage(input.rows)
+  const cmsCheck = checkCmsCodeChangesRequired(
+    launchCheck,
+    dataLayerCheck,
+    formButtonCheck,
+    input.rows,
+    scenarioIds
+  )
+
+  const checks = [launchCheck, dataLayerCheck, formButtonCheck, cmsCheck]
+  const blockers = checks.filter((check) => !check.passed)
+
+  return {
+    checks,
+    blockers,
+    hasBlockers: blockers.length > 0,
+  }
+}

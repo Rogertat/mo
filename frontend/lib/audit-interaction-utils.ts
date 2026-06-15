@@ -3,6 +3,8 @@
  * Technical Fix is built from Define Goals metrics/dimensions when a project is linked.
  */
 
+import { LAUNCH_INFRASTRUCTURE_SCENARIO_IDS } from "@/lib/audit-heal-scenario-ids"
+
 export type GoalMetricSpec = {
   goalName: string
   kpiCategoryName: string
@@ -12,6 +14,8 @@ export type GoalMetricSpec = {
   eventName: string
   dimensions: Array<{ name: string; datalayerPaths: string[] }>
   eventPaths: string[]
+  /** True when the metric template includes at least one Pageload-trigger event. */
+  hasPageloadTrigger?: boolean
 }
 
 export type AuditRowContext = {
@@ -359,69 +363,7 @@ function toCamelCase(str: string): string {
     .join("")
 }
 
-/** Flatten project goals API payload into metric specs for snippet generation. */
-export function extractGoalMetricsFromProject(projectData: unknown): GoalMetricSpec[] {
-  const out: GoalMetricSpec[] = []
-  const data = projectData as { goals?: unknown[] }
-  const goals = Array.isArray(data?.goals) ? data.goals : []
-
-  goals.forEach((g: any) => {
-    const goalName = String(g?.goal_name || g?.name || "")
-    const cats = Array.isArray(g?.kpi_categories) ? g.kpi_categories : []
-    cats.forEach((c: any) => {
-      const kpiCategoryName = String(c?.kpi_category_name || c?.name || "")
-      const kpis = Array.isArray(c?.kpis) ? c.kpis : []
-      kpis.forEach((k: any) => {
-        const kpiName = String(k?.kpi_name || k?.name || "")
-        const metrics = Array.isArray(k?.metrics) ? k.metrics : []
-        const kpiDimensions = Array.isArray(k?.dimensions) ? k.dimensions : []
-        const dimSpecs = kpiDimensions.map((d: any) => {
-          const paths: string[] = []
-          const evars = Array.isArray(d?.evars) ? d.evars : []
-          evars.forEach((ev: any) => {
-            const p = ev?.data_layer_path || ev?.datalayer_path
-            if (Array.isArray(p)) paths.push(...p.filter((x) => typeof x === "string"))
-          })
-          return {
-            name: String(d?.dimension_name || d?.name || "").trim(),
-            datalayerPaths: paths,
-          }
-        })
-
-        metrics.forEach((m: any) => {
-          const events = Array.isArray(m?.events) ? m.events : []
-          const eventPaths = events.flatMap((ev: any) => {
-            const p = ev?.datalayer_path || ev?.data_layer_path
-            return Array.isArray(p) ? p.filter((x): x is string => typeof x === "string") : []
-          }) as string[]
-          const firstEv = events[0]
-          const eventName =
-            String(
-              firstEv?.datalayer_event_name ||
-                firstEv?.event_datalayer_event_name ||
-                m?.datalayer_event_name ||
-                ""
-            ).trim() || toCamelCase(String(m?.metric_name || ""))
-
-          if (!eventName) return
-
-          out.push({
-            goalName,
-            kpiCategoryName,
-            kpiName,
-            metricId: Number(m?.metric_id || 0),
-            metricName: String(m?.metric_name || "").trim(),
-            eventName,
-            dimensions: dimSpecs.filter((d: { name: string }) => d.name),
-            eventPaths,
-          })
-        })
-      })
-    })
-  })
-
-  return out
-}
+export { extractGoalMetricsFromProject } from "@/lib/define-goals-contract"
 
 function scoreMetricMatch(
   metric: GoalMetricSpec,
@@ -460,6 +402,38 @@ function scoreMetricMatch(
     if (/search/i.test(name)) score += 10
   }
 
+  const scenarioKey = id.toLowerCase()
+  if (
+    interactionType === "Page Load" ||
+    LAUNCH_INFRASTRUCTURE_SCENARIO_IDS.has(scenarioKey)
+  ) {
+    const lowerName = name
+    const lowerEvent = event
+    const lowerCategory = cat
+    if (
+      lowerName.includes("page") ||
+      lowerName.includes("beacon") ||
+      lowerName.includes("library") ||
+      lowerName.includes("rsid") ||
+      lowerName.includes("presence") ||
+      lowerName.includes("pagename") ||
+      lowerName.includes("launch") ||
+      lowerName.includes("analytics")
+    ) {
+      score += 10
+    }
+    if (
+      lowerEvent.includes("page") ||
+      lowerEvent.includes("beacon") ||
+      lowerEvent.includes("pageload")
+    ) {
+      score += 8
+    }
+    if (lowerCategory.includes("tag presence") || lowerCategory.includes("library validation")) {
+      score += 6
+    }
+  }
+
   return score
 }
 
@@ -486,6 +460,24 @@ export function findMatchingGoalMetric(
     }
   }
   return bestScore >= 6 ? best : null
+}
+
+/** Scenario-row to metric pairing for heal scoping (no free-text pattern tables). */
+export function healRowMatchesMetric(
+  metric: GoalMetricSpec,
+  row: AuditRowContext
+): boolean {
+  const matched = findMatchingGoalMetric([metric], row)
+  if (matched?.metricId === metric.metricId) {
+    return true
+  }
+
+  const scenarioKey = String(row.scenario_id || "").trim().toLowerCase()
+  if (!LAUNCH_INFRASTRUCTURE_SCENARIO_IDS.has(scenarioKey)) {
+    return false
+  }
+
+  return metric.hasPageloadTrigger === true
 }
 
 function detectContextWrapper(

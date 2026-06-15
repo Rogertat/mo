@@ -1,0 +1,832 @@
+import asyncio
+from unittest.mock import AsyncMock, patch
+
+import pytest
+from fastapi import HTTPException
+
+from autotag_main import (
+
+    AdobeCredentials,
+
+    AutotagService,
+
+    collect_deploy_run_resource_ids,
+
+    extract_launch_build_artifact_url,
+
+    extract_launch_build_failure_details,
+
+    extract_reactor_data_resource_id,
+
+    find_launch_environment_id,
+
+    is_launch_library_currently_live,
+
+    is_launch_resource_library_ready,
+
+    launch_library_publishing_state,
+
+    launch_resource_extension_id,
+
+    manifest_created_resource_ids,
+
+    manifest_deploy_resource_ids,
+
+    merge_launch_library_resource_ids,
+
+    revision_attributes_for_launch_resource,
+
+    select_latest_launch_revision_id,
+
+)
+
+
+
+
+
+def _env(stage: str, env_id: str) -> dict:
+
+    return {"data": {"id": env_id, "attributes": {"stage": stage}}}
+
+
+
+
+
+def test_find_launch_environment_id_matches_stage_case_insensitively():
+
+    environments = [_env("Development", "EN_DEV"), _env("Staging", "EN_STG")]
+
+    assert find_launch_environment_id(environments, "development") == "EN_DEV"
+
+    assert find_launch_environment_id(environments, "staging") == "EN_STG"
+
+    assert find_launch_environment_id(environments, "production") == ""
+
+
+
+
+
+def test_find_launch_environment_id_accepts_bare_env_payload():
+
+    environments = [{"id": "EN_PROD", "attributes": {"stage": "production"}}]
+
+    assert find_launch_environment_id(environments, "production") == "EN_PROD"
+
+
+
+
+
+def test_extract_launch_build_artifact_url_prefers_direct_artifact_url():
+
+    payload = {
+
+        "data": {
+
+            "meta": {
+
+                "artifact_url": "https://assets.adobedtm.com/staging/example.min.js",
+
+                "direct_artifact_url": "https://assets.adobedtm.com/staging/example-direct.min.js",
+
+            },
+
+            "links": {"cdn": "https://assets.adobedtm.com/staging/example-cdn.min.js"},
+
+        }
+
+    }
+
+    assert (
+
+        extract_launch_build_artifact_url(payload)
+
+        == "https://assets.adobedtm.com/staging/example-direct.min.js"
+
+    )
+
+
+
+
+
+def test_collect_deploy_run_resource_ids_from_deploy_results():
+
+    rules = [{"id": "RL1", "attributes": {"name": "Rule A"}}]
+
+    data_elements = [{"data": {"id": "DE1", "attributes": {"name": "Element A"}}}]
+
+    collected = collect_deploy_run_resource_ids(rules, data_elements)
+
+    assert collected == {
+
+        "rules": ["RL1"],
+
+        "data_elements": ["DE1"],
+
+        "extensions": [],
+
+    }
+
+
+
+
+
+def test_merge_launch_library_resource_ids_unions_sources_and_dedupes():
+
+    merged = merge_launch_library_resource_ids(
+
+        {"rules": ["RL1"], "data_elements": [], "extensions": []},
+
+        {"rules": ["RL1", "RL2"], "data_elements": ["DE1"], "extensions": []},
+
+        {"rules": ["RL3"], "data_elements": ["DE1"], "extensions": ["EX1"]},
+
+    )
+
+    assert merged == {
+
+        "rules": ["RL1", "RL2", "RL3"],
+
+        "data_elements": ["DE1"],
+
+        "extensions": ["EX1"],
+
+    }
+
+
+
+
+
+def test_merge_launch_library_resource_ids_ignores_unrelated_dirty_ids():
+
+    merged = merge_launch_library_resource_ids(
+
+        {"rules": [], "data_elements": [], "extensions": []},
+
+        None,
+
+        {"rules": ["RL_DIRTY"], "data_elements": [], "extensions": []},
+
+    )
+
+    assert merged["rules"] == ["RL_DIRTY"]
+
+
+
+
+
+def test_manifest_created_resource_ids_reads_deploy_manifest():
+
+    manifest = {
+
+        "created": {
+
+            "rules": [{"id": "RL9", "name": "Form Rule"}],
+
+            "data_elements": [{"id": "DE9", "name": "Form Name"}],
+
+        }
+
+    }
+
+    assert manifest_created_resource_ids(manifest) == {
+
+        "rules": ["RL9"],
+
+        "data_elements": ["DE9"],
+
+        "extensions": [],
+
+    }
+
+
+
+
+
+def test_manifest_deploy_resource_ids_includes_created_and_updated():
+
+    manifest = {
+
+        "created": {"rules": [{"id": "RL1", "name": "Created Rule"}]},
+
+        "updated": {"data_elements": [{"id": "DE2", "name": "Updated Element"}]},
+
+    }
+
+    assert manifest_deploy_resource_ids(manifest) == {
+
+        "rules": ["RL1"],
+
+        "data_elements": ["DE2"],
+
+        "extensions": [],
+
+    }
+
+
+
+
+
+def test_revision_attributes_for_launch_resource_uses_allowed_fields_only():
+    attrs = {
+        "name": "Form Rule",
+        "enabled": True,
+        "dirty": True,
+        "revision_number": 0,
+    }
+    assert revision_attributes_for_launch_resource("rules", attrs) == {
+        "name": "Form Rule",
+        "enabled": True,
+    }
+
+
+def test_is_launch_resource_library_ready_requires_clean_revision_snapshot():
+    assert is_launch_resource_library_ready(
+        {"attributes": {"dirty": False, "revision_number": 1}}
+    )
+    assert not is_launch_resource_library_ready(
+        {"attributes": {"dirty": True, "revision_number": 0}}
+    )
+    assert not is_launch_resource_library_ready(
+        {"attributes": {"dirty": False, "revision_number": 0}}
+    )
+
+
+def test_select_latest_launch_revision_id_picks_highest_clean_revision():
+    revisions = [
+        {
+            "id": "DE_HEAD",
+            "attributes": {"dirty": True, "revision_number": 0},
+        },
+        {
+            "id": "DE_REV1",
+            "attributes": {"dirty": False, "revision_number": 1},
+        },
+        {
+            "id": "DE_REV2",
+            "attributes": {"dirty": False, "revision_number": 2},
+        },
+    ]
+    assert select_latest_launch_revision_id(revisions) == "DE_REV2"
+
+
+
+
+
+def test_extract_launch_build_artifact_url_uses_links_cdn_when_meta_missing():
+
+    payload = {
+
+        "data": {
+
+            "meta": {},
+
+            "links": {"cdn": "https://assets.adobedtm.com/staging/example-cdn.min.js"},
+
+        }
+
+    }
+
+    assert (
+
+        extract_launch_build_artifact_url(payload)
+
+        == "https://assets.adobedtm.com/staging/example-cdn.min.js"
+
+    )
+
+
+
+
+
+def test_resolve_launch_library_resources_uses_deploy_and_manifest_only():
+
+    service = AutotagService()
+
+    credentials = AdobeCredentials(
+
+        client_secret="secret",
+
+        api_key="api-key",
+
+        ims_org="org@AdobeOrg",
+
+        technical_account_id="tech-account",
+
+        company_id="COabc",
+
+    )
+
+
+
+    async def fail_if_dirty_called(*_args, **_kwargs):
+
+        raise AssertionError("property-wide dirty listing must not be used")
+
+
+
+    service.list_property_dirty_resource_ids = fail_if_dirty_called  # type: ignore[method-assign]
+
+
+
+    resolved = asyncio.run(
+
+        service.resolve_launch_library_resources(
+
+            "token",
+
+            credentials,
+
+            "PR123",
+
+            deploy_resource_ids={"rules": ["RL_RUN"], "data_elements": ["DE_RUN"], "extensions": []},
+
+            deploy_manifest={
+
+                "created": {
+
+                    "rules": [{"id": "RL_MANIFEST", "name": "Manifest Rule"}],
+
+                    "data_elements": [],
+
+                },
+
+                "updated": {
+
+                    "rules": [],
+
+                    "data_elements": [{"id": "DE_UPDATED", "name": "Updated Element"}],
+
+                },
+
+            },
+
+        )
+
+    )
+
+    assert resolved["rules"] == ["RL_RUN", "RL_MANIFEST"]
+
+    assert resolved["data_elements"] == ["DE_RUN", "DE_UPDATED"]
+
+
+
+
+
+def test_revise_launch_resource_returns_existing_library_ready_revision():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        return {
+            "data": {
+                "id": resource_id,
+                "type": resource_type,
+                "attributes": {
+                    "name": "Form Name",
+                    "dirty": False,
+                    "revision_number": 2,
+                },
+            }
+        }
+
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+
+    resolved = asyncio.run(
+        service.revise_launch_resource("token", credentials, "data_elements", "DE_REV2")
+    )
+    assert resolved == "DE_REV2"
+
+
+def test_revise_launch_resource_creates_and_selects_revision_snapshot():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    patched: list[str] = []
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        return {
+            "data": {
+                "id": resource_id,
+                "type": resource_type,
+                "attributes": {
+                    "name": "Form Name",
+                    "delegate_descriptor_id": "gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+                    "settings": "{}",
+                    "dirty": True,
+                    "revision_number": 0,
+                },
+                "relationships": {
+                    "origin": {"data": {"id": resource_id, "type": resource_type}}
+                },
+            }
+        }
+
+    async def fake_list_revisions(_token, _creds, resource_type, resource_id):
+        if patched:
+            return [
+                {
+                    "id": "DE_HEAD",
+                    "attributes": {"dirty": True, "revision_number": 0},
+                },
+                {
+                    "id": "DE_SNAPSHOT",
+                    "attributes": {"dirty": False, "revision_number": 1},
+                },
+            ]
+        return []
+
+    async def fake_patch_revision(_token, _creds, resource_type, resource_id, _attrs, _name):
+        patched.append(resource_id)
+
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+    service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
+    service._patch_launch_resource_revision = fake_patch_revision  # type: ignore[method-assign]
+
+    resolved = asyncio.run(
+        service.revise_launch_resource("token", credentials, "data_elements", "DE_HEAD")
+    )
+    assert patched == ["DE_HEAD"]
+    assert resolved == "DE_SNAPSHOT"
+
+
+def test_create_launch_library_build_sends_json_api_attributes():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    captured: dict = {}
+
+    class FakeResponse:
+        status_code = 201
+
+        def json(self):
+            return {
+                "data": {
+                    "id": "BL_TEST",
+                    "type": "builds",
+                    "attributes": {"status": "pending"},
+                }
+            }
+
+    fake_client = AsyncMock()
+    fake_client.post = AsyncMock(return_value=FakeResponse())
+    fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+    fake_client.__aexit__ = AsyncMock(return_value=None)
+
+    async def capture_post(url, json=None, headers=None):
+        captured["json"] = json
+        return FakeResponse()
+
+    fake_client.post = capture_post
+
+    with patch("autotag_main.httpx.AsyncClient", return_value=fake_client):
+        result = asyncio.run(
+            service.create_launch_library_build("token", credentials, "LB_TEST")
+        )
+
+    assert captured["json"] == {"data": {"type": "builds", "attributes": {}}}
+    assert result["data"]["id"] == "BL_TEST"
+
+
+def test_extract_reactor_data_resource_id_reads_json_api_data():
+    assert extract_reactor_data_resource_id({"data": {"id": "LB1", "type": "libraries"}}) == "LB1"
+    assert extract_reactor_data_resource_id({}) == ""
+
+
+def test_is_launch_library_currently_live_reads_meta_flag():
+    assert is_launch_library_currently_live({"data": {"meta": {"currently_live": True}}})
+    assert not is_launch_library_currently_live({"data": {"meta": {"currently_live": False}}})
+
+
+def test_launch_library_publishing_state_reads_attributes():
+    assert launch_library_publishing_state({"data": {"attributes": {"state": "Submitted"}}}) == "submitted"
+
+
+def test_release_launch_environment_returns_empty_when_unoccupied():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_get_environment_library(_token, _creds, _environment_id):
+        return {}
+
+    service.get_launch_environment_library = fake_get_environment_library  # type: ignore[method-assign]
+
+    displaced = asyncio.run(
+        service.release_launch_environment("token", credentials, "EN_DEV")
+    )
+    assert displaced == ""
+
+
+def test_release_launch_environment_unassigns_blocking_library():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    lookups = iter(
+        [
+            {"data": {"id": "LB_OLD", "type": "libraries", "attributes": {"state": "development"}}},
+            {},
+        ]
+    )
+    removed: list[tuple[str, str]] = []
+
+    async def fake_get_environment_library(_token, _creds, _environment_id):
+        return next(lookups)
+
+    async def fake_get_library(_token, _creds, library_id):
+        return {
+            "data": {
+                "id": library_id,
+                "type": "libraries",
+                "attributes": {"state": "development", "name": "Previous Library"},
+            }
+        }
+
+    async def fake_remove(_token, _creds, library_id, environment_id):
+        removed.append((library_id, environment_id))
+
+    service.get_launch_environment_library = fake_get_environment_library  # type: ignore[method-assign]
+    service.get_launch_library = fake_get_library  # type: ignore[method-assign]
+    service.remove_launch_library_environment_relationship = fake_remove  # type: ignore[method-assign]
+
+    displaced = asyncio.run(
+        service.release_launch_environment("token", credentials, "EN_DEV", reserved_for_library_id="LB_NEW")
+    )
+    assert displaced == "LB_OLD"
+    assert removed == [("LB_OLD", "EN_DEV")]
+
+
+def test_release_launch_environment_raises_for_live_library():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_get_environment_library(_token, _creds, _environment_id):
+        return {
+            "data": {
+                "id": "LB_LIVE",
+                "type": "libraries",
+                "attributes": {"name": "Production Library", "state": "published"},
+                "meta": {"currently_live": True},
+            }
+        }
+
+    service.get_launch_environment_library = fake_get_environment_library  # type: ignore[method-assign]
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(service.release_launch_environment("token", credentials, "EN_STG"))
+    assert exc_info.value.status_code == 409
+
+
+def test_assign_launch_library_environment_releases_before_post():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    calls: list[str] = []
+
+    async def fake_release(_token, _creds, environment_id, *, reserved_for_library_id=""):
+        calls.append(f"release:{environment_id}:{reserved_for_library_id}")
+        return ""
+
+    class FakeResponse:
+        status_code = 201
+
+        def json(self):
+            return {"data": {"id": "EN_DEV", "type": "environments"}}
+
+    fake_client = AsyncMock()
+    fake_client.post = AsyncMock(return_value=FakeResponse())
+    fake_client.__aenter__ = AsyncMock(return_value=fake_client)
+    fake_client.__aexit__ = AsyncMock(return_value=None)
+
+    service.release_launch_environment = fake_release  # type: ignore[method-assign]
+
+    with patch("autotag_main.httpx.AsyncClient", return_value=fake_client):
+        asyncio.run(
+            service.assign_launch_library_environment("token", credentials, "LB_NEW", "EN_DEV")
+        )
+
+    assert calls == ["release:EN_DEV:LB_NEW"]
+    fake_client.post.assert_awaited_once()
+
+
+def test_launch_resource_extension_id_reads_relationship():
+    payload = {
+        "relationships": {
+            "extension": {"data": {"id": "EX123", "type": "extensions"}},
+        }
+    }
+    assert launch_resource_extension_id(payload) == "EX123"
+    assert launch_resource_extension_id({}) == ""
+
+
+def test_extract_launch_build_failure_details_reads_status_details():
+    payload = {
+        "data": {
+            "meta": {
+                "status_details": {
+                    "errors": [
+                        {
+                            "title": "Invalid data_element",
+                            "detail": "Data element DE1 relies on extension EX1",
+                        }
+                    ]
+                }
+            }
+        }
+    }
+    assert extract_launch_build_failure_details(payload) == [
+        "Data element DE1 relies on extension EX1"
+    ]
+
+
+def test_resolve_launch_library_extension_dependencies_collects_rule_and_data_element_extensions():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        if resource_type == "data_elements":
+            return {
+                "data": {
+                    "id": resource_id,
+                    "relationships": {
+                        "extension": {"data": {"id": "EX_DATA_LAYER", "type": "extensions"}}
+                    },
+                }
+            }
+        return {
+            "data": {
+                "id": resource_id,
+                "relationships": {
+                    "extension": {"data": {"id": "EX_ANALYTICS", "type": "extensions"}}
+                },
+            }
+        }
+
+    async def fake_components(_token, _creds, rule_id):
+        return [
+            {
+                "id": "RC1",
+                "relationships": {
+                    "extension": {"data": {"id": "EX_CORE", "type": "extensions"}}
+                },
+            }
+        ]
+
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+    service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
+
+    resolved = asyncio.run(
+        service.resolve_launch_library_extension_dependencies(
+            "token",
+            credentials,
+            {"rules": ["RL1"], "data_elements": ["DE1"], "extensions": []},
+        )
+    )
+    assert resolved["extensions"] == ["EX_ANALYTICS", "EX_CORE", "EX_DATA_LAYER"]
+
+
+def _library_payload(library_id: str, state: str, *, name: str = "Blocking Library") -> dict:
+    return {
+        "data": {
+            "id": library_id,
+            "type": "libraries",
+            "attributes": {"state": state, "name": name},
+        }
+    }
+
+
+def test_unwind_launch_library_rejected_to_development():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    states = iter(["rejected", "development"])
+    transitions: list[str] = []
+
+    async def fake_get_library(_token, _creds, library_id):
+        return _library_payload(library_id, next(states))
+
+    async def fake_transition(_token, _creds, library_id, action):
+        transitions.append(action)
+
+    service.get_launch_library = fake_get_library  # type: ignore[method-assign]
+    service.transition_launch_library = fake_transition  # type: ignore[method-assign]
+
+    asyncio.run(service._unwind_launch_library_for_environment_release("token", credentials, "LB1"))
+    assert transitions == ["develop"]
+
+
+def test_unwind_launch_library_submitted_reject_then_develop():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    states = iter(["submitted", "rejected", "development"])
+    transitions: list[str] = []
+
+    async def fake_get_library(_token, _creds, library_id):
+        return _library_payload(library_id, next(states))
+
+    async def fake_transition(_token, _creds, library_id, action):
+        transitions.append(action)
+
+    service.get_launch_library = fake_get_library  # type: ignore[method-assign]
+    service.transition_launch_library = fake_transition  # type: ignore[method-assign]
+
+    asyncio.run(service._unwind_launch_library_for_environment_release("token", credentials, "LB1"))
+    assert transitions == ["reject", "develop"]
+
+
+def test_release_launch_environment_unassigns_submitted_library():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    env_lookups = iter(
+        [
+            _library_payload("LB_OLD", "submitted"),
+            {},
+        ]
+    )
+    library_states = iter(["submitted", "rejected", "development"])
+    removed: list[tuple[str, str]] = []
+    transitions: list[str] = []
+
+    async def fake_get_environment_library(_token, _creds, _environment_id):
+        return next(env_lookups)
+
+    async def fake_get_library(_token, _creds, library_id):
+        return _library_payload(library_id, next(library_states))
+
+    async def fake_transition(_token, _creds, library_id, action):
+        transitions.append(action)
+
+    async def fake_remove(_token, _creds, library_id, environment_id):
+        removed.append((library_id, environment_id))
+
+    service.get_launch_environment_library = fake_get_environment_library  # type: ignore[method-assign]
+    service.get_launch_library = fake_get_library  # type: ignore[method-assign]
+    service.transition_launch_library = fake_transition  # type: ignore[method-assign]
+    service.remove_launch_library_environment_relationship = fake_remove  # type: ignore[method-assign]
+
+    displaced = asyncio.run(
+        service.release_launch_environment("token", credentials, "EN_STG")
+    )
+    assert displaced == "LB_OLD"
+    assert transitions == ["reject", "develop"]
+    assert removed == [("LB_OLD", "EN_STG")]
+

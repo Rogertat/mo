@@ -21,6 +21,7 @@ type GtmDeployProgressDialogProps = {
   implementationId: string | null
   onOpenChange: (open: boolean) => void
   onComplete?: () => void
+  onDeployFailed?: (message: string) => void
   /** Platform label for dialog title (default GTM). */
   platformLabel?: string
 }
@@ -35,31 +36,94 @@ function isValidCompletedStatus(
   return true
 }
 
+function normalizeDeployErrorText(raw: string): string {
+  const text = raw.trim()
+  const httpPrefix = text.match(/^\d{3}:\s*(.+)$/)
+  return httpPrefix?.[1]?.trim() || text
+}
+
+function extractDeployFailureMessage(
+  response: ImplementationStatus,
+  platformLabel: string
+): string {
+  if (response.error?.trim()) {
+    return normalizeDeployErrorText(response.error)
+  }
+
+  const stepError = [...(response.steps || [])]
+    .reverse()
+    .find((step) => step.status === "error" && step.error?.trim())
+  if (stepError?.error) {
+    return normalizeDeployErrorText(stepError.error)
+  }
+
+  const logError = [...(response.logs || [])]
+    .reverse()
+    .find((entry) => entry.level === "ERROR" && entry.message?.trim())
+  if (logError?.message) {
+    return logError.message.trim()
+  }
+
+  return `${platformLabel} deploy failed.`
+}
+
+function isDeployFailed(response: ImplementationStatus): boolean {
+  if (response.status === "error" || response.status === "failed") {
+    return true
+  }
+
+  const steps = response.steps || []
+  const hasStepError = steps.some((step) => step.status === "error")
+  const hasRunningStep = steps.some((step) => step.status === "running")
+  return hasStepError && !hasRunningStep && response.status !== "completed"
+}
+
 export function GtmDeployProgressDialog({
   open,
   implementationId,
   onOpenChange,
   onComplete,
+  onDeployFailed,
   platformLabel = "GTM",
 }: GtmDeployProgressDialogProps) {
   const [status, setStatus] = useState<ImplementationStatus | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [done, setDone] = useState(false)
+  const [failed, setFailed] = useState(false)
   const completedImplRef = useRef<string | null>(null)
+  const failedImplRef = useRef<string | null>(null)
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   useEffect(() => {
     setStatus(null)
     setError(null)
     setDone(false)
+    setFailed(false)
     completedImplRef.current = null
+    failedImplRef.current = null
+    if (intervalRef.current) {
+      clearInterval(intervalRef.current)
+      intervalRef.current = null
+    }
   }, [implementationId])
 
   useEffect(() => {
     if (!open || !implementationId) {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current)
+        intervalRef.current = null
+      }
       return
     }
 
     let cancelled = false
+
+    const stopPolling = () => {
+      if (intervalRef.current) {
+        clearInterval(intervalRef.current)
+        intervalRef.current = null
+      }
+    }
 
     const poll = async () => {
       try {
@@ -69,47 +133,65 @@ export function GtmDeployProgressDialog({
         setStatus(response)
 
         if (isValidCompletedStatus(response, implementationId)) {
+          stopPolling()
           if (completedImplRef.current !== implementationId) {
             completedImplRef.current = implementationId
             setDone(true)
+            setFailed(false)
+            setError(null)
             onComplete?.()
           }
           return
         }
 
-        if (response.status === "error") {
-          const lastErr = response.logs
-            ?.filter((l) => l.level === "ERROR")
-            .pop()?.message
-          setError(lastErr || response.error || `${platformLabel} deploy failed.`)
+        if (isDeployFailed(response)) {
+          stopPolling()
+          const failureMessage = extractDeployFailureMessage(response, platformLabel)
+          setError(failureMessage)
+          setFailed(true)
           setDone(false)
+          if (failedImplRef.current !== implementationId) {
+            failedImplRef.current = implementationId
+            onDeployFailed?.(failureMessage)
+          }
           return
         }
 
         setDone(false)
+        setFailed(false)
         setError(null)
       } catch (err) {
         if (!cancelled) {
-          setError(err instanceof Error ? err.message : "Failed to monitor deploy status.")
+          stopPolling()
+          const failureMessage =
+            err instanceof Error ? err.message : "Failed to monitor deploy status."
+          setError(failureMessage)
+          setFailed(true)
           setDone(false)
+          if (failedImplRef.current !== implementationId) {
+            failedImplRef.current = implementationId
+            onDeployFailed?.(failureMessage)
+          }
         }
       }
     }
 
     void poll()
-    const interval = setInterval(poll, 3000)
+    intervalRef.current = setInterval(poll, 3000)
     return () => {
       cancelled = true
-      clearInterval(interval)
+      stopPolling()
     }
-  }, [open, implementationId, onComplete, platformLabel])
+  }, [open, implementationId, onComplete, onDeployFailed, platformLabel])
 
   const progress =
     done && status?.status === "completed"
       ? 100
-      : status?.status === "completed" && !done
+      : failed
         ? Math.min(status?.progress ?? 0, 99)
-        : (status?.progress ?? 0)
+        : status?.status === "completed" && !done
+          ? Math.min(status?.progress ?? 0, 99)
+          : (status?.progress ?? 0)
   const steps = status?.steps ?? []
   const showSuccess = done && status?.status === "completed"
 
@@ -117,9 +199,19 @@ export function GtmDeployProgressDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{platformLabel} Deploy in Progress</DialogTitle>
+          <DialogTitle>
+            {failed
+              ? `${platformLabel} Deploy Failed`
+              : showSuccess
+                ? `${platformLabel} Deploy Complete`
+                : `${platformLabel} Deploy in Progress`}
+          </DialogTitle>
           <DialogDescription>
-            Deploying tags for the selected Auto Heal issues. This may take a minute.
+            {failed
+              ? "The deploy did not complete. Review the error below and fix the issue before retrying."
+              : showSuccess
+                ? "Tags were deployed for the selected Auto Heal issues."
+                : "Deploying tags for the selected Auto Heal issues. This may take a minute."}
           </DialogDescription>
         </DialogHeader>
 
@@ -132,7 +224,9 @@ export function GtmDeployProgressDialog({
             <Progress
               value={progress}
               className="h-2"
-              indicatorClassName={showSuccess ? "bg-success" : undefined}
+              indicatorClassName={
+                failed ? "bg-red-500" : showSuccess ? "bg-success" : undefined
+              }
             />
           </div>
 
@@ -173,25 +267,29 @@ export function GtmDeployProgressDialog({
           )}
 
           {error ? (
-            <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-              {error}
+            <div className="rounded-md border border-red-300 bg-red-50 px-3 py-3 text-sm text-red-800">
+              <div className="mb-1 flex items-center gap-2 font-semibold">
+                <AlertCircle className="h-4 w-4 shrink-0" />
+                Deploy error
+              </div>
+              <p className="whitespace-pre-wrap">{error}</p>
             </div>
           ) : null}
 
           {showSuccess ? (
             <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
-              GTM deploy completed successfully.
+              {platformLabel} deploy completed successfully.
             </div>
           ) : null}
 
           <div className="flex justify-end">
             <Button
               type="button"
-              variant="outline"
+              variant={failed ? "default" : "outline"}
               onClick={() => onOpenChange(false)}
-              disabled={!showSuccess && !error}
+              disabled={!showSuccess && !failed}
             >
-              {showSuccess || error ? "Close" : "Deploying…"}
+              {showSuccess || failed ? "Close" : "Deploying…"}
             </Button>
           </div>
         </div>

@@ -1,5 +1,9 @@
 import type { AuditType } from "@/lib/audit-api"
 import { normalizeAuditTypeValue } from "@/lib/audit-reaudit-dialog-types"
+import {
+  adobeLaunchCredentialsComplete,
+  selectAdobeHealAutotagConfiguration,
+} from "@/lib/adobe-launch-setup"
 import { isGtmConfigurationSaved } from "@/lib/audit-gtm-connection"
 
 export type DeployAuditType = AuditType
@@ -28,24 +32,12 @@ export function parseAutotagSchema(res: unknown): Record<string, unknown> | null
 }
 
 export function isAdobeLaunchConfigurationSaved(res: unknown): boolean {
-  const schema = parseAutotagSchema(res)
-  if (!schema) return false
-
-  const hasProperty = Boolean(
-    String(schema.property_id || schema.selected_existing_property || "").trim() ||
-      String(schema.property_name || "").trim()
-  )
-
-  return !!(
-    String(schema.client_id || "").trim() &&
-    String(schema.client_secret || "").trim() &&
-    String(schema.organization_id || "").trim() &&
-    String(schema.company_id || "").trim() &&
-    hasProperty &&
-    String(schema.report_suite_dev || "").trim() &&
-    String(schema.report_suite_staging || "").trim() &&
-    String(schema.report_suite_prod || "").trim()
-  )
+  const configurations = (
+    res as { configurations?: Array<{ auto_tag_schema_details?: unknown }> }
+  )?.configurations
+  const healable = selectAdobeHealAutotagConfiguration(configurations)
+  if (!healable) return false
+  return adobeLaunchCredentialsComplete(healable.schema)
 }
 
 export function isAepWebSdkConfigurationSaved(res: unknown): boolean {

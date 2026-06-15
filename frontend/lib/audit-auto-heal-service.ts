@@ -1,8 +1,10 @@
 import { saveProjectCompleteDetailsAction } from "@/app/actions"
+import { getGoalNamesFromAuditCategories, metricMatchesAuditIssueTypes } from "@/lib/constants/audit-to-goal-mapping"
 import {
-  getGoalNamesFromAuditCategories,
-  metricMatchesAuditIssueTypes,
-} from "@/lib/constants/audit-to-goal-mapping"
+  collectIssueTypesFromHealContext,
+  type HealScenarioRow,
+} from "@/lib/audit-heal-scenario-registry"
+import { ensureProjectGoalsForAdobeHeal } from "@/lib/audit-heal-goals-resolver"
 import { getKpiRelationships } from "@/app/actions"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
@@ -20,6 +22,7 @@ import {
   normalizeDeployAuditType,
   parseAutotagSchema,
 } from "@/lib/audit-deploy-connection"
+import { selectAdobeHealAutotagConfiguration } from "@/lib/adobe-launch-setup"
 
 type KpiRelationshipData = {
   kpis: Array<{ kpi_id: number; kpi_name: string }>
@@ -140,9 +143,78 @@ export async function runAuditAutoHealDeploy(
   auditCategories: string[],
   issueTypes: string[] = [],
   auditType?: string | null,
-  options?: { deployAllGoals?: boolean; rowKeys?: string[] }
+  options?: {
+    deployAllGoals?: boolean
+    rowKeys?: string[]
+    scenarioIds?: string[]
+    rows?: HealScenarioRow[]
+  }
 ): Promise<{ implementationId: string; configId: number }> {
   const deployPlatform = normalizeDeployAuditType(auditType)
+
+  if (deployPlatform === "adobe_launch") {
+    await ensureProjectGoalsForAdobeHeal({
+      projectId,
+      auditCategories,
+      scenarioIds: options?.scenarioIds || [],
+      rows: options?.rows || [],
+      deployAllGoals: options?.deployAllGoals === true,
+    })
+
+    const autotagRes = await getAutotagByProject(projectId)
+    const healableConfig = selectAdobeHealAutotagConfiguration(
+      autotagRes?.configurations
+    )
+    if (!healableConfig) {
+      throw new Error(
+        "Adobe Launch property is not configured. Select an existing Launch property in Auto-Tag configuration, save, then retry Auto Heal."
+      )
+    }
+
+    const mergedIssueTypes = collectIssueTypesFromHealContext(
+      issueTypes,
+      options?.scenarioIds || []
+    )
+
+    const triggerResp = await fetch(
+      `${API_CONFIG.AUTOTAG_API_BASE}/adobe/trigger-implementation`,
+      {
+        method: "POST",
+        headers: getAuthRequestHeaders(),
+        body: JSON.stringify({
+          config_id: healableConfig.id,
+          project_id: projectId,
+          audit_type: "launch",
+          issue_types: mergedIssueTypes,
+          categories: auditCategories,
+          scenario_ids: options?.scenarioIds || [],
+          deploy_all_goals: options?.deployAllGoals === true,
+          row_keys: options?.rowKeys || [],
+          auto_verify: true,
+        }),
+      }
+    )
+
+    if (!triggerResp.ok) {
+      const errorData = await triggerResp.json().catch(() => ({}))
+      throw new Error(
+        (errorData as { detail?: string }).detail ||
+          `Failed to start Adobe Launch Auto-Heal: ${triggerResp.status}`
+      )
+    }
+
+    const triggerData = await triggerResp.json()
+    const implementationId = String(triggerData.implementation_id || "")
+    if (!implementationId) {
+      throw new Error("Adobe Launch Auto-Heal started but no implementation id was returned.")
+    }
+
+    return {
+      implementationId,
+      configId: healableConfig.id,
+    }
+  }
+
   const project = await ProjectsApi.getProjectById(projectId)
   const industryId = project.project_industry_id
   if (!industryId) {
@@ -347,6 +419,14 @@ export type GtmRollbackResult = {
   message?: string
 }
 
+export type AdobeRollbackResult = {
+  status?: string
+  adobe_rollback_status?: string
+  db_save_status?: string
+  warning?: string
+  message?: string
+}
+
 export async function rollbackGtmAutoHealDeploy(
   projectId: number,
   configId: number,
@@ -373,4 +453,65 @@ export async function rollbackGtmAutoHealDeploy(
   }
 
   return data
+}
+
+export async function rollbackAdobeAutoHealDeploy(
+  projectId: number,
+  configId: number,
+  implementationId: string,
+  options?: { includeBase?: boolean }
+): Promise<AdobeRollbackResult> {
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/adobe/rollback`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      project_id: projectId,
+      config_id: configId,
+      implementation_id: implementationId,
+      include_base: options?.includeBase === true,
+    }),
+  })
+
+  const data = (await response.json().catch(() => ({}))) as AdobeRollbackResult & {
+    detail?: string
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      data.detail || data.message || `Failed to roll back Adobe Launch deploy: ${response.status}`
+    )
+  }
+
+  return data
+}
+
+export async function persistAdobeHealVerification(input: {
+  projectId: number
+  configId: number
+  implementationId: string
+  verificationAuditId?: number
+  beforeHealthScore?: number
+  afterHealthScore?: number
+  scoreDelta?: number
+  rowResults: Array<Record<string, unknown>>
+}): Promise<void> {
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/adobe/heal-verification`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      project_id: input.projectId,
+      config_id: input.configId,
+      implementation_id: input.implementationId,
+      verification_audit_id: input.verificationAuditId,
+      before_health_score: input.beforeHealthScore,
+      after_health_score: input.afterHealthScore,
+      score_delta: input.scoreDelta,
+      row_results: input.rowResults,
+    }),
+  })
+
+  const data = (await response.json().catch(() => ({}))) as { detail?: string }
+  if (!response.ok) {
+    throw new Error(data.detail || `Failed to persist Adobe heal verification: ${response.status}`)
+  }
 }

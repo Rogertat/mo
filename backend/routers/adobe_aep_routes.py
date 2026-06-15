@@ -1289,6 +1289,8 @@ async def _reactor_list_company_properties(
                         params={"page[number]": 1, "page[size]": 100},
                     )
                 if r.status_code != 200:
+                    from autotag_main import format_reactor_api_error
+
                     logger.warning(
                         "Reactor list properties failed: status=%s body=%s",
                         r.status_code,
@@ -1296,7 +1298,9 @@ async def _reactor_list_company_properties(
                     )
                     raise HTTPException(
                         status_code=r.status_code,
-                        detail=(r.text or "Reactor request failed")[:2000],
+                        detail=format_reactor_api_error(
+                            "Failed to list Adobe Launch properties", r.text or ""
+                        ),
                     )
                 try:
                     payload = r.json()
@@ -2495,6 +2499,58 @@ async def create_rule_simple(
     except Exception as e:
         logger.error(f"Error creating rule: {str(e)}", exc_info=True)
         raise HTTPException(status_code=500, detail=f"Error creating rule: {str(e)}")
+
+class LaunchSetupSummaryBody(BaseModel):
+    access_token: str = Field(..., description=BEARER_TOKEN_DESC)
+    api_key: str = Field(..., description=API_KEY_DESC)
+    ims_org: str = Field(..., description=IMS_ORG_DESC)
+    report_suite_dev: str = ""
+    report_suite_staging: str = ""
+    report_suite_prod: str = ""
+    project_id: Optional[int] = None
+
+
+@router.post("/reactor/properties/{property_id}/launch-setup-summary")
+async def get_launch_setup_summary(
+    property_id: str,
+    body: LaunchSetupSummaryBody,
+    db: Session = Depends(get_db),
+):
+    """Return extensions, environments, analytics mapping, and Define Goals deploy catalog."""
+    from models import ProjectCompleteDetailsDB
+    from services.adobe_launch_setup_summary import build_launch_setup_summary
+
+    project_data: Optional[Dict[str, Any]] = None
+    if body.project_id is not None:
+        row = db.exec(
+            select(ProjectCompleteDetailsDB).where(
+                ProjectCompleteDetailsDB.project_id == body.project_id,
+                ProjectCompleteDetailsDB.is_active == True,
+            )
+        ).first()
+        if row and isinstance(row.project_data, dict):
+            project_data = row.project_data
+        elif row and isinstance(row.project_data, str):
+            try:
+                project_data = json.loads(row.project_data)
+            except json.JSONDecodeError:
+                project_data = None
+
+    try:
+        return await build_launch_setup_summary(
+            access_token=body.access_token.strip(),
+            api_key=body.api_key.strip(),
+            ims_org=body.ims_org.strip(),
+            property_id=property_id.strip(),
+            report_suite_dev=body.report_suite_dev,
+            report_suite_staging=body.report_suite_staging,
+            report_suite_prod=body.report_suite_prod,
+            project_data=project_data,
+        )
+    except Exception as exc:
+        logger.error("Launch setup summary failed: %s", exc, exc_info=True)
+        raise HTTPException(status_code=500, detail=str(exc))
+
 
 @router.get("/health")
 async def adobe_aep_health():

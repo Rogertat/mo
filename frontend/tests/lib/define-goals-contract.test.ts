@@ -1,0 +1,102 @@
+import {
+  buildProjectDataFromPayload,
+  extractGoalMetricsFromProject,
+  listHealReadyGoalMetrics,
+  resolveProjectGoalsPayload,
+  scopeProjectGoalsForHeal,
+} from "../../lib/define-goals-contract"
+
+const sampleGoalTree = {
+  goals: [
+    {
+      goal_name: "Conversion",
+      kpi_categories: [
+        {
+          kpi_category_name: "Form",
+          kpis: [
+            {
+              kpi_name: "Form KPI",
+              metrics: [
+                {
+                  metric_id: 1,
+                  metric_name: "Form Start",
+                  events: [
+                    {
+                      datalayer_event_name: "formStart",
+                      datalayer_path: ["form.name"],
+                    },
+                  ],
+                },
+              ],
+              dimensions: [
+                {
+                  dimension_name: "Form name",
+                  evars: [{ data_layer_path: ["form.name"] }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    },
+  ],
+}
+
+describe("define-goals-contract", () => {
+  it("resolves goals from details envelope", () => {
+    const resolved = resolveProjectGoalsPayload({
+      project_id: 26,
+      details: sampleGoalTree,
+    })
+    expect(resolved.hasGoalsContainer).toBe(true)
+    expect(resolved.goals).toHaveLength(1)
+  })
+
+  it("resolves goals from top-level goals array", () => {
+    const resolved = resolveProjectGoalsPayload(sampleGoalTree)
+    expect(resolved.goals).toHaveLength(1)
+  })
+
+  it("extracts heal-ready metrics from explicit datalayer fields only", () => {
+    const metrics = extractGoalMetricsFromProject({
+      details: sampleGoalTree,
+    })
+    expect(metrics).toHaveLength(1)
+    expect(metrics[0]?.eventName).toBe("formStart")
+    expect(listHealReadyGoalMetrics(metrics)).toHaveLength(1)
+  })
+
+  it("scopes goals by audit scenario rows", () => {
+    const payload = { details: sampleGoalTree }
+    const projectData = buildProjectDataFromPayload(payload)
+    const scoped = scopeProjectGoalsForHeal(projectData, {
+      scenarioIds: ["form_tracking_1_formstart"],
+      rows: [{ scenario_id: "form_tracking_1_formstart", category: "Form & Engagement Tracking Audit" }],
+    })
+    const metrics = extractGoalMetricsFromProject(scoped)
+    expect(metrics.length).toBeGreaterThan(0)
+  })
+
+  it("skips metrics without explicit datalayer_event_name", () => {
+    const metrics = extractGoalMetricsFromProject({
+      goals: [
+        {
+          goal_name: "G",
+          kpi_categories: [
+            {
+              kpi_category_name: "C",
+              kpis: [
+                {
+                  kpi_name: "K",
+                  metrics: [{ metric_id: 2, metric_name: "Form Start", events: [] }],
+                  dimensions: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    })
+    expect(metrics).toHaveLength(0)
+  })
+})
