@@ -2,6 +2,8 @@ import type { AuditType } from "@/lib/audit-api"
 
 const DETECTED_AUDIT_TYPES_STORAGE_KEY = "detected_audit_types_by_project"
 
+const AUDIT_TYPE_ORDER: AuditType[] = ["adobe_launch", "aep_websdk", "gtm"]
+
 export function readDetectedAuditTypesFromScanResults(projectId?: number): AuditType[] {
   if (!projectId) return []
   try {
@@ -25,6 +27,7 @@ export function inferAuditTypeFromProjectTool(project: { project_analytics_tool?
 
 export function inferAllowedAuditTypesFromProjectTool(toolRaw: unknown): AuditType[] {
   const tool = String(toolRaw || "").trim().toLowerCase()
+  if (!tool) return []
   const types: AuditType[] = []
   if (tool.includes("google tag manager") || tool.includes("gtm")) types.push("gtm")
   if (tool.includes("web sdk") || tool.includes("aep")) types.push("aep_websdk")
@@ -34,27 +37,90 @@ export function inferAllowedAuditTypesFromProjectTool(toolRaw: unknown): AuditTy
   return Array.from(new Set(types))
 }
 
-/**
- * Default audit type + allowed types for Select Audit Depth when there is no prior audit session
- * (or whenever scan localStorage / project tool should drive the dialog).
- */
-export function resolveReAuditDialogTypesFromProject(project: {
+/** Normalize audit_type / analytics_tool values from API rows into dialog audit types. */
+export function normalizeAuditTypeValue(value: unknown): AuditType | null {
+  const raw = String(value || "").trim().toLowerCase()
+  if (!raw) return null
+  if (raw === "launch" || raw === "adobe_launch") return "adobe_launch"
+  if (raw === "gtm") return "gtm"
+  if (raw === "aep_websdk" || raw === "aep") return "aep_websdk"
+  const inferred = inferAllowedAuditTypesFromProjectTool(raw)
+  return inferred[0] ?? null
+}
+
+export function mergeAllowedAuditTypes(...sources: AuditType[][]): AuditType[] {
+  const set = new Set<AuditType>()
+  sources.flat().forEach((t) => {
+    if (t) set.add(t)
+  })
+  return AUDIT_TYPE_ORDER.filter((t) => set.has(t))
+}
+
+/** Collect platforms from prior audit runs (technical_details.audit_type, analytics_tool, etc.). */
+export function collectAuditTypesFromAuditHistory(audits: unknown[]): AuditType[] {
+  const types: AuditType[] = []
+  for (const row of audits) {
+    const audit = row as {
+      technical_details?: { audit_type?: string }
+      audit_type?: string
+      analytics_tool?: string
+      selected_tool?: string
+      tool?: string
+    }
+    const fromType = normalizeAuditTypeValue(
+      audit?.technical_details?.audit_type || audit?.audit_type
+    )
+    if (fromType) types.push(fromType)
+    types.push(
+      ...inferAllowedAuditTypesFromProjectTool(
+        audit?.analytics_tool || audit?.selected_tool || audit?.tool
+      )
+    )
+  }
+  return mergeAllowedAuditTypes(types)
+}
+
+export type ReAuditProjectContext = {
   id?: number
   project_analytics_tool?: string
-}): { alignedReAuditType: AuditType; resolvedAllowedTypes: AuditType[] } {
+  project_detected_tools?: string
+  /** Row or session the user clicked — pre-selects platform when valid. */
+  preferredAuditType?: AuditType
+  /** Platforms already used in completed audits for this project. */
+  priorAuditTypes?: AuditType[]
+}
+
+/**
+ * Default audit type + allowed types for Select Audit Depth / URL list dialogs.
+ * Unions smart-scan storage, detected tools, project tool, and prior audit history.
+ */
+export function resolveReAuditDialogTypesFromProject(
+  project: ReAuditProjectContext
+): { alignedReAuditType: AuditType; resolvedAllowedTypes: AuditType[] } {
   const inferred = inferAuditTypeFromProjectTool(project)
-  const fallbackAllowed = inferAllowedAuditTypesFromProjectTool(project?.project_analytics_tool)
   const scanDetected = readDetectedAuditTypesFromScanResults(project?.id)
-  const resolvedAllowedTypes =
-    scanDetected.length > 0
-      ? scanDetected
-      : fallbackAllowed.length > 0
-        ? fallbackAllowed
-        : [inferred]
-  const alignedReAuditType = resolvedAllowedTypes.includes(inferred)
-    ? inferred
-    : (resolvedAllowedTypes[0] || inferred)
-  return { alignedReAuditType, resolvedAllowedTypes }
+  const fromDetectedTools = inferAllowedAuditTypesFromProjectTool(project?.project_detected_tools)
+  const fromAnalyticsTool = inferAllowedAuditTypesFromProjectTool(project?.project_analytics_tool)
+  const fromHistory = project?.priorAuditTypes ?? []
+
+  const resolvedAllowedTypes = mergeAllowedAuditTypes(
+    scanDetected,
+    fromDetectedTools,
+    fromAnalyticsTool,
+    fromHistory
+  )
+
+  const allowed =
+    resolvedAllowedTypes.length > 0 ? resolvedAllowedTypes : [inferred]
+
+  const preferred = project?.preferredAuditType
+  const alignedReAuditType = preferred && allowed.includes(preferred)
+    ? preferred
+    : allowed.includes(inferred)
+      ? inferred
+      : allowed[0] || inferred
+
+  return { alignedReAuditType, resolvedAllowedTypes: allowed }
 }
 
 /** Maps Johari / dialog audit types to values used by audit schedule API (`audit_type`). */
@@ -70,12 +136,10 @@ const SCHEDULE_LABEL_BY_AUDIT_TYPE: Record<AuditType, string> = {
   gtm: "GTM",
 }
 
-const AUDIT_TYPE_SCHEDULE_ORDER: AuditType[] = ["adobe_launch", "aep_websdk", "gtm"]
-
 /** Stable-order options for `<select>` when only a subset of platforms applies. */
 export function scheduleAuditTypeSelectOptions(allowed: AuditType[]): { value: string; label: string }[] {
   const set = new Set(allowed)
-  return AUDIT_TYPE_SCHEDULE_ORDER.filter((t) => set.has(t)).map((t) => ({
+  return AUDIT_TYPE_ORDER.filter((t) => set.has(t)).map((t) => ({
     value: SCHEDULE_VALUE_BY_AUDIT_TYPE[t],
     label: SCHEDULE_LABEL_BY_AUDIT_TYPE[t],
   }))

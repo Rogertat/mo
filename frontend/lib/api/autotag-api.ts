@@ -356,6 +356,34 @@ export async function triggerDynamicImplementation(request: {
  * @param projectId The project ID
  * @returns Promise<any>
  */
+/**
+ * Disconnect GTM configuration for a project (removes saved GTM credentials).
+ */
+export async function disconnectGtmByProject(projectId: number): Promise<{
+  message: string
+  removed_configurations?: number
+}> {
+  const response = await fetch(
+    `${API_CONFIG.AUTOTAG_API_BASE}/gtm/disconnect/${projectId}`,
+    {
+      method: "DELETE",
+      headers: {
+        "Content-Type": "application/json",
+      },
+    }
+  )
+
+  if (!response.ok) {
+    const errorData = await response.json().catch(() => ({}))
+    throw new Error(
+      (errorData as { detail?: string }).detail ||
+        `Failed to disconnect GTM: ${response.status} ${response.statusText}`
+    )
+  }
+
+  return await response.json()
+}
+
 export async function getAutotagByProject(projectId: number): Promise<any> {
   try {
     const response = await fetch(

@@ -54,6 +54,7 @@ import { StatCardValue } from "@/components/stat-card-value"
 import { useToast } from "@/components/ui/use-toast"
 import { cn } from "@/lib/utils"
 import {
+  normalizeAuditTypeValue,
   resolveReAuditDialogTypesFromProject,
   scheduleAuditTypeSelectOptions,
 } from "@/lib/audit-reaudit-dialog-types"
@@ -72,7 +73,11 @@ interface AuditProjectItem {
 }
 
 interface AuditDashboardProps {
-  readonly onStartAudit: (projectName?: string, url?: string) => void
+  readonly onStartAudit: (
+    projectName?: string,
+    url?: string,
+    options?: { preferredAuditType?: "adobe_launch" | "aep_websdk" | "gtm" }
+  ) => void
   readonly projectId?: number
   readonly projectName?: string
   readonly projects?: AuditProjectItem[]
@@ -424,6 +429,8 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     const { resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
       id: controllerProject.id,
       project_analytics_tool: tool,
+      project_detected_tools: (controllerProject as AuditProjectItem & { project_detected_tools?: string })
+        .project_detected_tools,
     })
     return scheduleAuditTypeSelectOptions(resolvedAllowedTypes)
   }, [controllerProject, controllerDetectedTypesRev])
@@ -1144,7 +1151,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               className="w-[95px] justify-center"
               onClick={(e) => {
                 e.stopPropagation()
-                onStartAudit(project.title || project.project_name, url)
+                onStartAudit(project.title || project.project_name, url, {
+                  preferredAuditType:
+                    normalizeAuditTypeValue(project.latest_audit_type) || undefined,
+                })
               }}
               disabled={isProjectInProgress(project) || noAnalytics}
               title={
@@ -1226,7 +1236,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               className={cn(!showCancel && "w-[95px] shrink-0 justify-center", showCancel && "shrink-0 gap-0")}
               onClick={(e) => {
                 e.stopPropagation()
-                onStartAudit(project.title || project.project_name, project.project_domain_url)
+                onStartAudit(project.title || project.project_name, project.project_domain_url, {
+                  preferredAuditType:
+                    normalizeAuditTypeValue(project.latest_audit_type) || undefined,
+                })
               }}
               disabled={auditDisabled}
               title={

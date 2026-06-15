@@ -1,0 +1,360 @@
+import {
+  deriveInteractionType,
+  enrichAuditRow,
+  getMistrackedDetailDisplay,
+  type GoalMetricSpec,
+} from "@/lib/audit-interaction-utils"
+import {
+  formatActorLabel,
+  healRecordStorageKey,
+  type AuditHealRecord,
+  type HealStatusEvent,
+} from "@/lib/audit-heal-records"
+import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
+
+export type JohariFilter =
+  | "all"
+  | "open"
+  | "blind"
+  | "hiddenUnknown"
+  | "orphan"
+
+export type AuditResultsRowFilters = {
+  interactionType: string
+  healStatus: string
+  healUser: string
+  issueType: string
+  healFrom: string
+  healTo: string
+  searchText: string
+}
+
+export type AuditTableRow = {
+  key: string
+  iterationIndex: number
+  category: string
+  scenario_id?: string
+  scenario_title?: string
+  status: string
+  details: string
+  raw_details: string
+  evidence: unknown[]
+  recommendation: string
+  interactionType: string
+  issueTypeLabel: string
+  interaction: string
+  metadata: string
+}
+
+export type RowHealState = "none" | "active" | "rolled_back"
+
+export function defaultAuditResultsRowFilters(): AuditResultsRowFilters {
+  return {
+    interactionType: "all",
+    healStatus: "all",
+    healUser: "all",
+    issueType: "all",
+    healFrom: "",
+    healTo: "",
+    searchText: "",
+  }
+}
+
+export function isRowFiltersActive(filters: AuditResultsRowFilters): boolean {
+  return (
+    filters.interactionType !== "all" ||
+    filters.healStatus !== "all" ||
+    filters.healUser !== "all" ||
+    filters.issueType !== "all" ||
+    Boolean(filters.healFrom) ||
+    Boolean(filters.healTo) ||
+    Boolean(filters.searchText.trim())
+  )
+}
+
+/** Ensures healFrom is never after healTo (e.g. stale or pasted filter state). */
+export function normalizeHealDateRange(
+  healFrom: string,
+  healTo: string
+): { healFrom: string; healTo: string } {
+  if (healFrom && healTo && healFrom > healTo) {
+    return { healFrom: healTo, healTo: healFrom }
+  }
+  return { healFrom, healTo }
+}
+
+/** Applies a From/To edit and keeps the range chronologically valid. */
+export function applyHealDateRangeChange(
+  current: Pick<AuditResultsRowFilters, "healFrom" | "healTo">,
+  field: "healFrom" | "healTo",
+  value: string
+): Pick<AuditResultsRowFilters, "healFrom" | "healTo"> {
+  let healFrom = field === "healFrom" ? value : current.healFrom
+  let healTo = field === "healTo" ? value : current.healTo
+
+  if (healFrom && healTo && healFrom > healTo) {
+    if (field === "healFrom") {
+      healTo = healFrom
+    } else {
+      healFrom = healTo
+    }
+  }
+
+  return { healFrom, healTo }
+}
+
+function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
+  const status = String(rawStatus || "").toUpperCase()
+  if (johariFilter === "all") return status !== "INFO"
+  if (johariFilter === "open") return status === "PASS"
+  if (johariFilter === "blind") return status === "WARN"
+  if (johariFilter === "hiddenUnknown") return status === "FAIL"
+  if (johariFilter === "orphan") return status === "ORPHAN"
+  return true
+}
+
+export function buildIssueRowKey(
+  category: string,
+  scenarioId: string | undefined,
+  scenarioTitle: string | undefined,
+  iterationIndex: number
+): string {
+  const cat = String(category || "").trim() || "category"
+  const scenarioPart =
+    String(scenarioId || "").trim() ||
+    String(scenarioTitle || "").trim() ||
+    "row"
+  return `${cat}::${scenarioPart}::${iterationIndex}`
+}
+
+export function buildUrlGroupTableRows(
+  ug: { url?: string; allCategories?: unknown[] },
+  johariFilter: JohariFilter,
+  goalMetrics: GoalMetricSpec[],
+  auditType: string
+): AuditTableRow[] {
+  const url = String(ug?.url || "")
+  const rows: AuditTableRow[] = []
+
+  ;((ug.allCategories || []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
+    (cat) => {
+      const catName = String(cat?.category || "")
+      ;((cat.iterations || []) as Array<Record<string, unknown>>).forEach((it, idx) => {
+        const status = String(it?.status ?? "")
+        if (!iterationMatchesJohariFilter(status, johariFilter)) return
+
+        const scenarioId = it.scenario_id as string | undefined
+        const scenarioTitle = it.scenario_title as string | undefined
+        const key = buildIssueRowKey(catName, scenarioId, scenarioTitle, idx)
+        const issueTypeLabel = scenarioStatusDisplayLabel(status)
+        const enriched = enrichAuditRow(
+          {
+            scenario_id: scenarioId,
+            scenario_title: scenarioTitle,
+            category: catName,
+            status,
+            details: String(it.details || ""),
+            ui_details: it.ui_details as string | undefined,
+            evidence: Array.isArray(it.evidence) ? it.evidence : [],
+            recommendation: String(it.recommendation || ""),
+            source_url: url,
+          },
+          url,
+          goalMetrics,
+          auditType,
+          issueTypeLabel
+        )
+
+        rows.push({
+          key,
+          iterationIndex: idx,
+          category: catName,
+          scenario_id: scenarioId,
+          scenario_title: scenarioTitle,
+          status,
+          details: getMistrackedDetailDisplay(
+            scenarioId,
+            it.ui_details as string | undefined,
+            it.details as string | undefined,
+            it.recommendation as string | undefined,
+            status
+          ),
+          raw_details: String(it.details || ""),
+          evidence: Array.isArray(it.evidence) ? it.evidence : [],
+          recommendation: String(it.recommendation || ""),
+          interactionType: enriched.interactionType,
+          issueTypeLabel: enriched.issueType,
+          interaction: enriched.interaction,
+          metadata: enriched.metadata,
+        })
+      })
+    }
+  )
+
+  return rows
+}
+
+export function getRowHealRecord(
+  healRecords: Record<string, AuditHealRecord>,
+  url: string,
+  rowKey: string
+): AuditHealRecord | undefined {
+  return healRecords[healRecordStorageKey(url, rowKey)]
+}
+
+export function getRowHealState(record?: AuditHealRecord): RowHealState {
+  if (!record) return "none"
+  if (record.implementationId && !record.rolledBack) return "active"
+  if (record.rolledBack) return "rolled_back"
+  const history = record.history || []
+  if (history.length === 0) return "none"
+  const sorted = [...history].sort(
+    (a, b) => new Date(b.at).getTime() - new Date(a.at).getTime()
+  )
+  if (sorted[0]?.action === "rolled_back") return "rolled_back"
+  if (sorted.some((event) => event.action === "healed")) return "rolled_back"
+  return "none"
+}
+
+function eventActorKey(event: HealStatusEvent): string {
+  return formatActorLabel({
+    email: event.userEmail,
+    name: event.userName,
+    role: event.userRole,
+  })
+}
+
+function eventDateInRange(
+  iso: string,
+  healFrom: string,
+  healTo: string
+): boolean {
+  const eventDay = iso.slice(0, 10)
+  if (healFrom && eventDay < healFrom) return false
+  if (healTo && eventDay > healTo) return false
+  return true
+}
+
+function historyMatchesUser(
+  history: HealStatusEvent[],
+  healUser: string,
+  healFrom: string,
+  healTo: string
+): boolean {
+  return history.some((event) => {
+    if (healUser !== "all" && eventActorKey(event) !== healUser) return false
+    if ((healFrom || healTo) && !eventDateInRange(event.at, healFrom, healTo)) return false
+    return true
+  })
+}
+
+export function rowMatchesAuditResultsFilters(
+  row: AuditTableRow,
+  filters: AuditResultsRowFilters,
+  healRecords: Record<string, AuditHealRecord>,
+  url: string
+): boolean {
+  if (
+    filters.interactionType !== "all" &&
+    row.interactionType !== filters.interactionType
+  ) {
+    return false
+  }
+
+  if (filters.issueType !== "all" && row.issueTypeLabel !== filters.issueType) {
+    return false
+  }
+
+  const record = getRowHealRecord(healRecords, url, row.key)
+  const healState = getRowHealState(record)
+  const history = record?.history || []
+
+  if (filters.healStatus !== "all") {
+    if (filters.healStatus === "none" && healState !== "none") return false
+    if (filters.healStatus === "active" && healState !== "active") return false
+    if (filters.healStatus === "rolled_back" && healState !== "rolled_back") return false
+    if (filters.healStatus === "healed" && !history.some((event) => event.action === "healed")) {
+      return false
+    }
+  }
+
+  if (filters.healUser !== "all" || filters.healFrom || filters.healTo) {
+    const { healFrom, healTo } = normalizeHealDateRange(
+      filters.healFrom,
+      filters.healTo
+    )
+    if (!historyMatchesUser(history, filters.healUser, healFrom, healTo)) {
+      return false
+    }
+  }
+
+  const search = filters.searchText.trim().toLowerCase()
+  if (search) {
+    const haystack = [
+      row.details,
+      row.raw_details,
+      row.scenario_title,
+      row.scenario_id,
+      row.category,
+      row.interaction,
+      row.metadata,
+      row.issueTypeLabel,
+    ]
+      .map((value) => String(value || "").toLowerCase())
+      .join(" ")
+    if (!haystack.includes(search)) return false
+  }
+
+  return true
+}
+
+export function filterAuditTableRows(
+  rows: AuditTableRow[],
+  filters: AuditResultsRowFilters,
+  healRecords: Record<string, AuditHealRecord>,
+  url: string
+): AuditTableRow[] {
+  if (!isRowFiltersActive(filters)) return rows
+  return rows.filter((row) => rowMatchesAuditResultsFilters(row, filters, healRecords, url))
+}
+
+export function collectInteractionTypes(rows: AuditTableRow[]): string[] {
+  return [...new Set(rows.map((row) => row.interactionType).filter(Boolean))].sort()
+}
+
+export function collectIssueTypes(rows: AuditTableRow[]): string[] {
+  return [...new Set(rows.map((row) => row.issueTypeLabel).filter(Boolean))].sort()
+}
+
+export function collectHealUsers(healRecords: Record<string, AuditHealRecord>): string[] {
+  const users = new Set<string>()
+  Object.values(healRecords).forEach((record) => {
+    ;(record.history || []).forEach((event) => {
+      const label = eventActorKey(event)
+      if (label && label !== "Unknown user") users.add(label)
+    })
+  })
+  return [...users].sort()
+}
+
+export function summarizeHealStates(
+  rows: AuditTableRow[],
+  healRecords: Record<string, AuditHealRecord>,
+  url: string
+): { none: number; active: number; rolledBack: number; healed: number } {
+  let none = 0
+  let active = 0
+  let rolledBack = 0
+  let healed = 0
+
+  rows.forEach((row) => {
+    const record = getRowHealRecord(healRecords, url, row.key)
+    const state = getRowHealState(record)
+    if (state === "none") none += 1
+    if (state === "active") active += 1
+    if (state === "rolled_back") rolledBack += 1
+    if ((record?.history || []).some((event) => event.action === "healed")) healed += 1
+  })
+
+  return { none, active, rolledBack, healed }
+}

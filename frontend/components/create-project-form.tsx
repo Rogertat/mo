@@ -321,7 +321,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       return
     }
     onSuccess()
-    navigate(`/define-goal/goals/${createdProject.id}`)
+    navigate(`/audit?projectId=${createdProject.id}`)
   }, [createdProject, navigate, onSuccess, toast])
 
   return (

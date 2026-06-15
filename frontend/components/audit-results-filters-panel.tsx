@@ -1,0 +1,482 @@
+"use client"
+
+import { useEffect } from "react"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Input } from "@/components/ui/input"
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
+import {
+  applyHealDateRangeChange,
+  defaultAuditResultsRowFilters,
+  isRowFiltersActive,
+  normalizeHealDateRange,
+  type AuditResultsRowFilters,
+} from "@/lib/audit-results-filters"
+import { Calendar, Filter, Search, X } from "lucide-react"
+
+type AuditResultsFiltersPanelProps = {
+  filters: AuditResultsRowFilters
+  onChange: (next: AuditResultsRowFilters) => void
+  interactionTypes: string[]
+  issueTypes: string[]
+  healUsers: string[]
+  summary: {
+    active: number
+    rolledBack: number
+    healed: number
+  }
+  collapseAllLabel: string
+  onCollapseAll: () => void
+  selectAllLabel: string
+  onSelectAll: () => void
+  selectAllDisabled?: boolean
+  selectAllTitle?: string
+  allRowsSelected?: boolean
+  showRunActions?: boolean
+  selectedCount?: number
+  onAutoHealAll?: () => void
+  onRunActions?: () => void
+  autoHealDisabled?: boolean
+  autoHealTitle?: string
+  runActionsDisabled?: boolean
+  runActionsTitle?: string
+  showAutoHealShimmer?: boolean
+  selectHealedLabel?: string
+  onSelectHealed?: () => void
+  selectHealedDisabled?: boolean
+  selectHealedTitle?: string
+  showRollBackActions?: boolean
+  rollbackSelectedCount?: number
+  onRollBackActions?: () => void
+  rollBackActionsDisabled?: boolean
+  rollBackActionsTitle?: string
+  allRollbackRowsSelected?: boolean
+  onRollBackAll?: () => void
+  rollBackAllDisabled?: boolean
+  rollBackAllTitle?: string
+  showRollBackAllShimmer?: boolean
+}
+
+const HEAL_STATUS_OPTIONS = [
+  { value: "all", label: "All heal statuses" },
+  { value: "none", label: "Not healed" },
+  { value: "active", label: "Active heal" },
+  { value: "rolled_back", label: "Rolled back" },
+  { value: "healed", label: "Ever healed" },
+]
+
+const toolbarButtonClass =
+  "h-8 border-green-600 text-green-600 hover:bg-green-50 hover:text-green-700"
+
+const rollbackToolbarButtonClass =
+  "h-8 border-amber-600 text-amber-700 hover:bg-amber-50 hover:text-amber-800"
+
+function formatDateLabel(
+  value: string,
+  options?: { omitYear?: boolean }
+): string {
+  if (!value) return ""
+  const date = new Date(`${value}T00:00:00`)
+  if (Number.isNaN(date.getTime())) return value
+  return date.toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    ...(options?.omitYear ? {} : { year: "numeric" }),
+  })
+}
+
+function getDateRangeLabel(healFrom: string, healTo: string): string {
+  const { healFrom: from, healTo: to } = normalizeHealDateRange(healFrom, healTo)
+  if (from && to) {
+    const fromYear = from.slice(0, 4)
+    const toYear = to.slice(0, 4)
+    if (fromYear === toYear) {
+      return `${formatDateLabel(from, { omitYear: true })} – ${formatDateLabel(to)}`
+    }
+    return `${formatDateLabel(from)} – ${formatDateLabel(to)}`
+  }
+  if (from) return `From ${formatDateLabel(from)}`
+  if (to) return `Until ${formatDateLabel(to)}`
+  return "Select date range"
+}
+
+export function AuditResultsFiltersPanel({
+  filters,
+  onChange,
+  interactionTypes,
+  issueTypes,
+  healUsers,
+  summary,
+  collapseAllLabel,
+  onCollapseAll,
+  selectAllLabel,
+  onSelectAll,
+  selectAllDisabled = false,
+  selectAllTitle,
+  allRowsSelected = false,
+  showRunActions = false,
+  selectedCount = 0,
+  onAutoHealAll,
+  onRunActions,
+  autoHealDisabled = false,
+  autoHealTitle,
+  runActionsDisabled = false,
+  runActionsTitle,
+  showAutoHealShimmer = false,
+  selectHealedLabel,
+  onSelectHealed,
+  selectHealedDisabled = false,
+  selectHealedTitle,
+  showRollBackActions = false,
+  rollbackSelectedCount = 0,
+  onRollBackActions,
+  rollBackActionsDisabled = false,
+  rollBackActionsTitle,
+  allRollbackRowsSelected = false,
+  onRollBackAll,
+  rollBackAllDisabled = false,
+  rollBackAllTitle,
+  showRollBackAllShimmer = false,
+}: AuditResultsFiltersPanelProps) {
+  const active = isRowFiltersActive(filters)
+  const { healFrom, healTo } = normalizeHealDateRange(
+    filters.healFrom,
+    filters.healTo
+  )
+  const dateRangeLabel = getDateRangeLabel(healFrom, healTo)
+
+  const update = (patch: Partial<AuditResultsRowFilters>) => {
+    onChange({ ...filters, ...patch })
+  }
+
+  const updateHealDateRange = (
+    field: "healFrom" | "healTo",
+    value: string
+  ) => {
+    const base = normalizeHealDateRange(filters.healFrom, filters.healTo)
+    onChange({
+      ...filters,
+      ...applyHealDateRangeChange(base, field, value),
+    })
+  }
+
+  useEffect(() => {
+    if (
+      filters.healFrom &&
+      filters.healTo &&
+      filters.healFrom > filters.healTo
+    ) {
+      onChange({
+        ...filters,
+        ...normalizeHealDateRange(filters.healFrom, filters.healTo),
+      })
+    }
+  }, [filters.healFrom, filters.healTo])
+
+  return (
+    <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-2 text-sm font-bold text-gray-900">
+          <Filter className="h-4 w-4" aria-hidden />
+          Filter results
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className={toolbarButtonClass}
+            onClick={onCollapseAll}
+          >
+            {collapseAllLabel}
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className={toolbarButtonClass}
+            disabled={selectAllDisabled}
+            title={selectAllTitle}
+            onClick={onSelectAll}
+          >
+            {selectAllLabel}
+          </Button>
+          {onSelectHealed ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className={rollbackToolbarButtonClass}
+              disabled={selectHealedDisabled}
+              title={selectHealedTitle}
+              onClick={onSelectHealed}
+            >
+              {selectHealedLabel}
+            </Button>
+          ) : null}
+          {showRollBackActions && onRollBackActions ? (
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 bg-amber-600 px-4 text-sm font-semibold text-white hover:bg-amber-700 disabled:opacity-50"
+              disabled={rollBackActionsDisabled}
+              title={rollBackActionsTitle}
+              onClick={onRollBackActions}
+            >
+              Roll Back ({rollbackSelectedCount})
+            </Button>
+          ) : null}
+          {showRunActions && onRunActions ? (
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 bg-[#18a558] px-4 text-sm font-semibold text-white hover:bg-[#14924b] disabled:opacity-50"
+              disabled={runActionsDisabled}
+              title={runActionsTitle}
+              onClick={onRunActions}
+            >
+              Run Actions ({selectedCount})
+            </Button>
+          ) : null}
+          {allRowsSelected && onAutoHealAll ? (
+            <div
+              className={`relative overflow-hidden rounded-md ${
+                showAutoHealShimmer ? "animate-button-bounce" : ""
+              }`}
+            >
+              <Button
+                type="button"
+                size="sm"
+                className="relative z-10 h-8 bg-gradient-to-r from-emerald-500 to-indigo-600 px-6 text-xs text-white hover:from-emerald-600 hover:to-indigo-700 disabled:opacity-50"
+                disabled={autoHealDisabled}
+                title={autoHealTitle}
+                onClick={onAutoHealAll}
+              >
+                Auto Heal All
+              </Button>
+              {showAutoHealShimmer ? (
+                <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
+              ) : null}
+            </div>
+          ) : null}
+          {allRollbackRowsSelected && onRollBackAll ? (
+            <div
+              className={`relative overflow-hidden rounded-md ${
+                showRollBackAllShimmer ? "animate-button-bounce" : ""
+              }`}
+            >
+              <Button
+                type="button"
+                size="sm"
+                className="relative z-10 h-8 bg-gradient-to-r from-amber-500 to-orange-600 px-6 text-xs text-white hover:from-amber-600 hover:to-orange-700 disabled:opacity-50"
+                disabled={rollBackAllDisabled}
+                title={rollBackAllTitle}
+                onClick={onRollBackAll}
+              >
+                Roll Back All
+              </Button>
+              {showRollBackAllShimmer ? (
+                <div className="pointer-events-none absolute inset-0 rounded-md bg-gradient-to-r from-transparent via-white/40 to-transparent animate-shimmer" />
+              ) : null}
+            </div>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <div className="relative min-w-0 flex-1 lg:max-w-xl">
+          <Search
+            className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400"
+            aria-hidden
+          />
+          <Input
+            type="search"
+            className="h-9 bg-white pl-9 text-sm"
+            placeholder="Search detail, metadata, scenario..."
+            value={filters.searchText}
+            onChange={(e) => update({ searchText: e.target.value })}
+          />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge
+            variant="outline"
+            className="border-emerald-200 bg-emerald-50 text-xs text-emerald-700"
+          >
+            Active heal: {summary.active}
+          </Badge>
+          <Badge
+            variant="outline"
+            className="border-amber-200 bg-amber-50 text-xs text-amber-700"
+          >
+            Rolled back: {summary.rolledBack}
+          </Badge>
+          <Badge variant="outline" className="bg-gray-50 text-xs text-gray-800">
+            Ever healed: {summary.healed}
+          </Badge>
+          {active ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => onChange(defaultAuditResultsRowFilters())}
+            >
+              <X className="mr-1 h-3.5 w-3.5" />
+              Clear filters
+            </Button>
+          ) : null}
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-900">Interaction type</label>
+          <Select
+            value={filters.interactionType}
+            onValueChange={(value) => update({ interactionType: value })}
+          >
+            <SelectTrigger className="h-9 bg-white text-sm">
+              <SelectValue placeholder="All interaction types" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All interaction types</SelectItem>
+              {interactionTypes.map((type) => (
+                <SelectItem key={type} value={type}>
+                  {type}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-900">Heal status</label>
+          <Select
+            value={filters.healStatus}
+            onValueChange={(value) => update({ healStatus: value })}
+          >
+            <SelectTrigger className="h-9 bg-white text-sm">
+              <SelectValue placeholder="All heal statuses" />
+            </SelectTrigger>
+            <SelectContent>
+              {HEAL_STATUS_OPTIONS.map((option) => (
+                <SelectItem key={option.value} value={option.value}>
+                  {option.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-900">Healed / rolled back by</label>
+          <Select
+            value={filters.healUser}
+            onValueChange={(value) => update({ healUser: value })}
+          >
+            <SelectTrigger className="h-9 bg-white text-sm">
+              <SelectValue placeholder="All users" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All users</SelectItem>
+              {healUsers.map((user) => (
+                <SelectItem key={user} value={user}>
+                  {user}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-900">Issue type</label>
+          <Select
+            value={filters.issueType}
+            onValueChange={(value) => update({ issueType: value })}
+          >
+            <SelectTrigger className="h-9 bg-white text-sm">
+              <SelectValue placeholder="All issue types" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="all">All issue types</SelectItem>
+              {issueTypes.map((type) => (
+                <SelectItem key={type} value={type}>
+                  {type}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
+
+        <div className="min-w-0 space-y-1">
+          <label className="text-xs font-medium text-gray-900">Date range</label>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 w-full min-w-0 justify-start overflow-hidden bg-white px-3 text-sm font-normal text-gray-700"
+                title={dateRangeLabel}
+              >
+                <Calendar className="mr-2 h-4 w-4 shrink-0 text-gray-500" aria-hidden />
+                <span
+                  className={`min-w-0 flex-1 truncate text-left ${
+                    healFrom || healTo ? "text-gray-900" : "text-gray-500"
+                  }`}
+                >
+                  {dateRangeLabel}
+                </span>
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent className="w-auto p-3" align="start">
+              <div className="space-y-3">
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-gray-600">From</label>
+                  <Input
+                    type="date"
+                    className="h-8 bg-white text-xs"
+                    value={healFrom}
+                    max={healTo || undefined}
+                    onChange={(e) => updateHealDateRange("healFrom", e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1">
+                  <label className="text-xs font-medium text-gray-600">To</label>
+                  <Input
+                    type="date"
+                    className="h-8 bg-white text-xs"
+                    value={healTo}
+                    min={healFrom || undefined}
+                    onChange={(e) => updateHealDateRange("healTo", e.target.value)}
+                  />
+                </div>
+                {healFrom || healTo ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 w-full text-xs"
+                    onClick={() => update({ healFrom: "", healTo: "" })}
+                  >
+                    Clear date range
+                  </Button>
+                ) : null}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </div>
+      </div>
+    </div>
+  )
+}

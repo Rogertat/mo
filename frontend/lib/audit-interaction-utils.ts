@@ -42,10 +42,15 @@ const VIDEO_SCENARIO_RE = /video/i
 const SEARCH_SCENARIO_RE = /search/i
 const INTERNAL_CAMPAIGN_RE = /internal.?campaign|internalcampaign/i
 
+const GA4_MISSING_PARAMS_CURRENT =
+  "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
+
+const GA4_MISSING_PARAMS_EXPECTED =
+  "This GA4 collect call is missing custom event parameters (ep.*) such as page_location, page_title, or page_referrer."
+
 /** Plain-language Detail column copy for known GA4 page-load scenarios. */
 const AUDIT_DETAIL_UI_BY_SCENARIO: Record<string, string> = {
-  ga4_events_without_parameters:
-    "On this page load call, the custom event parameter is missing.",
+  ga4_events_without_parameters: GA4_MISSING_PARAMS_CURRENT,
   ga4_multiple_properties:
     "On this page load, more than one measurement ID is in use.",
   ga4_duplicate_events:
@@ -58,12 +63,12 @@ export function getAuditDetailDisplay(
   uiDetails?: string,
   details?: string
 ): string {
-  const ui = String(uiDetails || "").trim()
-  if (ui) return ui
-
   const id = String(scenarioId || "").trim().toLowerCase()
   const mapped = AUDIT_DETAIL_UI_BY_SCENARIO[id]
   if (mapped) return mapped
+
+  const ui = String(uiDetails || "").trim()
+  if (ui) return ui
 
   const det = String(details || "").trim()
   if (!det) return "—"
@@ -79,6 +84,51 @@ export function getAuditDetailDisplay(
   }
 
   return det
+}
+
+/** Expected-state copy for Mistracked (WARN) Current vs Expected detail comparisons. */
+const AUDIT_DETAIL_EXPECTED_BY_SCENARIO: Record<string, string> = {
+  ga4_events_without_parameters: GA4_MISSING_PARAMS_EXPECTED,
+  ga4_duplicate_events:
+    "Each GA4 event should fire only once per page load.",
+  ga4_multiple_properties:
+    "A single intentional GA4 measurement ID should be in use (unless multi-property is deliberate).",
+  scroll_depth_tracking:
+    "All scroll depth milestones (25%, 50%, 75%, 100%) should be observed in GA4 payloads.",
+}
+
+function getExpectedDetailForScenario(
+  scenarioId?: string,
+  recommendation?: string
+): string {
+  const id = String(scenarioId || "").trim().toLowerCase()
+  const mapped = AUDIT_DETAIL_EXPECTED_BY_SCENARIO[id]
+  if (mapped) return mapped
+  return String(recommendation || "").trim()
+}
+
+/**
+ * Detail text for audit results table.
+ * Mistracked (WARN) rows show Current vs Expected; other statuses use plain detail copy.
+ */
+export function getMistrackedDetailDisplay(
+  scenarioId?: string,
+  uiDetails?: string,
+  details?: string,
+  recommendation?: string,
+  status?: string
+): string {
+  const current = getAuditDetailDisplay(scenarioId, uiDetails, details)
+  if (String(status || "").toUpperCase() !== "WARN") {
+    return current
+  }
+
+  const expected = getExpectedDetailForScenario(scenarioId, recommendation)
+  if (!expected) {
+    return current
+  }
+
+  return `Current: ${current}\n\nExpected: ${expected}`
 }
 
 /** Parse `CTA "Label"` or similar from audit details/evidence. */
@@ -184,6 +234,18 @@ function parseSectionHeading(...parts: string[]): string | undefined {
   return undefined
 }
 
+/** CTA placement zone from audit evidence (header, hero/banner, card, etc.). */
+function parsePlacement(...parts: string[]): string | undefined {
+  for (const p of parts) {
+    const s = String(p)
+    const m = s.match(/Placement:\s*"([^"]+)"/i)
+    if (m?.[1]?.trim()) return m[1].trim().slice(0, 80)
+    const m2 = s.match(/\[placement="([^"]+)"\]/i)
+    if (m2?.[1]?.trim()) return m2[1].trim().slice(0, 80)
+  }
+  return undefined
+}
+
 function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
   const sources = [
     String(row.details || ""),
@@ -201,30 +263,41 @@ function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
   return undefined
 }
 
-/** Metadata for Click rows: banner/section heading + CTA label (not generic scenario title). */
+/** Metadata for Click rows: placement zone, section heading, and CTA label. */
 export function buildClickMetadataSummary(row: AuditRowContext): string {
   const scenarioId = String(row.scenario_id || "").toLowerCase()
   const sources = [row.details || "", row.recommendation || "", ...(row.evidence || [])]
 
-  // Aggregate summary row: list each tested CTA with its section heading.
+  // Aggregate summary row: list each tested CTA with placement + section heading.
   if (scenarioId === "button_click_tracking") {
     const pairs: string[] = []
     for (const s of sources) {
       const line = String(s)
+      const withPlacement = line.match(
+        /Placement:\s*"([^"]+)"\s*\|\s*CTA:\s*"([^"]+)"\s*\|\s*Section:\s*"([^"]+)"/i
+      )
+      if (withPlacement) {
+        pairs.push(`${withPlacement[1]}: "${withPlacement[3]}" → "${withPlacement[2]}"`)
+        continue
+      }
       const pair = line.match(/CTA:\s*"([^"]+)"\s*\|\s*Section:\s*"([^"]+)"/i)
       if (pair) {
         pairs.push(`"${pair[2]}" → "${pair[1]}"`)
         continue
       }
+      const placeOnly = line.match(/Placement:\s*"([^"]+)"/i)
+      if (placeOnly) pairs.push(placeOnly[1])
       const secOnly = line.match(/Section:\s*"([^"]+)"/i)
       if (secOnly) pairs.push(`"${secOnly[1]}"`)
     }
     if (pairs.length) return pairs.slice(0, 4).join(" | ")
   }
 
+  const placement = parsePlacement(...sources)
   const section = parseSectionHeading(...sources)
   const cta = parseCtaLabelFromRow(row)
   const parts: string[] = []
+  if (placement) parts.push(`Placement: ${placement}`)
   if (section) parts.push(`Section: "${section}"`)
   if (cta) parts.push(`CTA: "${cta}"`)
 
@@ -516,21 +589,35 @@ function buildPropertiesFromMetric(
   return properties
 }
 
-const TECHNICAL_FIX_DEPLOYMENT_NOTE_GTM =
-  "Include this data layer snippet on the website (site template or GTM tag), then proceed with deployment: publish the GTM container and validate in Tag Assistant / network tab."
-
-const TECHNICAL_FIX_DEPLOYMENT_NOTE_ADOBE =
-  "Include this data layer snippet on the website (site code or Adobe Launch rule), then proceed with deployment: publish the Launch library / AppMeasurement build and validate in the debugger or network tab."
-
-/** Prefix deployment guidance before the data layer code block shown in Technical Fix column. */
+/** Format Technical Fix as numbered deployment steps with the data layer code in Step 1. */
 export function formatTechnicalFixWithDeploymentGuidance(
   codeSnippet: string,
   isGtm: boolean
 ): string {
   const code = String(codeSnippet || "").trim()
   if (!code) return code
-  const note = isGtm ? TECHNICAL_FIX_DEPLOYMENT_NOTE_GTM : TECHNICAL_FIX_DEPLOYMENT_NOTE_ADOBE
-  return `${note}\n\n${code}`
+
+  if (isGtm) {
+    return [
+      "Step 1: Include this data layer snippet on the website (site template or GTM tag):",
+      "",
+      code,
+      "",
+      "Step 2: Publish the GTM container.",
+      "",
+      "Step 3: Validate the implementation in Tag Assistant or the network tab.",
+    ].join("\n")
+  }
+
+  return [
+    "Step 1: Include this data layer snippet on the website (site code or Adobe Launch rule):",
+    "",
+    code,
+    "",
+    "Step 2: Publish the Launch library / AppMeasurement build.",
+    "",
+    "Step 3: Validate in the debugger or network tab.",
+  ].join("\n")
 }
 
 export function buildTechnicalFixSnippet(
@@ -674,6 +761,12 @@ export function buildTechnicalFixSnippet(
   }
 }
 
+/** Technical Fix is shown only for rows that need remediation (not Accurate/PASS). */
+export function shouldShowTechnicalFix(rawStatus: string | undefined): boolean {
+  const u = String(rawStatus || "").toUpperCase()
+  return u === "FAIL" || u === "WARN" || u === "ORPHAN"
+}
+
 export function enrichAuditRow(
   row: AuditRowContext,
   pageUrl: string | undefined,
@@ -698,30 +791,37 @@ export function enrichAuditRow(
       String(row.category || "").trim() ||
       "Issue"
   }
-  const metadata = interactionType === "Click" ? buildClickMetadataSummary(row) : "-"
+  const metadata =
+    interactionType === "Click" ? buildClickMetadataSummary(row) : "Not Applicable"
   const isGtm =
     auditType === "gtm" ||
     String(row.scenario_id || "").toLowerCase().startsWith("gtm_")
-  const metric = findMatchingGoalMetric(goalMetrics, row)
-  const { snippet, available } = buildTechnicalFixSnippet(metric, {
-    isGtm,
-    interactionType,
-    scenarioId: row.scenario_id,
-    scenarioTitle: row.scenario_title,
-    category: row.category,
-    interactionLabel: interaction,
-    pageUrl,
-    details: row.details,
-    recommendation: row.recommendation,
-    evidence: row.evidence,
-  })
+  let technicalFix = ""
+  let technicalFixAvailable = false
+  if (shouldShowTechnicalFix(row.status)) {
+    const metric = findMatchingGoalMetric(goalMetrics, row)
+    const built = buildTechnicalFixSnippet(metric, {
+      isGtm,
+      interactionType,
+      scenarioId: row.scenario_id,
+      scenarioTitle: row.scenario_title,
+      category: row.category,
+      interactionLabel: interaction,
+      pageUrl,
+      details: row.details,
+      recommendation: row.recommendation,
+      evidence: row.evidence,
+    })
+    technicalFix = built.snippet
+    technicalFixAvailable = built.available
+  }
 
   return {
     interactionType,
     interaction,
     metadata,
     issueType: issueTypeLabel,
-    technicalFix: snippet,
-    technicalFixAvailable: available,
+    technicalFix,
+    technicalFixAvailable,
   }
 }

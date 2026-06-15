@@ -22,6 +22,10 @@ from services.playwright_audit_browser import (
     get_cta_audit_timing,
     new_audit_browser_context,
 )
+from services.cta_placement import (
+    cta_placement_display_label,
+    read_cta_placement,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -268,6 +272,8 @@ class AdvancedAnalyticsAuditEngine:
         # GTM / GA4 console issues (errors & warnings)
         self.gtm_console_issues: List[Dict[str, Any]] = []
         self.audit_type = (audit_type or "launch").strip().lower()
+        # Base URL for multi-page audits; used for "first page only" rules (e.g., nav CTAs).
+        self.base_url: Optional[str] = None
 
     def _page_label(self, url: str) -> str:
         """Return a compact, human-readable page label for details text."""
@@ -628,6 +634,8 @@ class AdvancedAnalyticsAuditEngine:
         """
         self.audit_logger = audit_logger
         self.audit_session_id = audit_session_id  # Store for use in helper methods
+        # Persist base URL so CTA flows can apply "first page only" behavior.
+        self.base_url = base_url or url
         mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
         audit_logger.info(f"Starting {mode_label} audit for {url}")
         
@@ -1626,6 +1634,8 @@ class AdvancedAnalyticsAuditEngine:
             return scenarios
 
         audit_log = getattr(self, "audit_logger", None) or logger
+        normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
+        is_first_page = normalize(url) == normalize(self.base_url or url)
 
         # Broad selector set: include anchors that act like buttons (many sites do not use role="button")
         # We rely on downstream heuristics to reduce nav/menu noise.
@@ -2175,9 +2185,21 @@ class AdvancedAnalyticsAuditEngine:
             tag = (facts.get("tag") or "").strip().lower()
             type_attr = (facts.get("type") or "").strip().lower()
             data_cta = (facts.get("dataCta") or "").strip()
+            in_nav = bool(facts.get("inNav"))
+            nav_allowed = (
+                in_nav
+                and is_first_page
+                and text_lower
+                in {
+                    "home",
+                    "services",
+                    "account",
+                    "contact",
+                }
+            )
             
-            # Skip obvious nav/menu items to reduce noise; CTAs in-body should remain eligible.
-            if bool(facts.get("inNav")):
+            # Skip obvious nav/menu items to reduce noise; include nav CTAs ONLY on the first audited page.
+            if in_nav and (not is_first_page):
                 skipped_nav += 1
                 continue
 
@@ -2196,6 +2218,7 @@ class AdvancedAnalyticsAuditEngine:
 
             # Dedupe by label + href + card context (doctor name, section, etc.).
             card_context = await read_cta_card_context(button)
+            placement = await read_cta_placement(button)
             resolved_href = ""
             if href:
                 try:
@@ -2219,6 +2242,9 @@ class AdvancedAnalyticsAuditEngine:
                 continue
 
             score = _cta_score(text_lower, tag, role, type_attr, href, class_lower, data_cta)
+            # First page only: force-enable top nav links even though they score low by design.
+            if nav_allowed and score < 3:
+                score = 3
             if score < 3:
                 skipped_low_score += 1
                 continue
@@ -2228,6 +2254,7 @@ class AdvancedAnalyticsAuditEngine:
             candidates.append({
                 "text": button_text,
                 "card_context": card_context,
+                "placement": placement,
                 "display_label": cta_display_label(button_text, card_context),
                 "href": href,
                 "resolved_href": resolved_href,
@@ -2408,6 +2435,11 @@ class AdvancedAnalyticsAuditEngine:
                     sig_lines = []
                 if card_context and not any("Section:" in ln for ln in sig_lines):
                     sig_lines = [f'Section: "{card_context}"'] + sig_lines
+                placement_id = (cta.get("placement") or "").strip()
+                if placement_id and not any(ln.startswith("Placement:") for ln in sig_lines):
+                    sig_lines = [
+                        f'Placement: "{cta_placement_display_label(placement_id)}"'
+                    ] + sig_lines
 
                 # Submit controls: verify click tracking without performing a real form submission.
                 try:
@@ -4559,12 +4591,13 @@ class AdvancedAnalyticsAuditEngine:
                 f"Success rate: {success_rate:.1f}%",
                 f"Link tracking calls: {cta_results['tracking_calls_with_link_params']}",
             ]
-            # Surface per-CTA section headings so UI metadata can show banner/header context.
+            # Surface per-CTA placement + section headings for UI metadata.
             for sc in (cta_results.get("cta_scenarios") or []):
                 if sc.get("csv_only"):
                     continue
                 cta_label = ""
                 section_label = ""
+                placement_label = ""
                 det = str(sc.get("details") or "")
                 te = re.search(r"Target Element:\s*(.+)", det, re.IGNORECASE)
                 if te:
@@ -4577,20 +4610,29 @@ class AdvancedAnalyticsAuditEngine:
                         cta_label = dm.group(1).strip()
                 for ev in (sc.get("evidence") or []):
                     evs = str(ev)
+                    pm = re.search(r'Placement:\s*"([^"]+)"', evs, re.IGNORECASE)
+                    if pm and not placement_label:
+                        placement_label = pm.group(1).strip()
+                    pm2 = re.search(r'\[placement="([^"]+)"\]', evs, re.IGNORECASE)
+                    if pm2 and not placement_label:
+                        placement_label = cta_placement_display_label(pm2.group(1).strip())
                     sm = re.search(r'\[section="([^"]+)"\]', evs, re.IGNORECASE)
-                    if sm:
+                    if sm and not section_label:
                         section_label = sm.group(1).strip()
-                        break
                     sm2 = re.search(r'Section:\s*"([^"]+)"', evs, re.IGNORECASE)
-                    if sm2:
+                    if sm2 and not section_label:
                         section_label = sm2.group(1).strip()
-                        break
+                parts = []
+                if placement_label:
+                    parts.append(f'Placement: "{placement_label}"')
                 if cta_label and section_label:
-                    summary_evidence.append(f'CTA: "{cta_label}" | Section: "{section_label}"')
+                    parts.append(f'CTA: "{cta_label}" | Section: "{section_label}"')
                 elif section_label:
-                    summary_evidence.append(f'Section: "{section_label}"')
+                    parts.append(f'Section: "{section_label}"')
                 elif cta_label:
-                    summary_evidence.append(f'CTA: "{cta_label}"')
+                    parts.append(f'CTA: "{cta_label}"')
+                if parts:
+                    summary_evidence.append(" | ".join(parts))
             scenarios.append({
                 "scenario_id": "button_click_tracking",
                 "scenario_title": "Button Click Tracking",
@@ -4890,7 +4932,14 @@ class AdvancedAnalyticsAuditEngine:
             from .cta_tracking_engine import run_cta_tracking_analysis
             
             # Run CTA tracking analysis
-            cta_results = await run_cta_tracking_analysis(url, self.audit_logger, self.audit_session_id)
+            normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
+            include_nav_ctas = normalize(url) == normalize(self.base_url or url)
+            cta_results = await run_cta_tracking_analysis(
+                url,
+                self.audit_logger,
+                self.audit_session_id,
+                include_nav_ctas=include_nav_ctas,
+            )
             
             self.audit_logger.info(f"CTA tracking analysis completed: {cta_results['successful_interactions']} successful interactions")
             

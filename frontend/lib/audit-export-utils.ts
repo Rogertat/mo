@@ -470,6 +470,91 @@ function normalizeUrl(raw?: string): string {
   }
 }
 
+/**
+ * Resolve the audited page URL for a scenario row (multi-URL audits).
+ */
+export function resolveScenarioSourceUrl(
+  auditData: AnalyticsPresenceAudit,
+  scenario: AnalyticsPresenceScenario,
+  index: number
+): string {
+  const technicalDetails = (auditData.technical_details as Record<string, unknown>) ?? {};
+  const scenarioUrlMapping = (technicalDetails.scenario_url_mapping as Array<{
+    position?: number;
+    source_url?: string;
+  }>) || [];
+  const mappingByPosition = new Map<number, string>();
+
+  scenarioUrlMapping.forEach((mapping) => {
+    if (mapping.position !== undefined && mapping.source_url) {
+      mappingByPosition.set(mapping.position, mapping.source_url);
+    }
+  });
+
+  const extractUrlFromEvidenceItem = (item: string): string | null => {
+    if (!item.includes('__METADATA_SOURCE_URL__:')) return null;
+    const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
+    if (match?.[1]) return match[1];
+    const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
+    if (altMatch?.[1]) return altMatch[1].replace(/__$/, '');
+    return null;
+  };
+
+  const extractSourceUrlFromEvidence = (): string | null => {
+    if (!scenario.evidence || !Array.isArray(scenario.evidence)) return null;
+    for (const item of scenario.evidence) {
+      if (typeof item !== 'string') continue;
+      const url = extractUrlFromEvidenceItem(item);
+      if (url) return url;
+    }
+    return null;
+  };
+
+  return (
+    (scenario as AnalyticsPresenceScenario & { source_url?: string }).source_url ||
+    extractSourceUrlFromEvidence() ||
+    mappingByPosition.get(index) ||
+    auditData.url ||
+    '/'
+  );
+}
+
+export function computeAuditExportMetrics(
+  auditData: AnalyticsPresenceAudit,
+  scenarios: AnalyticsPresenceScenario[],
+  getSourceUrl: (scenario: AnalyticsPresenceScenario, index: number) => string
+): { totalPagesScanned: number; totalIssuesFound: number } {
+  const evidenceSummary = (auditData.evidence_summary as Record<string, unknown>) ?? {};
+  const technicalDetails = (auditData.technical_details as Record<string, unknown>) ?? {};
+  const requestedUrls = Array.isArray(technicalDetails.requested_urls)
+    ? (technicalDetails.requested_urls as string[])
+    : [];
+
+  const uniqueUrls = new Set<string>();
+  requestedUrls.forEach((rawUrl) => {
+    const normalized = normalizeUrl(String(rawUrl || '').trim());
+    if (normalized && normalized !== '/') uniqueUrls.add(normalized);
+  });
+
+  scenarios.forEach((scenario, index) => {
+    const url = normalizeUrl(getSourceUrl(scenario, index));
+    if (url && url !== '/') uniqueUrls.add(url);
+  });
+
+  const totalPagesScanned =
+    Number(evidenceSummary.requested_pages) ||
+    Number(evidenceSummary.total_pages_scanned) ||
+    uniqueUrls.size ||
+    0;
+
+  const totalIssuesFound = scenarios.filter((scenario) => {
+    const status = String(scenario.status || '').toUpperCase();
+    return status === 'FAIL' || status === 'WARN' || status === 'ORPHAN';
+  }).length;
+
+  return { totalPagesScanned, totalIssuesFound };
+}
+
 function getExportStatusLabel(status: string | undefined | null): string {
   const normalized = String(status ?? '').trim().toUpperCase();
   if (!normalized) return 'UNKNOWN';
@@ -516,19 +601,14 @@ function getIssuesByUrl(
   const issuesByUrl: Record<string, typeof data.issues> = {};
 
   data.issues.forEach((issue) => {
-    // Try to find URL via scenarioId first (more reliable)
     let url: string | undefined;
-    if (issue.scenarioId && issue.scenarioId !== 'N/A') {
-      url = scenarioIdToUrl[issue.scenarioId];
-    }
 
-    // Fall back to page field if scenarioId mapping doesn't exist
-    if (!url) {
-      const pageUrl = normalizeUrl(issue.page);
-      // Only use this URL if it exists in pagesByUrl (was actually analyzed)
-      if (pagesByUrl[pageUrl]) {
-        url = pageUrl;
-      }
+    // Prefer explicit page URL (supports duplicate scenario IDs across multiple audited URLs)
+    const pageUrl = normalizeUrl(issue.page);
+    if (pagesByUrl[pageUrl]) {
+      url = pageUrl;
+    } else if (issue.scenarioId && issue.scenarioId !== 'N/A') {
+      url = scenarioIdToUrl[issue.scenarioId];
     }
 
     // Only add issue if we found a valid URL that exists in pages

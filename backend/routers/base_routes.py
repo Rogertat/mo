@@ -32,6 +32,7 @@ from schemas import (
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from jwt_auth import create_access_token, get_current_user
+from services.activity_log_service import log_activity, log_activity_for_actor, safe_json_string
 from services.comprehensive_audit_service import ComprehensiveAuditService
 import json
 import traceback
@@ -83,6 +84,19 @@ DISALLOWED_FREE_EMAIL_DOMAINS = {
 
 def _is_admin(user: Optional[UserDB]) -> bool:
     return str(getattr(user, "role", "")).strip().lower() == "admin"
+
+
+def _is_editor(user: Optional[UserDB]) -> bool:
+    return str(getattr(user, "role", "")).strip().lower() == "editor"
+
+
+def _is_viewer(user: Optional[UserDB]) -> bool:
+    return str(getattr(user, "role", "")).strip().lower() == "viewer"
+
+
+def _is_domain_restricted(user: Optional[UserDB]) -> bool:
+    """Demo/viewer accounts are locked to their signup domain; editors are not."""
+    return _is_viewer(user)
 
 
 def _is_allowed_organization_email(email: str) -> bool:
@@ -185,6 +199,16 @@ def _ensure_integration_schema(db: Session, *, force: bool = False) -> None:
                 if ("char" in proxy_type) and dialect_name.startswith("mysql"):
                     db.exec(text("ALTER TABLE integration_settings MODIFY COLUMN proxy_entries LONGTEXT NULL"))
                     db.commit()
+            if "settings_json" not in cols:
+                # Add a generic JSON column for future settings.
+                dialect_name = str(getattr(bind.dialect, "name", "")).lower()
+                if dialect_name.startswith("mysql"):
+                    db.exec(text("ALTER TABLE integration_settings ADD COLUMN settings_json JSON NULL"))
+                else:
+                    # SQLite accepts arbitrary type names, but JSON isn't a real type.
+                    # Use TEXT for portability; SQLAlchemy will map JSON <-> text where possible.
+                    db.exec(text("ALTER TABLE integration_settings ADD COLUMN settings_json TEXT NULL"))
+                db.commit()
     except Exception as e:
         logger.warning(f"[integration-settings] schema check failed: {e}")
         try:
@@ -326,46 +350,6 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
 # -----------------------------------------------------------------------------
 # Activity logging (global)
 # -----------------------------------------------------------------------------
-
-def _safe_json_string(value: Any) -> str:
-    try:
-        return json.dumps(value, ensure_ascii=False, default=str)
-    except Exception:
-        try:
-            return str(value)
-        except Exception:
-            return ""
-
-
-def log_activity(
-    db: Session,
-    *,
-    actor: Optional[UserDB],
-    category: str,
-    action: str,
-    description: str,
-    details: Optional[Dict[str, Any]] = None,
-) -> None:
-    """
-    Best-effort activity write. Must never break the calling request.
-    """
-    try:
-        entry = ActivityLogDB(
-            actor_user_id=getattr(actor, "id", None) if actor else None,
-            actor_email=getattr(actor, "email", None) if actor else None,
-            category=str(category),
-            action=str(action),
-            description=str(description)[:500],
-            details=details or None,
-        )
-        db.add(entry)
-        db.commit()
-    except Exception as e:
-        try:
-            db.rollback()
-        except Exception:
-            pass
-        logger.warning(f"[activity] failed to write activity: {e}")
 
 # Sample data for metadata (unchanged)
 SAMPLE_METADATA = {
@@ -987,27 +971,12 @@ def get_project(
 
     _assert_project_access(project, current_user)
 
-    return {
-        'id': project.id,
-        'title': project.title,
-        'owner': project.owner,
-        'created_date': project.created_date.strftime(DATE_FORMAT),
-        'xdr_status': project.xdr_status,
-        'tagxpert_status': project.tagxpert_status,
-        'validate_status': project.validate_status,
-        'project_type': project.project_type,
-        'project_name': project.project_name,
-        'project_description': project.project_description,
-        'project_industry': project.project_industry,
-        'project_platform': project.project_platform,
-        'project_domain_url': project.project_domain_url,
-        'project_dev_url': project.project_dev_url,
-        'project_qa_url': project.project_qa_url,
-        'project_environment': project.project_environment,
-        'project_analytics_tool': project.project_analytics_tool,
-        'project_detected_tools': project.project_detected_tools,
-        'tag_management_type': project.tag_management_type
-    }
+    industry_lookup = get_industry_lookup(db, [project])
+    industry_name = None
+    if project.project_industry_id and project.project_industry_id in industry_lookup:
+        industry_name = industry_lookup[project.project_industry_id]
+
+    return format_project_dict(project, industry_name)
 
 @router.post("/api/projects", response_model=Dict, status_code=201, tags=["Projects"])
 def create_project(
@@ -1056,9 +1025,9 @@ def create_project(
     if not owner_value:
         raise HTTPException(status_code=400, detail="Project owner could not be resolved")
 
-    # Restrict non-admin users to their approved domain.
+    # Restrict viewer (demo) accounts to their approved domain.
     _ensure_user_domain_schema(db)
-    if not _is_admin(current_user):
+    if _is_domain_restricted(current_user):
         allowed_domain = _normalize_domain_like_input(getattr(current_user, "allowed_domain", None))
         requested_domain = _normalize_domain_like_input(domain_url)
         if not allowed_domain:
@@ -1071,8 +1040,8 @@ def create_project(
                 detail=f"Only domain '{allowed_domain}' is allowed for your account",
             )
 
-    # Non-admin users can create only one active project.
-    if not _is_admin(current_user):
+    # Viewer accounts can create only one active project.
+    if _is_viewer(current_user):
         existing_user_project = db.query(ProjectDB).filter(
             func.lower(func.trim(ProjectDB.owner)) == owner_value.strip().lower(),
             ProjectDB.is_active == True
@@ -1233,9 +1202,9 @@ def update_project(
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
-    # Restrict non-admin users from changing project domain outside allowed domain.
+    # Restrict viewer accounts from changing project domain outside allowed domain.
     _ensure_user_domain_schema(db)
-    if not _is_admin(current_user):
+    if _is_domain_restricted(current_user):
         try:
             payload = project_update.model_dump(exclude_unset=True)
         except Exception:
@@ -1894,6 +1863,106 @@ def update_web_proxy_integration_settings(
     }
 
 
+INACTIVE_PIXEL_ARCHIVE_SETTING_KEY = "inactive_pixel_archive"
+
+
+@router.get("/api/settings/integrations/inactive-pixel-archive", tags=["Settings"])
+def get_inactive_pixel_archive_settings(
+    db: Session = Depends(get_db),
+    _: UserDB = Depends(get_current_user),
+):
+    _ensure_integration_schema(db)
+    row = db.exec(
+        select(IntegrationSettingDB).where(
+            IntegrationSettingDB.key == INACTIVE_PIXEL_ARCHIVE_SETTING_KEY
+        )
+    ).first()
+    enabled = bool(row.is_enabled) if row else False
+    settings = (row.settings_json or {}) if row else {}
+    inactive_days = settings.get("inactive_days", 7)
+    try:
+        inactive_days = int(inactive_days)
+    except Exception:
+        inactive_days = 7
+    inactive_days = max(1, min(inactive_days, 365))
+    return {
+        "integration": INACTIVE_PIXEL_ARCHIVE_SETTING_KEY,
+        "enabled": enabled,
+        "inactive_days": inactive_days,
+        "source": ("database" if row else None),
+        "updated_at": row.updated_at.isoformat() if row and row.updated_at else None,
+        "updated_by_email": row.updated_by_email if row else None,
+    }
+
+
+@router.put("/api/settings/integrations/inactive-pixel-archive", tags=["Settings"])
+def update_inactive_pixel_archive_settings(
+    payload: Dict[str, Any] = Body(...),
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    if "enabled" not in (payload or {}):
+        raise HTTPException(status_code=400, detail="Field 'enabled' is required")
+    enabled_val = payload.get("enabled")
+    if not isinstance(enabled_val, bool):
+        raise HTTPException(status_code=400, detail="Field 'enabled' must be boolean")
+
+    inactive_days_val = (payload or {}).get("inactive_days", 7)
+    try:
+        inactive_days_int = int(inactive_days_val)
+    except Exception:
+        raise HTTPException(status_code=400, detail="Field 'inactive_days' must be an integer")
+    if inactive_days_int < 1 or inactive_days_int > 365:
+        raise HTTPException(status_code=400, detail="Field 'inactive_days' must be between 1 and 365")
+
+    _ensure_integration_schema(db, force=True)
+    row = db.exec(
+        select(IntegrationSettingDB).where(
+            IntegrationSettingDB.key == INACTIVE_PIXEL_ARCHIVE_SETTING_KEY
+        )
+    ).first()
+    if not row:
+        row = IntegrationSettingDB(
+            key=INACTIVE_PIXEL_ARCHIVE_SETTING_KEY,
+            is_enabled=enabled_val,
+            settings_json={"inactive_days": inactive_days_int},
+        )
+    else:
+        row.is_enabled = enabled_val
+        settings = row.settings_json or {}
+        settings["inactive_days"] = inactive_days_int
+        row.settings_json = settings
+
+    row.updated_at = utc_now()
+    row.updated_by_user_id = getattr(current_user, "id", None)
+    row.updated_by_email = getattr(current_user, "email", None)
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+
+    log_activity(
+        db,
+        actor=current_user,
+        category="integration",
+        action="INACTIVE_PIXEL_ARCHIVE_UPDATE",
+        description=f"Inactive Pixel Archive {'enabled' if enabled_val else 'disabled'}",
+        details={
+            "integration": INACTIVE_PIXEL_ARCHIVE_SETTING_KEY,
+            "enabled": enabled_val,
+            "inactive_days": inactive_days_int,
+        },
+    )
+
+    return {
+        "integration": INACTIVE_PIXEL_ARCHIVE_SETTING_KEY,
+        "enabled": bool(row.is_enabled),
+        "inactive_days": inactive_days_int,
+        "source": "database",
+        "updated_at": row.updated_at.isoformat() if row.updated_at else None,
+        "updated_by_email": row.updated_by_email,
+    }
+
+
 @router.get("/api/activity", response_model=Dict, tags=["Activity"])
 def get_activity_log(
     category: str = Query("all"),
@@ -1933,7 +2002,7 @@ def get_activity_log(
         filtered = []
         for row in window:
             desc_text = (row.description or "").lower()
-            details_text = _safe_json_string(row.details or {}).lower()
+            details_text = safe_json_string(row.details or {}).lower()
             if q in desc_text or q in details_text:
                 filtered.append(row)
         window = filtered
@@ -3488,7 +3557,7 @@ async def run_audit_schedule_now(
         audit_depth=schedule.audit_depth or "single",
         audit_type=schedule.audit_type or "launch",
     )
-    response = await run_analytics_presence_audit(request, db)
+    response = await run_analytics_presence_audit(request, db, current_user)
     schedule.last_status = "manual_triggered"
     # Mark run start time so schedule status reconciliation can reliably
     # match this trigger to the resulting audit record.
@@ -3750,7 +3819,11 @@ def detect_launchers_endpoint(request: DetectLaunchersRequest):
 # ============================================================================
 
 @router.post("/api/analytics-presence-audit/run", response_model=AnalyticsPresenceAuditResponse, tags=["AnalyticsPresenceAudit"])
-async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, db: Session = Depends(get_db)):
+async def run_analytics_presence_audit(
+    request: AnalyticsPresenceAuditRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """Run advanced analytics presence audit with real-time logs."""
     # Verify project exists
     project = db.get(ProjectDB, request.project_id)
@@ -3844,6 +3917,22 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         db.add(audit_record)
         db.commit()
         db.refresh(audit_record)  # Refresh to get the generated ID
+
+        log_activity(
+            db,
+            actor=current_user,
+            category="audit",
+            action="AUDIT_RUN_START",
+            description=f"Started analytics audit for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "url": normalized_url,
+                "audit_session_id": audit_session_id,
+                "audit_id": audit_record.id,
+                "audit_type": audit_type_for_record,
+                "audit_depth": getattr(request, "audit_depth", "single") or "single",
+            },
+        )
         
         # Return session ID and audit ID immediately
         response = AnalyticsPresenceAuditResponse(
@@ -3858,14 +3947,28 @@ async def run_analytics_presence_audit(request: AnalyticsPresenceAuditRequest, d
         audit_type = audit_type_for_record or "adobe_launch"
         req_with_normalized = request.model_copy(update={"url": normalized_url, "audit_type": audit_type})
         loop = asyncio.get_event_loop()
-        loop.run_in_executor(None, _run_audit_in_thread, req_with_normalized, audit_session_id, audit_record.id)
+        loop.run_in_executor(
+            None,
+            _run_audit_in_thread,
+            req_with_normalized,
+            audit_session_id,
+            audit_record.id,
+            getattr(current_user, "id", None),
+            getattr(current_user, "email", None),
+        )
         
         return response
     except Exception as e:
         logger.error(f"Audit failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
 
-def _run_audit_in_thread(request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
+def _run_audit_in_thread(
+    request: AnalyticsPresenceAuditRequest,
+    audit_session_id: str,
+    audit_id: int,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+):
     """
     Run the full audit in a dedicated thread with its own event loop.
     On Windows, uses ProactorEventLoop so Playwright's create_subprocess_exec works.
@@ -3877,7 +3980,15 @@ def _run_audit_in_thread(request: AnalyticsPresenceAuditRequest, audit_session_i
         loop = asyncio.new_event_loop()
     asyncio.set_event_loop(loop)
     try:
-        loop.run_until_complete(run_audit_background(request, audit_session_id, audit_id))
+        loop.run_until_complete(
+            run_audit_background(
+                request,
+                audit_session_id,
+                audit_id,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+            )
+        )
     finally:
         try:
             loop.run_until_complete(loop.shutdown_asyncgens())
@@ -3886,7 +3997,14 @@ def _run_audit_in_thread(request: AnalyticsPresenceAuditRequest, audit_session_i
         loop.close()
 
 
-async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_session_id: str, audit_id: int):
+async def run_audit_background(
+    request: AnalyticsPresenceAuditRequest,
+    audit_session_id: str,
+    audit_id: int,
+    *,
+    actor_user_id: Optional[int] = None,
+    actor_email: Optional[str] = None,
+):
     """Run the actual audit in the background"""
     try:
         # Check for cancellation before starting
@@ -3928,10 +4046,46 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
             )
             
             logger.info(f"Background audit completed successfully for session: {audit_session_id}")
+            log_activity_for_actor(
+                background_db,
+                actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                category="audit",
+                action="AUDIT_RUN_COMPLETE",
+                description=f"Completed analytics audit for project {request.project_id}",
+                details={
+                    "project_id": request.project_id,
+                    "url": request.url,
+                    "audit_session_id": audit_session_id,
+                    "audit_id": audit_id,
+                    "audit_type": getattr(request, "audit_type", None) or "launch",
+                },
+            )
             return result
             
     except Exception as e:
         logger.error(f"Background audit failed: {e}")
+        try:
+            from database import get_db_session
+
+            with get_db_session() as fail_db:
+                log_activity_for_actor(
+                    fail_db,
+                    actor_user_id=actor_user_id,
+                    actor_email=actor_email,
+                    category="audit",
+                    action="AUDIT_RUN_FAILED",
+                    description=f"Analytics audit failed for project {request.project_id}",
+                    details={
+                        "project_id": request.project_id,
+                        "url": request.url,
+                        "audit_session_id": audit_session_id,
+                        "audit_id": audit_id,
+                        "error": str(e),
+                    },
+                )
+        except Exception:
+            pass
 
 
 # ============================================================================
@@ -3939,7 +4093,11 @@ async def run_audit_background(request: AnalyticsPresenceAuditRequest, audit_ses
 # ============================================================================
 
 @router.post("/api/quick-analytics-scan", response_model=QuickAnalyticsScanStartResponse, tags=["QuickScan"])
-async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session = Depends(get_db)):
+async def quick_analytics_scan(
+    request: QuickAnalyticsScanRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
     """
     Start a quick Adobe Analytics scan for a given URL
     
@@ -3975,6 +4133,22 @@ async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session =
         if not scan_url.startswith('http://') and not scan_url.startswith('https://'):
             scan_url = f"https://{scan_url}"
         
+        log_activity(
+            db,
+            actor=current_user,
+            category="audit",
+            action="QUICK_SCAN_START",
+            description=f"Started quick analytics scan for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "url": scan_url,
+                "scan_session_id": scan_session_id,
+            },
+        )
+
+        actor_user_id = getattr(current_user, "id", None)
+        actor_email = getattr(current_user, "email", None)
+
         # Run scan in a thread with its own event loop (ProactorEventLoop on Windows)
         # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.
         loop = asyncio.get_event_loop()
@@ -3982,9 +4156,48 @@ async def quick_analytics_scan(request: QuickAnalyticsScanRequest, db: Session =
             try:
                 results = run_quick_scan_in_thread(scan_url, scan_session_id)
                 scan_status_manager.complete_scan(scan_session_id, results)
+                try:
+                    from database import get_db_session
+
+                    with get_db_session() as bg_db:
+                        log_activity_for_actor(
+                            bg_db,
+                            actor_user_id=actor_user_id,
+                            actor_email=actor_email,
+                            category="audit",
+                            action="QUICK_SCAN_COMPLETE",
+                            description=f"Completed quick analytics scan for project {request.project_id}",
+                            details={
+                                "project_id": request.project_id,
+                                "url": scan_url,
+                                "scan_session_id": scan_session_id,
+                            },
+                        )
+                except Exception:
+                    pass
             except Exception as e:
                 logger.error(f"Background scan failed: {e}")
                 scan_status_manager.fail_scan(scan_session_id, str(e))
+                try:
+                    from database import get_db_session
+
+                    with get_db_session() as bg_db:
+                        log_activity_for_actor(
+                            bg_db,
+                            actor_user_id=actor_user_id,
+                            actor_email=actor_email,
+                            category="audit",
+                            action="QUICK_SCAN_FAILED",
+                            description=f"Quick analytics scan failed for project {request.project_id}",
+                            details={
+                                "project_id": request.project_id,
+                                "url": scan_url,
+                                "scan_session_id": scan_session_id,
+                                "error": str(e),
+                            },
+                        )
+                except Exception:
+                    pass
         
         loop.run_in_executor(None, run_scan_background)
         
@@ -4553,6 +4766,49 @@ def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
                 real_time_status["completed_urls"] = _extracted_completed
             if _extracted_current_idx is not None:
                 real_time_status["current_url_index"] = _extracted_current_idx
+
+        # Live partial runs persist counters on the audit row before batch-level logs arrive.
+        if audit and str(getattr(audit, "overall_status", "") or "").upper() == "RUNNING":
+            evidence = getattr(audit, "evidence_summary", None) or {}
+            if isinstance(evidence, dict):
+                try:
+                    es_total = int(evidence.get("total_urls")) if evidence.get("total_urls") is not None else None
+                except (TypeError, ValueError):
+                    es_total = None
+                try:
+                    es_completed = (
+                        int(evidence.get("completed_urls"))
+                        if evidence.get("completed_urls") is not None
+                        else None
+                    )
+                except (TypeError, ValueError):
+                    es_completed = None
+                if es_total is not None and es_total > 0:
+                    real_time_status["total_urls"] = es_total
+                if es_completed is not None and es_completed >= 0:
+                    prev_completed = real_time_status.get("completed_urls")
+                    real_time_status["completed_urls"] = (
+                        max(int(prev_completed), es_completed)
+                        if prev_completed is not None
+                        else es_completed
+                    )
+
+        total_for_progress = real_time_status.get("total_urls")
+        completed_for_progress = real_time_status.get("completed_urls")
+        if (
+            real_time_status.get("status") == "RUNNING"
+            and total_for_progress
+            and completed_for_progress is not None
+        ):
+            try:
+                t = int(total_for_progress)
+                c = int(completed_for_progress)
+                if t > 0 and c >= 0:
+                    real_time_status["progress_percentage"] = (
+                        99 if c >= t else int((c / t) * 100)
+                    )
+            except (TypeError, ValueError):
+                pass
         
         # If audit exists in database, update status
         if audit:

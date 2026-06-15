@@ -280,6 +280,28 @@ function tryClearAuthSessionAfter401(detail: string): boolean {
   return true;
 }
 
+export function getAuthRequestHeaders(
+  extra?: Record<string, string>
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(extra || {}),
+  }
+  try {
+    const raw =
+      sessionStorage.getItem("authToken") ||
+      localStorage.getItem("authToken") ||
+      ""
+    const token = raw.replace(/^Bearer\s+/i, "").trim()
+    if (token) {
+      headers.Authorization = `Bearer ${token}`
+    }
+  } catch {
+    // ignore storage access errors
+  }
+  return headers
+}
+
 // Base API client
 export class ApiClient {
   private static async request<T>(

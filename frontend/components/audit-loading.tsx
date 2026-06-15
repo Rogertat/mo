@@ -3,7 +3,7 @@
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
 import { Card } from "@/components/ui/card"
-import { CheckCircle, Loader2, Square } from "lucide-react"
+import { CheckCircle, Loader2, Square, Gauge } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { Button } from "@/components/ui/button"
 import { AuditApiService } from "@/lib/audit-api"
@@ -256,6 +256,8 @@ interface AuditLoadingProps {
   readonly depth?: string
   readonly auditSessionId?: string
   readonly auditId?: number
+  /** Navigate to the Diagnostic Score / Results page to watch results stream in live. */
+  readonly onViewLiveResults?: () => void
 }
 
 function initialTotalUrlsFromDepth(d: string): number {
@@ -264,7 +266,15 @@ function initialTotalUrlsFromDepth(d: string): number {
   return Number.isFinite(n) && n > 0 ? n : 1
 }
 
-export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoadingProps) {
+/** Linear progress from completed page count (0% until first page finishes). */
+function progressFromPageCounters(completed: number, total: number): number {
+  if (!Number.isFinite(total) || total <= 0) return 0
+  const safeCompleted = Math.max(0, Math.min(completed, total))
+  if (safeCompleted >= total) return 99
+  return Math.round((safeCompleted / total) * 100)
+}
+
+export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults }: AuditLoadingProps) {
   const [searchParams] = useSearchParams()
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
@@ -429,7 +439,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         }
         const savedProgress = Number(saved.progress)
         if (!Number.isFinite(savedProgress)) return false
-        const normalizedProgress = Math.max(5, Math.min(100, Math.round(savedProgress)))
+        const normalizedProgress = Math.max(0, Math.min(100, Math.round(savedProgress)))
         currentProgressRef.current = normalizedProgress
         setProgress(normalizedProgress)
         setActivity(
@@ -469,9 +479,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
     const restored = restoreFromStorage()
     if (!restored) {
       setLogs(startingLogs)
-      // Start at 5% immediately; remaining progress will range 5–99 until finalization
-      currentProgressRef.current = 5
-      setProgress(5)
+      const initialProgress = isMultiUrl ? 0 : 5
+      currentProgressRef.current = initialProgress
+      setProgress(initialProgress)
       setActivity("Auditing")
     }
     const plannedPages = hasManualMultiUrlInput
@@ -596,12 +606,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
 
     // Helper: Update activity based on progress
     const updateActivityFromProgress = (progress: number) => {
-      if (progress === 0) {
-        setActivity("Auditing")
-      } else if (progress < 100) {
-        setActivity(`Auditing... ${progress}% complete`)
-      } else if (progress === 100) {
+      if (progress >= 100) {
         setActivity("Finalizing results...")
+      } else {
+        setActivity("Auditing")
       }
     }
 
@@ -672,7 +680,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         const backendFresh =
           backendProgressStateRef.current.valid &&
           Date.now() - backendProgressStateRef.current.ts < 7000
-        if (!backendFresh) {
+        const hasResolvedPageCounters =
+          (fromData.totalUrls ?? fromText.totalUrls) != null &&
+          Number(fromData.totalUrls ?? fromText.totalUrls) > 1
+        if (!backendFresh && !hasResolvedPageCounters) {
           const prevProgress = currentProgressRef.current
           const newProgress = updateProgressFromLogs(allFormattedLogs)
           if (newProgress > prevProgress) {
@@ -900,8 +911,13 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
       cUrls >= 0
 
     const normalizedBackend = Number.isFinite(backendProgress) && backendProgress >= 0
-      ? (backendProgress >= 100 ? 100 : Math.max(5, Math.min(99, Math.round(backendProgress))))
+      ? (backendProgress >= 100 ? 100 : Math.min(99, Math.round(backendProgress)))
       : null
+
+    // Multi-page audits: progress is strictly completed_pages / total_pages.
+    if (hasUrlCounters && tUrls > 1) {
+      return progressFromPageCounters(cUrls, tUrls)
+    }
 
     // Single-page audits should follow audit-step tracking, not completed URL ratio.
     const isSinglePageAudit = hasUrlCounters && tUrls === 1
@@ -924,21 +940,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
       return candidates.length > 0 ? Math.max(...candidates) : 5
     }
 
-    // Keep progress in sync with completed/total URL counters when backend percentage lags.
     const counterProgress = hasUrlCounters
-      ? (() => {
-          const ratio = Math.round((Math.min(cUrls, tUrls) / tUrls) * 100)
-          if (ratio >= 100) return 100
-          return Math.max(5, Math.min(99, ratio))
-        })()
+      ? progressFromPageCounters(cUrls, tUrls)
       : null
 
-    if (normalizedBackend != null) {
-      if (counterProgress != null) return Math.max(normalizedBackend, counterProgress)
-      return normalizedBackend
-    }
-
     if (counterProgress != null) return counterProgress
+    if (normalizedBackend != null) return normalizedBackend
 
     const isValid = (
       Number.isFinite(tUrls) && tUrls > 0 &&
@@ -946,6 +953,12 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
       Number.isFinite(stepsPerUrl) && stepsPerUrl > 0 &&
       Number.isFinite(completedStepsCurrentUrl) && completedStepsCurrentUrl >= 0
     )
+
+    const expectingMultiPage =
+      hasManualMultiUrlInput || (!isSinglePageScope && depthKey !== "single")
+    if (expectingMultiPage && !hasUrlCounters) {
+      return 0
+    }
 
     if (!isValid) {
       return calculateProgressFromLogs(logsRef.current)
@@ -959,27 +972,25 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
   }
 
   // Helper: Update activity and progress
-  const updateProgressAndActivity = (computedProgress: number, statusData: any) => {
+  const updateProgressAndActivity = (
+    computedProgress: number,
+    statusData: any,
+    options?: { usePageCounterDirect?: boolean }
+  ) => {
     if (computedProgress <= currentProgressRef.current) {
       return
     }
 
-    const smoothedProgress = getSmoothedProgress(computedProgress)
+    const smoothedProgress = options?.usePageCounterDirect
+      ? computedProgress
+      : getSmoothedProgress(computedProgress)
     currentProgressRef.current = smoothedProgress
     setProgress(smoothedProgress)
 
-    // Update activity based on progress
-    if (smoothedProgress === 0) {
-      setActivity("Auditing")
-    } else if (smoothedProgress < 100) {
-      setActivity(`Auditing... ${smoothedProgress}% complete`)
-    } else if (smoothedProgress === 100) {
+    if (smoothedProgress >= 100) {
       setActivity("Finalizing results...")
-    }
-
-    // Use backend activity if available
-    if (statusData.current_activity && smoothedProgress < 100) {
-      setActivity(statusData.current_activity)
+    } else {
+      setActivity("Auditing")
     }
   }
 
@@ -1030,11 +1041,21 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
         return
       }
 
+      const statusTotalUrls = Number(statusData?.total_urls)
+      const statusCompletedUrls = Number(statusData?.completed_urls)
+      const hasPageCounters =
+        Number.isFinite(statusTotalUrls) &&
+        statusTotalUrls > 1 &&
+        Number.isFinite(statusCompletedUrls) &&
+        statusCompletedUrls >= 0
+
       // Calculate progress
       const computedProgress = calculateProgressFromStatus(statusData)
 
       // Update progress and activity
-      updateProgressAndActivity(computedProgress, statusData)
+      updateProgressAndActivity(computedProgress, statusData, {
+        usePageCounterDirect: hasPageCounters,
+      })
 
       // Update URL information
       updateUrlInformation(statusData)
@@ -1148,9 +1169,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
           </div>
             <div className="text-right text-xs text-gray-500 font-medium">{Math.round(progress)}%</div>
           
-          {/* Stop Audit Button */}
+          {/* Stop Audit + Live Result actions */}
           {!isCancelled && auditSessionId && (
-            <div className="flex justify-center mt-4">
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
               <Button
                 onClick={handleCancelClick}
                 disabled={isCancelling}
@@ -1161,6 +1182,17 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId }: AuditLoa
                 <Square className="h-4 w-4" />
                 {isCancelling ? "Cancelling..." : "Stop Audit"}
               </Button>
+              {onViewLiveResults && (
+                <Button
+                  onClick={onViewLiveResults}
+                  variant="outline"
+                  size="sm"
+                  className="flex items-center gap-2 border-blue-200 text-blue-700 hover:bg-blue-50 hover:text-blue-800"
+                >
+                  <Gauge className="h-4 w-4" />
+                  Live Result
+                </Button>
+              )}
             </div>
           )}
         </div>

@@ -1,8 +1,8 @@
-import trueMeasureLockupPngUrl from "@/src/assets/truemeasure-lockup-v1.png"
-import trueMeasureMarkIconSvgUrl from "@/src/assets/truemeasure-mark-icon.svg"
+import trueMeasureLockupSvgUrl from "@/src/assets/xerago-truemeasure-lockup.svg"
+import trueMeasureMarkIconSvgUrl from "@/src/assets/xerago-truemeasure-mark.svg"
 import { cn } from "@/lib/utils"
 
-const LOCKUP_ALT = "TrueMeasure by Xerago — Digital measurement assurance"
+const LOCKUP_ALT = "Xerago TrueMeasure — Digital measurement assurance"
 
 export type TrueMeasureBrandVariant =
   | "sidebar-expanded"
@@ -30,28 +30,30 @@ export function TrueMeasureBrandLockup({ variant, className }: TrueMeasureBrandL
     )
   }
 
+  // The lockup is a wide single-line asset (442:72 ≈ 6.14:1), so size it by width
+  // and let height follow — this keeps it from overflowing narrow containers.
   const stacks: Record<
     Exclude<TrueMeasureBrandVariant, "sidebar-collapsed">,
     { root: string; img: string; align: string }
   > = {
     "sidebar-expanded": {
       root: "flex min-w-0 flex-col",
-      img: "h-9 w-auto max-w-[min(100%,12rem)] object-contain object-left sm:h-10",
+      img: "h-auto w-full max-w-[12.5rem] object-contain object-left",
       align: "text-left",
     },
     "welcome-inline": {
       root: "flex min-w-0 flex-col",
-      img: "h-11 w-auto max-w-[min(100%,20rem)] object-contain object-left sm:h-12",
+      img: "h-auto w-full max-w-[min(100%,20rem)] object-contain object-left",
       align: "text-left",
     },
     hero: {
       root: "flex flex-col items-center gap-1",
-      img: "h-16 w-auto max-w-[min(100%,20rem)] object-contain",
+      img: "h-auto w-full max-w-[min(100%,24rem)] object-contain object-center",
       align: "text-center",
     },
     compact: {
       root: "flex min-w-0 flex-col",
-      img: "h-11 w-auto max-w-[min(100%,20rem)] object-contain object-center sm:h-12",
+      img: "h-auto w-full max-w-[min(100%,18rem)] object-contain object-center",
       align: "text-left",
     },
   }
@@ -60,7 +62,7 @@ export function TrueMeasureBrandLockup({ variant, className }: TrueMeasureBrandL
 
   return (
     <div className={cn(s.root, s.align, className)}>
-      <img src={trueMeasureLockupPngUrl} alt={LOCKUP_ALT} className={s.img} loading="lazy" decoding="async" />
+      <img src={trueMeasureLockupSvgUrl} alt={LOCKUP_ALT} className={s.img} loading="lazy" decoding="async" />
     </div>
   )
 }

@@ -1,8 +1,10 @@
 import {
   deriveInteractionType,
   enrichAuditRow,
+  shouldShowTechnicalFix,
   extractGoalMetricsFromProject,
   getAuditDetailDisplay,
+  getMistrackedDetailDisplay,
   parseInteractionLabel,
   buildClickMetadataSummary,
   buildTechnicalFixSnippet,
@@ -25,6 +27,33 @@ describe("audit-interaction-utils", () => {
     expect(parseInteractionLabel("", [], "Button Click Tracking")).toBe("Button Click Tracking")
   })
 
+  it("shows technical fix only for Dark Data, Mistracked, and Unutilized", () => {
+    expect(shouldShowTechnicalFix("FAIL")).toBe(true)
+    expect(shouldShowTechnicalFix("WARN")).toBe(true)
+    expect(shouldShowTechnicalFix("ORPHAN")).toBe(true)
+    expect(shouldShowTechnicalFix("PASS")).toBe(false)
+    expect(shouldShowTechnicalFix("INFO")).toBe(false)
+  })
+
+  it("omits technical fix for Accurate (PASS) rows", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "ga4_page_view_coverage",
+        scenario_title: "GA4 page_view coverage",
+        category: "Tag Presence Audit",
+        status: "PASS",
+        details: "GA4 page_view detected on this page",
+      },
+      "https://example.com/page",
+      [],
+      "gtm",
+      "Accurate"
+    )
+    expect(enriched.issueType).toBe("Accurate")
+    expect(enriched.technicalFix).toBe("")
+    expect(enriched.technicalFixAvailable).toBe(false)
+  })
+
   it("enriches scroll scenario row with scenario title as interaction column", () => {
     const enriched = enrichAuditRow(
       {
@@ -42,16 +71,68 @@ describe("audit-interaction-utils", () => {
     )
     expect(enriched.interactionType).toBe("Scroll")
     expect(enriched.interaction).toBe("Scroll Depth Tracking")
-    expect(enriched.metadata).toBe("-")
+    expect(enriched.metadata).toBe("Not Applicable")
     expect(enriched.technicalFix).toContain("dataLayer.push")
-    expect(enriched.technicalFix).toContain("Include this data layer snippet on the website")
-    expect(enriched.technicalFix).toContain("proceed with deployment")
+    expect(enriched.technicalFix).toContain("Step 1:")
+    expect(enriched.technicalFix).toContain("Step 2: Publish the GTM container.")
+    expect(enriched.technicalFix).toContain("Step 3:")
   })
 
-  it("prefixes deployment guidance on technical fix snippets", () => {
-    const out = formatTechnicalFixWithDeploymentGuidance('dataLayer.push({ "event": "formLoad" });', true)
-    expect(out).toMatch(/Include this data layer snippet on the website/i)
-    expect(out).toContain("dataLayer.push")
+  it("formats technical fix snippets as numbered deployment steps", () => {
+    const gtmOut = formatTechnicalFixWithDeploymentGuidance('dataLayer.push({ "event": "formLoad" });', true)
+    expect(gtmOut).toContain("Step 1: Include this data layer snippet on the website (site template or GTM tag):")
+    expect(gtmOut).toContain("dataLayer.push")
+    expect(gtmOut).toContain("Step 2: Publish the GTM container.")
+    expect(gtmOut).toContain("Step 3: Validate the implementation in Tag Assistant or the network tab.")
+
+    const adobeOut = formatTechnicalFixWithDeploymentGuidance(
+      'adobeDataLayer.push({ "event": "formLoad" });',
+      false
+    )
+    expect(adobeOut).toContain("Step 1: Include this data layer snippet on the website (site code or Adobe Launch rule):")
+    expect(adobeOut).toContain("Step 2: Publish the Launch library / AppMeasurement build.")
+    expect(adobeOut).toContain("Step 3: Validate in the debugger or network tab.")
+  })
+
+  it("formats Mistracked detail as Current vs Expected for missing GA4 parameters", () => {
+    const out = getMistrackedDetailDisplay(
+      "ga4_events_without_parameters",
+      "On this page load call, the custom event parameter is missing.",
+      "[site] Some GA4 events fire without custom event parameters (ep.*)",
+      "Add meaningful ep.* parameters to non-page_view events.",
+      "WARN"
+    )
+    expect(out).toContain(
+      "Current: On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
+    )
+    expect(out).toContain(
+      "Expected: This GA4 collect call is missing custom event parameters (ep.*) such as page_location, page_title, or page_referrer."
+    )
+  })
+
+  it("uses recommendation as Expected fallback for unmapped Mistracked scenarios", () => {
+    const out = getMistrackedDetailDisplay(
+      "gtm_cta_tracking_unknown_event",
+      "CTA click used an unexpected GA4 event name.",
+      "legacy details",
+      "Use a consistent GA4 event name for CTA clicks.",
+      "WARN"
+    )
+    expect(out).toContain("Current: CTA click used an unexpected GA4 event name.")
+    expect(out).toContain("Expected: Use a consistent GA4 event name for CTA clicks.")
+  })
+
+  it("leaves Accurate detail unchanged (no Current/Expected)", () => {
+    const out = getMistrackedDetailDisplay(
+      "ga4_page_view_coverage",
+      "GA4 page_view detected on this page",
+      "raw",
+      "No action needed",
+      "PASS"
+    )
+    expect(out).toBe("GA4 page_view detected on this page")
+    expect(out).not.toContain("Current:")
+    expect(out).not.toContain("Expected:")
   })
 
   it("returns plain-language detail for GA4 page-load scenarios", () => {
@@ -61,7 +142,9 @@ describe("audit-interaction-utils", () => {
         undefined,
         "[site] Some GA4 events fire without custom event parameters (ep.*)"
       )
-    ).toBe("On this page load call, the custom event parameter is missing.")
+    ).toBe(
+      "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
+    )
     expect(
       getAuditDetailDisplay(
         "ga4_multiple_properties",
@@ -157,7 +240,8 @@ describe("audit-interaction-utils", () => {
     expect(available).toBe(true)
     expect(snippet).toContain("dataLayer.push")
     expect(snippet).toContain("Talk to Us")
-    expect(snippet).toContain("proceed with deployment")
+    expect(snippet).toContain("Step 2: Publish the GTM container.")
+    expect(snippet).toContain("Step 3:")
   })
 
   it("builds click metadata from section heading and CTA label", () => {

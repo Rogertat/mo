@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { getProjectById, type Project, updateProjectStatus } from "@/app/actions";
 import {
   Card,
@@ -15,7 +15,7 @@ import { Label } from "@/components/ui/label";
 import { ArrowRight, Database, Settings } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import { toast } from "@/components/ui/use-toast";
-import { API_CONFIG } from "@/lib/api-config";
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config";
 import { TipCard } from '@/components/ui/tip-card'
 import { 
   getAutotagByProject, 
@@ -23,10 +23,43 @@ import {
   triggerDynamicImplementation,
   prepareNewAutotagProject
 } from "@/lib/api/autotag-api";
+import {
+  clearGtmOAuthResumeStep2,
+  hasGtmOAuthPendingForProject,
+  peekGtmOAuthResumeStep2,
+  saveGtmOAuthResumeStep2,
+  storeGtmOAuthAuditReturnUrl,
+} from "@/lib/audit-gtm-connection";
+import {
+  deployPlatformLabel,
+  isDeployConfigurationSaved,
+} from "@/lib/audit-deploy-connection";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
+
+function FormFieldLabel({
+  htmlFor,
+  children,
+  required,
+  optional,
+}: {
+  htmlFor?: string;
+  children: ReactNode;
+  required?: boolean;
+  optional?: boolean;
+}) {
+  return (
+    <Label htmlFor={htmlFor}>
+      {children}
+      {required ? <span className="text-red-500"> *</span> : null}
+      {!required && optional ? (
+        <span className="text-xs font-normal text-muted-foreground"> (optional)</span>
+      ) : null}
+    </Label>
+  );
+}
 
 // Interface for Adobe IMS OAuth response
 interface AdobeOAuthResponse {
@@ -38,6 +71,15 @@ interface AdobeOAuthResponse {
 interface AutoTagConfigureFormProps {
   readonly projectId: number;
   readonly onClose: () => void;
+  /** Pre-select deploy platform (e.g. audit Auto Heal opens GTM only). */
+  readonly defaultDeployOption?: "adobe" | "websdk" | "tealium" | "gtm";
+  /** Save configuration only — hide Implement Deploy (audit Auto Heal gate). */
+  readonly connectOnly?: boolean;
+  readonly onConfigurationSaved?: () => void;
+  /** Audit results URL to return to after Google OAuth (audit Auto Heal popup). */
+  readonly oauthAuditReturnUrl?: string;
+  /** Notifies parent when user is on credentials vs tag configuration step. */
+  readonly onSetupPhaseChange?: (phase: "credentials" | "configuration" | "saved") => void;
 }
 
 interface AutotagFormData {
@@ -137,6 +179,76 @@ const defaultScope = "AdobeID,openid,read_organizations,additional_info.job_func
 /** Survives full page redirect to Google OAuth; restored with refresh token on return. */
 const GTM_OAUTH_DRAFT_CREDS_KEY = "gtm_oauth_draft_creds";
 
+function readInitialGtmConnectFormState(projectId: number) {
+  const resume = peekGtmOAuthResumeStep2(projectId);
+  if (resume?.refresh_token) {
+    return {
+      step: 2,
+      gtmRefreshToken: resume.refresh_token,
+      isGtmOAuthComplete: true,
+      gtmClientId: resume.client_id || "",
+      gtmClientSecret: resume.client_secret || "",
+      gtmDeploySide: resume.gtm_deploy_side === "server" ? ("server" as const) : ("client" as const),
+    };
+  }
+
+  try {
+    const raw = sessionStorage.getItem("gtm_oauth_pending_result");
+    if (raw) {
+      const parsed = JSON.parse(raw) as { project_id?: number; refresh_token?: string };
+      if (parsed.project_id === projectId && parsed.refresh_token) {
+        let gtmClientId = "";
+        let gtmClientSecret = "";
+        let gtmDeploySide: "client" | "server" = "client";
+        const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
+        if (draftRaw) {
+          try {
+            const draft = JSON.parse(draftRaw) as {
+              project_id?: number;
+              client_id?: string;
+              client_secret?: string;
+              deploy_option?: string;
+              gtm_deploy_side?: "client" | "server";
+            };
+            if (
+              draft.project_id === projectId &&
+              typeof draft.client_id === "string" &&
+              typeof draft.client_secret === "string"
+            ) {
+              gtmClientId = draft.client_id;
+              gtmClientSecret = draft.client_secret;
+              if (draft.gtm_deploy_side === "server" || draft.deploy_option === "gtm_server") {
+                gtmDeploySide = "server";
+              }
+            }
+          } catch {
+            /* ignore */
+          }
+        }
+        return {
+          step: 2,
+          gtmRefreshToken: parsed.refresh_token,
+          isGtmOAuthComplete: true,
+          gtmClientId,
+          gtmClientSecret,
+          gtmDeploySide,
+        };
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+
+  return {
+    step: 1,
+    gtmRefreshToken: "",
+    isGtmOAuthComplete: false,
+    gtmClientId: "",
+    gtmClientSecret: "",
+    gtmDeploySide: "client" as const,
+  };
+}
+
 interface GtmAccountOption {
   account_id: string;
   name: string;
@@ -152,21 +264,32 @@ interface GtmContainerOption {
 export function AutoTagConfigureForm({
   projectId,
   onClose,
+  defaultDeployOption,
+  connectOnly = false,
+  onConfigurationSaved,
+  oauthAuditReturnUrl,
+  onSetupPhaseChange,
 }: AutoTagConfigureFormProps) {
   const navigate = useNavigate();
-  const [step, setStep] = useState<number>(1);
+  const initialGtmConnect = connectOnly ? readInitialGtmConnectFormState(projectId) : null;
+  const [step, setStep] = useState<number>(initialGtmConnect?.step ?? 1);
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [project, setProject] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
+  const initInFlightRef = useRef(false);
   const [token, setToken] = useState<string | null>(null);
   const [aepSandboxName, setAepSandboxName] = useState<string>(() => {
     if (typeof window === "undefined") return "";
     return sessionStorage.getItem("autotag_aep_sandbox_name") || "";
   });
 
-  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">("adobe");
-  const [gtmDeploySide, setGtmDeploySide] = useState<"client" | "server">("client");
-  const [deployOptionTouched, setDeployOptionTouched] = useState(false);
+  const [deployOption, setDeployOption] = useState<"adobe" | "websdk" | "tealium" | "gtm">(
+    connectOnly && initialGtmConnect ? "gtm" : (defaultDeployOption ?? "adobe")
+  );
+  const [gtmDeploySide, setGtmDeploySide] = useState<"client" | "server">(
+    initialGtmConnect?.gtmDeploySide ?? "client"
+  );
+  const [deployOptionTouched, setDeployOptionTouched] = useState(!!defaultDeployOption);
   const isGtmDeployOption = deployOption === "gtm";
   const gtmDeployType: "client" | "server" = deployOption === "gtm" ? gtmDeploySide : "client";
 
@@ -194,14 +317,16 @@ export function AutoTagConfigureForm({
   const [gtmContainerName, setGtmContainerName] = useState("");
   const [gtmWorkspaceId, setGtmWorkspaceId] = useState("");
   const [gtmWorkspaceName, setGtmWorkspaceName] = useState("");
-  const [gtmClientId, setGtmClientId] = useState("");
-  const [gtmClientSecret, setGtmClientSecret] = useState("");
-  const [gtmRefreshToken, setGtmRefreshToken] = useState("");
+  const [gtmClientId, setGtmClientId] = useState(initialGtmConnect?.gtmClientId ?? "");
+  const [gtmClientSecret, setGtmClientSecret] = useState(initialGtmConnect?.gtmClientSecret ?? "");
+  const [gtmRefreshToken, setGtmRefreshToken] = useState(initialGtmConnect?.gtmRefreshToken ?? "");
   const [gtmMeasurementId, setGtmMeasurementId] = useState("");
   const [gtmWebContainerPublicId, setGtmWebContainerPublicId] = useState("");
   const [gtmServerTaggingUrl, setGtmServerTaggingUrl] = useState("");
   const [isGtmOAuthLoading, setIsGtmOAuthLoading] = useState(false);
-  const [isGtmOAuthComplete, setIsGtmOAuthComplete] = useState(false);
+  const [isGtmOAuthComplete, setIsGtmOAuthComplete] = useState(
+    initialGtmConnect?.isGtmOAuthComplete ?? false
+  );
   const [gtmAccountOptions, setGtmAccountOptions] = useState<GtmAccountOption[]>([]);
   const [gtmContainerOptions, setGtmContainerOptions] = useState<GtmContainerOption[]>([]);
   const [gtmWebContainerOptions, setGtmWebContainerOptions] = useState<GtmContainerOption[]>([]);
@@ -372,6 +497,15 @@ export function AutoTagConfigureForm({
         setAdobeStep2Hydrated(true);
       }
       storeSchemaInSession(schemaDetails);
+      const deployAuditType =
+        defaultDeployOption === "gtm"
+          ? "gtm"
+          : defaultDeployOption === "websdk"
+            ? "aep_websdk"
+            : "adobe_launch";
+      if (isDeployConfigurationSaved(existingConfig, deployAuditType)) {
+        setConfigSaved(true);
+      }
     } catch (error) {
       // Only log unexpected errors (404s are handled gracefully by getAutotagByProject)
       if (error instanceof Error && !error.message.includes('404')) {
@@ -381,17 +515,33 @@ export function AutoTagConfigureForm({
     }
   };
 
+  const applyGtmOAuthResumeStep2 = (resume: ReturnType<typeof peekGtmOAuthResumeStep2>): boolean => {
+    if (!resume) return false
+    if (resume.client_id) setGtmClientId(resume.client_id)
+    if (resume.client_secret) setGtmClientSecret(resume.client_secret)
+    const oauthReturnSide = resume.gtm_deploy_side === "server" ? "server" : "client"
+    setDeployOption("gtm")
+    setGtmDeploySide(oauthReturnSide)
+    setDeployOptionTouched(true)
+    setGtmRefreshToken(resume.refresh_token)
+    setIsGtmOAuthComplete(true)
+    setToken(`mock_access_token_${Date.now()}`)
+    setStep(2)
+    onSetupPhaseChange?.("configuration")
+    return true
+  }
+
   /** After Google redirect: run after loadExistingConfiguration so DB hydrate does not wipe OAuth. */
-  const applyGtmOAuthReturnFromSession = () => {
+  const applyGtmOAuthReturnFromSession = (): boolean => {
     const raw = sessionStorage.getItem("gtm_oauth_pending_result");
-    if (!raw) return;
+    if (!raw) return false;
 
     let parsed: { project_id?: number; refresh_token?: string };
     try {
       parsed = JSON.parse(raw);
     } catch {
       sessionStorage.removeItem("gtm_oauth_pending_result");
-      return;
+      return false;
     }
 
     if (
@@ -399,10 +549,12 @@ export function AutoTagConfigureForm({
       parsed.project_id !== projectId ||
       !parsed.refresh_token
     ) {
-      return;
+      return false;
     }
 
     let oauthReturnSide: "client" | "server" = "client";
+    let resumeClientId = gtmClientId.trim();
+    let resumeClientSecret = gtmClientSecret.trim();
     const draftRaw = sessionStorage.getItem(GTM_OAUTH_DRAFT_CREDS_KEY);
     if (draftRaw) {
       try {
@@ -418,6 +570,8 @@ export function AutoTagConfigureForm({
           typeof draft.client_id === "string" &&
           typeof draft.client_secret === "string"
         ) {
+          resumeClientId = draft.client_id;
+          resumeClientSecret = draft.client_secret;
           setGtmClientId(draft.client_id);
           setGtmClientSecret(draft.client_secret);
           if (draft.gtm_deploy_side === "server" || draft.deploy_option === "gtm_server") {
@@ -431,28 +585,40 @@ export function AutoTagConfigureForm({
     }
 
     sessionStorage.removeItem("gtm_oauth_pending_result");
-    setDeployOption("gtm");
-    setGtmDeploySide(oauthReturnSide);
-    setDeployOptionTouched(true);
-    setGtmRefreshToken(parsed.refresh_token);
-    setIsGtmOAuthComplete(true);
-    setToken(`mock_access_token_${Date.now()}`);
-    setStep(2);
+    const resumePayload = {
+      project_id: projectId,
+      refresh_token: parsed.refresh_token,
+      client_id: resumeClientId || undefined,
+      client_secret: resumeClientSecret || undefined,
+      gtm_deploy_side: oauthReturnSide,
+    };
+    saveGtmOAuthResumeStep2(resumePayload);
+    applyGtmOAuthResumeStep2(resumePayload);
     toast({
       title: "Google Consent Completed",
-      description: "Opening Tag Configuration — enter account, container, and workspace details.",
+      description: "Choose your GTM account, container, and workspace — then save configuration.",
       variant: "default",
     });
+    return true;
+  };
+
+  const restoreGtmConnectStateAfterHydrate = (): boolean => {
+    if (applyGtmOAuthReturnFromSession()) return true
+    const resume = peekGtmOAuthResumeStep2(projectId)
+    if (resume && applyGtmOAuthResumeStep2(resume)) return true
+    return false
   };
 
   // Initialize form and clean up old data
   const initializeForm = async () => {
+    if (initInFlightRef.current) return
+    initInFlightRef.current = true
     try {
       setLoading(true);
       setAdobeStep2Hydrated(false);
       await prepareNewAutotagProject(projectId);
       await loadExistingConfiguration();
-      applyGtmOAuthReturnFromSession();
+      restoreGtmConnectStateAfterHydrate();
     } catch (error) {
       // Only show error toast for unexpected errors (not 404s from missing config)
       const isExpectedError = error instanceof Error && 
@@ -468,6 +634,7 @@ export function AutoTagConfigureForm({
       }
     } finally {
       setLoading(false);
+      initInFlightRef.current = false;
     }
   };
 
@@ -475,9 +642,35 @@ export function AutoTagConfigureForm({
     initializeForm();
   }, [projectId]);
 
+  useEffect(() => {
+    if (connectOnly && configSaved) {
+      onSetupPhaseChange?.("saved");
+      return;
+    }
+    if (
+      connectOnly &&
+      (hasGtmOAuthPendingForProject(projectId) || peekGtmOAuthResumeStep2(projectId))
+    ) {
+      onSetupPhaseChange?.("configuration");
+      return;
+    }
+    if (step >= 2 && isGtm(selectedAnalyticsTool) && gtmRefreshToken.trim()) {
+      onSetupPhaseChange?.("configuration");
+      return;
+    }
+    onSetupPhaseChange?.("credentials");
+  }, [
+    connectOnly,
+    configSaved,
+    step,
+    selectedAnalyticsTool,
+    gtmRefreshToken,
+    onSetupPhaseChange,
+    projectId,
+  ]);
+
   const fetchProject = async () => {
     try {
-      setLoading(true)
       const fetchedProject = await getProjectById(projectId)
       if (fetchedProject) {
         setProject(fetchedProject)
@@ -486,8 +679,6 @@ export function AutoTagConfigureForm({
       }
     } catch (err) {
       console.error("Failed to load project details.", err)
-    } finally {
-      setLoading(false)
     }
   }
 
@@ -877,6 +1068,9 @@ export function AutoTagConfigureForm({
     setIsGtmOAuthLoading(true);
     try {
       sessionStorage.removeItem("gtm_oauth_pending_result");
+      if (oauthAuditReturnUrl?.trim()) {
+        storeGtmOAuthAuditReturnUrl(oauthAuditReturnUrl.trim());
+      }
       sessionStorage.setItem("gtm_oauth_return_project_id", String(projectId));
       sessionStorage.setItem(
         GTM_OAUTH_DRAFT_CREDS_KEY,
@@ -957,6 +1151,7 @@ export function AutoTagConfigureForm({
             variant: "default",
           });
           setStep(2);
+          onSetupPhaseChange?.("configuration");
           return;
         }
 
@@ -994,6 +1189,7 @@ export function AutoTagConfigureForm({
           variant: "default",
         });
         setStep(2);
+        onSetupPhaseChange?.("configuration");
       } catch (error) {
         console.error("Error in step 1:", error);
         toast({
@@ -1263,7 +1459,9 @@ export function AutoTagConfigureForm({
     };
     
     sessionStorage.setItem('autotag_complete_session_data', JSON.stringify(completeSessionData));
+    clearGtmOAuthResumeStep2();
     setConfigSaved(true);
+    onConfigurationSaved?.();
   };
 
   // Helper function to build credentials object
@@ -1405,7 +1603,7 @@ export function AutoTagConfigureForm({
       if (isGtm(selectedAnalyticsTool)) {
         const triggerResp = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: getAuthRequestHeaders(),
           body: JSON.stringify({
             config_id: latestConfig.id,
             project_id: projectId,
@@ -1524,7 +1722,7 @@ export function AutoTagConfigureForm({
             </Card>
           )}
 
-          {project && (
+          {project && !connectOnly && (
             <Card className="w-full max-w-md border-t-2 border-t-primary/40 shadow-sm">
               <CardHeader className="space-y-0.5 px-4 py-3 pb-2">
                 <CardTitle className="text-base font-semibold">Integration:</CardTitle>
@@ -1627,6 +1825,9 @@ export function AutoTagConfigureForm({
                 ) : isGtm(selectedAnalyticsTool) ? (
                   // GTM fields
                   <>
+                    <p className="text-xs text-muted-foreground">
+                      Fields marked with <span className="text-red-500">*</span> are required.
+                    </p>
                     <div className="flex justify-end">
                       <div className="rounded-lg border bg-muted/30 px-3 py-2">
                         <div className="flex items-center gap-3">
@@ -1663,7 +1864,9 @@ export function AutoTagConfigureForm({
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <Label htmlFor="gtmClientId">Client ID</Label>
+                        <FormFieldLabel htmlFor="gtmClientId" required>
+                          Client ID
+                        </FormFieldLabel>
                         <Input
                           id="gtmClientId"
                           name="gtm_client_id"
@@ -1682,7 +1885,9 @@ export function AutoTagConfigureForm({
                         />
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmClientSecret">Client Secret</Label>
+                        <FormFieldLabel htmlFor="gtmClientSecret" required>
+                          Client Secret
+                        </FormFieldLabel>
                         <Input
                           id="gtmClientSecret"
                           name="gtm_client_secret"
@@ -1703,7 +1908,7 @@ export function AutoTagConfigureForm({
                       </div>
                     </div>
                     <div className="space-y-2">
-                      <Label>Google OAuth Consent</Label>
+                      <FormFieldLabel required>Google OAuth Consent</FormFieldLabel>
                       <div className="flex flex-col md:flex-row md:items-center gap-3">
                         <Button
                           type="button"
@@ -1793,6 +1998,9 @@ export function AutoTagConfigureForm({
               <CardContent className="space-y-4">
                 {isGtm(selectedAnalyticsTool) && (
                   <>
+                    <p className="text-xs text-muted-foreground">
+                      Fields marked with <span className="text-red-500">*</span> are required. Optional fields are labeled accordingly; provide workspace ID or workspace name (at least one).
+                    </p>
                     {gtmListError && (
                       <p className="text-sm text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
                         {gtmListError}
@@ -1800,7 +2008,9 @@ export function AutoTagConfigureForm({
                     )}
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                       <div className="space-y-2">
-                        <Label htmlFor="gtmAccountSelect">GTM account</Label>
+                        <FormFieldLabel htmlFor="gtmAccountSelect" required>
+                          GTM account
+                        </FormFieldLabel>
                         <Select
                           value={gtmAccountId || undefined}
                           onValueChange={(v) => {
@@ -1843,7 +2053,9 @@ export function AutoTagConfigureForm({
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmContainerSelect">GTM container</Label>
+                        <FormFieldLabel htmlFor="gtmContainerSelect" required>
+                          GTM container
+                        </FormFieldLabel>
                         <Select
                           value={gtmContainerId || undefined}
                           onValueChange={setGtmContainerId}
@@ -1877,15 +2089,15 @@ export function AutoTagConfigureForm({
                           </SelectContent>
                         </Select>
                         <p className="text-xs text-muted-foreground">
-                          Container numeric ID is set when you choose a row (name and public ID shown).
+                          Required unless you provide a container name below. Container numeric ID is set when you choose a row (name and public ID shown).
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmContainerName">
+                        <FormFieldLabel htmlFor="gtmContainerName" optional>
                           {gtmDeployType === "server"
                             ? "Create server GTM container (by name)"
                             : "Or create web container by name"}
-                        </Label>
+                        </FormFieldLabel>
                         <Input
                           id="gtmContainerName"
                           placeholder={
@@ -1898,25 +2110,31 @@ export function AutoTagConfigureForm({
                         />
                         <p className="text-xs text-muted-foreground">
                           {gtmDeployType === "server"
-                            ? "Optional. If you do not pick a server container above, this name is used to find or create the server-side GTM container."
-                            : "Optional. If container is not selected, this name will be used to reuse or create a web GTM container."}
+                            ? "If you do not pick a server container above, this name is used to find or create the server-side GTM container."
+                            : "If container is not selected above, this name will be used to reuse or create a web GTM container."}
                         </p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmWorkspaceId">Workspace ID (Use Existing)</Label>
+                        <FormFieldLabel htmlFor="gtmWorkspaceId" optional>
+                          Workspace ID (Use Existing)
+                        </FormFieldLabel>
                         <Input id="gtmWorkspaceId" placeholder="Enter Existing GTM Workspace ID" value={gtmWorkspaceId} onChange={(e) => setGtmWorkspaceId(e.target.value)} />
-                        <p className="text-xs text-muted-foreground">If provided, this workspace ID will be used directly.</p>
+                        <p className="text-xs text-muted-foreground">Required if workspace name is not provided. If provided, this workspace ID will be used directly.</p>
                       </div>
                       <div className="space-y-2">
-                        <Label htmlFor="gtmWorkspaceName">Workspace Name</Label>
+                        <FormFieldLabel htmlFor="gtmWorkspaceName" optional>
+                          Workspace Name
+                        </FormFieldLabel>
                         <Input id="gtmWorkspaceName" placeholder="Enter GTM Workspace Name (for create/reuse)" value={gtmWorkspaceName} onChange={(e) => setGtmWorkspaceName(e.target.value)} />
-                        <p className="text-xs text-muted-foreground">Used only when workspace ID is not provided.</p>
+                        <p className="text-xs text-muted-foreground">Required if workspace ID is not provided. Used to create or reuse a workspace.</p>
                       </div>
                     </div>
                     {gtmDeployType === "server" && (
                       <div className="space-y-4">
                         <div className="space-y-2">
-                          <Label htmlFor="gtmWebContainerSelect">Client-side (web) container for server client</Label>
+                          <FormFieldLabel htmlFor="gtmWebContainerSelect" required>
+                            Client-side (web) container for server client
+                          </FormFieldLabel>
                           <Select
                             value={gtmWebContainerPublicId || undefined}
                             onValueChange={(v) => setGtmWebContainerPublicId(v)}
@@ -1959,7 +2177,9 @@ export function AutoTagConfigureForm({
                           Server GTM client is created or updated at save/deploy using the Tag Manager clients API with your selected web container allowed to load scripts from the tagging server.
                         </p>
                         <div className="space-y-2">
-                          <Label htmlFor="gtmServerTaggingUrl">Server container URL (tagging server)</Label>
+                          <FormFieldLabel htmlFor="gtmServerTaggingUrl" optional>
+                            Server container URL (tagging server)
+                          </FormFieldLabel>
                           <Input
                             id="gtmServerTaggingUrl"
                             type="url"
@@ -1968,13 +2188,15 @@ export function AutoTagConfigureForm({
                             onChange={(e) => setGtmServerTaggingUrl(e.target.value)}
                           />
                           <p className="text-xs text-muted-foreground">
-                            Optional. Sent to GTM as taggingServerUrls on this server container (same as Container settings in the GTM UI). Use your sGTM endpoint; must include https:// or http:// and a host.
+                            Sent to GTM as taggingServerUrls on this server container (same as Container settings in the GTM UI). Use your sGTM endpoint; must include https:// or http:// and a host.
                           </p>
                         </div>
                       </div>
                     )}
                     <div className="space-y-2">
-                      <Label htmlFor="gtmMeasurementId">Measurement ID</Label>
+                      <FormFieldLabel htmlFor="gtmMeasurementId" required>
+                        Measurement ID
+                      </FormFieldLabel>
                       <Input id="gtmMeasurementId" placeholder="G-XXXXXXXXXX" value={gtmMeasurementId} onChange={(e) => setGtmMeasurementId(e.target.value)} required />
                       <p className="text-xs text-muted-foreground">
                         GA4 measurement ID in the form G- followed by letters and digits. Required for GA4 event tags created in this workspace.
@@ -2248,7 +2470,15 @@ export function AutoTagConfigureForm({
                 <div className="flex items-center space-x-2">
                   <div className="w-2 h-2 bg-green-500 rounded-full"></div>
                   <p className="text-sm text-green-700 font-medium">
-                     Configuration saved successfully! You can now implement Deploy.
+                    {connectOnly
+                      ? `${deployPlatformLabel(
+                          deployOption === "gtm"
+                            ? "gtm"
+                            : deployOption === "websdk"
+                              ? "aep_websdk"
+                              : "adobe_launch"
+                        )} configuration saved. Auto Heal is now enabled.`
+                      : "Configuration saved successfully! You can now implement Deploy."}
                   </p>
                 </div>
               </CardContent>
@@ -2289,7 +2519,7 @@ export function AutoTagConfigureForm({
                         <Database className="w-4 h-4 ml-2" />
                       </Button>
                     )}
-                    {configSaved && (
+                    {configSaved && !connectOnly && (
                       <Button 
                         type="button"
                         onClick={handleProcessConfiguration}
@@ -2320,7 +2550,7 @@ export function AutoTagConfigureForm({
               ) : (
                 // Step 2: Shown for Adobe/GTM (Tealium skips this)
                 <>
-                  {!configSaved && (
+                  {(!configSaved || connectOnly) && (
                     <Button 
                       type="button" 
                       variant="outline"
@@ -2349,7 +2579,7 @@ export function AutoTagConfigureForm({
                       <Database className="w-4 h-4 ml-2" />
                     </Button>
                   )}
-                  {configSaved && (
+                  {configSaved && !connectOnly && (
                     <Button 
                       type="button"
                       onClick={handleProcessConfiguration}

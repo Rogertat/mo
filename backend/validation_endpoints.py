@@ -5,7 +5,7 @@ Contains all validation-related FastAPI endpoints
 
 import logging
 import threading
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 logger = logging.getLogger(__name__)
 from pydantic import BaseModel
@@ -29,9 +29,14 @@ else:
 
 try:
     # Reuse the same DB settings the backend uses everywhere else
-    from database import MYSQL_CONFIG
+    from database import MYSQL_CONFIG, get_db
 except Exception:
     MYSQL_CONFIG = None  # type: ignore[assignment]
+    get_db = None  # type: ignore[assignment]
+
+from jwt_auth import get_optional_current_user
+from models import UserDB
+from services.activity_log_service import log_activity
 
 _VALIDATION_REDIS_KEY = "xdr:validate_sync:lock"
 _VALIDATION_REDIS_TTL_SEC = 7200
@@ -669,7 +674,11 @@ async def validation_abort_request():
 
 
 @router.post("/validate-sync", response_model=ValidationResponse)
-async def validate_synchronous(request: ValidationRequest):
+async def validate_synchronous(
+    request: ValidationRequest,
+    db=Depends(get_db),
+    current_user: Optional[UserDB] = Depends(get_optional_current_user),
+):
     """
     Synchronous validation that replicates exact main.py behavior
     """
@@ -680,6 +689,10 @@ async def validate_synchronous(request: ValidationRequest):
             detail="A validation run is already in progress. Wait for it to finish before starting another.",
         )
     local_acquired = False
+    validation_started = False
+    project_id = None
+    url = None
+    validation_type = "adobe"
     try:
         if not _begin_validation_run():
             logger.warning("validate-sync rejected: validation already in progress")
@@ -715,6 +728,22 @@ async def validate_synchronous(request: ValidationRequest):
             validation_type = (vt_str or "adobe").strip().lower()
         print(f"INFO: Running in {'headless' if headless_mode else 'visible'} mode")
         print(f"INFO: Validation type: {validation_type}")
+
+        if current_user is not None:
+            log_activity(
+                db,
+                actor=current_user,
+                category="validate",
+                action="VALIDATION_START",
+            description=f"Started validation for project {project_id or 'unknown'}",
+            details={
+                "project_id": project_id,
+                "website_url": url,
+                "validation_type": validation_type,
+                "headless": headless_mode,
+            },
+            )
+        validation_started = current_user is not None
 
         # Initialize services based on validation_type
         if validation_type == "gtm":
@@ -783,18 +812,88 @@ async def validate_synchronous(request: ValidationRequest):
         print(f"   - output/{ERROR_LOG_FILENAME}")
         print(f"   - output/{SUMMARY_REPORT_FILENAME}")
 
-        return _build_validation_response(
+        response = _build_validation_response(
             events_data, project_title, project_domain_url,
             total_pages, scanned_pages, failed_pages, passed_pages, execution_time
         )
-    except HTTPException:
+        if current_user is not None:
+            log_activity(
+                db,
+                actor=current_user,
+                category="validate",
+                action="VALIDATION_COMPLETE",
+            description=f"Completed validation for project {project_id or 'unknown'}",
+            details={
+                "project_id": project_id,
+                "website_url": url,
+                "validation_type": validation_type,
+                "total_pages": total_pages,
+                "scanned_pages": scanned_pages,
+                "failed_pages": failed_pages,
+                "passed_pages": passed_pages,
+                "execution_time": execution_time,
+            },
+            )
+        return response
+    except HTTPException as http_exc:
+        if validation_started and current_user is not None:
+            try:
+                log_activity(
+                    db,
+                    actor=current_user,
+                    category="validate",
+                    action="VALIDATION_FAILED",
+                    description=f"Validation failed for project {project_id or 'unknown'}",
+                    details={
+                        "project_id": project_id,
+                        "website_url": url,
+                        "validation_type": validation_type,
+                        "error": str(getattr(http_exc, "detail", http_exc)),
+                    },
+                )
+            except Exception:
+                pass
         raise
     except ValidationCancelledError:
         logger.info("validate-sync: cancelled by user")
         log_capture.add_log("INFO: Validation stopped by user (abort).")
+        if validation_started and current_user is not None:
+            try:
+                log_activity(
+                    db,
+                    actor=current_user,
+                    category="validate",
+                    action="VALIDATION_FAILED",
+                    description=f"Validation cancelled for project {project_id or 'unknown'}",
+                    details={
+                        "project_id": project_id,
+                        "website_url": url,
+                        "validation_type": validation_type,
+                        "error": "Validation cancelled by user",
+                    },
+                )
+            except Exception:
+                pass
         raise HTTPException(status_code=400, detail="Validation cancelled by user")
     except Exception as e:
         logging.error(f"Validation failed: {str(e)}")
+        if validation_started and current_user is not None:
+            try:
+                log_activity(
+                    db,
+                    actor=current_user,
+                    category="validate",
+                    action="VALIDATION_FAILED",
+                    description=f"Validation failed for project {project_id or 'unknown'}",
+                    details={
+                        "project_id": project_id,
+                        "website_url": url,
+                        "validation_type": validation_type,
+                        "error": str(e),
+                    },
+                )
+            except Exception:
+                pass
         raise HTTPException(status_code=500, detail=str(e))
     finally:
         if local_acquired:
@@ -890,8 +989,10 @@ async def _perform_auto_validation(project_id, website_url, db_connected):
             validation_type=vtype,
         )
 
-        # Run validation
-        await validate_synchronous(validation_request)
+        from database import get_db_session
+
+        with get_db_session() as auto_db:
+            await validate_synchronous(validation_request, auto_db, None)
         logger.info("AUTO-VALIDATION: Validation completed successfully")
         
         # Add small delay to ensure files are fully written to disk
@@ -1055,7 +1156,9 @@ async def validate_custom_config(
     project_id: int,
     website_url: str,
     headless: bool = False,
-    validation_type: str = "adobe"
+    validation_type: str = "adobe",
+    db=Depends(get_db),
+    current_user: Optional[UserDB] = Depends(get_optional_current_user),
 ):
     """
     Custom validation with specific parameters.
@@ -1067,11 +1170,15 @@ async def validate_custom_config(
         headless=headless,
         validation_type=validation_type.strip().lower()
     )
-    return await validate_synchronous(request)
+    return await validate_synchronous(request, db, current_user)
 
 
 @router.post("/validate-gtm")
-async def validate_gtm(request: ValidationRequest):
+async def validate_gtm(
+    request: ValidationRequest,
+    db=Depends(get_db),
+    current_user: Optional[UserDB] = Depends(get_optional_current_user),
+):
     """GTM/GA4 validation; same JSON body as validate-sync (client sends POST body, not query)."""
     url = normalize_website_url(request.website_url) if request.website_url else None
     merged = ValidationRequest(
@@ -1081,7 +1188,7 @@ async def validate_gtm(request: ValidationRequest):
         validation_type="gtm",
     )
     logger.info("validate-gtm: project_id=%s website_url=%s", merged.project_id, merged.website_url)
-    return await validate_synchronous(merged)
+    return await validate_synchronous(merged, db, current_user)
 
 @router.get("/download/{filename}")
 async def download_file(filename: str):
@@ -1164,7 +1271,9 @@ async def validate_batch(
     urls: List[str],
     project_id: int,
     headless: bool = False,
-    validation_type: str = "adobe"
+    validation_type: str = "adobe",
+    db=Depends(get_db),
+    current_user: Optional[UserDB] = Depends(get_optional_current_user),
 ):
     """
     Batch validation for multiple URLs.
@@ -1181,7 +1290,7 @@ async def validate_batch(
                 validation_type=vtype
             )
             
-            result = await validate_synchronous(request)
+            result = await validate_synchronous(request, db, current_user)
             results.append({
                 "url": url,
                 "status": "success",

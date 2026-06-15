@@ -1,0 +1,376 @@
+import { saveProjectCompleteDetailsAction } from "@/app/actions"
+import {
+  getGoalNamesFromAuditCategories,
+  metricMatchesAuditIssueTypes,
+} from "@/lib/constants/audit-to-goal-mapping"
+import { getKpiRelationships } from "@/app/actions"
+import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
+import { ProjectsApi } from "@/lib/api/projects-api"
+import { API_CONFIG, getAuthRequestHeaders } from "@/lib/api-config"
+import {
+  getAutotagByProject,
+  triggerDynamicImplementation,
+  updateConfigDirect,
+} from "@/lib/api/autotag-api"
+import {
+  buildDeployCredentials,
+  buildDeployXdrConfig,
+} from "@/lib/audit-deploy-credentials"
+import {
+  normalizeDeployAuditType,
+  parseAutotagSchema,
+} from "@/lib/audit-deploy-connection"
+
+type KpiRelationshipData = {
+  kpis: Array<{ kpi_id: number; kpi_name: string }>
+  metrics: Array<{
+    metric_id: number
+    metric_name: string
+    kpi_id: number
+    events: Array<{
+      id: number
+      name: string
+      event_scope?: string
+      event_trigger_type?: string
+      datalayer_path?: string[]
+      datalayer_event_name?: string
+      aep_xdm_path?: string | null
+    }>
+  }>
+  dimensions: Array<{
+    dimension_id: number
+    dimension_name: string
+    kpi_id: number
+    evars: Array<{ id: number; name: string; datalayer_path?: string[] }>
+    properties: Array<{ id: number; name: string }>
+  }>
+}
+
+function createKpiDetails(
+  kpiId: number,
+  kpis: Kpi[],
+  kpiRelationships: Record<number, KpiRelationshipData>,
+  issueTypes: string[]
+) {
+  const kpi = kpis.find((k) => k.kpi_id === kpiId)
+  const relationships = kpiRelationships[kpiId]
+  if (!kpi || !relationships) return null
+
+  const kpiName = String(kpi.kpi_name || "")
+  const metrics =
+    relationships.metrics
+      ?.filter((m) => m.kpi_id === kpiId)
+      .filter(
+        (m) =>
+          metricMatchesAuditIssueTypes(m.metric_name, issueTypes) ||
+          metricMatchesAuditIssueTypes(kpiName, issueTypes)
+      )
+      .map((m) => ({
+        metric_id: m.metric_id,
+        metric_name: m.metric_name,
+        events: (m.events || []).map((e) => ({
+          event_id: e.id,
+          event_name: e.name,
+          event_scope: e.event_scope || "Global",
+          event_trigger_type: e.event_trigger_type || "Pageload",
+          datalayer_path: e.datalayer_path || [],
+          datalayer_event_name: e.datalayer_event_name,
+          aep_xdm_path: e.aep_xdm_path ?? undefined,
+        })),
+      })) || []
+
+  if (metrics.length === 0) return null
+
+  const dimensions =
+    relationships.dimensions
+      ?.filter((d) => d.kpi_id === kpiId)
+      .map((d) => ({
+        dimension_id: d.dimension_id,
+        dimension_name: d.dimension_name,
+        evars: (d.evars || []).map((ev) => ({
+          evar_id: ev.id,
+          evar_name: ev.name,
+          data_layer_path: ev.datalayer_path || [],
+        })),
+        properties: (d.properties || []).map((p) => ({
+          property_id: p.id,
+          property_name: p.name,
+        })),
+      })) || []
+
+  return {
+    kpi_id: kpi.kpi_id,
+    kpi_name: kpi.kpi_name,
+    metrics,
+    dimensions,
+  }
+}
+
+function processKpiCategoriesForGoal(
+  categories: Record<number, number[]>,
+  goalId: number,
+  kpiCategories: KpiCategory[],
+  kpis: Kpi[],
+  kpiRelationships: Record<number, KpiRelationshipData>,
+  issueTypes: string[]
+) {
+  return Object.entries(categories)
+    .map(([categoryIdStr, kpiIds]) => {
+      const categoryId = Number.parseInt(categoryIdStr, 10)
+      const category = kpiCategories.find(
+        (c) => c.kpi_category_id === categoryId && c.associated_goal_id === goalId
+      )
+      const kpiDetails = kpiIds
+        .map((kpiId) => createKpiDetails(kpiId, kpis, kpiRelationships, issueTypes))
+        .filter(Boolean)
+
+      if (!category || kpiDetails.length === 0) return null
+
+      return {
+        kpi_category_id: category.kpi_category_id,
+        kpi_category_name: category.kpi_category_name,
+        kpis: kpiDetails,
+      }
+    })
+    .filter(Boolean)
+}
+
+export async function runAuditAutoHealDeploy(
+  projectId: number,
+  auditCategories: string[],
+  issueTypes: string[] = [],
+  auditType?: string | null,
+  options?: { deployAllGoals?: boolean; rowKeys?: string[] }
+): Promise<{ implementationId: string; configId: number }> {
+  const deployPlatform = normalizeDeployAuditType(auditType)
+  const project = await ProjectsApi.getProjectById(projectId)
+  const industryId = project.project_industry_id
+  if (!industryId) {
+    throw new Error("Project industry is required to auto-select goals for Auto Heal.")
+  }
+
+  const goalNames = getGoalNamesFromAuditCategories(auditCategories)
+  if (goalNames.length === 0) {
+    throw new Error("No goals mapped for the selected audit categories.")
+  }
+
+  const industryGoals = await KpiApi.getGoals(industryId)
+  const matchingGoals = industryGoals.filter((g) =>
+    goalNames.includes(g.name || g.goal_name)
+  )
+  if (matchingGoals.length === 0) {
+    throw new Error("No matching industry goals found for the selected audit issues.")
+  }
+
+  const matchingGoalIds = matchingGoals.map((g) => g.id)
+  const { categories: kpiCategories } = await KpiApi.getKpiCategoriesByGoal(matchingGoalIds)
+  const visibleCategories = kpiCategories.filter((cat) =>
+    matchingGoalIds.includes(cat.associated_goal_id)
+  )
+  if (visibleCategories.length === 0) {
+    throw new Error("No KPI categories found for the mapped goals.")
+  }
+
+  const categoryIds = visibleCategories.map((c) => c.kpi_category_id)
+  const kpis = await KpiApi.getKpisByCategory(categoryIds, matchingGoalIds)
+  const visibleKpis = kpis.filter((kpi) =>
+    visibleCategories.some(
+      (cat) =>
+        cat.kpi_category_id === kpi.kpi_category_id &&
+        cat.associated_goal_id === kpi.kpi_goal_id
+    )
+  )
+  if (visibleKpis.length === 0) {
+    throw new Error("No KPIs found for the mapped goals.")
+  }
+
+  const kpiIds = visibleKpis.map((k) => k.kpi_id)
+  const relationshipsResponse = await getKpiRelationships(kpiIds)
+  const kpiRelationships: Record<number, KpiRelationshipData> = {}
+  kpiIds.forEach((kpiId) => {
+    kpiRelationships[kpiId] = relationshipsResponse as KpiRelationshipData
+  })
+
+  const groupedByGoal: Record<number, Record<number, number[]>> = {}
+  visibleKpis.forEach((kpi) => {
+    const category = visibleCategories.find(
+      (cat) =>
+        cat.kpi_category_id === kpi.kpi_category_id &&
+        cat.associated_goal_id === kpi.kpi_goal_id
+    )
+    if (!category) return
+    const goalId = category.associated_goal_id
+    const categoryId = category.kpi_category_id
+    if (!groupedByGoal[goalId]) groupedByGoal[goalId] = {}
+    if (!groupedByGoal[goalId][categoryId]) groupedByGoal[goalId][categoryId] = []
+    groupedByGoal[goalId][categoryId].push(kpi.kpi_id)
+  })
+
+  const goalDetails = Object.entries(groupedByGoal)
+    .map(([goalIdStr, categories]) => {
+      const goalId = Number.parseInt(goalIdStr, 10)
+      const goal = matchingGoals.find((g) => g.id === goalId)
+      const kpi_categories = processKpiCategoriesForGoal(
+        categories,
+        goalId,
+        visibleCategories,
+        visibleKpis,
+        kpiRelationships,
+        issueTypes
+      )
+      if (!goal || kpi_categories.length === 0) return null
+      return {
+        goal_id: goal.id,
+        goal_name: goal.name || goal.goal_name,
+        kpi_categories,
+      }
+    })
+    .filter(Boolean)
+
+  if (goalDetails.length === 0) {
+    throw new Error(
+      issueTypes.length
+        ? `No deployable metrics found for issue type(s): ${issueTypes.join(", ")}.`
+        : "No deployable goals found for the selected audit categories."
+    )
+  }
+
+  const saveResult = await saveProjectCompleteDetailsAction(projectId, {
+    project_title: project.title || project.project_name || `Project ${projectId}`,
+    goals: goalDetails,
+  })
+  if (!saveResult.success) {
+    throw new Error(saveResult.message || "Failed to save goals for Auto Heal.")
+  }
+
+  const autotagRes = await getAutotagByProject(projectId)
+  const latestConfig = autotagRes?.configurations?.[0]
+  if (!latestConfig?.id) {
+    const label =
+      deployPlatform === "gtm"
+        ? "GTM"
+        : deployPlatform === "aep_websdk"
+          ? "AEP Web SDK"
+          : "Adobe Launch"
+    throw new Error(`${label} configuration not found. Connect ${label} before Auto Heal.`)
+  }
+
+  if (deployPlatform === "gtm") {
+    const triggerResp = await fetch(
+      `${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`,
+      {
+        method: "POST",
+        headers: getAuthRequestHeaders(),
+        body: JSON.stringify({
+          config_id: latestConfig.id,
+          project_id: projectId,
+          issue_types: issueTypes,
+          categories: auditCategories,
+          deploy_all_goals: options?.deployAllGoals === true,
+          row_keys: options?.rowKeys || [],
+        }),
+      }
+    )
+
+    if (!triggerResp.ok) {
+      const errorData = await triggerResp.json().catch(() => ({}))
+      throw new Error(
+        (errorData as { detail?: string }).detail ||
+          `Failed to start GTM deploy: ${triggerResp.status}`
+      )
+    }
+
+    const triggerData = await triggerResp.json()
+    const implementationId = String(triggerData.implementation_id || "")
+    if (!implementationId) {
+      throw new Error("GTM deploy started but no implementation id was returned.")
+    }
+
+    return {
+      implementationId,
+      configId: Number(latestConfig.id),
+    }
+  }
+
+  const schemaDetails = parseAutotagSchema(autotagRes) || {}
+  const projectDetails =
+    (latestConfig.auto_tag_project_details as Record<string, unknown>) || {}
+  const credentials = buildDeployCredentials(schemaDetails)
+  const xdrConfig = buildDeployXdrConfig(projectDetails, projectId, {
+    title: project.title || project.project_name,
+    domain: project.project_domain_url,
+    platform: project.project_platform,
+  })
+
+  const sandboxName = String(
+    schemaDetails.x_sandbox_name || schemaDetails.sandbox_name || ""
+  ).trim()
+
+  await updateConfigDirect({
+    credentials,
+    xdr_config: {
+      ...xdrConfig,
+      project_details: null,
+      x_sandbox_name: sandboxName,
+    },
+  })
+
+  const isWebSdk = deployPlatform === "aep_websdk"
+  const dynamicResult = await triggerDynamicImplementation({
+    xdr_config: xdrConfig,
+    credentials,
+    config_structure: "auto",
+    credentials_structure: "auto",
+    report_suite_dev: isWebSdk ? "" : String(schemaDetails.report_suite_dev || ""),
+    report_suite_staging: isWebSdk
+      ? ""
+      : String(schemaDetails.report_suite_staging || ""),
+    report_suite_prod: isWebSdk ? "" : String(schemaDetails.report_suite_prod || ""),
+  })
+
+  const implementationId = String(dynamicResult.implementation_id || "")
+  if (!implementationId) {
+    throw new Error("Deploy started but no implementation id was returned.")
+  }
+
+  return {
+    implementationId,
+    configId: Number(latestConfig.id),
+  }
+}
+
+export type GtmRollbackResult = {
+  status?: string
+  gtm_rollback_status?: string
+  db_save_status?: string
+  warning?: string
+  message?: string
+}
+
+export async function rollbackGtmAutoHealDeploy(
+  projectId: number,
+  configId: number,
+  implementationId: string,
+  options?: { includeBase?: boolean }
+): Promise<GtmRollbackResult> {
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/gtm/rollback`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      project_id: projectId,
+      config_id: configId,
+      implementation_id: implementationId,
+      include_base: options?.includeBase === true,
+    }),
+  })
+
+  const data = (await response.json().catch(() => ({}))) as GtmRollbackResult & {
+    detail?: string
+  }
+
+  if (!response.ok) {
+    throw new Error(data.detail || data.message || `Failed to roll back GTM deploy: ${response.status}`)
+  }
+
+  return data
+}
