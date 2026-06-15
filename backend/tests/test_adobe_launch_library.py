@@ -7,6 +7,7 @@ from fastapi import HTTPException
 from autotag_main import (
     AdobeCredentials,
     AutotagService,
+    _is_pageload_trigger,
     collect_deploy_run_resource_ids,
     extract_launch_build_artifact_url,
     extract_launch_build_failure_details,
@@ -308,7 +309,7 @@ def test_launch_resource_has_pending_publish_changes_skips_clean_head_with_revis
     )
 
 
-def test_prepare_launch_resources_for_library_includes_extension_dependencies():
+def test_prepare_launch_resources_for_library_omits_upstream_extension_dependencies():
     service = AutotagService()
     credentials = AdobeCredentials(
         client_secret="secret",
@@ -442,9 +443,87 @@ def test_prepare_launch_resources_for_library_includes_extension_dependencies():
     assert prepared == {
         "rules": ["RL1_REV1"],
         "data_elements": ["DE1_REV1"],
-        "extensions": ["EX_UPSTREAM"],
+        "extensions": [],
     }
     assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
+
+
+def test_prepare_launch_resources_for_library_includes_extension_with_pending_changes():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_working_copy(_token, _creds, resource_type, resource_id):
+        if resource_type == "extensions" and resource_id == "EX_DIRTY":
+            return {
+                "id": resource_id,
+                "type": "extensions",
+                "attributes": {
+                    "name": "Adobe Analytics",
+                    "dirty": True,
+                    "revision_number": 1,
+                },
+            }
+        return {
+            "id": resource_id,
+            "type": resource_type,
+            "attributes": {
+                "name": "Heal Rule",
+                "dirty": True,
+                "revision_number": 0,
+            },
+            "relationships": {
+                "origin": {"data": {"id": resource_id, "type": resource_type}},
+                "extension": {"data": {"id": "EX_DIRTY", "type": "extensions"}},
+            },
+        }
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        return {"data": await fake_working_copy(_token, _creds, resource_type, resource_id)}
+
+    async def fake_list_revisions(_token, _creds, resource_type, resource_id):
+        return []
+
+    async def fake_revise(_token, _creds, resource_type, resource_id):
+        return f"{resource_id}_REV1"
+
+    async def fake_resolve_revision(_token, _creds, resource_type, resource_id):
+        return f"{resource_id}_REV2"
+
+    async def fake_components(_token, _creds, _rule_id):
+        return [
+            {
+                "id": "RC1",
+                "relationships": {
+                    "extension": {"data": {"id": "EX_DIRTY", "type": "extensions"}}
+                },
+            }
+        ]
+
+    service._launch_resource_working_copy = fake_working_copy  # type: ignore[method-assign]
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+    service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
+    service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
+    service.resolve_launch_library_revision_id = fake_resolve_revision  # type: ignore[method-assign]
+    service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
+
+    prepared = asyncio.run(
+        service.prepare_launch_resources_for_library(
+            "token",
+            credentials,
+            {"rules": ["RL1"], "data_elements": [], "extensions": []},
+        )
+    )
+    assert prepared == {
+        "rules": ["RL1_REV1"],
+        "data_elements": [],
+        "extensions": ["EX_DIRTY_REV2"],
+    }
 
 
 def test_publish_launch_library_to_staging_skips_when_no_publishable_changes():
@@ -1157,4 +1236,79 @@ def test_release_launch_environment_unassigns_submitted_library():
     assert displaced == "LB_OLD"
     assert transitions == ["reject", "develop"]
     assert removed == [("LB_OLD", "EN_STG")]
+
+
+def _minimal_form_xdr_config(*, event_trigger_type: str = "Page Load") -> dict:
+    return {
+        "goals": [
+            {
+                "goal_name": "Form tracking",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Conversion",
+                        "kpis": [
+                            {
+                                "kpi_name": "Form KPI",
+                                "dimensions": [
+                                    {
+                                        "dimension_name": "Form Name",
+                                        "evars": [
+                                            {
+                                                "evar_name": "eVar40",
+                                                "data_layer_path": [],
+                                            }
+                                        ],
+                                    }
+                                ],
+                                "metrics": [
+                                    {
+                                        "metric_id": 5,
+                                        "metric_name": "Abandonment",
+                                        "events": [
+                                            {
+                                                "event_id": 5,
+                                                "event_name": "event44",
+                                                "event_scope": "Multiple",
+                                                "event_trigger_type": event_trigger_type,
+                                                "datalayer_event_name": "formAbandonment",
+                                            }
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ],
+    }
+
+
+@pytest.mark.parametrize(
+    "trigger_type",
+    ["Pageload", "Page Load", "page-load", "PAGE_LOAD"],
+)
+def test_is_pageload_trigger_accepts_common_labels(trigger_type):
+    assert _is_pageload_trigger(trigger_type) is True
+
+
+def test_is_pageload_trigger_rejects_non_page_load():
+    assert _is_pageload_trigger("Non-Page Load") is False
+
+
+def test_extract_data_elements_uses_default_path_for_empty_form_name():
+    service = AutotagService()
+    elements = service.extract_data_elements(_minimal_form_xdr_config())
+    evar40 = [element for element in elements if element.get("evar_name") == "eVar40"]
+    assert len(evar40) == 1
+    assert evar40[0]["path"] == "form.name"
+
+
+def test_extract_rules_normalizes_page_load_trigger_type():
+    service = AutotagService()
+    rules = service.extract_rules(_minimal_form_xdr_config(event_trigger_type="Page Load"))
+    assert len(rules) == 1
+    assert rules[0]["trigger_type"] == "pageload"
+    assert rules[0]["rule_type"] == "page_load"
+    assert rules[0]["beacon_type"] == "page"
 

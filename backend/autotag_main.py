@@ -23,6 +23,7 @@ from sqlmodel import Session
 from database import DatabaseSessionManager
 from models import AutotagConfigureDB
 from env_defaults import env_aep_sandbox_name
+from services.gtm_deploy_catalog import coerce_first_path, _normalize_datalayer_path
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -748,6 +749,12 @@ class ImplementationProgress(BaseModel):
 # The in-memory storage will be removed as it's the source of the multi-worker issue.
 # implementations: Dict[str, ImplementationProgress] = {}
 
+def _is_pageload_trigger(trigger_type: Any) -> bool:
+    """Return True for Pageload / Page Load / page-load style trigger labels."""
+    normalized = re.sub(r"[\s_-]+", "", str(trigger_type or "").strip().lower())
+    return normalized == "pageload"
+
+
 # ===========================
 # AUTOTAG SERVICE CLASS
 # ===========================
@@ -922,7 +929,14 @@ class AutotagService:
                                 if evar_scope != "Global":
                                     break
                             
-                            data_layer_paths = evar.get('data_layer_path', []) # Get the path, default to empty list
+                            raw_path = coerce_first_path(
+                                evar.get("data_layer_path") or evar.get("datalayer_path")
+                            )
+                            resolved_path = _normalize_datalayer_path(
+                                raw_path,
+                                dimension_name=dimension_name or "",
+                            )
+                            data_layer_paths = [resolved_path] if resolved_path else []
                             
                             for path in data_layer_paths:
                                 element_name = self.generate_data_element_name(dimension_name, evar_scope, counter)
@@ -1001,7 +1015,7 @@ class AutotagService:
                             event_key = event_datalayer_name # event_key will now be exactly datalayer_event_name or an empty string
 
                             # Determine rule type and settings based on trigger type
-                            if trigger_type.lower() == 'pageload':
+                            if _is_pageload_trigger(trigger_type):
                                 rule_type = 'page_load'
                                 beacon_type = 'page'
                                 link_settings = {}
@@ -1032,7 +1046,11 @@ class AutotagService:
                             rules.append({
                                 "name": rule_name,
                                 "event_scope": event_scope,
-                                "trigger_type": trigger_type.lower(),
+                                "trigger_type": (
+                                    "pageload"
+                                    if _is_pageload_trigger(trigger_type)
+                                    else trigger_type.lower().strip()
+                                ),
                                 "metric_name": metric_name,
                                 "event_name": event_rule_name,
                                 "event_key": event_key, # This will be the datalayer_event_name or an empty string
@@ -2497,7 +2515,7 @@ class AutotagService:
             evar_settings["events"] = [{"name": event_display_name}]
         
         # Add page name for page load rules
-        if rule["trigger_type"] == "pageload":
+        if _is_pageload_trigger(rule["trigger_type"]):
             evar_settings["pageName"] = f"{rule['metric_name']} Page"
         
         # Action payload for set variables action
@@ -2537,7 +2555,7 @@ class AutotagService:
         logger.info(f"Full rule object for action determination: {json.dumps(rule, indent=2)}")
 
         # Determine actions based on trigger type
-        if rule["trigger_type"] == "pageload":
+        if _is_pageload_trigger(rule["trigger_type"]):
             # Create append to list action for page load rules
             append_list_payload = {
                 "data": {
@@ -3274,14 +3292,42 @@ class AutotagService:
 
         extensions_to_include: set[str] = set()
         if prepared["rules"] or prepared["data_elements"]:
-            extensions_to_include.update(
-                await self.collect_launch_resource_extension_dependency_ids(
+            dependency_ids = await self.collect_launch_resource_extension_dependency_ids(
+                access_token,
+                credentials,
+                prepared["rules"],
+                prepared["data_elements"],
+            )
+            for extension_id in sorted(dependency_ids):
+                head_data = await self._launch_resource_working_copy(
                     access_token,
                     credentials,
-                    prepared["rules"],
-                    prepared["data_elements"],
+                    "extensions",
+                    extension_id,
                 )
-            )
+                head_id = launch_resource_origin_id(head_data)
+                head_attrs = head_data.get("attributes") or {}
+                existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+                    access_token,
+                    credentials,
+                    "extensions",
+                    head_id,
+                    head_attrs,
+                )
+                if launch_resource_has_pending_publish_changes(
+                    head_data,
+                    existing_revisions=existing_revisions,
+                ):
+                    extensions_to_include.add(extension_id)
+                else:
+                    resource_name = str(head_attrs.get("name") or "").strip()
+                    logger.info(
+                        "Skipping upstream Launch extensions '%s' (%s); "
+                        "revision already published — dependent %s will inherit from upstream.",
+                        resource_name or head_id,
+                        head_id,
+                        "rules/data elements",
+                    )
         for extension_id in sorted(extension_candidate_ids):
             head_data = await self._launch_resource_working_copy(
                 access_token,
@@ -5120,8 +5166,8 @@ async def validate_xdr_config(xdr_config: Dict[str, Any]):
             "property_name": property_name,
             "data_elements_count": len(data_elements),
             "rules_count": len(rules),
-            "page_load_rules": len([r for r in rules if r["trigger_type"] == "pageload"]),
-            "non_page_load_rules": len([r for r in rules if r["trigger_type"] != "pageload"]),
+            "page_load_rules": len([r for r in rules if _is_pageload_trigger(r["trigger_type"])]),
+            "non_page_load_rules": len([r for r in rules if not _is_pageload_trigger(r["trigger_type"])]),
             "unique_events": len(set(r["event_name"] for r in rules)),
             "unique_evars": len(set(de["evar_name"] for de in data_elements if de.get("evar_name"))),
             "data_layer_paths": list(set(de["path"] for de in data_elements))
