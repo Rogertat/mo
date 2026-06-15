@@ -521,6 +521,34 @@ def is_launch_resource_library_ready(resource_data: Dict[str, Any]) -> bool:
         return False
 
 
+def launch_resource_has_pending_publish_changes(
+    resource_data: Dict[str, Any],
+    *,
+    existing_revisions: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
+    """
+    True when a Launch resource has unpublished changes that must be added to a library.
+
+    Resources whose working copy is clean and already revisioned are inherited from the
+    upstream publishing baseline; explicitly adding them causes build failures.
+
+    When the working copy is clean with revision_number 0, pass existing_revisions from
+    Reactor so a published revision chain is not mistaken for a brand-new resource.
+    """
+    attrs = resource_data.get("attributes") or {}
+    if attrs.get("dirty") is True:
+        return True
+    try:
+        revision_number = int(attrs.get("revision_number") or 0)
+    except (TypeError, ValueError):
+        revision_number = 0
+    if revision_number > 0:
+        return False
+    if existing_revisions is not None:
+        return not bool(select_latest_launch_revision_id(existing_revisions))
+    return True
+
+
 def select_latest_launch_revision_id(revisions: List[Dict[str, Any]]) -> str:
     """Pick the newest non-dirty Launch revision id from a Reactor revisions list."""
     best_number = -1
@@ -2873,9 +2901,16 @@ class AutotagService:
         revisions = await self.list_launch_resource_revisions(
             access_token, credentials, resource_type, head_id
         )
-        library_revision_id = select_latest_launch_revision_id(revisions)
-        if library_revision_id:
-            return library_revision_id
+        head_is_dirty = head_attrs.get("dirty") is True
+        latest_revision_id = select_latest_launch_revision_id(revisions)
+        if not head_is_dirty and latest_revision_id:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    f"Launch {resource_type} '{resource_name or head_id}' has no unpublished "
+                    "changes to include in a library."
+                ),
+            )
 
         await self._patch_launch_resource_revision(
             access_token,
@@ -2906,6 +2941,27 @@ class AutotagService:
         )
         return library_revision_id
 
+    async def _launch_resource_working_copy(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        resource_type: str,
+        resource_id: str,
+    ) -> Dict[str, Any]:
+        """Return the working-copy payload for a Launch resource revision chain."""
+        resource_payload = await self.get_launch_resource(
+            access_token, credentials, resource_type, resource_id
+        )
+        resource_data = resource_payload.get("data") or {}
+        head_id = launch_resource_origin_id(resource_data)
+        current_id = str(resource_data.get("id") or "").strip()
+        if head_id and head_id != current_id:
+            head_payload = await self.get_launch_resource(
+                access_token, credentials, resource_type, head_id
+            )
+            return head_payload.get("data") or {}
+        return resource_data
+
     async def prepare_launch_resources_for_library(
         self,
         access_token: str,
@@ -2916,6 +2972,43 @@ class AutotagService:
         prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
         for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES:
             for resource_id in resources.get(resource_type) or []:
+                head_data = await self._launch_resource_working_copy(
+                    access_token,
+                    credentials,
+                    resource_type,
+                    resource_id,
+                )
+                head_id = launch_resource_origin_id(head_data)
+                head_attrs = head_data.get("attributes") or {}
+                resource_name = str(head_attrs.get("name") or "").strip()
+
+                existing_revisions: Optional[List[Dict[str, Any]]] = None
+                if head_attrs.get("dirty") is not True:
+                    try:
+                        head_revision_number = int(head_attrs.get("revision_number") or 0)
+                    except (TypeError, ValueError):
+                        head_revision_number = 0
+                    if head_revision_number == 0:
+                        existing_revisions = await self.list_launch_resource_revisions(
+                            access_token,
+                            credentials,
+                            resource_type,
+                            head_id,
+                        )
+
+                if not launch_resource_has_pending_publish_changes(
+                    head_data,
+                    existing_revisions=existing_revisions,
+                ):
+                    logger.info(
+                        "Skipping upstream Launch %s '%s' (%s); "
+                        "no unpublished changes to publish.",
+                        resource_type,
+                        resource_name or head_id,
+                        head_id,
+                    )
+                    continue
+
                 revised_id = await self.revise_launch_resource(
                     access_token,
                     credentials,
@@ -3578,18 +3671,18 @@ class AutotagService:
             credentials,
             resources,
         )
-        total_resources = sum(len(resources.get(key) or []) for key in LAUNCH_LIBRARY_RESOURCE_TYPES)
-        if total_resources == 0:
-            raise HTTPException(
-                status_code=400,
-                detail="No Launch changes from this heal deploy were found to include in the library.",
-            )
 
         resources = await self.prepare_launch_resources_for_library(
             access_token,
             credentials,
             resources,
         )
+        total_resources = sum(len(resources.get(key) or []) for key in LAUNCH_LIBRARY_RESOURCE_TYPES)
+        if total_resources == 0:
+            raise HTTPException(
+                status_code=400,
+                detail="No Launch changes from this heal deploy were found to include in the library.",
+            )
 
         library_data = await self.create_launch_library(
             access_token, credentials, property_id, library_name

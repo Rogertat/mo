@@ -24,6 +24,8 @@ from autotag_main import (
 
     is_launch_resource_library_ready,
 
+    launch_resource_has_pending_publish_changes,
+
     launch_library_publishing_state,
 
     launch_resource_extension_id,
@@ -251,6 +253,117 @@ def test_is_launch_resource_library_ready_requires_clean_revision_snapshot():
     )
 
 
+def test_launch_resource_has_pending_publish_changes_detects_dirty_and_unpublished():
+    assert launch_resource_has_pending_publish_changes(
+        {"attributes": {"dirty": True, "revision_number": 1}}
+    )
+    assert launch_resource_has_pending_publish_changes(
+        {"attributes": {"dirty": False, "revision_number": 0}}
+    )
+    assert not launch_resource_has_pending_publish_changes(
+        {"attributes": {"dirty": False, "revision_number": 1}}
+    )
+
+
+def test_launch_resource_has_pending_publish_changes_skips_clean_head_with_revision_chain():
+    existing_revisions = [
+        {
+            "id": "EX_REV1",
+            "attributes": {"dirty": False, "revision_number": 1},
+        }
+    ]
+    assert not launch_resource_has_pending_publish_changes(
+        {"attributes": {"dirty": False, "revision_number": 0}},
+        existing_revisions=existing_revisions,
+    )
+    assert launch_resource_has_pending_publish_changes(
+        {"attributes": {"dirty": False, "revision_number": 0}},
+        existing_revisions=[],
+    )
+
+
+def test_prepare_launch_resources_for_library_skips_upstream_extensions():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    revised: list[tuple[str, str]] = []
+
+    async def fake_working_copy(_token, _creds, resource_type, resource_id):
+        if resource_type == "extensions" and resource_id == "EX_UPSTREAM":
+            return {
+                "id": resource_id,
+                "type": "extensions",
+                "attributes": {
+                    "name": "Adobe Analytics",
+                    "dirty": False,
+                    "revision_number": 1,
+                },
+            }
+        if resource_type == "extensions" and resource_id == "EX_RESET_HEAD":
+            return {
+                "id": resource_id,
+                "type": "extensions",
+                "attributes": {
+                    "name": "Core",
+                    "dirty": False,
+                    "revision_number": 0,
+                },
+            }
+        return {
+            "id": resource_id,
+            "type": resource_type,
+            "attributes": {
+                "name": "Heal Rule",
+                "dirty": True,
+                "revision_number": 0,
+            },
+            "relationships": {
+                "origin": {"data": {"id": resource_id, "type": resource_type}}
+            },
+        }
+
+    async def fake_list_revisions(_token, _creds, resource_type, resource_id):
+        if resource_type == "extensions" and resource_id == "EX_RESET_HEAD":
+            return [
+                {
+                    "id": "EX_RESET_HEAD_REV1",
+                    "attributes": {"dirty": False, "revision_number": 1},
+                }
+            ]
+        return []
+
+    async def fake_revise(_token, _creds, resource_type, resource_id):
+        revised.append((resource_type, resource_id))
+        return f"{resource_id}_REV1"
+
+    service._launch_resource_working_copy = fake_working_copy  # type: ignore[method-assign]
+    service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
+    service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
+
+    prepared = asyncio.run(
+        service.prepare_launch_resources_for_library(
+            "token",
+            credentials,
+            {
+                "rules": ["RL1"],
+                "data_elements": ["DE1"],
+                "extensions": ["EX_UPSTREAM", "EX_RESET_HEAD"],
+            },
+        )
+    )
+    assert prepared == {
+        "rules": ["RL1_REV1"],
+        "data_elements": ["DE1_REV1"],
+        "extensions": [],
+    }
+    assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
+
+
 def test_select_latest_launch_revision_id_picks_highest_clean_revision():
     revisions = [
         {
@@ -458,6 +571,72 @@ def test_revise_launch_resource_creates_and_selects_revision_snapshot():
     )
     assert patched == ["DE_HEAD"]
     assert resolved == "DE_SNAPSHOT"
+
+
+def test_revise_launch_resource_creates_new_revision_when_head_is_dirty_with_existing_revisions():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    patched: list[str] = []
+    revision_lists = iter(
+        [
+            [
+                {
+                    "id": "DE_REV1",
+                    "attributes": {"dirty": False, "revision_number": 1},
+                }
+            ],
+            [
+                {
+                    "id": "DE_REV1",
+                    "attributes": {"dirty": False, "revision_number": 1},
+                },
+                {
+                    "id": "DE_REV2",
+                    "attributes": {"dirty": False, "revision_number": 2},
+                },
+            ],
+        ]
+    )
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        return {
+            "data": {
+                "id": resource_id,
+                "type": resource_type,
+                "attributes": {
+                    "name": "Updated Element",
+                    "delegate_descriptor_id": "gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+                    "settings": "{}",
+                    "dirty": True,
+                    "revision_number": 0,
+                },
+                "relationships": {
+                    "origin": {"data": {"id": resource_id, "type": resource_type}}
+                },
+            }
+        }
+
+    async def fake_list_revisions(_token, _creds, resource_type, resource_id):
+        return next(revision_lists)
+
+    async def fake_patch_revision(_token, _creds, resource_type, resource_id, _attrs, _name):
+        patched.append(resource_id)
+
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+    service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
+    service._patch_launch_resource_revision = fake_patch_revision  # type: ignore[method-assign]
+
+    resolved = asyncio.run(
+        service.revise_launch_resource("token", credentials, "data_elements", "DE_HEAD")
+    )
+    assert patched == ["DE_HEAD"]
+    assert resolved == "DE_REV2"
 
 
 def test_create_launch_library_build_sends_json_api_attributes():
