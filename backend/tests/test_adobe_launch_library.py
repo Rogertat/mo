@@ -364,6 +364,56 @@ def test_prepare_launch_resources_for_library_skips_upstream_extensions():
     assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
 
 
+def test_publish_launch_library_to_staging_skips_when_no_publishable_changes():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_release(_token, _creds, _environment_id):
+        return ""
+
+    async def fake_resolve(_token, _creds, _property_id, **kwargs):
+        return {
+            "rules": ["RL1"],
+            "data_elements": ["DE1"],
+            "extensions": [],
+        }
+
+    async def fake_extension_deps(_token, _creds, resources):
+        return resources
+
+    async def fake_prepare(_token, _creds, resources):
+        return {"rules": [], "data_elements": [], "extensions": []}
+
+    service.release_launch_environment = fake_release  # type: ignore[method-assign]
+    service.resolve_launch_library_resources = fake_resolve  # type: ignore[method-assign]
+    service.resolve_launch_library_extension_dependencies = fake_extension_deps  # type: ignore[method-assign]
+    service.prepare_launch_resources_for_library = fake_prepare  # type: ignore[method-assign]
+
+    result = asyncio.run(
+        service.publish_launch_library_to_staging(
+            "token",
+            credentials,
+            "PR_TEST",
+            [
+                {"id": "EN_DEV", "attributes": {"stage": "development"}},
+                {"id": "EN_STG", "attributes": {"stage": "staging"}},
+            ],
+            "Auto Heal Test",
+            deploy_resource_ids={"rules": ["RL1"], "data_elements": ["DE1"], "extensions": []},
+        )
+    )
+
+    assert result["skipped"] is True
+    assert result["reason"] == "no_publishable_changes"
+    assert "Nothing to build" in result["message"]
+
+
 def test_select_latest_launch_revision_id_picks_highest_clean_revision():
     revisions = [
         {

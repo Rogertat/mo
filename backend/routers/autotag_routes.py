@@ -27,7 +27,11 @@ from autotag_main import (
     resolve_configured_launch_property_id,
 )
 from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
-from services.adobe_heal_plan import build_adobe_deploy_plan, scope_project_data_for_heal
+from services.adobe_heal_plan import (
+    build_adobe_deploy_plan,
+    resolve_scoped_project_data_for_heal,
+    validate_heal_deploy_project_data,
+)
 from services.adobe_heal_history import append_adobe_heal_history, update_adobe_heal_verification
 from services.adobe_rollback_service import AdobeRollbackDbSaveError, execute_adobe_rollback
 from services.gtm_deploy_manifest import new_deploy_manifest, record_created, record_updated
@@ -193,6 +197,8 @@ class AdobeTriggerImplementationRequest(BaseModel):
     scenario_ids: List[str] = Field(default_factory=list)
     deploy_all_goals: bool = False
     row_keys: List[str] = Field(default_factory=list)
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    scoped_project_data: Optional[Dict[str, Any]] = None
     auto_verify: bool = True
 
 
@@ -5246,17 +5252,17 @@ async def trigger_adobe_implementation(
             "scenario_ids": list(request.scenario_ids or []),
             "deploy_all_goals": bool(request.deploy_all_goals),
             "row_keys": list(request.row_keys or []),
+            "heal_rows": list(request.heal_rows or []),
+            "scoped_project_data": request.scoped_project_data,
             "auto_verify": bool(request.auto_verify),
         }
         heal_plan = build_adobe_deploy_plan(project_data, heal_context)
-        scoped_project_data = heal_plan.get("scoped_project_data") or scope_project_data_for_heal(
+        scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
             project_data, heal_context
         )
-        if not scoped_project_data.get("goals"):
-            raise HTTPException(
-                status_code=400,
-                detail="No deployable Adobe Launch metrics found for the selected heal issues. Complete Define Goals and ensure data layer paths exist.",
-            )
+        validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
+        if validation_error:
+            raise HTTPException(status_code=400, detail=validation_error)
 
         implementation_id = f"adobe_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
         config.implementation_id = implementation_id

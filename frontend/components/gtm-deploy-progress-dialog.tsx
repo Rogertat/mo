@@ -10,7 +10,7 @@ import {
 } from "@/components/ui/dialog"
 import { Progress } from "@/components/ui/progress"
 import { Button } from "@/components/ui/button"
-import { AlertCircle, CheckCircle, Clock, RefreshCw } from "lucide-react"
+import { AlertCircle, CheckCircle, Clock, Info, RefreshCw } from "lucide-react"
 import {
   getImplementationStatus,
   type ImplementationStatus,
@@ -65,6 +65,59 @@ function extractDeployFailureMessage(
   }
 
   return `${platformLabel} deploy failed.`
+}
+
+const LIBRARY_BUILD_NO_CHANGES_MESSAGE =
+  "Nothing to build — no new changes to publish. Launch already has the latest configuration."
+
+type LibraryBuildStepResult = {
+  skipped?: boolean
+  reason?: string
+  message?: string
+  deploy_stats?: {
+    rules_extracted?: number
+    rules_touched?: number
+    data_elements_touched?: number
+  }
+}
+
+function buildNoChangesExplanation(result: LibraryBuildStepResult): string {
+  const stats = result.deploy_stats
+  const base = result.message?.trim() || LIBRARY_BUILD_NO_CHANGES_MESSAGE
+  const hints: string[] = []
+
+  if (stats && (stats.rules_extracted ?? 0) === 0 && (stats.data_elements_touched ?? 0) > 0) {
+    hints.push(
+      "Only data elements were in scope — no tracking rules were generated from Define Goals metrics."
+    )
+  } else if (stats && (stats.rules_extracted ?? 0) === 0) {
+    hints.push(
+      "No tracking rules were generated. Complete Define Goals with metrics, events, and datalayer_event_name for the selected issues."
+    )
+  } else if (stats && (stats.rules_touched ?? 0) > 0) {
+    hints.push(
+      "Launch rules and data elements already matched your configuration — there was nothing new to revise or publish."
+    )
+  } else {
+    hints.push(
+      "Launch was already set up for this property, or the heal only re-applied existing configuration."
+    )
+  }
+
+  return [base, ...hints].join("\n\n")
+}
+
+function extractLibraryBuildSkipMessage(
+  response: ImplementationStatus
+): string | null {
+  const libraryStep = (response.steps || []).find(
+    (step) =>
+      step.id === "library_build" ||
+      step.name?.toLowerCase().includes("library build")
+  )
+  const result = libraryStep?.result as LibraryBuildStepResult | undefined
+  if (!result?.skipped) return null
+  return buildNoChangesExplanation(result)
 }
 
 function isDeployFailed(response: ImplementationStatus): boolean {
@@ -194,6 +247,7 @@ export function GtmDeployProgressDialog({
           : (status?.progress ?? 0)
   const steps = status?.steps ?? []
   const showSuccess = done && status?.status === "completed"
+  const noChangesMessage = showSuccess && status ? extractLibraryBuildSkipMessage(status) : null
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -203,14 +257,18 @@ export function GtmDeployProgressDialog({
             {failed
               ? `${platformLabel} Deploy Failed`
               : showSuccess
-                ? `${platformLabel} Deploy Complete`
+                ? noChangesMessage
+                  ? "No New Changes to Publish"
+                  : `${platformLabel} Deploy Complete`
                 : `${platformLabel} Deploy in Progress`}
           </DialogTitle>
           <DialogDescription>
             {failed
               ? "The deploy did not complete. Review the error below and fix the issue before retrying."
               : showSuccess
-                ? "Tags were deployed for the selected Auto Heal issues."
+                ? noChangesMessage
+                  ? "The heal deploy finished without publishing a new library. See details below for why nothing changed."
+                  : "Tags were deployed for the selected Auto Heal issues."
                 : "Deploying tags for the selected Auto Heal issues. This may take a minute."}
           </DialogDescription>
         </DialogHeader>
@@ -276,7 +334,17 @@ export function GtmDeployProgressDialog({
             </div>
           ) : null}
 
-          {showSuccess ? (
+          {showSuccess && noChangesMessage ? (
+            <div className="rounded-md border border-blue-200 bg-blue-50 px-3 py-3 text-sm text-blue-900">
+              <div className="mb-1 flex items-center gap-2 font-semibold">
+                <Info className="h-4 w-4 shrink-0" />
+                Why this might have happened
+              </div>
+              <p className="whitespace-pre-wrap">{noChangesMessage}</p>
+            </div>
+          ) : null}
+
+          {showSuccess && !noChangesMessage ? (
             <div className="rounded-md border border-green-200 bg-green-50 px-3 py-2 text-sm text-green-700">
               {platformLabel} deploy completed successfully.
             </div>

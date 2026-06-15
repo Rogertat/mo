@@ -153,11 +153,12 @@ export async function runAuditAutoHealDeploy(
   const deployPlatform = normalizeDeployAuditType(auditType)
 
   if (deployPlatform === "adobe_launch") {
-    await ensureProjectGoalsForAdobeHeal({
+    const healRows = options?.rows || []
+    const scopedProjectData = await ensureProjectGoalsForAdobeHeal({
       projectId,
       auditCategories,
       scenarioIds: options?.scenarioIds || [],
-      rows: options?.rows || [],
+      rows: healRows,
       deployAllGoals: options?.deployAllGoals === true,
     })
 
@@ -190,6 +191,12 @@ export async function runAuditAutoHealDeploy(
           scenario_ids: options?.scenarioIds || [],
           deploy_all_goals: options?.deployAllGoals === true,
           row_keys: options?.rowKeys || [],
+          heal_rows: healRows.map((row) => ({
+            scenario_id: row.scenario_id,
+            category: row.category,
+            scenario_title: row.scenario_title,
+          })),
+          scoped_project_data: scopedProjectData,
           auto_verify: true,
         }),
       }

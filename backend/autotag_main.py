@@ -863,8 +863,6 @@ class AutotagService:
                                     break
                             
                             data_layer_paths = evar.get('data_layer_path', []) # Get the path, default to empty list
-                            if not data_layer_paths and dimension_name == "Form Name":
-                                data_layer_paths = ["form.name"] # Explicitly set for Form Name if empty
                             
                             for path in data_layer_paths:
                                 element_name = self.generate_data_element_name(dimension_name, evar_scope, counter)
@@ -3679,10 +3677,18 @@ class AutotagService:
         )
         total_resources = sum(len(resources.get(key) or []) for key in LAUNCH_LIBRARY_RESOURCE_TYPES)
         if total_resources == 0:
-            raise HTTPException(
-                status_code=400,
-                detail="No Launch changes from this heal deploy were found to include in the library.",
-            )
+            return {
+                "skipped": True,
+                "reason": "no_publishable_changes",
+                "message": (
+                    "Nothing to build — no new changes to publish. "
+                    "Launch already has the latest configuration for the resources touched by this heal."
+                ),
+                "environment": "staging",
+                "resources_added": {
+                    resource_type: 0 for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
+                },
+            }
 
         library_data = await self.create_launch_library(
             access_token, credentials, property_id, library_name
@@ -4269,14 +4275,18 @@ async def execute_implementation(
         from services.adobe_heal_plan import (
             apply_scoped_goals_to_xdr_config,
             build_adobe_deploy_plan,
-            scope_project_data_for_heal,
+            resolve_scoped_project_data_for_heal,
+            validate_heal_deploy_project_data,
         )
 
         config_data = autotag_service._get_config_data(request.xdr_config)
         heal_plan = build_adobe_deploy_plan(config_data, heal_context)
-        scoped_data = heal_plan.get("scoped_project_data") or scope_project_data_for_heal(
+        scoped_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
             config_data, heal_context
         )
+        validation_error = validate_heal_deploy_project_data(scoped_data, heal_context)
+        if validation_error:
+            raise HTTPException(status_code=400, detail=validation_error)
         deploy_xdr_config = apply_scoped_goals_to_xdr_config(request.xdr_config, scoped_data)
         deploy_manifest = new_adobe_deploy_manifest(
             issue_types=list(heal_context.get("issue_types") or []),
@@ -4643,6 +4653,18 @@ async def execute_implementation(
         logger.info(f"Starting Rule Creation for implementation {implementation_id}")
         rules_to_create = autotag_service.extract_rules(deploy_xdr_config)
         logger.info(f"Extracted {len(rules_to_create)} rules for implementation {implementation_id}")
+        if is_heal_deploy and not use_aep_websdk_flow:
+            from services.adobe_heal_plan import heal_selection_requires_tracking_rules
+
+            if heal_selection_requires_tracking_rules(heal_context) and not rules_to_create:
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "No Adobe Launch tracking rules could be generated for the selected heal issues. "
+                        "Define Goals must include metrics with events and datalayer_event_name — "
+                        "data elements alone are not enough to create rules."
+                    ),
+                )
         if skip_adobe_analytics:
             logger.info(
                 f"No report suite IDs; skipping Launch rule creation for implementation {implementation_id} (Web SDK path)."
@@ -4702,6 +4724,15 @@ async def execute_implementation(
                 deploy_resource_ids=deploy_resource_ids,
                 deploy_manifest=deploy_manifest,
             )
+            if library_build_result.get("skipped"):
+                library_build_result = {
+                    **library_build_result,
+                    "deploy_stats": {
+                        "rules_extracted": len(rules_to_create),
+                        "rules_touched": len(rules_results),
+                        "data_elements_touched": len(data_element_results),
+                    },
+                }
             await update_step_status(
                 config_id,
                 implementation_id,

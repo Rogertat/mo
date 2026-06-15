@@ -3,134 +3,62 @@
 from __future__ import annotations
 
 import copy
-import re
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, List, Optional
 
-FORM_TRACKING_SCENARIO_RE = re.compile(r"^form_tracking_(\d+)_(.+)$", re.I)
+from services.adobe_heal_metrics import (
+    collect_allowed_metric_keys,
+    count_deployable_rules,
+    count_heal_ready_rules,
+    count_metrics_in_goals,
+    find_matching_metric_for_row,
+    list_metric_specs_from_goals,
+    prune_goals_to_selection_keys,
+)
+from services.adobe_heal_scenario_registry import (
+    collect_heal_issue_types,
+    heal_rows_from_context,
+    heal_selection_requires_tracking_rules,
+    parse_form_tracking_scenario,
+    scenario_to_issue_types,
+)
 
-ISSUE_TYPE_METRIC_PATTERNS: Dict[str, List[str]] = {
-    "Button / CTA": ["internal campaign click", "internal campaign", "button", "cta", "click"],
-    "Form": [
-        "form start",
-        "form submit",
-        "form complete",
-        "form abandon",
-        "form validation",
-        "form load",
-        "form error",
-        "form interact",
-    ],
-    "Scroll depth": ["scroll depth", "scroll"],
-    "Internal search": [
-        "search with result",
-        "search without result",
-        "search result click",
-        "internal search",
-        "search",
-    ],
-    "Error page": ["error page", "404", "page not found"],
-    "Tag presence": ["tag presence", "presence", "page load", "page view"],
-    "Library validation": ["library validation", "library", "pagename", "rsid", "report suite"],
-    "Tracking stability": ["tracking stability", "stability"],
-    "Tag firing behavior": ["tag firing", "duplicate", "firing behavior", "server call"],
-}
-
-PHASE_METRIC_PATTERNS: Dict[str, List[str]] = {
-    "formstart": ["form start", "form interact"],
-    "formsubmit": ["form submit", "form complete"],
-    "fielderror": ["form validation", "form error"],
-    "formload": ["form load"],
-    "formabandon": ["form abandon", "form abandonment"],
-}
-
-SCENARIO_ISSUE_TYPES: Dict[str, List[str]] = {
-    "adobe_launch": ["Tag presence"],
-    "adobe_analytics_beacons": ["Tag presence"],
-    "adobe_analytics_js": ["Library validation"],
-    "rsid_detection": ["Library validation"],
-    "pagename_detection": ["Library validation"],
-    "multiple_report_suite": ["Tag firing behavior"],
-    "multiple_server_calls": ["Tag firing behavior"],
-    "button_click_tracking": ["Button / CTA"],
-    "scroll_depth_tracking": ["Scroll depth"],
-    "page404_error_tagging": ["Error page"],
-}
+# Re-export registry helpers used by tests and routes.
+__all__ = [
+    "apply_scoped_goals_to_xdr_config",
+    "build_adobe_deploy_plan",
+    "collect_heal_issue_types",
+    "count_deployable_rules",
+    "count_heal_ready_rules",
+    "count_metrics_in_goals",
+    "heal_selection_requires_tracking_rules",
+    "parse_form_tracking_scenario",
+    "resolve_scoped_project_data_for_heal",
+    "scenario_to_issue_types",
+    "scope_project_data_for_heal",
+    "validate_heal_deploy_project_data",
+]
 
 
-def parse_form_tracking_scenario(scenario_id: str) -> Optional[Dict[str, Any]]:
-    match = FORM_TRACKING_SCENARIO_RE.match(str(scenario_id or "").strip())
-    if not match:
-        return None
-    return {
-        "form_index": int(match.group(1)),
-        "phase": match.group(2),
-        "phase_key": match.group(2).lower().replace("_", ""),
-    }
+def resolve_scoped_project_data_for_heal(
+    project_data: Dict[str, Any],
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Return scoped goals for heal deploy.
 
+    When the client passes scoped_project_data (from Define Goals + audit row matching),
+    that payload is trusted. Otherwise goals are scoped using heal rows and metric
+    selection keys — not free-text metric name patterns.
+    """
+    if not isinstance(project_data, dict):
+        return {}
 
-def scenario_to_issue_types(scenario_id: str) -> List[str]:
-    sid = str(scenario_id or "").strip().lower()
-    if sid in SCENARIO_ISSUE_TYPES:
-        return list(SCENARIO_ISSUE_TYPES[sid])
-    if FORM_TRACKING_SCENARIO_RE.match(sid):
-        return ["Form"]
-    return []
+    heal_context = heal_context or {}
+    client_scoped = heal_context.get("scoped_project_data")
+    if isinstance(client_scoped, dict) and client_scoped.get("goals"):
+        return copy.deepcopy(client_scoped)
 
-
-def _name_matches_patterns(name: str, patterns: List[str]) -> bool:
-    lower = str(name or "").strip().lower()
-    if not lower:
-        return False
-    return any(p in lower for p in patterns)
-
-
-def metric_matches_issue_types(metric_name: str, issue_types: List[str]) -> bool:
-    if not issue_types:
-        return True
-    for issue_type in issue_types:
-        patterns = ISSUE_TYPE_METRIC_PATTERNS.get(issue_type, [])
-        if patterns and _name_matches_patterns(metric_name, patterns):
-            return True
-        if issue_type.lower() in str(metric_name or "").lower():
-            return True
-    return False
-
-
-def metric_matches_form_phase(metric_name: str, phase_key: str) -> bool:
-    patterns = PHASE_METRIC_PATTERNS.get(phase_key, [])
-    if not patterns:
-        return True
-    return _name_matches_patterns(metric_name, patterns)
-
-
-def collect_heal_issue_types(heal_context: Dict[str, Any]) -> List[str]:
-    explicit = [str(t).strip() for t in (heal_context.get("issue_types") or []) if str(t).strip()]
-    derived: List[str] = []
-    for scenario_id in heal_context.get("scenario_ids") or []:
-        derived.extend(scenario_to_issue_types(str(scenario_id)))
-    merged = list(dict.fromkeys(explicit + derived))
-    return merged
-
-
-def _form_phases_from_scenarios(scenario_ids: List[str]) -> Set[str]:
-    phases: Set[str] = set()
-    for scenario_id in scenario_ids:
-        parsed = parse_form_tracking_scenario(scenario_id)
-        if parsed:
-            phases.add(str(parsed["phase_key"]))
-    return phases
-
-
-def _metric_allowed_for_heal(
-    metric_name: str,
-    issue_types: List[str],
-    form_phases: Set[str],
-) -> bool:
-    if not metric_matches_issue_types(metric_name, issue_types):
-        return False
-    if not form_phases:
-        return True
-    return any(metric_matches_form_phase(metric_name, phase) for phase in form_phases)
+    return scope_project_data_for_heal(project_data, heal_context)
 
 
 def scope_project_data_for_heal(
@@ -145,17 +73,30 @@ def scope_project_data_for_heal(
     if heal_context.get("deploy_all_goals"):
         return copy.deepcopy(project_data)
 
-    scenario_ids = [str(s).strip() for s in (heal_context.get("scenario_ids") or []) if str(s).strip()]
-    issue_types = collect_heal_issue_types(heal_context)
-    if not scenario_ids and not issue_types:
+    goals = project_data.get("goals") or []
+    if not isinstance(goals, list) or not goals:
         return copy.deepcopy(project_data)
 
-    form_phases = _form_phases_from_scenarios(scenario_ids)
-    scoped = copy.deepcopy(project_data)
-    goals = scoped.get("goals") or []
-    if not isinstance(goals, list):
+    heal_rows = heal_rows_from_context(heal_context)
+    if not heal_rows and not (heal_context.get("scenario_ids") or heal_context.get("issue_types")):
+        return copy.deepcopy(project_data)
+
+    allowed_keys = collect_allowed_metric_keys(
+        goals,
+        heal_rows,
+        deploy_all_goals=bool(heal_context.get("deploy_all_goals")),
+    )
+    if not allowed_keys:
+        scoped = copy.deepcopy(project_data)
+        scoped["goals"] = []
         return scoped
 
+    scoped = copy.deepcopy(project_data)
+    scoped["goals"] = prune_goals_to_selection_keys(goals, allowed_keys)
+    return scoped
+
+
+def _goals_have_dimensions_without_metrics(goals: List[Any]) -> bool:
     for goal in goals:
         if not isinstance(goal, dict):
             continue
@@ -165,21 +106,53 @@ def scope_project_data_for_heal(
             for kpi in category.get("kpis") or []:
                 if not isinstance(kpi, dict):
                     continue
-                metrics = kpi.get("metrics") or []
-                if not isinstance(metrics, list):
-                    continue
-                kpi["metrics"] = [
-                    m
-                    for m in metrics
-                    if isinstance(m, dict)
-                    and _metric_allowed_for_heal(
-                        str(m.get("metric_name") or ""),
-                        issue_types,
-                        form_phases,
-                    )
-                ]
+                dimensions = [d for d in (kpi.get("dimensions") or []) if isinstance(d, dict)]
+                metrics = [m for m in (kpi.get("metrics") or []) if isinstance(m, dict)]
+                if dimensions and not metrics:
+                    return True
+    return False
 
-    return scoped
+
+def validate_heal_deploy_project_data(
+    project_data: Dict[str, Any],
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    """Return an error message when heal deploy cannot create tracking rules."""
+    heal_context = heal_context or {}
+    goals = project_data.get("goals") or []
+    if not isinstance(goals, list) or not goals:
+        return (
+            "No deployable Adobe Launch metrics found for the selected heal issues. "
+            "Complete Define Goals with metrics, events, and datalayer_event_name for the selected scenarios."
+        )
+
+    if count_metrics_in_goals(goals) == 0:
+        if _goals_have_dimensions_without_metrics(goals):
+            return (
+                "Define Goals has dimensions but no metric events for the selected issues. "
+                "Data elements alone do not create tracking rules — add metrics with events."
+            )
+        return (
+            "No deployable Adobe Launch metrics match the selected heal issues. "
+            "Map KPI metrics in Define Goals to these audit scenarios, including datalayer_event_name."
+        )
+
+    if not heal_selection_requires_tracking_rules(heal_context):
+        return None
+
+    if count_deployable_rules(goals) == 0:
+        return (
+            "Define Goals has dimensions but no metric events for the selected issues. "
+            "Data elements alone do not create tracking rules — add metrics with events."
+        )
+
+    if count_heal_ready_rules(goals) == 0:
+        return (
+            "Selected metrics are missing datalayer_event_name on their events. "
+            "Open Define Goals and save explicit event names before Auto Heal."
+        )
+
+    return None
 
 
 def apply_scoped_goals_to_xdr_config(
@@ -196,6 +169,30 @@ def apply_scoped_goals_to_xdr_config(
     return result
 
 
+def _collect_dimension_paths_from_scoped(scoped_data: Dict[str, Any]) -> List[str]:
+    paths: List[str] = []
+    for goal in scoped_data.get("goals") or []:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for dimension in kpi.get("dimensions") or []:
+                    if not isinstance(dimension, dict):
+                        continue
+                    for evar in dimension.get("evars") or []:
+                        if not isinstance(evar, dict):
+                            continue
+                        for key in ("data_layer_path", "datalayer_path"):
+                            raw = evar.get(key)
+                            if isinstance(raw, list):
+                                paths.extend(str(p).strip() for p in raw if str(p).strip())
+    return list(dict.fromkeys(paths))
+
+
 def build_adobe_deploy_plan(
     project_data: Dict[str, Any],
     heal_context: Optional[Dict[str, Any]] = None,
@@ -207,7 +204,10 @@ def build_adobe_deploy_plan(
     issue_types = collect_heal_issue_types(heal_context)
     urls = [str(u).strip() for u in (heal_context.get("urls") or []) if str(u).strip()]
 
-    scoped_data = scope_project_data_for_heal(project_data, heal_context)
+    scoped_data = resolve_scoped_project_data_for_heal(project_data, heal_context)
+    heal_rows = heal_rows_from_context(heal_context)
+    metric_specs = list_metric_specs_from_goals(scoped_data.get("goals") or [])
+
     form_contexts: List[Dict[str, Any]] = []
     actions: List[Dict[str, Any]] = []
 
@@ -215,54 +215,19 @@ def build_adobe_deploy_plan(
         parsed = parse_form_tracking_scenario(scenario_id)
         if not parsed:
             continue
-        matched_metric: Optional[Dict[str, Any]] = None
-        for goal in scoped_data.get("goals") or []:
-            if not isinstance(goal, dict):
-                continue
-            for category in goal.get("kpi_categories") or []:
-                if not isinstance(category, dict):
-                    continue
-                for kpi in category.get("kpis") or []:
-                    if not isinstance(kpi, dict):
-                        continue
-                    for metric in kpi.get("metrics") or []:
-                        if not isinstance(metric, dict):
-                            continue
-                        metric_name = str(metric.get("metric_name") or "")
-                        if not metric_matches_form_phase(metric_name, parsed["phase_key"]):
-                            continue
-                        matched_metric = metric
-                        break
-                    if matched_metric:
-                        break
-                if matched_metric:
-                    break
-            if matched_metric:
-                break
 
-        event_name = ""
-        event_paths: List[str] = []
-        for event in matched_metric.get("events") or [] if matched_metric else []:
-            if not isinstance(event, dict):
-                continue
-            event_name = str(event.get("datalayer_event_name") or event.get("event_name") or "")
-            paths = event.get("datalayer_path") or []
-            if isinstance(paths, list):
-                event_paths.extend(str(p).strip() for p in paths if str(p).strip())
-            break
+        row = next(
+            (item for item in heal_rows if str(item.get("scenario_id") or "") == scenario_id),
+            {"scenario_id": scenario_id, "category": "", "scenario_title": ""},
+        )
+        matched_spec = find_matching_metric_for_row(metric_specs, row)
+        matched_metric = (matched_spec or {}).get("metric") if matched_spec else None
 
-        dimension_paths: List[str] = []
-        if matched_metric and isinstance(matched_metric, dict):
-            for kpi in scoped_data.get("goals") or []:
-                for category in (kpi.get("kpi_categories") or [] if isinstance(kpi, dict) else []):
-                    for k in (category.get("kpis") or [] if isinstance(category, dict) else []):
-                        for dim in (k.get("dimensions") or [] if isinstance(k, dict) else []):
-                            for evar in (dim.get("evars") or [] if isinstance(dim, dict) else []):
-                                paths = evar.get("data_layer_path") or evar.get("datalayer_path") or []
-                                if isinstance(paths, list):
-                                    dimension_paths.extend(str(p).strip() for p in paths if str(p).strip())
-
+        event_name = str((matched_spec or {}).get("event_name") or "")
+        event_paths = list((matched_spec or {}).get("event_paths") or [])
+        dimension_paths = _collect_dimension_paths_from_scoped(scoped_data)
         data_layer_paths = list(dict.fromkeys(event_paths + dimension_paths))
+
         form_contexts.append(
             {
                 "scenario_id": scenario_id,
@@ -276,8 +241,9 @@ def build_adobe_deploy_plan(
         for path in data_layer_paths:
             actions.append({"type": "data_element", "path": path})
         if event_name:
-            trigger = "focus" if parsed["phase_key"] == "formstart" else "click"
-            if parsed["phase_key"] == "formsubmit":
+            phase_key = str(parsed["phase_key"])
+            trigger = "focus" if phase_key == "formstart" else "click"
+            if phase_key == "formsubmit":
                 trigger = "submit"
             actions.append(
                 {
@@ -324,4 +290,6 @@ def build_adobe_deploy_plan(
         "form_contexts": form_contexts,
         "actions": actions,
         "scoped_project_data": scoped_data,
+        "deployable_rule_count": count_deployable_rules(scoped_data.get("goals") or []),
+        "heal_ready_rule_count": count_heal_ready_rules(scoped_data.get("goals") or []),
     }
