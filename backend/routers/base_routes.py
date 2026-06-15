@@ -4,7 +4,7 @@ from sqlmodel import Session, select, desc, delete, SQLModel
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any
 from sqlalchemy import func
-from database import get_db, engine
+from database import get_db, get_db_readonly, engine
 import asyncio
 import sys
 import os
@@ -4082,41 +4082,39 @@ async def run_audit_background(
             logger.info(f"Background audit cancelled before starting: {audit_session_id}")
             return
         
-        # Use proper database session management for background task
         from database import get_db_session
-        
+
         # Log audit depth for debugging
         audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
         logger.info(f"Starting background audit with depth: '{audit_depth_value}' (type: {type(audit_depth_value)})")
         logger.info(f"Multi-URL audit: {'Yes' if audit_depth_value != 'single' else 'No (single page)'}")
         logger.info(f"Full request audit_depth field: '{request.audit_depth}'")
-        
-        with get_db_session() as background_db:
-            # Check for cancellation before creating service
-            if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
-                logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
-                return
-            
-            # 🚨 SIMPLIFIED: Let ComprehensiveAuditService handle everything
-            service = ComprehensiveAuditService(background_db)
-            # Ensure audit_depth is passed correctly - use the value we logged
-            passed_depth = audit_depth_value if audit_depth_value else "single"
-            logger.info(f"Passing audit_depth to service: '{passed_depth}'")
-            audit_type_val = getattr(request, "audit_type", None) or "launch"
-            urls_val = getattr(request, "urls", None)
-            result = await service.create_comprehensive_audit(
-                project_id=request.project_id,
-                url=request.url,
-                urls=urls_val,
-                audit_depth=passed_depth,
-                audit_session_id=audit_session_id,
-                audit_id=audit_id,
-                audit_type=audit_type_val,
-            )
-            
-            logger.info(f"Background audit completed successfully for session: {audit_session_id}")
+
+        # Do not hold a DB session open for the full audit (Playwright can run many minutes).
+        # create_comprehensive_audit opens short-lived sessions only for writes.
+        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+            logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
+            return
+
+        service = ComprehensiveAuditService()
+        passed_depth = audit_depth_value if audit_depth_value else "single"
+        logger.info(f"Passing audit_depth to service: '{passed_depth}'")
+        audit_type_val = getattr(request, "audit_type", None) or "launch"
+        urls_val = getattr(request, "urls", None)
+        result = await service.create_comprehensive_audit(
+            project_id=request.project_id,
+            url=request.url,
+            urls=urls_val,
+            audit_depth=passed_depth,
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            audit_type=audit_type_val,
+        )
+
+        logger.info(f"Background audit completed successfully for session: {audit_session_id}")
+        with get_db_session() as complete_db:
             log_activity_for_actor(
-                background_db,
+                complete_db,
                 actor_user_id=actor_user_id,
                 actor_email=actor_email,
                 category="audit",
@@ -4130,7 +4128,7 @@ async def run_audit_background(
                     "audit_type": getattr(request, "audit_type", None) or "launch",
                 },
             )
-            return result
+        return result
             
     except Exception as e:
         logger.error(f"Background audit failed: {e}")
@@ -4496,7 +4494,7 @@ def get_analytics_presence_audit_dashboard(
 
 
 @router.get("/api/analytics-presence-audit/{audit_session_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
-def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db)):
+def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db_readonly)):
     """Get analytics presence audit results by session ID"""
     from services.analytics_presence_service import AnalyticsPresenceService
     from models import AnalyticsPresenceAuditDB
@@ -4526,7 +4524,7 @@ def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(ge
     )
 
 @router.get("/api/analytics-presence-audit/by-id/{audit_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
-def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_db)):
+def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_db_readonly)):
     """Get analytics presence audit results by audit ID"""
     from sqlmodel import select
     
@@ -4605,7 +4603,7 @@ def get_project_analytics_presence_audits(
     }
 
 @router.get("/api/analytics-presence-audit/{audit_id}/scenarios", response_model=List[AnalyticsPresenceScenario], tags=["AnalyticsPresenceAudit"])
-def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(get_db)):
+def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(get_db_readonly)):
     """Get all scenarios for a specific analytics presence audit"""
     # Verify audit exists
     audit = db.get(AnalyticsPresenceAuditDB, audit_id)
@@ -4688,7 +4686,7 @@ def get_audit_logs(audit_session_id: str):
         raise HTTPException(status_code=500, detail="Failed to retrieve audit logs")
 
 @router.get("/api/analytics-presence-audit/{audit_session_id}/status", tags=["AnalyticsPresenceAudit"])
-def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
+def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonly)):
     """Get real-time audit status and progress"""
     from sqlmodel import select
     from models import AuditSessionLogDB
