@@ -86,6 +86,19 @@ def _is_admin(user: Optional[UserDB]) -> bool:
     return str(getattr(user, "role", "")).strip().lower() == "admin"
 
 
+def _is_editor(user: Optional[UserDB]) -> bool:
+    return str(getattr(user, "role", "")).strip().lower() == "editor"
+
+
+def _is_viewer(user: Optional[UserDB]) -> bool:
+    return str(getattr(user, "role", "")).strip().lower() == "viewer"
+
+
+def _is_domain_restricted(user: Optional[UserDB]) -> bool:
+    """Demo/viewer accounts are locked to their signup domain; editors are not."""
+    return _is_viewer(user)
+
+
 def _is_allowed_organization_email(email: str) -> bool:
     normalized_email = str(email or "").strip().lower()
     if "@" not in normalized_email:
@@ -1094,9 +1107,9 @@ def create_project(
     if not owner_value:
         raise HTTPException(status_code=400, detail="Project owner could not be resolved")
 
-    # Restrict non-admin users to their approved domain.
+    # Restrict viewer (demo) accounts to their approved domain.
     _ensure_user_domain_schema(db)
-    if not _is_admin(current_user):
+    if _is_domain_restricted(current_user):
         allowed_domain = _normalize_domain_like_input(getattr(current_user, "allowed_domain", None))
         requested_domain = _normalize_domain_like_input(domain_url)
         if not allowed_domain:
@@ -1109,8 +1122,8 @@ def create_project(
                 detail=f"Only domain '{allowed_domain}' is allowed for your account",
             )
 
-    # Non-admin users can create only one active project.
-    if not _is_admin(current_user):
+    # Viewer accounts can create only one active project.
+    if _is_viewer(current_user):
         existing_user_project = db.query(ProjectDB).filter(
             func.lower(func.trim(ProjectDB.owner)) == owner_value.strip().lower(),
             ProjectDB.is_active == True
@@ -1271,9 +1284,9 @@ def update_project(
     if db_project is None:
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
-    # Restrict non-admin users from changing project domain outside allowed domain.
+    # Restrict viewer accounts from changing project domain outside allowed domain.
     _ensure_user_domain_schema(db)
-    if not _is_admin(current_user):
+    if _is_domain_restricted(current_user):
         try:
             payload = project_update.model_dump(exclude_unset=True)
         except Exception:

@@ -31,6 +31,7 @@ import {
   GTM_CONNECT_RESUME_PARAM,
   peekGtmOAuthResumeProjectId,
 } from "@/lib/audit-gtm-connection"
+import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
 
 function normalizeProjectProductionUrl(project: {
   project_domain_url?: string
@@ -97,6 +98,7 @@ export default function AuditPage() {
     shouldResumeGtmConnect && hasAuditContextInUrl
   )
   const hasRestoredFromStorageRef = useRef(false)
+  const canAuditAnySiteUser = canAuditAnySite(getStoredUserRole())
 
   const AUDIT_TYPE_BY_SESSION_STORAGE_KEY = "audit_type_by_session_id"
 
@@ -951,6 +953,7 @@ export default function AuditPage() {
         defaultAuditType={reAuditType}
         allowedAuditTypes={reAuditAllowedTypes}
         listContext={urlListDialogContext}
+        allowAnyDomain={canAuditAnySiteUser}
       />
 
       <LauncherChoiceDialog

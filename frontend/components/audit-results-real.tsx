@@ -35,6 +35,7 @@ import {
   Sparkles,
   Calendar,
   FileText,
+  FileDown,
 } from "lucide-react"
 import {
   Tooltip,
@@ -90,6 +91,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog"
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
 import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
@@ -136,6 +143,19 @@ import {
   isDeployConfigurationSaved,
   normalizeDeployAuditType,
 } from "@/lib/audit-deploy-connection"
+import {
+  transformAuditData,
+  generateCSVReport,
+  generateXLSXReport,
+  generatePDFReport,
+  downloadFile,
+  generateFilename,
+} from "@/lib/audit-export-utils"
+import {
+  canDownloadAuditReport,
+  getStoredUserRole,
+  isAdminRole,
+} from "@/lib/user-roles"
 import {
   clearGtmSessionData,
   GTM_CONNECT_RESUME_PARAM,
@@ -628,6 +648,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const ISSUE_LIST_SCENARIO_PAGE_SIZE = 10
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const [hasMultipleAudits, setHasMultipleAudits] = useState<boolean>(false)
+  const [isDownloadingReport, setIsDownloadingReport] = useState(false)
 
   const resolvedAuditType = React.useMemo(
     () =>
@@ -1621,18 +1642,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
 
   const navigate = useNavigate()
-  const userRole = (() => {
-    try {
-      const raw = sessionStorage.getItem("user") || localStorage.getItem("user")
-      if (!raw) return ""
-      const parsed = JSON.parse(raw)
-      return String(parsed?.role || "").toLowerCase()
-    } catch {
-      return ""
-    }
-  })()
-  const isNonAdminUser = userRole.length > 0 && userRole !== "admin"
-  const isAdminUser = userRole === "admin"
+  const userRole = getStoredUserRole()
+  const isNonAdminUser = userRole.length > 0 && !isAdminRole(userRole)
+  const isAdminUser = isAdminRole(userRole)
+  const canDownloadReport = canDownloadAuditReport(userRole)
   // Preserve null/undefined for cancelled audits - don't default to 0
   // If health_score is null/undefined, it means there was no previous score (should show "--" equivalent)
   const overallScore = auditData?.health_score ?? null
@@ -3200,6 +3213,63 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return counts
   }, [urlGroups])
 
+  const handleDownloadReport = async (format: "csv" | "xlsx" | "pdf" = "csv") => {
+    if (!auditData || !canDownloadReport) return
+    setIsDownloadingReport(true)
+    try {
+      const scenarioDisplayIndex = new Map<AnalyticsPresenceScenario, number>()
+      scenariosForDisplay.forEach((scenario, index) => {
+        scenarioDisplayIndex.set(scenario, index)
+      })
+
+      const getExportSourceUrl = (scenario: AnalyticsPresenceScenario, index: number) =>
+        getSourceUrlForScenario(scenario, scenarioDisplayIndex.get(scenario) ?? index)
+
+      const categoryIssues = urlGroups.flatMap((ug) =>
+        (ug.allCategories || []).flatMap((cat: any) =>
+          (cat.iterations || [])
+            .filter((it: any) => {
+              const status = String(it?.status || "").toUpperCase()
+              return status === "FAIL" || status === "WARN" || status === "ORPHAN"
+            })
+            .map((it: any) => ({
+              tag: cat.category,
+              issue: it.scenario_title || it.details || "",
+              status: it.status,
+              page: ug.url || "/",
+              evidence: it.evidence,
+              recommendation: it.recommendation,
+              scenarioId: it.scenario_id,
+            }))
+        )
+      )
+
+      const exportData = transformAuditData(
+        auditData,
+        scenariosForDisplay,
+        categoryIssues,
+        getExportSourceUrl,
+        auditMetrics.totalPagesScanned,
+        auditMetrics.totalIssuesFound
+      )
+
+      let blob: Blob
+      if (format === "csv") {
+        blob = generateCSVReport(exportData)
+      } else if (format === "xlsx") {
+        blob = generateXLSXReport(exportData)
+      } else {
+        blob = await generatePDFReport(exportData)
+      }
+      const filename = generateFilename(auditData.url || "audit", format)
+      downloadFile(blob, filename)
+    } catch (error) {
+      console.error(`Error generating ${format.toUpperCase()} report:`, error)
+    } finally {
+      setIsDownloadingReport(false)
+    }
+  }
+
   if (loading) {
     return (
       <div className="p-8">
@@ -3677,21 +3747,56 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 <Badge variant="secondary" className="text-xs">AEP</Badge>
               )}
             </CardTitle>
-            {isAdminUser && hasMultipleAudits && projectId ? (
-              <Button
-                size="sm"
-                variant="outline"
-                className="h-8 shrink-0 border-primary text-primary hover:bg-primary/5"
-                onClick={() => {
-                  navigate(`/audit-trends/${projectId}`)
-                }}
-                title="Open periodic analysis for this project"
-              >
-                <FileBarChart className="mr-2 h-4 w-4" />
-                Periodic Analysis
-              </Button>
+            <div className="flex flex-wrap items-center gap-2">
+            {canDownloadReport &&
+            auditData &&
+            isAuditRunFinished(auditData.overall_status) ? (
+              <DropdownMenu>
+                <DropdownMenuTrigger asChild>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    className="h-9 border-green-600 text-green-600 hover:bg-green-50 hover:text-green-700"
+                    disabled={isDownloadingReport || scenariosLoading}
+                    title="Download audit report"
+                  >
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download Report
+                    <ChevronDown className="ml-2 h-4 w-4" />
+                  </Button>
+                </DropdownMenuTrigger>
+                <DropdownMenuContent align="end">
+                  <DropdownMenuItem onClick={() => void handleDownloadReport("csv")}>
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download as CSV
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => void handleDownloadReport("xlsx")}>
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download as Excel
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => void handleDownloadReport("pdf")}>
+                    <FileDown className="mr-2 h-4 w-4" />
+                    Download as PDF
+                  </DropdownMenuItem>
+                </DropdownMenuContent>
+              </DropdownMenu>
             ) : null}
-          </div>
+            {isAdminUser && hasMultipleAudits && projectId ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 shrink-0 border-primary text-primary hover:bg-primary/5"
+                  onClick={() => {
+                    navigate(`/audit-trends/${projectId}`)
+                  }}
+                  title="Open periodic analysis for this project"
+                >
+                  <FileBarChart className="mr-2 h-4 w-4" />
+                  Periodic Analysis
+                </Button>
+              ) : null}
+            </div>
+        </div>
 
           <div className="grid grid-cols-1 gap-4 px-5 pb-5 sm:grid-cols-2 xl:grid-cols-4">
             <Card className="min-w-0">

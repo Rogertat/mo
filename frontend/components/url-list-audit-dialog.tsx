@@ -33,6 +33,7 @@ interface UrlListAuditDialogProps {
   /** `initial` = first audit from production URL (dashboard); `reaudit` = prior audit URL list */
   readonly listContext?: "reaudit" | "initial"
   readonly manualEntryOnly?: boolean
+  readonly allowAnyDomain?: boolean
 }
 
 export function UrlListAuditDialog({
@@ -49,6 +50,7 @@ export function UrlListAuditDialog({
   allowedAuditTypes,
   listContext = "reaudit",
   manualEntryOnly = false,
+  allowAnyDomain = false,
 }: UrlListAuditDialogProps) {
   const [urls, setUrls] = useState<string[]>([""])
   const [bulkMode, setBulkMode] = useState(false)
@@ -193,7 +195,7 @@ export function UrlListAuditDialog({
     for (const url of deduped) {
       try {
         const host = new URL(url).hostname.replace(/^www\./i, "").toLowerCase()
-        if (normalizedBaseHost && host !== normalizedBaseHost) {
+        if (!allowAnyDomain && normalizedBaseHost && host !== normalizedBaseHost) {
           setErrorMessage(`All URLs must belong to ${normalizedBaseHost}. Found: ${host}`)
           return null
         }
