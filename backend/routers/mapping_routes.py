@@ -2093,7 +2093,16 @@ def get_project_complete_details(
     complete_details = db.exec(statement).first()
     
     if not complete_details:
-        raise HTTPException(status_code=404, detail="No complete details found")
+        project_title = project.title or project.project_name or ""
+        return {
+            "project_id": project_id,
+            "project_title": project_title,
+            "project_platform": project.project_platform,
+            "project_domain": project.project_domain_url,
+            "details": {"goals": []},
+            "created_date": None,
+            "updated_date": None,
+        }
     
     # Extract platform and domain from project data if available
     project_platform = None

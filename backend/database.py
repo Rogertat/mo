@@ -108,7 +108,14 @@ try:
     
     @event.listens_for(engine, "invalidate")
     def receive_invalidate(dbapi_connection, connection_record, exception):
-        logger.warning("⚠️ Database connection invalidated", exc_info=exception)
+        # Stale pooled connections are discarded and replaced automatically (pool_pre_ping).
+        if exception:
+            logger.debug(
+                "Database connection invalidated (pool will reconnect): %s",
+                exception,
+            )
+        else:
+            logger.debug("Database connection invalidated (pool will reconnect)")
     
     logger.info(" Database engine created successfully")
     logger.info(f"📊 Pool Configuration: size={pool_size}, overflow={max_overflow}, timeout={pool_timeout}s")
@@ -265,6 +272,19 @@ def get_db() -> Generator[Session, None, None]:
             except Exception as close_error:
                 # Even if close fails, log and continue
                 logger.warning(f"⚠️ Error closing session: {close_error}")
+
+def get_db_readonly() -> Generator[Session, None, None]:
+    """FastAPI dependency for read-only endpoints (no commit on exit)."""
+    session = None
+    try:
+        session = Session(engine)
+        yield session
+    finally:
+        if session:
+            try:
+                session.close()
+            except Exception as close_error:
+                logger.warning(f"⚠️ Error closing read-only session: {close_error}")
 
 def get_db_session():
     """Get a new database session context manager for background tasks."""

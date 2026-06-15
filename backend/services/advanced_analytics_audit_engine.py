@@ -257,7 +257,7 @@ class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection."""
     CTA_ANALYSIS_TIMEOUT_SECONDS = 300  # Capped at 300s (5min) to allow robust CTA clicks with safe timeouts
     
-    def __init__(self, db: Session, shared_browser=None, shared_context=None, audit_type: str = "launch"):
+    def __init__(self, db: Optional[Session] = None, shared_browser=None, shared_context=None, audit_type: str = "launch"):
         self.db = db
         self.audit_logger = None
         self.browser = shared_browser  # Use shared browser if provided

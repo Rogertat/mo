@@ -4,7 +4,7 @@ from sqlmodel import Session, select, desc, delete, SQLModel
 from datetime import datetime, timezone, timedelta
 from typing import List, Optional, Dict, Any
 from sqlalchemy import func
-from database import get_db, engine
+from database import get_db, get_db_readonly, engine
 import asyncio
 import sys
 import os
@@ -42,7 +42,7 @@ from websocket_manager import websocket_manager
 from websocket_auth import get_websocket_auth_middleware
 from services.web_proxy_settings import WEB_PROXY_SETTING_KEY
 from sqlalchemy import text
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.orm import load_only
 import re
 import random
 import smtplib
@@ -329,14 +329,15 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
 
         indexes = insp.get_indexes("analytics_presence_audits") or []
         names = {idx.get("name") for idx in indexes}
-        if "idx_apa_project_created" not in names:
+        if "idx_apa_project_created_id" not in names:
             db.exec(
                 text(
-                    "CREATE INDEX idx_apa_project_created ON analytics_presence_audits (project_id, created_date)"
+                    "CREATE INDEX idx_apa_project_created_id "
+                    "ON analytics_presence_audits (project_id, created_date, id)"
                 )
             )
             db.commit()
-            logger.info("[analytics-presence] created index idx_apa_project_created")
+            logger.info("[analytics-presence] created index idx_apa_project_created_id")
     except Exception as e:
         # Never fail request flow for best-effort index creation.
         logger.warning(f"[analytics-presence] index check failed: {e}")
@@ -346,6 +347,87 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
             pass
     finally:
         _analytics_presence_index_checked = True
+
+
+def _serialize_analytics_presence_audit_summary(audit: AnalyticsPresenceAuditDB) -> Dict[str, Any]:
+    """Serialize audit list rows returned by dashboard and per-project endpoints."""
+    return {
+        "id": audit.id,
+        "audit_session_id": audit.audit_session_id,
+        "url": audit.url,
+        "overall_status": audit.overall_status,
+        "health_score": audit.health_score,
+        "total_scenarios": audit.total_scenarios,
+        "passed_scenarios": audit.passed_scenarios,
+        "failed_scenarios": audit.failed_scenarios,
+        "warning_scenarios": audit.warning_scenarios,
+        "created_date": audit.created_date.isoformat(),
+        "recommendations": audit.recommendations,
+        "technical_details": audit.technical_details,
+    }
+
+
+def _analytics_presence_audit_list_options():
+    """Load list-view columns only; evidence_summary is excluded (large JSON blob)."""
+    return load_only(
+        AnalyticsPresenceAuditDB.id,
+        AnalyticsPresenceAuditDB.project_id,
+        AnalyticsPresenceAuditDB.audit_session_id,
+        AnalyticsPresenceAuditDB.url,
+        AnalyticsPresenceAuditDB.overall_status,
+        AnalyticsPresenceAuditDB.health_score,
+        AnalyticsPresenceAuditDB.total_scenarios,
+        AnalyticsPresenceAuditDB.passed_scenarios,
+        AnalyticsPresenceAuditDB.failed_scenarios,
+        AnalyticsPresenceAuditDB.warning_scenarios,
+        AnalyticsPresenceAuditDB.created_date,
+        AnalyticsPresenceAuditDB.recommendations,
+        AnalyticsPresenceAuditDB.technical_details,
+    )
+
+
+def _analytics_presence_audit_list_statement(
+    project_id: int,
+    *,
+    limit: int,
+    offset: int = 0,
+):
+    statement = (
+        select(AnalyticsPresenceAuditDB)
+        .options(_analytics_presence_audit_list_options())
+        .where(AnalyticsPresenceAuditDB.project_id == project_id)
+        .order_by(
+            desc(AnalyticsPresenceAuditDB.created_date),
+            desc(AnalyticsPresenceAuditDB.id),
+        )
+        .limit(limit)
+    )
+    if offset > 0:
+        statement = statement.offset(offset)
+    return statement
+
+
+def _fetch_analytics_presence_audits_for_projects(
+    db: Session,
+    project_ids: List[int],
+    per_project_limit: int,
+) -> Dict[int, List[AnalyticsPresenceAuditDB]]:
+    if not project_ids or per_project_limit <= 0:
+        return {}
+
+    _ensure_analytics_presence_indexes(db)
+    audits_by_project: Dict[int, List[AnalyticsPresenceAuditDB]] = {}
+    for project_id in dict.fromkeys(project_ids):
+        rows = db.exec(
+            _analytics_presence_audit_list_statement(
+                project_id,
+                limit=per_project_limit,
+            )
+        ).all()
+        if rows:
+            audits_by_project[project_id] = list(rows)
+    return audits_by_project
+
 
 # -----------------------------------------------------------------------------
 # Activity logging (global)
@@ -4013,41 +4095,39 @@ async def run_audit_background(
             logger.info(f"Background audit cancelled before starting: {audit_session_id}")
             return
         
-        # Use proper database session management for background task
         from database import get_db_session
-        
+
         # Log audit depth for debugging
         audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
         logger.info(f"Starting background audit with depth: '{audit_depth_value}' (type: {type(audit_depth_value)})")
         logger.info(f"Multi-URL audit: {'Yes' if audit_depth_value != 'single' else 'No (single page)'}")
         logger.info(f"Full request audit_depth field: '{request.audit_depth}'")
-        
-        with get_db_session() as background_db:
-            # Check for cancellation before creating service
-            if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
-                logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
-                return
-            
-            # 🚨 SIMPLIFIED: Let ComprehensiveAuditService handle everything
-            service = ComprehensiveAuditService(background_db)
-            # Ensure audit_depth is passed correctly - use the value we logged
-            passed_depth = audit_depth_value if audit_depth_value else "single"
-            logger.info(f"Passing audit_depth to service: '{passed_depth}'")
-            audit_type_val = getattr(request, "audit_type", None) or "launch"
-            urls_val = getattr(request, "urls", None)
-            result = await service.create_comprehensive_audit(
-                project_id=request.project_id,
-                url=request.url,
-                urls=urls_val,
-                audit_depth=passed_depth,
-                audit_session_id=audit_session_id,
-                audit_id=audit_id,
-                audit_type=audit_type_val,
-            )
-            
-            logger.info(f"Background audit completed successfully for session: {audit_session_id}")
+
+        # Do not hold a DB session open for the full audit (Playwright can run many minutes).
+        # create_comprehensive_audit opens short-lived sessions only for writes.
+        if ComprehensiveAuditService.is_audit_cancelled(audit_session_id):
+            logger.info(f"Background audit cancelled before service creation: {audit_session_id}")
+            return
+
+        service = ComprehensiveAuditService()
+        passed_depth = audit_depth_value if audit_depth_value else "single"
+        logger.info(f"Passing audit_depth to service: '{passed_depth}'")
+        audit_type_val = getattr(request, "audit_type", None) or "launch"
+        urls_val = getattr(request, "urls", None)
+        result = await service.create_comprehensive_audit(
+            project_id=request.project_id,
+            url=request.url,
+            urls=urls_val,
+            audit_depth=passed_depth,
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+            audit_type=audit_type_val,
+        )
+
+        logger.info(f"Background audit completed successfully for session: {audit_session_id}")
+        with get_db_session() as complete_db:
             log_activity_for_actor(
-                background_db,
+                complete_db,
                 actor_user_id=actor_user_id,
                 actor_email=actor_email,
                 category="audit",
@@ -4061,7 +4141,7 @@ async def run_audit_background(
                     "audit_type": getattr(request, "audit_type", None) or "launch",
                 },
             )
-            return result
+        return result
             
     except Exception as e:
         logger.error(f"Background audit failed: {e}")
@@ -4372,8 +4452,62 @@ def get_analytics_presence_audit_summary(db: Session = Depends(get_db)):
     
     return AnalyticsPresenceAuditSummary(**summary)
 
+
+@router.get("/api/analytics-presence-audit/dashboard", response_model=Dict, tags=["AnalyticsPresenceAudit"])
+def get_analytics_presence_audit_dashboard(
+    per_project_limit: int = Query(default=30, ge=1, le=500),
+    owner: Optional[str] = None,
+    project_type: Optional[str] = Query(None, alias="type"),
+    industry: Optional[str] = None,
+    platform: Optional[str] = None,
+    environment: Optional[str] = None,
+    analytics_tool: Optional[str] = None,
+    is_active: Optional[bool] = True,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Return all visible projects with recent analytics presence audits in one request."""
+    effective_owner = _get_effective_owner_filter(owner, current_user)
+    statement = build_project_query(
+        effective_owner,
+        project_type,
+        industry,
+        platform,
+        environment,
+        analytics_tool,
+        is_active,
+    )
+    projects = db.exec(statement).all()
+    industry_lookup = get_industry_lookup(db, projects)
+    project_ids = [project.id for project in projects if project.id is not None]
+    audits_by_project = _fetch_analytics_presence_audits_for_projects(
+        db,
+        project_ids,
+        per_project_limit,
+    )
+
+    result_projects: List[Dict[str, Any]] = []
+    for project in projects:
+        industry_name = None
+        if project.project_industry_id and project.project_industry_id in industry_lookup:
+            industry_name = industry_lookup[project.project_industry_id]
+
+        project_audits = audits_by_project.get(project.id, [])
+        project_dict = format_project_dict(project, industry_name)
+        project_dict["audits"] = [
+            _serialize_analytics_presence_audit_summary(audit) for audit in project_audits
+        ]
+        project_dict["audit_count"] = len(project_audits)
+        result_projects.append(project_dict)
+
+    return {
+        "count": len(result_projects),
+        "projects": result_projects,
+    }
+
+
 @router.get("/api/analytics-presence-audit/{audit_session_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
-def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db)):
+def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(get_db_readonly)):
     """Get analytics presence audit results by session ID"""
     from services.analytics_presence_service import AnalyticsPresenceService
     from models import AnalyticsPresenceAuditDB
@@ -4403,7 +4537,7 @@ def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(ge
     )
 
 @router.get("/api/analytics-presence-audit/by-id/{audit_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
-def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_db)):
+def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_db_readonly)):
     """Get analytics presence audit results by audit ID"""
     from sqlmodel import select
     
@@ -4466,52 +4600,23 @@ def get_project_analytics_presence_audits(
     if project is None:
         raise HTTPException(status_code=404, detail="Project not found")
     
-    statement = (
-        select(AnalyticsPresenceAuditDB)
-        .where(AnalyticsPresenceAuditDB.project_id == project_id)
-        .order_by(desc(AnalyticsPresenceAuditDB.created_date))
-        .offset(offset)
-        .limit(limit)
-    )
-    try:
-        audits = db.exec(statement).all()
-    except OperationalError as exc:
-        # Fallback for MySQL sort-buffer exhaustion on large audit histories.
-        logger.warning(
-            "Primary audit list query failed for project %s, falling back to id order: %s",
+    audits = db.exec(
+        _analytics_presence_audit_list_statement(
             project_id,
-            exc,
+            limit=limit,
+            offset=offset,
         )
-        fallback_statement = (
-            select(AnalyticsPresenceAuditDB)
-            .where(AnalyticsPresenceAuditDB.project_id == project_id)
-            .order_by(desc(AnalyticsPresenceAuditDB.id))
-            .offset(offset)
-            .limit(limit)
-        )
-        audits = db.exec(fallback_statement).all()
+    ).all()
     
     return {
         "project_id": project_id,
         "project_name": project.title,
         "count": len(audits),
-        "audits": [{
-            "id": audit.id,
-            "audit_session_id": audit.audit_session_id,
-            "url": audit.url,
-            "overall_status": audit.overall_status,
-            "health_score": audit.health_score,
-            "total_scenarios": audit.total_scenarios,
-            "passed_scenarios": audit.passed_scenarios,
-            "failed_scenarios": audit.failed_scenarios,
-            "warning_scenarios": audit.warning_scenarios,
-            "created_date": audit.created_date.isoformat(),
-            "recommendations": audit.recommendations
-        } for audit in audits]
+        "audits": [_serialize_analytics_presence_audit_summary(audit) for audit in audits],
     }
 
 @router.get("/api/analytics-presence-audit/{audit_id}/scenarios", response_model=List[AnalyticsPresenceScenario], tags=["AnalyticsPresenceAudit"])
-def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(get_db)):
+def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(get_db_readonly)):
     """Get all scenarios for a specific analytics presence audit"""
     # Verify audit exists
     audit = db.get(AnalyticsPresenceAuditDB, audit_id)
@@ -4594,7 +4699,7 @@ def get_audit_logs(audit_session_id: str):
         raise HTTPException(status_code=500, detail="Failed to retrieve audit logs")
 
 @router.get("/api/analytics-presence-audit/{audit_session_id}/status", tags=["AnalyticsPresenceAudit"])
-def get_audit_status(audit_session_id: str, db: Session = Depends(get_db)):
+def get_audit_status(audit_session_id: str, db: Session = Depends(get_db_readonly)):
     """Get real-time audit status and progress"""
     from sqlmodel import select
     from models import AuditSessionLogDB

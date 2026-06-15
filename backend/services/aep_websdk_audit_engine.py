@@ -328,7 +328,7 @@ def _has_running_event_loop() -> bool:
 class AepWebSdkAuditEngine:
     """AEP Web SDK audit engine for Adobe Experience Platform detection."""
 
-    def __init__(self, db: Session, shared_browser=None, shared_context=None):
+    def __init__(self, db: Optional[Session] = None, shared_browser=None, shared_context=None):
         self.db = db
         self.audit_logger = None
         self.browser = shared_browser

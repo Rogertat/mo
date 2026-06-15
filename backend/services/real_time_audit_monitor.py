@@ -17,7 +17,7 @@ logger = logging.getLogger(__name__)
 class RealTimeAuditMonitor:
     """Real-time monitor for audit operations"""
     
-    def __init__(self, db: Session):
+    def __init__(self, db: Optional[Session] = None):
         self.db = db
         self.active_audits: Dict[str, Dict[str, Any]] = {}
     
@@ -68,6 +68,13 @@ class RealTimeAuditMonitor:
     
     def _get_audit_status_from_db(self, audit_session_id: str) -> Dict[str, Any]:
         """Get audit status from database"""
+        if self.db is None:
+            return {
+                "audit_session_id": audit_session_id,
+                "status": "UNKNOWN",
+                "progress_percentage": 0,
+                "current_activity": "No database session available",
+            }
         try:
             # Get audit logs
             statement = select(AuditSessionLogDB).where(

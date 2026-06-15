@@ -183,8 +183,23 @@ export class ProjectsApi {
 
   // Get project complete details
   static async getProjectCompleteDetails(projectId: number): Promise<any> {
-    const response = await ApiClient.get(`/projects/${projectId}/complete-details`);
-    return response;
+    try {
+      const response = await ApiClient.get(`/projects/${projectId}/complete-details`);
+      return response;
+    } catch (error: any) {
+      if (
+        error?.status === 404 ||
+        error?.message?.includes('No complete details found') ||
+        error?.message?.includes('not found')
+      ) {
+        return {
+          project_id: projectId,
+          details: { goals: [] },
+          goals: [],
+        };
+      }
+      throw error;
+    }
   }
 
   // Save project complete details

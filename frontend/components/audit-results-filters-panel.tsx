@@ -185,13 +185,13 @@ export function AuditResultsFiltersPanel({
   }, [filters.healFrom, filters.healTo])
 
   return (
-    <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+    <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 min-w-0">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm font-bold text-gray-900">
-          <Filter className="h-4 w-4" aria-hidden />
+          <Filter className="h-4 w-4 shrink-0 text-gray-700" aria-hidden />
           Filter results
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             type="button"
             variant="outline"
@@ -212,6 +212,18 @@ export function AuditResultsFiltersPanel({
           >
             {selectAllLabel}
           </Button>
+          {showRunActions && onRunActions ? (
+            <Button
+              type="button"
+              size="sm"
+              className="h-8 bg-primary px-4 text-sm font-semibold text-white hover:bg-primary/90 disabled:opacity-50"
+              disabled={runActionsDisabled}
+              title={runActionsTitle}
+              onClick={onRunActions}
+            >
+              Run Actions ({selectedCount})
+            </Button>
+          ) : null}
           {onSelectHealed ? (
             <Button
               type="button"
@@ -235,18 +247,6 @@ export function AuditResultsFiltersPanel({
               onClick={onRollBackActions}
             >
               Roll Back ({rollbackSelectedCount})
-            </Button>
-          ) : null}
-          {showRunActions && onRunActions ? (
-            <Button
-              type="button"
-              size="sm"
-              className="h-8 bg-[#18a558] px-4 text-sm font-semibold text-white hover:bg-[#14924b] disabled:opacity-50"
-              disabled={runActionsDisabled}
-              title={runActionsTitle}
-              onClick={onRunActions}
-            >
-              Run Actions ({selectedCount})
             </Button>
           ) : null}
           {allRowsSelected && onAutoHealAll ? (
