@@ -50,6 +50,12 @@ import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types";
 import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
+import {
+  canAuditAnySite,
+  getStoredUserRole,
+  isAdminRole,
+  isViewerRole,
+} from "@/lib/user-roles";
 import { useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -196,13 +202,17 @@ export default function Dashboard() {
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
   const [isAdminUser, setIsAdminUser] = useState(false);
+  const [userRole, setUserRole] = useState("");
+  const canAuditAnySiteUser = canAuditAnySite(userRole);
 
   useEffect(() => {
     if (domainUrl.trim()) return;
     const rawUser = sessionStorage.getItem("user") || localStorage.getItem("user");
     if (!rawUser) return;
     try {
-      const parsed = JSON.parse(rawUser) as { allowed_domain?: string };
+      const parsed = JSON.parse(rawUser) as { allowed_domain?: string; role?: string };
+      const role = getStoredUserRole() || String(parsed?.role || "").trim().toLowerCase();
+      if (!isViewerRole(role)) return;
       const allowedDomain = String(parsed?.allowed_domain || "").trim();
       if (allowedDomain) {
         setDomainUrl(allowedDomain);
@@ -245,9 +255,10 @@ export default function Dashboard() {
         if (rawUser) {
           try {
             const parsed = JSON.parse(rawUser) as { role?: string; email?: string };
-            const userRole = String(parsed?.role || "").toLowerCase();
-            setIsAdminUser(userRole === "admin");
-            if (userRole !== "admin" && parsed?.email) {
+            const role = getStoredUserRole() || String(parsed?.role || "").toLowerCase();
+            setUserRole(role);
+            setIsAdminUser(isAdminRole(role));
+            if (!isAdminRole(role) && parsed?.email) {
               ownerFilter = parsed.email;
             }
           } catch {
@@ -913,7 +924,7 @@ export default function Dashboard() {
 
     const resolvedType = dashboardAuditDialogResolution.alignedReAuditType;
     setDetectedAuditType(resolvedType);
-    if (!isAdminUser) {
+    if (!canAuditAnySiteUser) {
       void runDashboardPresenceAudit("25", resolvedType);
       return;
     }
@@ -1662,7 +1673,8 @@ export default function Dashboard() {
         allowAuditTypeSelection={dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1}
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
-        manualEntryOnly={!isAdminUser}
+        manualEntryOnly={!canAuditAnySiteUser}
+        allowAnyDomain={canAuditAnySiteUser}
       />
 
     </div>

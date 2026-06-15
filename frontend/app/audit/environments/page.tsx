@@ -27,7 +27,10 @@ import {
   generatePDFReport,
   downloadFile,
   generateFilename,
+  resolveScenarioSourceUrl,
+  computeAuditExportMetrics,
 } from "@/lib/audit-export-utils"
+import { canDownloadAuditReport, getStoredUserRole } from "@/lib/user-roles"
 
 interface EnvironmentRow {
   id: string
@@ -64,6 +67,7 @@ export default function EnvironmentDetailsPage() {
   const [showCustomUrlDialog, setShowCustomUrlDialog] = useState(false)
   const [showEditUrlsDialog, setShowEditUrlsDialog] = useState(false)
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
+  const canDownloadReport = canDownloadAuditReport(getStoredUserRole())
 
   useEffect(() => {
     if (projectIdParam) {
@@ -366,16 +370,23 @@ export default function EnvironmentDetailsPage() {
       const latestAudit = projectAudits.audits[0]
       const scenarios = await AuditApiService.getAuditScenarios(latestAudit.id)
 
-      const getSourceUrlForScenario = (scenario: any, index: number) => latestAudit.url || '/';
-      const categoryIssues: any[] = [];
+      const scenarioIndex = new Map<typeof scenarios[number], number>()
+      scenarios.forEach((scenario, index) => {
+        scenarioIndex.set(scenario, index)
+      })
+
+      const getSourceUrlForScenario = (scenario: typeof scenarios[number], index: number) =>
+        resolveScenarioSourceUrl(latestAudit, scenario, scenarioIndex.get(scenario) ?? index)
+
+      const metrics = computeAuditExportMetrics(latestAudit, scenarios, getSourceUrlForScenario)
 
       const exportData = transformAuditData(
         latestAudit,
         scenarios,
-        categoryIssues,
+        [],
         getSourceUrlForScenario,
-        1,
-        scenarios.length
+        metrics.totalPagesScanned,
+        metrics.totalIssuesFound
       );
 
       let blob: Blob;
@@ -620,6 +631,7 @@ export default function EnvironmentDetailsPage() {
                             <RefreshCw className="h-4 w-4 mr-1" />
                             {env.latest_status === 'Yet to start' ? 'Audit' : 'Re-Audit'}
                           </Button>
+                          {canDownloadReport ? (
                           <DropdownMenu>
                             <DropdownMenuTrigger asChild>
                               <Button 
@@ -653,6 +665,7 @@ export default function EnvironmentDetailsPage() {
                               </DropdownMenuItem>
                             </DropdownMenuContent>
                           </DropdownMenu>
+                          ) : null}
                               </>
                             )
                           })()}
