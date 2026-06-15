@@ -1,6 +1,6 @@
 # Adobe Launch Auto-Heal — Three Independent Modules
 
-**Version:** 1.0.0  
+**Version:** 1.1.0  
 **Date:** 2026-06-15  
 **Scope:** `adobe_launch` only (not AEP Web SDK)  
 **Parent:** [Adobe-Features-Overview.md](./Adobe-Features-Overview.md)
@@ -18,6 +18,7 @@ This document separates Adobe Launch Auto-Heal into **three independent modules*
 | **Metric contract matching** | Deployable Launch artifacts are derived from Define Goals metrics that expose `datalayer_event_name` and data-layer paths (`adobe_heal_metrics.py`, `define-goals-contract.ts`). Matching uses interaction type + scenario registry + metric spec keys — not metric-name substring heuristics tied to one instance. |
 | **No silent fallback paths** | If prerequisites, scoped goals, property configuration, or Reactor publish steps cannot complete, the flow **stops with an explicit error**. The product does not substitute generic rules, alternate properties, or full-catalog deploy when scoped deploy is requested. |
 | **Manifest-tracked side effects** | Every Launch entity created or updated during heal is recorded in `deploy_manifest` for rollback and auditability. |
+| **Reactor relationship-driven publish** | Library resource selection uses Reactor `relationships.extension` on rules, data elements, and rule components — never hardcoded extension ids, package names, or per-property regex. |
 
 ---
 
@@ -303,6 +304,7 @@ execute_implementation  (is_heal_deploy)
 | **Library unwind** | Move blocking libraries toward `development` via Reactor transitions (`submitted`→`reject`, `approved`→`reject`, `rejected`→`develop`) |
 | **Resource resolution** | Collect rule, data element, and extension revision ids touched by this heal run |
 | **Pending-change detection** | `launch_resource_has_pending_publish_changes()` — only publish resources with unpublished revisions |
+| **Extension revision inclusion** | When revised rules or data elements are added to a library, **every** extension id returned by `collect_launch_resource_extension_dependency_ids()` is resolved via `resolve_launch_library_revision_id()` and added to the library — regardless of whether the extension head appears already published upstream |
 | **Dev build** | Required upstream step before staging |
 | **Submit transition** | Moves library into submitted state per Adobe publishing rules |
 | **Staging build** | Produces staging artifact URL |
@@ -359,6 +361,68 @@ Returned when `total_resources == 0` after resource preparation. Step 6 complete
 | Occupying library **currently live** | `409` — manual intervention required |
 | Unwind exhausts attempts | `409` with last publishing state |
 
+### Extension revision inclusion policy (v1.1.0 fix)
+
+Adobe Launch compiles each rule and data element revision against a **specific extension revision snapshot**. A library build fails when those resources are present but their dependent extension revisions are absent — Reactor returns errors such as:
+
+> *Data element DE… is invalid because it relies on a revision of the extension EX…*
+
+#### Why this happens on existing properties
+
+Auto Heal reuses an existing Launch property (`reuse_existing=True`). Module 1 updates rules and data elements, producing **new** revision snapshots that still reference extension ids from Reactor `relationships.extension`. Those extensions may already have published revisions on the property baseline. Prior logic skipped extensions whose working copy looked clean, assuming dependents would “inherit from upstream.” Reactor does **not** apply that inheritance inside a fresh development library — the exact extension revision must be explicitly added.
+
+#### Instance-agnostic resolution (no regex, no fallbacks)
+
+`prepare_launch_resources_for_library()` applies one rule derived from Reactor relationships only:
+
+```mermaid
+flowchart TB
+  A[Revise rules + data elements with pending changes] --> B{Any revised rules or DEs?}
+  B -->|no| C[Include only extensions with pending changes from candidate set]
+  B -->|yes| D[collect_launch_resource_extension_dependency_ids on revised ids]
+  D --> E[For each dependency extension id]
+  E --> F[resolve_launch_library_revision_id]
+  F --> G[Add revision id to library extensions list]
+  C --> F
+```
+
+| Input | Source | Instance-agnostic because |
+|-------|--------|---------------------------|
+| Rule ids | `deploy_resource_ids` + `deploy_manifest` from this heal run | Scoped to manifest-tracked entities only |
+| Data element ids | Same | Same |
+| Extension dependency ids | `GET /rules/{id}`, `GET /data_elements/{id}`, `GET /rules/{id}/rule_components` → `relationships.extension.data.id` | Read from live Reactor payloads per property |
+| Extension revision id | `resolve_launch_library_revision_id()` — latest clean revision or newly created snapshot | Uses Reactor `dirty` + `revision_number` + revisions list |
+
+There is **no** alternate publish path, **no** default extension substitution, and **no** URL or property-name pattern matching.
+
+#### Backend handling (`prepare_launch_resources_for_library`)
+
+```
+prepare_launch_resources_for_library(resources)
+  ├─ extension_candidate_ids ← resources.extensions + dependency scan of input rules/DEs
+  ├─ Pre-revise extensions with pending changes (creates snapshots if needed)
+  ├─ Revise rules/data_elements with pending changes → prepared["rules"], prepared["data_elements"]
+  ├─ if prepared rules or DEs:
+  │    extensions_to_include ← collect_launch_resource_extension_dependency_ids(prepared rules/DEs)
+  ├─ extensions_to_include += extension candidates with pending changes
+  └─ for each extension in extensions_to_include:
+       prepared["extensions"].append(resolve_launch_library_revision_id(...))
+```
+
+Log line on success path:
+
+```
+Including Launch extension revision {revision_id} for '{name}' ({head_id}) in library publish.
+```
+
+#### Configuration impact
+
+| Setting | Effect on extension inclusion |
+|---------|------------------------------|
+| `reuse_existing=True` (heal on connected property) | Most common trigger — updates create new rule/DE revisions while extensions may look upstream-published |
+| `deploy_manifest` buckets `created` / `updated` | Limits which rule/DE ids enter resource resolution |
+| Extension install in Module 1 step 2 | May create dirty extension heads; pre-revise loop snapshots them before rule/DE revision |
+
 ### Rollback publish path
 
 `publish_launch_rollback_to_staging` follows the same dev → submit → staging sequence after disabling/deleting heal resources, used by `adobe_rollback_service.py`.
@@ -387,18 +451,32 @@ Returned when `total_resources == 0` after resource preparation. Step 6 complete
 | Module 2 | `skipped: true`, reason `no_publishable_changes` |
 | UI | "Nothing to build — no new changes to publish" with deploy stats hint |
 
-### Example C — Build fails due to extension dependency (Reactor compiler)
+### Example C — Extension revision included with dependent rules (v1.1.0)
 
-**Context:** A data element references an extension revision Reactor cannot compile.
+**Context:** Heal updates six data elements and ten rules on an existing property. Extensions `gcoe-adobe-client-data-layer`, `common-analytics-plugins`, and `adobe-analytics` already have published revisions (`revision_number > 0`, `dirty: false`).
+
+| Step | Result |
+|------|--------|
+| Module 1 | Rules and data elements revised with pending changes |
+| `collect_launch_resource_extension_dependency_ids` | Returns `EX…` ids from Reactor relationships on revised resources |
+| `prepare_launch_resources_for_library` | Adds extension revision ids to library — does **not** skip as “upstream published” |
+| Dev build | Succeeds — compiler has matching extension revisions |
+| Staging build | Succeeds; `library_url` returned |
+
+**Prior failure (v1.0.0):** Extensions were skipped with log `Skipping upstream Launch extensions … revision already published`. Build failed with `relies on a revision of the extension EX…` for every dependent data element and rule component.
+
+### Example D — Build fails due to true Reactor misconfiguration
+
+**Context:** Extension package settings are invalid at the Reactor compiler level (not a missing revision in the library).
 
 | Step | Result |
 |------|--------|
 | Staging build | `status: failed` |
-| App | `extract_launch_build_failure_details` surfaces e.g. "Data element DE… relies on extension EX…" |
+| App | `extract_launch_build_failure_details` surfaces compiler errors from `meta.status_details.errors` |
 | UI | `GtmDeployProgressDialog` shows error on `library_build` step |
 | Module 3 | Does not run — deploy `onComplete` only fires on full success |
 
-### Example D — Live library blocks staging environment
+### Example E — Live library blocks staging environment
 
 **Context:** Customer has a production-live library assigned to staging slot.
 
@@ -601,11 +679,20 @@ stateDiagram-v2
 | Topic | Coverage |
 |-------|----------|
 | Three independent modules | Yes — separate sections with own flow, ops, config, backend, examples |
-| Instance-agnostic behavior | Yes — selection via `row_keys` / scenario registry / metric contracts; no per-site regex fixes documented |
-| No fallback paths | Yes — explicit errors and stop behavior only; no alternate deploy paths described |
+| Instance-agnostic behavior | Yes — selection via `row_keys` / scenario registry / metric contracts; extension publish via Reactor `relationships.extension` only |
+| No fallback paths | Yes — explicit errors and stop behavior only; no alternate deploy paths or extension substitution |
+| Extension revision publish fix (v1.1.0) | Yes — Section 2.5 policy + Example C documents relationship-driven inclusion |
 | Adobe upstream publish sequence | Module 2 — dev build → submit → staging build |
-| Build failure diagnostics | Module 2 — `status_details.errors` only; no Adobe UI log link |
+| Build failure diagnostics | Module 2 — `status_details.errors` only; distinguishes missing-revision (fixed) vs true compiler misconfig |
 | Host validation on heal | Documented as gap — reuse path does not pre-check hosts |
-| Alignment with code | Matches `autotag_main.py`, `autotag_routes.py`, `audit-auto-heal-service.ts`, `audit-adobe-heal-verify.ts` as of 2026-06-15 |
+| Alignment with code | Matches `autotag_main.py` `prepare_launch_resources_for_library`, `test_prepare_launch_resources_for_library_includes_extension_revisions_for_dependent_resources` as of 2026-06-15 |
+
+**Test coverage for extension revision fix:**
+
+| Test | Asserts |
+|------|---------|
+| `test_prepare_launch_resources_for_library_includes_extension_revisions_for_dependent_resources` | Revised rules/DEs cause upstream-clean extension `EX_UPSTREAM` to be included via `resolve_launch_library_revision_id` |
+| `test_prepare_launch_resources_for_library_includes_extension_with_pending_changes` | Dirty extension included when rule depends on it |
+| `test_resolve_launch_library_extension_dependencies_collects_rule_and_data_element_extensions` | Dependency scan reads rule components + DE relationships |
 
 **Suggested follow-up (product, not doc):** Pre-flight host validation on existing properties and richer surfacing of full Reactor build logs in the deploy dialog would close gaps vs Adobe's manual troubleshooting checklist.

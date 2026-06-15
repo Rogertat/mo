@@ -3205,6 +3205,8 @@ class AutotagService:
         access_token: str,
         credentials: AdobeCredentials,
         resources: Dict[str, List[str]],
+        *,
+        resources_already_revised: bool = False,
     ) -> Dict[str, List[str]]:
         """Revise deploy-scoped Launch resources and include required extension revisions."""
         prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
@@ -3250,45 +3252,57 @@ class AutotagService:
                     extension_id,
                 )
 
-        for resource_type in ("rules", "data_elements"):
-            for resource_id in resources.get(resource_type) or []:
-                head_data = await self._launch_resource_working_copy(
-                    access_token,
-                    credentials,
-                    resource_type,
-                    resource_id,
-                )
-                head_id = launch_resource_origin_id(head_data)
-                head_attrs = head_data.get("attributes") or {}
-                resource_name = str(head_attrs.get("name") or "").strip()
-                existing_revisions = await self._launch_resource_existing_revisions_if_needed(
-                    access_token,
-                    credentials,
-                    resource_type,
-                    head_id,
-                    head_attrs,
-                )
-
-                if not launch_resource_has_pending_publish_changes(
-                    head_data,
-                    existing_revisions=existing_revisions,
-                ):
-                    logger.info(
-                        "Skipping upstream Launch %s '%s' (%s); "
-                        "no unpublished changes to publish.",
+        if resources_already_revised:
+            prepared["rules"] = [
+                str(resource_id).strip()
+                for resource_id in (resources.get("rules") or [])
+                if str(resource_id).strip()
+            ]
+            prepared["data_elements"] = [
+                str(resource_id).strip()
+                for resource_id in (resources.get("data_elements") or [])
+                if str(resource_id).strip()
+            ]
+        else:
+            for resource_type in ("rules", "data_elements"):
+                for resource_id in resources.get(resource_type) or []:
+                    head_data = await self._launch_resource_working_copy(
+                        access_token,
+                        credentials,
                         resource_type,
-                        resource_name or head_id,
-                        head_id,
+                        resource_id,
                     )
-                    continue
+                    head_id = launch_resource_origin_id(head_data)
+                    head_attrs = head_data.get("attributes") or {}
+                    resource_name = str(head_attrs.get("name") or "").strip()
+                    existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+                        access_token,
+                        credentials,
+                        resource_type,
+                        head_id,
+                        head_attrs,
+                    )
 
-                revised_id = await self.revise_launch_resource(
-                    access_token,
-                    credentials,
-                    resource_type,
-                    resource_id,
-                )
-                prepared[resource_type].append(revised_id)
+                    if not launch_resource_has_pending_publish_changes(
+                        head_data,
+                        existing_revisions=existing_revisions,
+                    ):
+                        logger.info(
+                            "Skipping upstream Launch %s '%s' (%s); "
+                            "no unpublished changes to publish.",
+                            resource_type,
+                            resource_name or head_id,
+                            head_id,
+                        )
+                        continue
+
+                    revised_id = await self.revise_launch_resource(
+                        access_token,
+                        credentials,
+                        resource_type,
+                        resource_id,
+                    )
+                    prepared[resource_type].append(revised_id)
 
         extensions_to_include: set[str] = set()
         if prepared["rules"] or prepared["data_elements"]:
@@ -3298,36 +3312,8 @@ class AutotagService:
                 prepared["rules"],
                 prepared["data_elements"],
             )
-            for extension_id in sorted(dependency_ids):
-                head_data = await self._launch_resource_working_copy(
-                    access_token,
-                    credentials,
-                    "extensions",
-                    extension_id,
-                )
-                head_id = launch_resource_origin_id(head_data)
-                head_attrs = head_data.get("attributes") or {}
-                existing_revisions = await self._launch_resource_existing_revisions_if_needed(
-                    access_token,
-                    credentials,
-                    "extensions",
-                    head_id,
-                    head_attrs,
-                )
-                if launch_resource_has_pending_publish_changes(
-                    head_data,
-                    existing_revisions=existing_revisions,
-                ):
-                    extensions_to_include.add(extension_id)
-                else:
-                    resource_name = str(head_attrs.get("name") or "").strip()
-                    logger.info(
-                        "Skipping upstream Launch extensions '%s' (%s); "
-                        "revision already published — dependent %s will inherit from upstream.",
-                        resource_name or head_id,
-                        head_id,
-                        "rules/data elements",
-                    )
+            extensions_to_include.update(dependency_ids)
+
         for extension_id in sorted(extension_candidate_ids):
             head_data = await self._launch_resource_working_copy(
                 access_token,
@@ -3352,6 +3338,14 @@ class AutotagService:
 
         seen_extension_revisions: set[str] = set()
         for extension_id in sorted(extensions_to_include):
+            head_data = await self._launch_resource_working_copy(
+                access_token,
+                credentials,
+                "extensions",
+                extension_id,
+            )
+            head_attrs = head_data.get("attributes") or {}
+            resource_name = str(head_attrs.get("name") or "").strip()
             revision_id = await self.resolve_launch_library_revision_id(
                 access_token,
                 credentials,
@@ -3362,6 +3356,12 @@ class AutotagService:
                 continue
             seen_extension_revisions.add(revision_id)
             prepared["extensions"].append(revision_id)
+            logger.info(
+                "Including Launch extension revision %s for '%s' (%s) in library publish.",
+                revision_id,
+                resource_name or extension_id,
+                launch_resource_origin_id(head_data),
+            )
 
         return prepared
 
@@ -3466,7 +3466,13 @@ class AutotagService:
         resources = await self.prepare_launch_rollback_resources(
             access_token, credentials, resources
         )
-        total_resources = len(resources["rules"]) + len(resources["data_elements"])
+        resources = await self.prepare_launch_resources_for_library(
+            access_token,
+            credentials,
+            resources,
+            resources_already_revised=True,
+        )
+        total_resources = sum(len(resources.get(key) or []) for key in LAUNCH_LIBRARY_RESOURCE_TYPES)
         if total_resources == 0:
             raise HTTPException(
                 status_code=400,
@@ -3480,7 +3486,7 @@ class AutotagService:
         if not library_id:
             raise HTTPException(status_code=500, detail="Launch rollback library was created without an id.")
 
-        for resource_type in ("rules", "data_elements"):
+        for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES:
             await self.add_resources_to_launch_library(
                 access_token,
                 credentials,

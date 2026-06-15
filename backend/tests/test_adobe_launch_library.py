@@ -309,7 +309,7 @@ def test_launch_resource_has_pending_publish_changes_skips_clean_head_with_revis
     )
 
 
-def test_prepare_launch_resources_for_library_omits_upstream_extension_dependencies():
+def test_prepare_launch_resources_for_library_includes_extension_revisions_for_dependent_resources():
     service = AutotagService()
     credentials = AdobeCredentials(
         client_secret="secret",
@@ -413,6 +413,9 @@ def test_prepare_launch_resources_for_library_omits_upstream_extension_dependenc
         revised.append((resource_type, resource_id))
         return f"{resource_id}_REV1"
 
+    async def fake_resolve_revision(_token, _creds, resource_type, resource_id):
+        return f"{resource_id}_LIB_REV"
+
     async def fake_components(_token, _creds, _rule_id):
         return [
             {
@@ -427,6 +430,7 @@ def test_prepare_launch_resources_for_library_omits_upstream_extension_dependenc
     service.get_launch_resource = fake_get  # type: ignore[method-assign]
     service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
     service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
+    service.resolve_launch_library_revision_id = fake_resolve_revision  # type: ignore[method-assign]
     service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
 
     prepared = asyncio.run(
@@ -443,7 +447,7 @@ def test_prepare_launch_resources_for_library_omits_upstream_extension_dependenc
     assert prepared == {
         "rules": ["RL1_REV1"],
         "data_elements": ["DE1_REV1"],
-        "extensions": [],
+        "extensions": ["EX_UPSTREAM_LIB_REV"],
     }
     assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
 
