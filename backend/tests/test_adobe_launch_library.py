@@ -17,6 +17,7 @@ from autotag_main import (
     is_launch_library_currently_live,
     is_launch_resource_library_ready,
     launch_extension_revision_is_upstream_baseline,
+    launch_extension_revision_snapshot_is_upstream_baseline,
     launch_extension_upstream_revision_id,
     launch_resource_has_pending_publish_changes,
     launch_library_publishing_state,
@@ -331,6 +332,21 @@ def test_launch_extension_revision_is_upstream_baseline():
     )
 
 
+def test_launch_extension_revision_snapshot_is_upstream_baseline():
+    assert launch_extension_revision_snapshot_is_upstream_baseline(
+        {"attributes": {"dirty": False, "revision_number": 1, "published": True}}
+    )
+    assert not launch_extension_revision_snapshot_is_upstream_baseline(
+        {"attributes": {"dirty": False, "revision_number": 1, "published": False}}
+    )
+    assert not launch_extension_revision_snapshot_is_upstream_baseline(
+        {"attributes": {"dirty": True, "revision_number": 1, "published": True}}
+    )
+    assert not launch_extension_revision_snapshot_is_upstream_baseline(
+        {"attributes": {"dirty": False, "revision_number": 1}}
+    )
+
+
 def test_launch_extension_upstream_revision_id_prefers_latest_revision():
     assert launch_extension_upstream_revision_id(
         {"id": "EX_HEAD", "attributes": {"dirty": False, "revision_number": 0}},
@@ -446,7 +462,7 @@ def test_add_resources_to_launch_library_skips_resources_already_present():
     assert posted == [{"data": [{"id": "EX_NEW", "type": "extensions"}]}]
 
 
-def test_prepare_launch_resources_for_library_includes_upstream_extensions_required_by_revised_rules():
+def test_prepare_launch_resources_for_library_skips_published_upstream_extensions_required_by_revised_rules():
     service = AutotagService()
     credentials = AdobeCredentials(
         client_secret="secret",
@@ -463,9 +479,10 @@ def test_prepare_launch_resources_for_library_includes_upstream_extensions_requi
                 "id": resource_id,
                 "type": "extensions",
                 "attributes": {
-                    "name": "Adobe Client Data Layer",
+                    "name": "Adobe Analytics",
                     "dirty": False,
                     "revision_number": 1,
+                    "published": True,
                 },
             }
         if resource_type == "extensions" and resource_id == "EX_RESET_HEAD":
@@ -499,9 +516,10 @@ def test_prepare_launch_resources_for_library_includes_upstream_extensions_requi
                     "id": resource_id,
                     "type": "extensions",
                     "attributes": {
-                        "name": "Adobe Client Data Layer",
+                        "name": "Adobe Analytics",
                         "dirty": False,
                         "revision_number": 1,
+                        "published": True,
                     },
                 }
             }
@@ -584,7 +602,7 @@ def test_prepare_launch_resources_for_library_includes_upstream_extensions_requi
     assert prepared == {
         "rules": ["RL1_REV1"],
         "data_elements": ["DE1_REV1"],
-        "extensions": ["EX_UPSTREAM"],
+        "extensions": [],
     }
     assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
 
@@ -638,6 +656,22 @@ def test_prepare_launch_resources_for_library_includes_reset_head_extension_revi
                     },
                     "relationships": {
                         "origin": {"data": {"id": resource_id, "type": "extensions"}}
+                    },
+                }
+            }
+        if resource_type == "extensions" and resource_id == "EX_RESET_HEAD_REV1":
+            return {
+                "data": {
+                    "id": resource_id,
+                    "type": "extensions",
+                    "attributes": {
+                        "name": "Core",
+                        "dirty": False,
+                        "revision_number": 1,
+                        "published": False,
+                    },
+                    "relationships": {
+                        "origin": {"data": {"id": "EX_RESET_HEAD", "type": "extensions"}}
                     },
                 }
             }
@@ -834,6 +868,60 @@ def test_validate_prepared_launch_library_resources_raises_when_extension_missin
         )
     assert "EX_REQUIRED" in str(exc_info.value.detail)
     assert "not scheduled for library publish" in str(exc_info.value.detail)
+
+
+def test_validate_prepared_launch_library_resources_allows_published_upstream_extension_omit():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        if resource_type == "rules":
+            return {
+                "data": {
+                    "id": resource_id,
+                    "type": "rules",
+                    "attributes": {"name": "Heal Rule"},
+                }
+            }
+        return {
+            "data": {
+                "id": resource_id,
+                "type": "extensions",
+                "attributes": {
+                    "dirty": False,
+                    "revision_number": 1,
+                    "published": True,
+                    "name": "Adobe Analytics",
+                },
+            }
+        }
+
+    async def fake_components(_token, _creds, _rule_id):
+        return [
+            {
+                "id": "RC1",
+                "relationships": {
+                    "extension": {"data": {"id": "EX_ANALYTICS", "type": "extensions"}}
+                },
+            }
+        ]
+
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+    service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
+
+    asyncio.run(
+        service.validate_prepared_launch_library_resources(
+            "token",
+            credentials,
+            {"rules": ["RL1"], "data_elements": [], "extensions": []},
+        )
+    )
 
 
 def test_format_launch_library_extension_coverage_error_joins_issues():

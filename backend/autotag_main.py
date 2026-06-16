@@ -683,6 +683,19 @@ def launch_extension_revision_is_upstream_baseline(
     )
 
 
+def launch_extension_revision_snapshot_is_upstream_baseline(
+    revision_data: Dict[str, Any],
+) -> bool:
+    """
+    True when an extension revision snapshot is already in the Launch publishing
+    baseline. Reactor rejects re-adding these with "revision N is already upstream".
+    """
+    attrs = revision_data.get("attributes") or {}
+    if attrs.get("dirty") is True:
+        return False
+    return attrs.get("published") is True
+
+
 def launch_extension_upstream_revision_id(
     resource_data: Dict[str, Any],
     *,
@@ -3491,6 +3504,31 @@ class AutotagService:
                 revision_ids.add(revision_id)
         return revision_ids
 
+    async def launch_extension_revision_omit_from_library(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        revision_id: str,
+    ) -> bool:
+        """True when a revision snapshot is inherited from upstream and must not be re-added."""
+        revision_id = str(revision_id or "").strip()
+        if not revision_id:
+            return True
+        payload = await self.get_launch_resource(
+            access_token, credentials, "extensions", revision_id
+        )
+        revision_data = payload.get("data") or {}
+        if not launch_extension_revision_snapshot_is_upstream_baseline(revision_data):
+            return False
+        attrs = revision_data.get("attributes") or {}
+        logger.info(
+            "Skipping published upstream Launch extension revision %s ('%s') "
+            "for library publish.",
+            revision_id,
+            str(attrs.get("name") or "").strip() or revision_id,
+        )
+        return True
+
     async def validate_prepared_launch_library_resources(
         self,
         access_token: str,
@@ -3535,6 +3573,12 @@ class AutotagService:
                     extension_ref,
                 )
                 if required_revision_id and required_revision_id not in scheduled_extensions:
+                    if await self.launch_extension_revision_omit_from_library(
+                        access_token,
+                        credentials,
+                        required_revision_id,
+                    ):
+                        continue
                     component_id = str(component.get("id") or "").strip()
                     issues.append(
                         f"Rule '{rule_name or rule_id}' ({rule_id}) component {component_id} "
@@ -3559,6 +3603,12 @@ class AutotagService:
                 extension_ref,
             )
             if required_revision_id and required_revision_id not in scheduled_extensions:
+                if await self.launch_extension_revision_omit_from_library(
+                    access_token,
+                    credentials,
+                    required_revision_id,
+                ):
+                    continue
                 issues.append(
                     f"Data element '{data_element_name or data_element_id}' "
                     f"({data_element_id}) depends on extension revision "
@@ -3798,7 +3848,17 @@ class AutotagService:
                     revision_id,
                 )
 
-        prepared["extensions"] = sorted(required_extension_revisions)
+        schedulable_extension_revisions: set[str] = set()
+        for revision_id in sorted(required_extension_revisions):
+            if await self.launch_extension_revision_omit_from_library(
+                access_token,
+                credentials,
+                revision_id,
+            ):
+                continue
+            schedulable_extension_revisions.add(revision_id)
+
+        prepared["extensions"] = sorted(schedulable_extension_revisions)
         for revision_id in prepared["extensions"]:
             logger.info(
                 "Scheduled Launch extension revision %s for library publish.",
