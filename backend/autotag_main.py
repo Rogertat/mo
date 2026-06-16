@@ -610,6 +610,28 @@ def launch_resource_has_pending_publish_changes(
     return True
 
 
+def launch_extension_revision_is_upstream_baseline(
+    resource_data: Dict[str, Any],
+    *,
+    existing_revisions: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
+    """
+    True when an extension working copy is a clean published revision already
+    inherited from the Launch publishing baseline.
+
+    Skip adding these to a development library — Reactor rejects the build with
+    "revision N is already upstream". Extensions with dirty heads or revision_number 0
+    (reset head with a revision chain) are not upstream baseline and must still be
+    included when dependent rules or data elements are published.
+    """
+    if launch_resource_has_pending_publish_changes(
+        resource_data,
+        existing_revisions=existing_revisions,
+    ):
+        return False
+    return is_launch_resource_library_ready(resource_data)
+
+
 def select_latest_launch_revision_id(revisions: List[Dict[str, Any]]) -> str:
     """Pick the newest non-dirty Launch revision id from a Reactor revisions list."""
     best_number = -1
@@ -3344,8 +3366,28 @@ class AutotagService:
                 "extensions",
                 extension_id,
             )
+            head_id = launch_resource_origin_id(head_data)
             head_attrs = head_data.get("attributes") or {}
             resource_name = str(head_attrs.get("name") or "").strip()
+            existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+                access_token,
+                credentials,
+                "extensions",
+                head_id,
+                head_attrs,
+            )
+            if launch_extension_revision_is_upstream_baseline(
+                head_data,
+                existing_revisions=existing_revisions,
+            ):
+                logger.info(
+                    "Skipping upstream Launch extension '%s' (%s); "
+                    "revision already in publishing baseline.",
+                    resource_name or extension_id,
+                    head_id,
+                )
+                continue
+
             revision_id = await self.resolve_launch_library_revision_id(
                 access_token,
                 credentials,
@@ -3360,7 +3402,7 @@ class AutotagService:
                 "Including Launch extension revision %s for '%s' (%s) in library publish.",
                 revision_id,
                 resource_name or extension_id,
-                launch_resource_origin_id(head_data),
+                head_id,
             )
 
         return prepared

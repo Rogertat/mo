@@ -13,6 +13,7 @@ const baseMetric: GoalMetricSpec = {
   eventName: "formStart",
   dimensions: [{ name: "Form name", datalayerPaths: ["form.name"] }],
   eventPaths: ["form.name"],
+  triggerTypes: new Set(["focus"]),
 }
 
 describe("audit-adobe-heal-validation", () => {
@@ -35,12 +36,12 @@ describe("audit-adobe-heal-validation", () => {
 
   it("flags missing Launch script on audited URL", () => {
     const rows: AdobeHealValidationRow[] = [
-      { scenario_id: "form_tracking_start", category: "Form & Engagement Tracking Audit", status: "FAIL" },
+      { scenario_id: "form_tracking_1_formStart", category: "Form & Engagement Tracking Audit", status: "FAIL" },
     ]
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",
       rows,
-      scenarioIds: ["form_tracking_start"],
+      scenarioIds: ["form_tracking_1_formStart"],
       urlGroups,
       goalMetrics: [baseMetric],
       goalsLoaded: true,
@@ -55,8 +56,8 @@ describe("audit-adobe-heal-validation", () => {
   it("flags missing data layer paths in Define Goals for interaction heals", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",
-      rows: [{ scenario_id: "form_tracking_start", status: "FAIL" }],
-      scenarioIds: ["form_tracking_start"],
+      rows: [{ scenario_id: "form_tracking_1_formStart", status: "FAIL" }],
+      scenarioIds: ["form_tracking_1_formStart"],
       urlGroups: [
         {
           url: "https://example.com/contact",
@@ -104,8 +105,8 @@ describe("audit-adobe-heal-validation", () => {
   it("flags when Define Goals were never saved and cannot be auto-selected", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",
-      rows: [{ scenario_id: "form_tracking_start", status: "FAIL" }],
-      scenarioIds: ["form_tracking_start"],
+      rows: [{ scenario_id: "form_tracking_1_formStart", status: "FAIL" }],
+      scenarioIds: ["form_tracking_1_formStart"],
       urlGroups: [
         {
           url: "https://example.com/contact",
@@ -175,18 +176,52 @@ describe("audit-adobe-heal-validation", () => {
     expect(cms?.passed).toBe(false)
   })
 
+  it("passes data layer check for error page when pageload metrics are configured", () => {
+    const errorPageMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Site health",
+      kpiName: "404 KPI",
+      metricId: 42,
+      metricName: "404 Page View",
+      eventName: "errorPageView",
+      dimensions: [{ name: "Requested URL", datalayerPaths: ["page.requestedUrl"] }],
+      eventPaths: ["page.pageType"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/",
+      rows: [{ scenario_id: "page404_error_tagging", category: "Error Detection", status: "FAIL" }],
+      scenarioIds: ["page404_error_tagging"],
+      urlGroups: [
+        {
+          url: "https://example.com/",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [errorPageMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
   it("passes all checks when Launch, goals, and elements are present", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",
       rows: [
         {
-          scenario_id: "form_tracking_start",
+          scenario_id: "form_tracking_1_formStart",
           category: "Form & Engagement Tracking Audit",
           status: "FAIL",
           details: "Form start not tracked",
         },
       ],
-      scenarioIds: ["form_tracking_start"],
+      scenarioIds: ["form_tracking_1_formStart"],
       urlGroups: [
         {
           url: "https://example.com/contact",

@@ -15,6 +15,7 @@ import {
 } from "@/lib/define-goals-contract"
 import {
   healRowsFromScenarioIds,
+  normalizeTriggerType,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
 import {
@@ -59,9 +60,10 @@ function relationshipMetricToSpec(
   const events = Array.isArray(metric.events) ? metric.events : []
   const eventPaths = events.flatMap((event) => readDataLayerPaths(event))
   const eventName = readDataLayerEventName(metric, ...events)
-  const hasPageloadTrigger = events.some(
-    (event) => String(event.event_trigger_type || "").trim().toLowerCase() === "pageload"
+  const triggerTypes = new Set(
+    events.map((event) => normalizeTriggerType(event.event_trigger_type))
   )
+  const hasPageloadTrigger = triggerTypes.has("pageload")
 
   return {
     goalName: context.goalName,
@@ -73,6 +75,7 @@ function relationshipMetricToSpec(
     dimensions: context.dimensions.filter((dimension) => dimension.name),
     eventPaths,
     hasPageloadTrigger,
+    triggerTypes,
   }
 }
 

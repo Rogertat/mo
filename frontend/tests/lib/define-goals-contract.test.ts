@@ -24,6 +24,7 @@ const sampleGoalTree = {
                     {
                       datalayer_event_name: "formStart",
                       datalayer_path: ["form.name"],
+                      event_trigger_type: "Focus",
                     },
                   ],
                 },

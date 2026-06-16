@@ -15,6 +15,7 @@ from autotag_main import (
     find_launch_environment_id,
     is_launch_library_currently_live,
     is_launch_resource_library_ready,
+    launch_extension_revision_is_upstream_baseline,
     launch_resource_has_pending_publish_changes,
     launch_library_publishing_state,
     launch_resource_extension_id,
@@ -309,7 +310,22 @@ def test_launch_resource_has_pending_publish_changes_skips_clean_head_with_revis
     )
 
 
-def test_prepare_launch_resources_for_library_includes_extension_revisions_for_dependent_resources():
+def test_launch_extension_revision_is_upstream_baseline():
+    assert launch_extension_revision_is_upstream_baseline(
+        {"attributes": {"dirty": False, "revision_number": 1}}
+    )
+    assert not launch_extension_revision_is_upstream_baseline(
+        {"attributes": {"dirty": True, "revision_number": 1}}
+    )
+    assert not launch_extension_revision_is_upstream_baseline(
+        {"attributes": {"dirty": False, "revision_number": 0}},
+        existing_revisions=[
+            {"id": "EX_REV1", "attributes": {"dirty": False, "revision_number": 1}}
+        ],
+    )
+
+
+def test_prepare_launch_resources_for_library_skips_upstream_extension_dependencies():
     service = AutotagService()
     credentials = AdobeCredentials(
         client_secret="secret",
@@ -447,7 +463,124 @@ def test_prepare_launch_resources_for_library_includes_extension_revisions_for_d
     assert prepared == {
         "rules": ["RL1_REV1"],
         "data_elements": ["DE1_REV1"],
-        "extensions": ["EX_UPSTREAM_LIB_REV"],
+        "extensions": [],
+    }
+    assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
+
+
+def test_prepare_launch_resources_for_library_includes_reset_head_extension_dependencies():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    revised: list[tuple[str, str]] = []
+
+    async def fake_working_copy(_token, _creds, resource_type, resource_id):
+        if resource_type == "extensions" and resource_id == "EX_RESET_HEAD":
+            return {
+                "id": resource_id,
+                "type": "extensions",
+                "attributes": {
+                    "name": "Core",
+                    "dirty": False,
+                    "revision_number": 0,
+                },
+            }
+        return {
+            "id": resource_id,
+            "type": resource_type,
+            "attributes": {
+                "name": "Heal Rule",
+                "dirty": True,
+                "revision_number": 0,
+            },
+            "relationships": {
+                "origin": {"data": {"id": resource_id, "type": resource_type}},
+                "extension": {"data": {"id": "EX_RESET_HEAD", "type": "extensions"}},
+            },
+        }
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        if resource_type == "extensions" and resource_id == "EX_RESET_HEAD":
+            return {
+                "data": {
+                    "id": resource_id,
+                    "type": "extensions",
+                    "attributes": {
+                        "name": "Core",
+                        "dirty": False,
+                        "revision_number": 0,
+                    },
+                    "relationships": {
+                        "origin": {"data": {"id": resource_id, "type": "extensions"}}
+                    },
+                }
+            }
+        return {
+            "data": {
+                "id": resource_id,
+                "type": resource_type,
+                "attributes": {
+                    "name": "Heal Rule",
+                    "dirty": True,
+                    "revision_number": 0,
+                },
+                "relationships": {
+                    "origin": {"data": {"id": resource_id, "type": resource_type}},
+                    "extension": {"data": {"id": "EX_RESET_HEAD", "type": "extensions"}},
+                },
+            }
+        }
+
+    async def fake_list_revisions(_token, _creds, resource_type, resource_id):
+        if resource_type == "extensions" and resource_id == "EX_RESET_HEAD":
+            return [
+                {
+                    "id": "EX_RESET_HEAD_REV1",
+                    "attributes": {"dirty": False, "revision_number": 1},
+                }
+            ]
+        return []
+
+    async def fake_revise(_token, _creds, resource_type, resource_id):
+        revised.append((resource_type, resource_id))
+        return f"{resource_id}_REV1"
+
+    async def fake_resolve_revision(_token, _creds, resource_type, resource_id):
+        return f"{resource_id}_LIB_REV"
+
+    async def fake_components(_token, _creds, _rule_id):
+        return [
+            {
+                "id": "RC1",
+                "relationships": {
+                    "extension": {"data": {"id": "EX_RESET_HEAD", "type": "extensions"}}
+                },
+            }
+        ]
+
+    service._launch_resource_working_copy = fake_working_copy  # type: ignore[method-assign]
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+    service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
+    service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
+    service.resolve_launch_library_revision_id = fake_resolve_revision  # type: ignore[method-assign]
+    service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
+
+    prepared = asyncio.run(
+        service.prepare_launch_resources_for_library(
+            "token",
+            credentials,
+            {"rules": ["RL1"], "data_elements": ["DE1"], "extensions": []},
+        )
+    )
+    assert prepared == {
+        "rules": ["RL1_REV1"],
+        "data_elements": ["DE1_REV1"],
+        "extensions": ["EX_RESET_HEAD_LIB_REV"],
     }
     assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
 

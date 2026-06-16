@@ -7,6 +7,7 @@
 import { healRowMatchesMetric, type GoalMetricSpec } from "@/lib/audit-interaction-utils"
 import {
   healRowsFromScenarioIds,
+  normalizeTriggerType,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
 
@@ -191,6 +192,8 @@ export function extractGoalMetricsFromProject(projectData: unknown): GoalMetricS
 
           if (!eventName) continue
 
+          const { triggerTypes, hasPageloadTrigger } = readMetricTriggerTypes(events)
+
           out.push({
             goalName,
             kpiCategoryName,
@@ -200,6 +203,8 @@ export function extractGoalMetricsFromProject(projectData: unknown): GoalMetricS
             eventName,
             dimensions: dimensionSpecs.filter((dimension) => dimension.name),
             eventPaths,
+            hasPageloadTrigger,
+            triggerTypes,
           })
         }
       }
@@ -249,6 +254,22 @@ export function buildProjectDataFromPayload(payload: unknown): Record<string, un
   return { ...root }
 }
 
+function readMetricTriggerTypes(events: unknown[]): {
+  triggerTypes: Set<string>
+  hasPageloadTrigger: boolean
+} {
+  const triggerTypes = new Set<string>()
+  for (const event of events) {
+    const eventRecord = asRecord(event)
+    if (!eventRecord) continue
+    triggerTypes.add(normalizeTriggerType(eventRecord.event_trigger_type))
+  }
+  return {
+    triggerTypes,
+    hasPageloadTrigger: triggerTypes.has("pageload"),
+  }
+}
+
 function metricRecordToSpec(
   metricRecord: Record<string, unknown>,
   context: {
@@ -269,11 +290,7 @@ function metricRecordToSpec(
   const events = asArray(metricRecord.events)
   const eventPaths = events.flatMap((event) => readDataLayerPaths(event))
   const eventName = readDataLayerEventName(metricRecord, ...events)
-  const hasPageloadTrigger = events.some((event) => {
-    const eventRecord = asRecord(event)
-    if (!eventRecord) return false
-    return String(eventRecord.event_trigger_type || "").trim().toLowerCase() === "pageload"
-  })
+  const { triggerTypes, hasPageloadTrigger } = readMetricTriggerTypes(events)
 
   return {
     goalName: context.goalName,
@@ -285,6 +302,7 @@ function metricRecordToSpec(
     dimensions: context.dimensionSpecs.filter((dimension) => dimension.name),
     eventPaths,
     hasPageloadTrigger,
+    triggerTypes,
   }
 }
 

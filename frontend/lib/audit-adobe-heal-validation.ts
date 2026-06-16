@@ -4,15 +4,15 @@ import {
   metricHasHealableDataLayerContract,
 } from "@/lib/define-goals-contract"
 import {
+  findMatchingGoalMetricForHeal,
   healSelectionRequiresDataLayerContract,
+  healSelectionRequiresSiteDataLayerPush,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
 import {
   deriveInteractionType,
-  findMatchingGoalMetric,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
-
 export type AdobeHealBlockerId =
   | "launch_script_missing"
   | "data_layer_values_missing"
@@ -156,7 +156,7 @@ function scopeMetricsForHealSelection(
 
   const matched = new Map<number, GoalMetricSpec>()
   for (const row of healRows) {
-    const metric = findMatchingGoalMetric(goalMetrics, row)
+    const metric = findMatchingGoalMetricForHeal(goalMetrics, row)
     if (metric && !matched.has(metric.metricId)) {
       matched.set(metric.metricId, metric)
     }
@@ -174,6 +174,7 @@ function checkDataLayerValuesDefined(
   scenarioIds: string[]
 ): AdobeHealValidationCheck {
   const requiresDataLayer = healSelectionRequiresDataLayerContract(rows, scenarioIds)
+  const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
   const goalsAvailable = goalsConfigured || goalsAutoSelectable
 
   if (!goalsLoaded) {
@@ -206,13 +207,23 @@ function checkDataLayerValuesDefined(
     }
   }
 
-  if (!goalsConfigured && goalsAutoSelectable && requiresDataLayer) {
+  if (!goalsConfigured && goalsAutoSelectable && requiresSiteDataLayerPush) {
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
       passed: false,
       message:
         "Interaction heals require saved Define Goals with datalayer_event_name and data layer paths. Open Define Goals and save those fields, or heal Launch/library scenarios first.",
+    }
+  }
+
+  if (!goalsConfigured && goalsAutoSelectable && requiresDataLayer && !requiresSiteDataLayerPush) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: true,
+      message:
+        "Define Goals are not saved yet. Auto Heal will auto-select pageload KPI metrics for the selected audit scenarios when you proceed.",
     }
   }
 
@@ -338,12 +349,12 @@ function checkCmsCodeChangesRequired(
   scenarioIds: string[]
 ): AdobeHealValidationCheck {
   const siteSideReasons: string[] = []
-  const requiresDataLayer = healSelectionRequiresDataLayerContract(rows, scenarioIds)
+  const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
 
   if (!launchCheck.passed) {
     siteSideReasons.push("install the Adobe Launch embed snippet")
   }
-  if (!dataLayerCheck.passed && requiresDataLayer) {
+  if (!dataLayerCheck.passed && requiresSiteDataLayerPush) {
     siteSideReasons.push("define and push required data layer values from site code")
   }
   if (!formButtonCheck.passed) {
