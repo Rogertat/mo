@@ -870,6 +870,8 @@ class ImplementationRequest(BaseModel):
     report_suite_prod: Optional[str] = None
     heal_context: Optional[Dict[str, Any]] = None
     existing_property_id: Optional[str] = None
+    healed_by_email: Optional[str] = None
+    healed_by_user_id: Optional[int] = None
 
 class ImplementationProgress(BaseModel):
     implementation_id: str
@@ -6012,7 +6014,8 @@ async def execute_implementation(
                     "environments": environment_details["environments"],
                     "scripts": environment_details["head_tag_scripts"],
                 }
-                config.completion_details = {
+                completion_details = {
+                    "implementation_id": implementation_id,
                     "property_id": property_id,
                     "extension_ids": extension_ids,
                     "data_elements_created": len(data_element_results),
@@ -6034,6 +6037,30 @@ async def execute_implementation(
                         else {}
                     ),
                 }
+                config.completion_details = completion_details
+                if is_heal_deploy:
+                    from services.adobe_heal_history import (
+                        append_adobe_heal_history,
+                        build_heal_manifest_from_completion,
+                    )
+
+                    if isinstance(deploy_manifest, dict) and property_id:
+                        deploy_manifest["property_id"] = property_id
+                    heal_manifest = build_heal_manifest_from_completion(
+                        heal_context=heal_context,
+                        completion_details=completion_details,
+                        deploy_manifest=deploy_manifest if isinstance(deploy_manifest, dict) else None,
+                        property_id=property_id,
+                        healed_by_email=request.healed_by_email,
+                        healed_by_user_id=request.healed_by_user_id,
+                    )
+                    append_adobe_heal_history(
+                        config,
+                        implementation_id,
+                        heal_manifest,
+                        actor_email=request.healed_by_email,
+                        actor_user_id=request.healed_by_user_id,
+                    )
                 config.updated_at = datetime.now(timezone.utc)
                 db.add(config)
         logger.info(f"🚀 Implementation {implementation_id} completed successfully with {len(data_element_results)} data elements and {len(rules_results)} rules.")

@@ -1,4 +1,4 @@
-import { parseAutotagSchema } from "@/lib/audit-deploy-connection"
+import { collectHealHistoryEntries } from "@/lib/audit-deploy-connection"
 import {
   computeHealthScoreDelta,
   formatCategoryScoreDeltaLine,
@@ -472,6 +472,10 @@ export function isAlreadyRolledBackMessage(message: string): boolean {
   return /already rolled back/i.test(message)
 }
 
+export function isImplementationNotFoundMessage(message: string): boolean {
+  return /implementation not found/i.test(message)
+}
+
 export function mergeHealRecordsFromBackend(
   projectId: number,
   autotagRes: unknown,
@@ -480,10 +484,7 @@ export function mergeHealRecordsFromBackend(
   const historyKey = options?.historyKey || "gtm_heal_history"
   const platform = options?.platform || (historyKey === "adobe_heal_history" ? "adobe_launch" : "gtm")
   const merged = { ...readHealRecords(projectId) }
-  const schema = parseAutotagSchema(autotagRes)
-  const backendHistory = Array.isArray(schema?.[historyKey])
-    ? (schema?.[historyKey] as unknown[])
-    : []
+  const backendHistory = collectHealHistoryEntries(autotagRes, historyKey)
 
   for (const item of backendHistory) {
     if (!item || typeof item !== "object") continue
@@ -609,8 +610,13 @@ export function mergeHealRecordsFromBackend(
       }
       const history = consolidateHealHistory(events)
 
-      const hasActiveLocalHeal =
-        !!prior?.implementationId && prior.rolledBack !== true
+      const localImplId = String(prior?.implementationId || "").trim()
+      const backendImplMatchesLocal = !localImplId || localImplId === implId
+      const preserveLocalActiveHeal =
+        !!localImplId &&
+        prior?.rolledBack !== true &&
+        !rolledBack &&
+        backendImplMatchesLocal
 
       merged[key] = {
         rowKey: prior?.rowKey || rowKey,
@@ -619,7 +625,7 @@ export function mergeHealRecordsFromBackend(
         categories: prior?.categories?.length ? prior.categories : categories,
         scenarioIds: prior?.scenarioIds?.length ? prior.scenarioIds : scenarioIds,
         platform: prior?.platform || platform,
-        configId: prior?.configId || configId,
+        configId: configId || prior?.configId,
         healedAt: prior?.healedAt || healedAt,
         history,
         category: rowResult?.category
@@ -656,12 +662,12 @@ export function mergeHealRecordsFromBackend(
           typeof verification.verification_audit_id === "number"
             ? verification.verification_audit_id
             : prior?.verificationAuditId,
-        implementationId: hasActiveLocalHeal
+        implementationId: preserveLocalActiveHeal
           ? prior?.implementationId
           : rolledBack
             ? undefined
-            : implId,
-        rolledBack: hasActiveLocalHeal ? prior?.rolledBack : rolledBack ? true : prior?.rolledBack,
+            : implId || prior?.implementationId,
+        rolledBack: rolledBack ? true : preserveLocalActiveHeal ? prior?.rolledBack : prior?.rolledBack,
         rolledBackAt: rolledBack ? rolledBackAt : prior?.rolledBackAt,
       }
     }

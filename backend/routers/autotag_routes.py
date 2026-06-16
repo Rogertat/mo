@@ -44,8 +44,19 @@ from services.adobe_launch_rule_components import (
     validate_rules_send_beacon_readiness,
 )
 from services.adobe_heal_scenario_registry import heal_selection_requires_tracking_rules
-from services.adobe_heal_history import append_adobe_heal_history, update_adobe_heal_verification
-from services.adobe_rollback_service import AdobeRollbackDbSaveError, execute_adobe_rollback
+from services.adobe_heal_history import (
+    append_adobe_heal_history,
+    build_heal_manifest_from_completion,
+    load_adobe_manifest_from_config,
+    materialize_adobe_heal_manifest_from_completion,
+    preserve_heal_histories_in_schema_update,
+    update_adobe_heal_verification,
+)
+from services.adobe_rollback_service import (
+    AdobeRollbackDbSaveError,
+    execute_adobe_rollback,
+    find_adobe_config_by_implementation_id,
+)
 from services.gtm_deploy_manifest import new_deploy_manifest, record_created, record_updated
 from services.gtm_rollback_service import (
     GtmRollbackDbSaveError,
@@ -2486,44 +2497,46 @@ async def execute_autotag_implementation_with_db_update(
         if heal_context:
             with DatabaseSessionManager() as db:
                 config = db.get(AutotagConfigureDB, config_id)
-                if config:
-                    raw_completion = config.completion_details
-                    if isinstance(raw_completion, dict):
-                        completion = raw_completion
-                    elif isinstance(raw_completion, str):
-                        try:
-                            completion = json.loads(raw_completion)
-                        except json.JSONDecodeError:
-                            completion = {}
-                    else:
-                        completion = {}
-                    deploy_manifest = (completion or {}).get("deploy_manifest") or {}
-                    heal_manifest = {
-                        "heal_context": heal_context,
-                        "heal_plan": (completion or {}).get("heal_plan") or {},
-                        "library_build": (completion or {}).get("library_build") or {},
-                        "property_id": (completion or {}).get("property_id"),
-                        "healed_by_email": actor_email,
-                        "healed_by_user_id": actor_user_id,
-                        "rolled_back": False,
-                    }
-                    if isinstance(deploy_manifest, dict):
-                        heal_manifest.update(
-                            {
-                                "created": deploy_manifest.get("created") or {"rules": [], "data_elements": []},
-                                "updated": deploy_manifest.get("updated") or {"rules": [], "data_elements": []},
-                                "property_id": deploy_manifest.get("property_id")
-                                or heal_manifest.get("property_id"),
-                            }
-                        )
-                    append_adobe_heal_history(
-                        config,
-                        implementation_id,
-                        heal_manifest,
-                        actor_email=actor_email,
-                        actor_user_id=actor_user_id,
+                if config and not load_adobe_manifest_from_config(config, implementation_id):
+                    materialized = materialize_adobe_heal_manifest_from_completion(
+                        config, implementation_id
                     )
-                    db.add(config)
+                    if materialized:
+                        append_adobe_heal_history(
+                            config,
+                            implementation_id,
+                            materialized,
+                            actor_email=actor_email,
+                            actor_user_id=actor_user_id,
+                        )
+                        db.add(config)
+                    else:
+                        raw_completion = config.completion_details
+                        if isinstance(raw_completion, dict):
+                            completion = raw_completion
+                        elif isinstance(raw_completion, str):
+                            try:
+                                completion = json.loads(raw_completion)
+                            except json.JSONDecodeError:
+                                completion = {}
+                        else:
+                            completion = {}
+                        if completion:
+                            heal_manifest = build_heal_manifest_from_completion(
+                                heal_context=heal_context,
+                                completion_details=completion,
+                                property_id=str(completion.get("property_id") or "").strip() or None,
+                                healed_by_email=actor_email,
+                                healed_by_user_id=actor_user_id,
+                            )
+                            append_adobe_heal_history(
+                                config,
+                                implementation_id,
+                                heal_manifest,
+                                actor_email=actor_email,
+                                actor_user_id=actor_user_id,
+                            )
+                            db.add(config)
 
         logger.info(f" Implementation {implementation_id} completed successfully for config {config_id}")
         with DatabaseSessionManager() as db:
@@ -2638,6 +2651,14 @@ async def save_autotag_configuration(
         ).first()
 
         if existing_config:
+            try:
+                existing_schema = json.loads(existing_config.auto_tag_schema_details or "{}")
+            except json.JSONDecodeError:
+                existing_schema = {}
+            auto_tag_schema_details = preserve_heal_histories_in_schema_update(
+                existing_schema,
+                auto_tag_schema_details,
+            )
             existing_config.auto_tag_schema_details = json.dumps(auto_tag_schema_details)
             existing_config.auto_tag_project_details = json.dumps(auto_tag_project_details)
             existing_config.auto_tag_status = "configured"
@@ -5499,6 +5520,8 @@ async def trigger_adobe_implementation(
             report_suite_prod=str(schema_details.get("report_suite_prod", "")),
             heal_context=heal_context,
             existing_property_id=property_id,
+            healed_by_email=getattr(current_user, "email", None),
+            healed_by_user_id=getattr(current_user, "id", None),
         )
 
         log_activity(
@@ -5637,9 +5660,18 @@ async def rollback_adobe_implementation(
     """Remove Adobe Launch rules and data elements created by an Auto Heal deploy."""
     actor_user_id, actor_email = actor_fields(current_user)
     try:
-        config = db.get(AutotagConfigureDB, request.config_id)
+        config = find_adobe_config_by_implementation_id(db, request.implementation_id)
         if not config:
-            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"Implementation '{request.implementation_id}' was not found. "
+                    "The browser heal record is out of sync with the server — refresh the audit page "
+                    "to reload heal history, or run Auto Heal again before rolling back."
+                ),
+            )
+        if config.id != request.config_id:
+            raise HTTPException(status_code=400, detail="Config ID does not match implementation")
         if config.project_id != request.project_id:
             raise HTTPException(status_code=400, detail="Project ID does not match configuration")
 

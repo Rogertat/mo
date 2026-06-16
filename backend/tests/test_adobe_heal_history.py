@@ -2,8 +2,11 @@ import json
 
 from services.adobe_heal_history import (
     append_adobe_heal_history,
+    build_heal_manifest_from_completion,
     load_adobe_manifest_from_config,
     mark_adobe_manifest_rolled_back,
+    materialize_adobe_heal_manifest_from_completion,
+    preserve_heal_histories_in_schema_update,
     update_adobe_heal_verification,
 )
 
@@ -61,3 +64,55 @@ def test_mark_adobe_manifest_rolled_back():
     assert manifest["rolled_back"] is True
     assert manifest["rolled_back_by_email"] == "healer@example.com"
     assert manifest["rollback"]["deleted"]["rules"][0]["id"] == "RL1"
+
+
+def test_build_heal_manifest_from_completion_uses_deploy_manifest_entities():
+    manifest = build_heal_manifest_from_completion(
+        heal_context={"row_keys": ["https://example.com::Tag presence::beacons::0"]},
+        completion_details={
+            "property_id": "PR123",
+            "deploy_manifest": {
+                "created": {
+                    "rules": [{"id": "RL9", "name": "Beacon Rule"}],
+                    "data_elements": [{"id": "DE1", "name": "Page Name"}],
+                }
+            },
+        },
+        property_id="PR123",
+        healed_by_email="healer@example.com",
+    )
+    assert manifest["property_id"] == "PR123"
+    assert manifest["created"]["rules"][0]["id"] == "RL9"
+    assert manifest["healed_by_email"] == "healer@example.com"
+
+
+def test_preserve_heal_histories_in_schema_update_keeps_existing_entries():
+    existing = {
+        "client_id": "old",
+        "adobe_heal_history": [{"implementation_id": "adobe_impl_1"}],
+        "gtm_heal_history": [{"implementation_id": "gtm_impl_1"}],
+    }
+    incoming = {"client_id": "new", "organization_id": "org"}
+    merged = preserve_heal_histories_in_schema_update(existing, incoming)
+    assert merged["client_id"] == "new"
+    assert merged["adobe_heal_history"][0]["implementation_id"] == "adobe_impl_1"
+    assert merged["gtm_heal_history"][0]["implementation_id"] == "gtm_impl_1"
+
+
+def test_materialize_adobe_heal_manifest_from_completion():
+    config = _FakeConfig()
+    config.implementation_id = "adobe_impl_3"
+    config.completion_details = {
+        "property_id": "PR55",
+        "heal_context": {"row_keys": ["key1"], "scenario_ids": ["adobe_analytics_beacons"]},
+        "deploy_manifest": {
+            "created": {
+                "rules": [{"id": "RL3", "name": "Global Rule", "is_global": True}],
+                "data_elements": [],
+            }
+        },
+    }
+    manifest = materialize_adobe_heal_manifest_from_completion(config, "adobe_impl_3")
+    assert manifest is not None
+    assert manifest["property_id"] == "PR55"
+    assert manifest["created"]["rules"][0]["id"] == "RL3"

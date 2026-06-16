@@ -24,6 +24,7 @@ import {
 } from "@/lib/audit-deploy-connection"
 import { selectAdobeHealAutotagConfiguration } from "@/lib/adobe-launch-setup"
 import type { AdobeLaunchEmbedEnvironment } from "@/lib/adobe-launch-setup"
+import { selectGtmHealAutotagConfiguration } from "@/lib/audit-gtm-connection"
 
 type KpiRelationshipData = {
   kpis: Array<{ kpi_id: number; kpi_name: string }>
@@ -326,7 +327,14 @@ export async function runAuditAutoHealDeploy(
   }
 
   const autotagRes = await getAutotagByProject(projectId)
-  const latestConfig = autotagRes?.configurations?.[0]
+  const gtmConfig =
+    deployPlatform === "gtm"
+      ? selectGtmHealAutotagConfiguration(autotagRes?.configurations)
+      : null
+  const latestConfig =
+    gtmConfig != null
+      ? { id: gtmConfig.id, auto_tag_project_details: undefined }
+      : autotagRes?.configurations?.[0]
   if (!latestConfig?.id) {
     const label =
       deployPlatform === "gtm"
@@ -338,13 +346,14 @@ export async function runAuditAutoHealDeploy(
   }
 
   if (deployPlatform === "gtm") {
+    const configId = gtmConfig?.id ?? Number(latestConfig.id)
     const triggerResp = await fetch(
       `${API_CONFIG.AUTOTAG_API_BASE}/gtm/trigger-implementation`,
       {
         method: "POST",
         headers: getAuthRequestHeaders(),
         body: JSON.stringify({
-          config_id: latestConfig.id,
+          config_id: configId,
           project_id: projectId,
           issue_types: issueTypes,
           categories: auditCategories,
@@ -370,7 +379,7 @@ export async function runAuditAutoHealDeploy(
 
     return {
       implementationId,
-      configId: Number(latestConfig.id),
+      configId,
     }
   }
 

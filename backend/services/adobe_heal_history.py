@@ -6,6 +6,59 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
+HEAL_HISTORY_SCHEMA_KEYS = ("adobe_heal_history", "gtm_heal_history")
+
+
+def preserve_heal_histories_in_schema_update(
+    existing_schema: Dict[str, Any],
+    incoming_schema: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Keep persisted heal histories when autotag schema is saved from the UI."""
+    merged = dict(incoming_schema or {})
+    for key in HEAL_HISTORY_SCHEMA_KEYS:
+        existing_history = (existing_schema or {}).get(key)
+        if isinstance(existing_history, list) and existing_history:
+            merged[key] = existing_history
+    return merged
+
+
+def build_heal_manifest_from_completion(
+    *,
+    heal_context: Dict[str, Any],
+    completion_details: Dict[str, Any],
+    deploy_manifest: Optional[Dict[str, Any]] = None,
+    property_id: Optional[str] = None,
+    healed_by_email: Optional[str] = None,
+    healed_by_user_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Build the rollback manifest from a completed heal deploy."""
+    completion = completion_details or {}
+    manifest_source = deploy_manifest if isinstance(deploy_manifest, dict) else {}
+    if not manifest_source:
+        raw_manifest = completion.get("deploy_manifest")
+        manifest_source = raw_manifest if isinstance(raw_manifest, dict) else {}
+
+    resolved_property_id = (
+        str(manifest_source.get("property_id") or completion.get("property_id") or property_id or "")
+        .strip()
+        or None
+    )
+
+    heal_manifest: Dict[str, Any] = {
+        "heal_context": heal_context,
+        "heal_plan": completion.get("heal_plan") or {},
+        "library_build": completion.get("library_build") or {},
+        "property_id": resolved_property_id,
+        "healed_by_email": healed_by_email,
+        "healed_by_user_id": healed_by_user_id,
+        "rolled_back": False,
+        "created": manifest_source.get("created") or {"rules": [], "data_elements": []},
+        "updated": manifest_source.get("updated") or {"rules": [], "data_elements": []},
+    }
+    if resolved_property_id:
+        heal_manifest["property_id"] = resolved_property_id
+    return heal_manifest
+
 
 def append_adobe_heal_history(
     config: Any,
@@ -95,6 +148,52 @@ def load_adobe_manifest_from_config(
         if isinstance(manifest, dict):
             return manifest
     return None
+
+
+def materialize_adobe_heal_manifest_from_completion(
+    config: Any,
+    implementation_id: str,
+) -> Optional[Dict[str, Any]]:
+    """
+    Rebuild a missing heal manifest from completion_details for the same implementation.
+
+    Used only when history was not persisted after a successful heal deploy.
+    """
+    raw_completion = getattr(config, "completion_details", None)
+    if isinstance(raw_completion, str):
+        try:
+            completion = json.loads(raw_completion)
+        except json.JSONDecodeError:
+            return None
+    elif isinstance(raw_completion, dict):
+        completion = raw_completion
+    else:
+        return None
+
+    column_match = str(getattr(config, "implementation_id", "") or "") == str(implementation_id)
+    completion_match = (
+        str(completion.get("implementation_id") or "").strip() == str(implementation_id)
+    )
+    if not column_match and not completion_match:
+        return None
+
+    heal_context = completion.get("heal_context")
+    if not isinstance(heal_context, dict) or not heal_context:
+        return None
+
+    deploy_manifest = completion.get("deploy_manifest")
+    if not isinstance(deploy_manifest, dict):
+        deploy_manifest = {}
+
+    return build_heal_manifest_from_completion(
+        heal_context=heal_context,
+        completion_details=completion,
+        deploy_manifest=deploy_manifest,
+        property_id=str(completion.get("property_id") or deploy_manifest.get("property_id") or "").strip()
+        or None,
+        healed_by_email=deploy_manifest.get("healed_by_email"),
+        healed_by_user_id=deploy_manifest.get("healed_by_user_id"),
+    )
 
 
 def mark_adobe_manifest_rolled_back(
