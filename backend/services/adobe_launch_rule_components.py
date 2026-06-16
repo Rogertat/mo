@@ -1,0 +1,427 @@
+"""Adobe Launch rule component builders for Set Variables and Send Beacon (Auto-Heal)."""
+
+from __future__ import annotations
+
+import json
+import re
+from typing import Any, Dict, List, Optional, Tuple
+
+DELEGATE_DATALAYER_PUSH = "gcoe-adobe-client-data-layer::events::datalayer-push"
+DELEGATE_SET_VARIABLES = "adobe-analytics::actions::set-variables"
+DELEGATE_SEND_BEACON = "adobe-analytics::actions::send-beacon"
+DELEGATE_CLEAR_VARIABLES = "adobe-analytics::actions::clear-variables"
+DELEGATE_APPEND_TO_LIST = "common-analytics-plugins::actions::initialize-apl"
+
+EXTENSION_CLIENT_DATA_LAYER = "client-data-layer"
+EXTENSION_ADOBE_ANALYTICS = "adobe-analytics"
+EXTENSION_COMMON_PLUGINS = "common-analytics-plugins"
+
+LINK_BEACON_TYPE = "link"
+PAGE_BEACON_TYPE = "page"
+CUSTOM_LINK_TYPE = "o"
+
+__all__ = [
+    "DELEGATE_DATALAYER_PUSH",
+    "DELEGATE_SEND_BEACON",
+    "DELEGATE_SET_VARIABLES",
+    "EXTENSION_ADOBE_ANALYTICS",
+    "build_global_page_send_beacon_settings",
+    "build_rule_component_payloads",
+    "build_send_beacon_settings",
+    "build_set_variables_tracker_properties",
+    "inspect_rule_send_beacon_structure",
+    "interaction_rule_requires_send_beacon",
+    "is_pageload_trigger",
+    "summarize_heal_send_beacon_plan",
+    "validate_rule_components_have_send_beacon",
+    "validate_rules_send_beacon_readiness",
+]
+
+
+def is_pageload_trigger(trigger_type: Any) -> bool:
+    """Return True for Pageload / Page Load / page-load style trigger labels."""
+    normalized = re.sub(r"[\s_-]+", "", str(trigger_type or "").strip().lower())
+    return normalized == "pageload"
+
+
+def interaction_rule_requires_send_beacon(rule: Dict[str, Any]) -> bool:
+    """Non-pageload interaction rules must include a Send Beacon action."""
+    return not is_pageload_trigger(rule.get("trigger_type"))
+
+
+def build_event_display_name(rule: Dict[str, Any]) -> Optional[str]:
+    """Build the Set Variables events entry from Define Goals event fields."""
+    event_name = rule.get("event_name")
+    if not event_name:
+        return None
+    metric_name = rule.get("metric_name") or event_name
+    event_id = rule.get("event_id")
+    if event_id:
+        return f"{event_name}: {metric_name}"
+    return str(metric_name)
+
+
+def build_set_variables_tracker_properties(
+    rule: Dict[str, Any],
+    data_elements_map: Dict[str, str],
+) -> Dict[str, Any]:
+    """
+    Build trackerProperties for the Set Variables action.
+
+    eVars are included only when a matching data element exists in data_elements_map.
+    No substitute tokens are invented for missing data elements.
+    """
+    tracker_properties: Dict[str, Any] = {}
+
+    associated_evars = rule.get("associated_evars") or []
+    if associated_evars:
+        evars_list: List[Dict[str, str]] = []
+        for evar_info in associated_evars:
+            if not isinstance(evar_info, dict):
+                continue
+            evar_name_key = str(evar_info.get("name") or "").strip()
+            if not evar_name_key:
+                continue
+            data_element_full_name = data_elements_map.get(evar_name_key)
+            if not data_element_full_name:
+                continue
+            evars_list.append(
+                {
+                    "name": evar_name_key,
+                    "type": "value",
+                    "value": f"%{data_element_full_name}%",
+                }
+            )
+        if evars_list:
+            tracker_properties["eVars"] = evars_list
+
+    event_display_name = build_event_display_name(rule)
+    if event_display_name:
+        tracker_properties["events"] = [{"name": event_display_name}]
+
+    if is_pageload_trigger(rule.get("trigger_type")):
+        metric_name = str(rule.get("metric_name") or "").strip()
+        if metric_name:
+            tracker_properties["pageName"] = f"{metric_name} Page"
+
+    return tracker_properties
+
+
+def build_send_beacon_settings(rule: Dict[str, Any]) -> Dict[str, Any]:
+    """Build Send Beacon action settings from rule intent (beacon_type + link_settings)."""
+    beacon_type = str(rule.get("beacon_type") or "").strip()
+    if not beacon_type:
+        raise ValueError(
+            f"Rule '{rule.get('name')}' is missing beacon_type required for Send Beacon."
+        )
+    settings: Dict[str, Any] = {"type": beacon_type}
+    link_settings = rule.get("link_settings")
+    if isinstance(link_settings, dict):
+        settings.update(link_settings)
+    return settings
+
+
+def build_global_page_send_beacon_settings() -> Dict[str, str]:
+    """Settings for the global page-view Send Beacon action."""
+    return {"type": PAGE_BEACON_TYPE}
+
+
+def _rule_component_relationships(
+    extension_id: str,
+    rule_id: str,
+) -> Dict[str, Any]:
+    return {
+        "extension": {"data": {"id": extension_id, "type": "extensions"}},
+        "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+    }
+
+
+def build_rule_component_payloads(
+    rule: Dict[str, Any],
+    rule_id: str,
+    extension_ids: Dict[str, str],
+    data_elements_map: Dict[str, str],
+    *,
+    client_data_layer_key: str = EXTENSION_CLIENT_DATA_LAYER,
+) -> List[Dict[str, Any]]:
+    """
+    Return ordered Reactor rule_component POST payloads for a scoped rule.
+
+    Non-pageload (interaction heal):
+      Event → Set Variables (0) → Send Beacon (1) → Clear Variables (2)
+
+    Pageload metric rule:
+      Event → Set Variables (0) → append-to-list (1)
+    """
+    client_data_id = extension_ids.get(client_data_layer_key)
+    analytics_id = extension_ids.get(EXTENSION_ADOBE_ANALYTICS)
+    plugins_id = extension_ids.get(EXTENSION_COMMON_PLUGINS)
+
+    if not client_data_id:
+        raise ValueError(
+            f"Cannot build rule components for '{rule.get('name')}': "
+            f"missing '{client_data_layer_key}' extension."
+        )
+    if not analytics_id:
+        raise ValueError(
+            f"Cannot build rule components for '{rule.get('name')}': "
+            f"missing '{EXTENSION_ADOBE_ANALYTICS}' extension."
+        )
+
+    metric_name = str(rule.get("metric_name") or rule.get("name") or "Rule Event")
+    event_key = rule.get("event_datalayer_name")
+    if event_key is None:
+        event_key = ""
+
+    payloads: List[Dict[str, Any]] = [
+        {
+            "delegate_descriptor_id": DELEGATE_DATALAYER_PUSH,
+            "name": metric_name,
+            "order": None,
+            "settings": {
+                "scope": "all",
+                "method": "specificEvent",
+                "eventKey": event_key,
+            },
+            "extension_id": client_data_id,
+        },
+        {
+            "delegate_descriptor_id": DELEGATE_SET_VARIABLES,
+            "name": "Set Variables",
+            "order": 0,
+            "settings": {
+                "trackerProperties": build_set_variables_tracker_properties(
+                    rule,
+                    data_elements_map,
+                )
+            },
+            "extension_id": analytics_id,
+        },
+    ]
+
+    if interaction_rule_requires_send_beacon(rule):
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_SEND_BEACON,
+                "name": "send-beacon",
+                "order": 1,
+                "settings": build_send_beacon_settings(rule),
+                "extension_id": analytics_id,
+            }
+        )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_CLEAR_VARIABLES,
+                "name": "clear-variables",
+                "order": 2,
+                "settings": {},
+                "extension_id": analytics_id,
+            }
+        )
+    else:
+        if not plugins_id:
+            raise ValueError(
+                f"Cannot build pageload rule components for '{rule.get('name')}': "
+                f"missing '{EXTENSION_COMMON_PLUGINS}' extension."
+            )
+        payloads.append(
+            {
+                "delegate_descriptor_id": DELEGATE_APPEND_TO_LIST,
+                "name": "append-to-list",
+                "order": 1,
+                "settings": {
+                    "target": "digitalData.page.pageInfo.pageName",
+                    "separator": "|",
+                    "overwrite": False,
+                },
+                "extension_id": plugins_id,
+            }
+        )
+
+    reactor_payloads: List[Dict[str, Any]] = []
+    for spec in payloads:
+        attrs: Dict[str, Any] = {
+            "delegate_descriptor_id": spec["delegate_descriptor_id"],
+            "name": spec["name"],
+            "settings": json.dumps(spec["settings"]),
+        }
+        if spec["order"] is not None:
+            attrs["order"] = spec["order"]
+        reactor_payloads.append(
+            {
+                "data": {
+                    "attributes": attrs,
+                    "relationships": _rule_component_relationships(
+                        spec["extension_id"],
+                        rule_id,
+                    ),
+                    "type": "rule_components",
+                }
+            }
+        )
+    return reactor_payloads
+
+
+def validate_rules_send_beacon_readiness(rules: List[Dict[str, Any]]) -> Optional[str]:
+    """Return an error when interaction heal rules cannot produce a valid Send Beacon."""
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        rule_name = str(rule.get("name") or "unnamed rule")
+        if not interaction_rule_requires_send_beacon(rule):
+            continue
+        if not str(rule.get("beacon_type") or "").strip():
+            return (
+                f"Rule '{rule_name}' is missing beacon_type. "
+                "Check event_trigger_type in Define Goals."
+            )
+        datalayer_event = rule.get("event_datalayer_name")
+        if datalayer_event is None or str(datalayer_event).strip() == "":
+            return (
+                f"Rule '{rule_name}' is missing datalayer_event_name. "
+                "Define Goals events must include datalayer_event_name before Auto Heal."
+            )
+        if rule.get("event_name") and not rule.get("event_id"):
+            return (
+                f"Rule '{rule_name}' is missing event_id. "
+                "Set Variables requires event_id on Define Goals events for interaction tracking."
+            )
+    return None
+
+
+def _component_delegate_id(component: Dict[str, Any]) -> str:
+    attrs = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
+    return str(attrs.get("delegate_descriptor_id") or "").strip()
+
+
+def _component_settings(component: Dict[str, Any]) -> Dict[str, Any]:
+    attrs = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
+    raw = attrs.get("settings")
+    if isinstance(raw, dict):
+        return raw
+    if isinstance(raw, str) and raw.strip():
+        try:
+            parsed = json.loads(raw)
+            return parsed if isinstance(parsed, dict) else {}
+        except json.JSONDecodeError:
+            return {}
+    return {}
+
+
+def validate_rule_components_have_send_beacon(
+    components: List[Dict[str, Any]],
+    rule: Dict[str, Any],
+) -> Optional[str]:
+    """
+    Module 7 — verify Reactor rule components include Send Beacon for interaction rules.
+
+    Returns an error message when validation fails, else None.
+    """
+    rule_name = str(rule.get("name") or "unnamed rule")
+    if not interaction_rule_requires_send_beacon(rule):
+        return None
+
+    delegate_ids = {_component_delegate_id(component) for component in components}
+    required = {
+        DELEGATE_DATALAYER_PUSH,
+        DELEGATE_SET_VARIABLES,
+        DELEGATE_SEND_BEACON,
+        DELEGATE_CLEAR_VARIABLES,
+    }
+    missing = required - delegate_ids
+    if missing:
+        return (
+            f"Rule '{rule_name}' is missing required components: {', '.join(sorted(missing))}. "
+            "Interaction heals require Event, Set Variables, Send Beacon, and Clear Variables."
+        )
+
+    for component in components:
+        if _component_delegate_id(component) != DELEGATE_SEND_BEACON:
+            continue
+        settings = _component_settings(component)
+        expected = build_send_beacon_settings(rule)
+        if str(settings.get("type") or "") != str(expected.get("type") or ""):
+            return (
+                f"Rule '{rule_name}' Send Beacon type mismatch: "
+                f"expected '{expected.get('type')}', got '{settings.get('type')}'."
+            )
+        for key in ("linkName", "linkType"):
+            if key in expected and str(settings.get(key) or "") != str(expected.get(key) or ""):
+                return (
+                    f"Rule '{rule_name}' Send Beacon {key} mismatch: "
+                    f"expected '{expected.get(key)}', got '{settings.get(key)}'."
+                )
+    return None
+
+
+def inspect_rule_send_beacon_structure(
+    components: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Parse Reactor rule components into a Send Beacon inspection report."""
+    rows: List[Dict[str, Any]] = []
+    send_beacon_settings: Dict[str, Any] = {}
+    has_send_beacon = False
+
+    for component in components:
+        attrs = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
+        delegate_id = str(attrs.get("delegate_descriptor_id") or "").strip()
+        rows.append(
+            {
+                "delegate_descriptor_id": delegate_id,
+                "name": str(attrs.get("name") or ""),
+                "order": attrs.get("order"),
+            }
+        )
+        if delegate_id == DELEGATE_SEND_BEACON:
+            has_send_beacon = True
+            send_beacon_settings = _component_settings(component)
+
+    return {
+        "components": rows,
+        "has_send_beacon": has_send_beacon,
+        "send_beacon_settings": send_beacon_settings,
+    }
+
+
+def summarize_heal_send_beacon_plan(rules: List[Dict[str, Any]]) -> Dict[str, Any]:
+    """Summarize how many rules will receive Send Beacon actions in a heal deploy."""
+    interaction_rules = 0
+    pageload_rules = 0
+    for rule in rules:
+        if not isinstance(rule, dict):
+            continue
+        if interaction_rule_requires_send_beacon(rule):
+            interaction_rules += 1
+        else:
+            pageload_rules += 1
+    return {
+        "total_rules": len([rule for rule in rules if isinstance(rule, dict)]),
+        "interaction_rules": interaction_rules,
+        "pageload_rules": pageload_rules,
+        "send_beacon_actions_planned": interaction_rules,
+    }
+
+
+def match_rules_by_name(
+    rule_intents: List[Dict[str, Any]],
+    rule_results: List[Dict[str, Any]],
+) -> List[Tuple[Dict[str, Any], Dict[str, Any]]]:
+    """Pair extracted rule intents with created/updated Reactor rule resources by name."""
+    results_by_name: Dict[str, Dict[str, Any]] = {}
+    for item in rule_results:
+        if not isinstance(item, dict):
+            continue
+        attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+        name = str(attrs.get("name") or "").strip()
+        if name:
+            results_by_name[name] = item
+
+    pairs: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+    for intent in rule_intents:
+        if not isinstance(intent, dict):
+            continue
+        name = str(intent.get("name") or "").strip()
+        result = results_by_name.get(name)
+        if result is not None:
+            pairs.append((intent, result))
+    return pairs

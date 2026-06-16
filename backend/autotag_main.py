@@ -24,6 +24,17 @@ from database import DatabaseSessionManager
 from models import AutotagConfigureDB
 from env_defaults import env_aep_sandbox_name
 from services.gtm_deploy_catalog import coerce_first_path, _normalize_datalayer_path
+from services.adobe_launch_rule_components import (
+    build_global_page_send_beacon_settings,
+    build_rule_component_payloads,
+    inspect_rule_send_beacon_structure,
+    interaction_rule_requires_send_beacon,
+    is_pageload_trigger as _is_pageload_trigger,
+    match_rules_by_name,
+    summarize_heal_send_beacon_plan,
+    validate_rule_components_have_send_beacon,
+    validate_rules_send_beacon_readiness,
+)
 
 # Configure logging
 logging.basicConfig(level=logging.INFO)
@@ -770,12 +781,6 @@ class ImplementationProgress(BaseModel):
 
 # The in-memory storage will be removed as it's the source of the multi-worker issue.
 # implementations: Dict[str, ImplementationProgress] = {}
-
-def _is_pageload_trigger(trigger_type: Any) -> bool:
-    """Return True for Pageload / Page Load / page-load style trigger labels."""
-    normalized = re.sub(r"[\s_-]+", "", str(trigger_type or "").strip().lower())
-    return normalized == "pageload"
-
 
 # ===========================
 # AUTOTAG SERVICE CLASS
@@ -2289,6 +2294,7 @@ class AutotagService:
         *,
         reuse_existing: bool = False,
         deploy_manifest: Optional[Dict[str, Any]] = None,
+        fail_on_rule_error: bool = False,
     ) -> List[Dict[str, Any]]:
         """Create rules in Adobe Launch"""
         
@@ -2433,6 +2439,10 @@ class AutotagService:
                                 _record_rule(existing_rule, updated=True)
                             continue
                     logger.error("Failed to create rule %s: %s", rule_name, rule_response.text)
+                    if fail_on_rule_error:
+                        raise ValueError(
+                            f"Failed to create rule {rule_name}: {rule_response.text}"
+                        )
                     continue
 
                 rule_data = rule_response.json()["data"]
@@ -2460,218 +2470,68 @@ class AutotagService:
                                    rule: Dict[str, Any], rule_id: str,
                                    extension_ids: Dict[str, str], data_elements_map: Dict[str, str],
                                    domain: str = "demo.xerago.com", client_data_layer_key: str = "client-data-layer"):
-        """Create rule components (events, conditions, actions) with proper order"""
-        
-        evar_settings = {} # Ensure evar_settings is initialized here unconditionally
+        """Create rule components (events, conditions, actions) with proper order."""
+        logger.info(
+            "Building rule components for '%s' (trigger_type=%s, beacon_type=%s)",
+            rule.get("name"),
+            rule.get("trigger_type"),
+            rule.get("beacon_type"),
+        )
 
-        # Create event component based on trigger type
-        event_payload = {
-            "data": {
-                "attributes": {
-                    "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
-                    "name": rule["metric_name"], # Use dynamic metric_name for rule name
-                    "settings": json.dumps({
-                        "scope": "all",
-                        "method": "specificEvent",
-                        "eventKey": rule["event_datalayer_name"] # Use datalayer_event_name for rules
-                    })
-                },
-                "relationships": {
-                    "extension": {
-                        "data": {
-                            "id": extension_ids[client_data_layer_key],
-                            "type": "extensions"
-                        }
-                    },
-                    "rules": {
-                        "data": [{"id": rule_id, "type": "rules"}]
-                    }
-                },
-                "type": "rule_components"
-            }
-        }
-        
-        # Create event component
-        event_response = await client.post(url, json=event_payload, headers=headers)
-        if event_response.status_code not in [200, 201]:
-            raise ValueError(
-                f"Failed to create event component for rule {rule['name']}: {event_response.text}"
-            )
-        
-        # Create set variables action with proper eVars mapping (always included)
-        # Map associated eVars for this rule
-        if rule.get("associated_evars"):
-            evars_list = []
-            for evar_info in rule["associated_evars"]:
-                evar_name_key = evar_info["name"]
-                data_element_full_name = data_elements_map.get(evar_name_key)
-                if data_element_full_name:
-                    evars_list.append({
-                        "name": evar_info["name"], # e.g., "eVar41" (the evar name)
-                        "type": "value",
-                        "value": f"%{data_element_full_name}%" # This should be the data element's full name, e.g., "%01|Global|FormName%"
-                    })
-                else:
-                    logger.warning(f"Could not find full data element name for eVar: {evar_name_key}. Using eVar name as fallback.")
-                    evars_list.append({
-                        "name": evar_info["name"], # e.g., "eVar41" (the evar name)
-                        "type": "value",
-                        "value": f"%{evar_name_key}%" # Fallback to using the eVar name if full data element name not found
-                    })
-            if evars_list:
-                evar_settings["eVars"] = evars_list
-        
-        # Add events - use the specific event from the rule with event ID
-        if rule.get("event_name"):
-            event_id = rule.get("event_id")
-            metric_name = rule.get("metric_name") or rule.get("event_name")
-            event_name = rule.get("event_name")
+        component_payloads = build_rule_component_payloads(
+            rule,
+            rule_id,
+            extension_ids,
+            data_elements_map,
+            client_data_layer_key=client_data_layer_key,
+        )
 
-            if event_id:
-                # Format as "eventXX: Metric Name"
-                event_display_name = f"{event_name}: {metric_name}"
-            else:
-                # Fallback to just metric name if no event_id
-                event_display_name = metric_name
-            
-            evar_settings["events"] = [{"name": event_display_name}]
-        
-        # Add page name for page load rules
-        if _is_pageload_trigger(rule["trigger_type"]):
-            evar_settings["pageName"] = f"{rule['metric_name']} Page"
-        
-        # Action payload for set variables action
-        set_vars_payload = {
-            "data": {
-                "attributes": {
-                    "delegate_descriptor_id": "adobe-analytics::actions::set-variables",
-                    "name": "Set Variables",
-                    "order": 0,
-                    "settings": json.dumps({
-                        "trackerProperties": evar_settings
-                    })
-                },
-                "relationships": {
-                    "extension": {
-                        "data": {
-                            "id": extension_ids["adobe-analytics"],
-                            "type": "extensions"
-                        }
-                    },
-                    "rules": {
-                        "data": [{"id": rule_id, "type": "rules"}]
-                    }
-                },
-                "type": "rule_components"
-            }
-        }
-        
-        set_vars_response = await client.post(url, json=set_vars_payload, headers=headers)
-        if set_vars_response.status_code not in [200, 201]:
-            raise ValueError(
-                f"Failed to create set variables action for rule {rule['name']}: {set_vars_response.text}"
-            )
-        
-        # Debugging: Log rule trigger type before action determination
-        logger.info(f"Rule trigger type for action determination for rule '{rule['name']}': {rule['trigger_type']}")
-        logger.info(f"Full rule object for action determination: {json.dumps(rule, indent=2)}")
+        for payload in component_payloads:
+            component_name = (
+                (payload.get("data") or {}).get("attributes") or {}
+            ).get("name", "component")
+            response = await client.post(url, json=payload, headers=headers)
+            if response.status_code not in [200, 201]:
+                raise ValueError(
+                    f"Failed to create {component_name} for rule {rule['name']}: {response.text}"
+                )
 
-        # Determine actions based on trigger type
-        if _is_pageload_trigger(rule["trigger_type"]):
-            # Create append to list action for page load rules
-            append_list_payload = {
-                "data": {
-                    "attributes": {
-                        "delegate_descriptor_id": "common-analytics-plugins::actions::initialize-apl",
-                        "name": "append-to-list",
-                        "order": 1,
-                        "settings": json.dumps({"target": "digitalData.page.pageInfo.pageName", "separator": "|", "overwrite": False})
-                    },
-                    "relationships": {
-                        "extension": {
-                            "data": {
-                                "id": extension_ids["common-analytics-plugins"],
-                                "type": "extensions"
-                            }
-                        },
-                        "rules": {
-                            "data": [{"id": rule_id, "type": "rules"}]
-                        }
-                    },
-                    "type": "rule_components"
-                }
-            }
-            
-            append_response = await client.post(url, json=append_list_payload, headers=headers)
-            if append_response.status_code not in [200, 201]:
-                raise ValueError(
-                    f"Failed to create append to list action for rule {rule['name']}: {append_response.text}"
-                )
-        else: # For non-page load rules
-            # Create send beacon action (order 1 for non-page load)
-            beacon_settings = {"type": rule["beacon_type"]}
-            beacon_settings.update(rule.get("link_settings", {}))
-            
-            beacon_payload = {
-                "data": {
-                    "attributes": {
-                        "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
-                        "name": "send-beacon",
-                        "order": 1,
-                        "settings": json.dumps(beacon_settings)
-                    },
-                    "relationships": {
-                        "extension": {
-                            "data": {
-                                "id": extension_ids["adobe-analytics"],
-                                "type": "extensions"
-                            }
-                        },
-                        "rules": {
-                            "data": [{"id": rule_id, "type": "rules"}]
-                        }
-                    },
-                    "type": "rule_components"
-                }
-            }
-            
-            beacon_response = await client.post(url, json=beacon_payload, headers=headers)
-            if beacon_response.status_code not in [200, 201]:
-                raise ValueError(
-                    f"Failed to create send beacon action for rule {rule['name']}: {beacon_response.text}"
-                )
-            
-            # Create clear variables action (order 2 for non-page load)
-            clear_vars_payload = {
-                "data": {
-                    "attributes": {
-                        "delegate_descriptor_id": "adobe-analytics::actions::clear-variables",
-                        "name": "clear-variables",
-                        "order": 2,
-                        "settings": json.dumps({})
-                    },
-                    "relationships": {
-                        "extension": {
-                            "data": {
-                                "id": extension_ids["adobe-analytics"],
-                                "type": "extensions"
-                            }
-                        },
-                        "rules": {
-                            "data": [{"id": rule_id, "type": "rules"}]
-                        }
-                    },
-                    "type": "rule_components"
-                }
-            }
-            
-            clear_response = await client.post(url, json=clear_vars_payload, headers=headers)
-            if clear_response.status_code not in [200, 201]:
-                raise ValueError(
-                    f"Failed to create clear variables action for rule {rule['name']}: {clear_response.text}"
-                )
-        
         logger.info(f"Successfully created all components for rule: {rule['name']}")
+
+    async def verify_heal_rules_send_beacon_components(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        rule_intents: List[Dict[str, Any]],
+        rule_results: List[Dict[str, Any]],
+    ) -> Dict[str, Any]:
+        """Module 7 — confirm interaction heal rules include Send Beacon in Reactor."""
+        inspection_rows: List[Dict[str, Any]] = []
+        for intent, result in match_rules_by_name(rule_intents, rule_results):
+            rule_id = str(result.get("id") or "").strip()
+            if not rule_id:
+                continue
+            if not interaction_rule_requires_send_beacon(intent):
+                continue
+            components = await self.list_launch_rule_components(
+                access_token,
+                credentials,
+                rule_id,
+            )
+            validation_error = validate_rule_components_have_send_beacon(components, intent)
+            if validation_error:
+                raise HTTPException(status_code=500, detail=validation_error)
+            inspection_rows.append(
+                {
+                    "rule_id": rule_id,
+                    "rule_name": str(intent.get("name") or ""),
+                    **inspect_rule_send_beacon_structure(components),
+                }
+            )
+        return {
+            "verified_rules": len(inspection_rows),
+            "inspection": inspection_rows,
+        }
 
     async def list_property_environments(
         self, access_token: str, credentials: AdobeCredentials, property_id: str
@@ -4299,7 +4159,7 @@ class AutotagService:
                     "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
                     "name": "send-beacon",
                     "order": 0,
-                    "settings": json.dumps({"type": "page"})
+                    "settings": json.dumps(build_global_page_send_beacon_settings())
                 },
                 "relationships": {
                     "extension": {
@@ -5038,6 +4898,10 @@ async def execute_implementation(
                         "data elements alone are not enough to create rules."
                     ),
                 )
+            send_beacon_readiness_error = validate_rules_send_beacon_readiness(rules_to_create)
+            if send_beacon_readiness_error:
+                raise HTTPException(status_code=400, detail=send_beacon_readiness_error)
+        send_beacon_plan_summary = summarize_heal_send_beacon_plan(rules_to_create)
         if skip_adobe_analytics:
             logger.info(
                 f"No report suite IDs; skipping Launch rule creation for implementation {implementation_id} (Web SDK path)."
@@ -5059,9 +4923,28 @@ async def execute_implementation(
                 skip_global_rule=bool(is_heal_deploy and existing_property_id),
                 reuse_existing=reuse_launch_entities,
                 deploy_manifest=deploy_manifest,
+                fail_on_rule_error=bool(is_heal_deploy and existing_property_id),
             )
         logger.info(f"Finished Rule Creation for implementation {implementation_id}. Created {len(rules_results)} rules.")
-        await update_step_status(config_id, implementation_id, 4, StepStatus.COMPLETED, {"rules_created": len(rules_results)})
+        send_beacon_verification: Dict[str, Any] = {}
+        if is_heal_deploy and not skip_adobe_analytics and rules_to_create and rules_results:
+            send_beacon_verification = await autotag_service.verify_heal_rules_send_beacon_components(
+                access_token,
+                request.credentials,
+                rules_to_create,
+                rules_results,
+            )
+        await update_step_status(
+            config_id,
+            implementation_id,
+            4,
+            StepStatus.COMPLETED,
+            {
+                "rules_created": len(rules_results),
+                "send_beacon_plan": send_beacon_plan_summary,
+                "send_beacon_verification": send_beacon_verification,
+            },
+        )
         
         # Step 6: Create Environments (or reuse existing for Auto-Heal)
         await update_step_status(config_id, implementation_id, 5, StepStatus.RUNNING)

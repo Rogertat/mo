@@ -32,6 +32,13 @@ from services.adobe_heal_plan import (
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
+from services.adobe_launch_rule_components import (
+    build_rule_component_payloads,
+    build_send_beacon_settings,
+    interaction_rule_requires_send_beacon,
+    summarize_heal_send_beacon_plan,
+    validate_rules_send_beacon_readiness,
+)
 from services.adobe_heal_history import append_adobe_heal_history, update_adobe_heal_verification
 from services.adobe_rollback_service import AdobeRollbackDbSaveError, execute_adobe_rollback
 from services.gtm_deploy_manifest import new_deploy_manifest, record_created, record_updated
@@ -211,6 +218,19 @@ class AdobeHealVerificationRequest(BaseModel):
     after_health_score: Optional[int] = None
     score_delta: Optional[int] = None
     row_results: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class AdobeSendBeaconPreviewRequest(BaseModel):
+    """Preview scoped heal rules and Send Beacon component chain without Adobe API calls."""
+
+    project_data: Dict[str, Any] = Field(default_factory=dict)
+    issue_types: List[str] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)
+    scenario_ids: List[str] = Field(default_factory=list)
+    deploy_all_goals: bool = False
+    row_keys: List[str] = Field(default_factory=list)
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    scoped_project_data: Optional[Dict[str, Any]] = None
 
 
 class GtmRollbackRequest(BaseModel):
@@ -5197,6 +5217,116 @@ async def trigger_gtm_implementation(
     except Exception as e:
         logger.error(f"Error triggering GTM implementation: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error triggering GTM implementation: {str(e)}")
+
+
+@router.post("/adobe/heal/send-beacon-preview", response_model=Dict[str, Any])
+async def preview_adobe_send_beacon_heal(
+    request: AdobeSendBeaconPreviewRequest,
+    current_user: UserDB = Depends(get_current_user),
+):
+    """
+    Preview scoped Auto-Heal rules and Send Beacon component chains without calling Adobe Reactor.
+
+    Use this to verify Define Goals + heal selection produce the expected:
+    Event → Set Variables → Send Beacon → Clear Variables chain before deploy.
+    """
+    try:
+        heal_context = {
+            "issue_types": list(request.issue_types or []),
+            "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
+            "deploy_all_goals": bool(request.deploy_all_goals),
+            "row_keys": list(request.row_keys or []),
+            "heal_rows": list(request.heal_rows or []),
+            "scoped_project_data": request.scoped_project_data,
+        }
+        project_data = request.project_data if isinstance(request.project_data, dict) else {}
+        heal_plan = build_adobe_deploy_plan(project_data, heal_context)
+        scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
+            project_data,
+            heal_context,
+        )
+        validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
+        deploy_xdr_config = {**scoped_project_data}
+        service = AutotagService()
+        rules = service.extract_rules(deploy_xdr_config)
+        data_elements = service.extract_data_elements(deploy_xdr_config)
+        data_elements_map = {
+            str(item.get("evar_name") or "").strip(): str(item.get("name") or "").strip()
+            for item in data_elements
+            if str(item.get("evar_name") or "").strip() and str(item.get("name") or "").strip()
+        }
+        send_beacon_readiness_error = validate_rules_send_beacon_readiness(rules)
+        preview_extension_ids = {
+            "client-data-layer": "EX_PREVIEW_CDL",
+            "adobe-analytics": "EX_PREVIEW_AA",
+            "common-analytics-plugins": "EX_PREVIEW_CAP",
+        }
+        rule_previews: List[Dict[str, Any]] = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                continue
+            component_payloads = build_rule_component_payloads(
+                rule,
+                "RL_PREVIEW",
+                preview_extension_ids,
+                data_elements_map,
+            )
+            components = []
+            send_beacon_settings: Dict[str, Any] = {}
+            for payload in component_payloads:
+                attrs = (payload.get("data") or {}).get("attributes") or {}
+                delegate_id = str(attrs.get("delegate_descriptor_id") or "")
+                settings_raw = attrs.get("settings")
+                try:
+                    settings = json.loads(settings_raw) if isinstance(settings_raw, str) else settings_raw
+                except json.JSONDecodeError:
+                    settings = {}
+                if not isinstance(settings, dict):
+                    settings = {}
+                components.append(
+                    {
+                        "delegate_descriptor_id": delegate_id,
+                        "name": attrs.get("name"),
+                        "order": attrs.get("order"),
+                        "settings": settings,
+                    }
+                )
+                if delegate_id.endswith("::actions::send-beacon"):
+                    send_beacon_settings = settings
+            rule_previews.append(
+                {
+                    "rule_name": rule.get("name"),
+                    "trigger_type": rule.get("trigger_type"),
+                    "beacon_type": rule.get("beacon_type"),
+                    "datalayer_event_name": rule.get("event_datalayer_name"),
+                    "requires_send_beacon": interaction_rule_requires_send_beacon(rule),
+                    "send_beacon_settings": send_beacon_settings or (
+                        build_send_beacon_settings(rule)
+                        if interaction_rule_requires_send_beacon(rule)
+                        else {}
+                    ),
+                    "components": components,
+                }
+            )
+        ready = validation_error is None and send_beacon_readiness_error is None
+        return {
+            "ready": ready,
+            "validation_error": validation_error,
+            "send_beacon_readiness_error": send_beacon_readiness_error,
+            "send_beacon_plan": summarize_heal_send_beacon_plan(rules),
+            "heal_plan": {
+                "scenario_ids": heal_plan.get("scenario_ids"),
+                "form_contexts": heal_plan.get("form_contexts"),
+                "actions": heal_plan.get("actions"),
+            },
+            "rules": rule_previews,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error previewing Adobe Send Beacon heal: %s", e)
+        raise HTTPException(status_code=500, detail=f"Error previewing Send Beacon heal: {str(e)}")
 
 
 @router.post("/adobe/trigger-implementation", response_model=Dict[str, Any])
