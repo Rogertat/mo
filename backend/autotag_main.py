@@ -7,7 +7,7 @@ Complete FastAPI service for automated Adobe Launch property setup
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator
-from typing import Dict, List, Optional, Any
+from typing import Dict, List, Optional, Any, Tuple
 import asyncio
 import httpx
 import json
@@ -41,9 +41,12 @@ from services.adobe_launch_rule_components import (
     validate_rules_send_beacon_readiness,
 )
 from services.adobe_launch_integrity import (
+    DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     dedupe_launch_prepared_resources,
     format_analytics_discovery_error,
     format_report_suite_access_error,
+    launch_publish_prerequisite_stages,
+    normalize_launch_publish_environment,
     validate_launch_environment_host_consistency,
     validate_launch_extension_inventory_consistency,
     validate_launch_host_health,
@@ -444,24 +447,27 @@ def find_launch_environment_payload(
 
 def validate_launch_publish_readiness(
     environments_result: List[Dict[str, Any]],
+    *,
+    target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
 ) -> Optional[str]:
     """
-    Return an error when development or staging environments cannot accept a library build.
+    Return an error when required Launch environments cannot accept a library build.
 
     Used before heal deploy to fail fast instead of surfacing host errors only from Reactor builds.
     """
-    for stage in ("development", "staging"):
+    target = normalize_launch_publish_environment(target_environment)
+    for stage in launch_publish_prerequisite_stages(target):
         env_payload = find_launch_environment_payload(environments_result, stage)
         if not env_payload:
             return (
                 f"Adobe Launch {stage} environment is missing on this property. "
-                f"Add a {stage} environment in Adobe Tags before Auto Heal can publish healed rules."
+                f"Add a {stage} environment in Adobe Tags before Auto Heal can publish to {target}."
             )
         if not launch_environment_host_id(env_payload):
             env_name = launch_environment_display_name(env_payload)
             return (
                 f'Adobe Launch environment "{env_name}" ({stage}) has no host assigned. '
-                "Assign an Akamai-managed or SFTP host in Adobe Tags before Auto Heal can build a library."
+                f"Assign an Akamai-managed or SFTP host in Adobe Tags before publishing to {target}."
             )
     return None
 
@@ -3970,7 +3976,7 @@ class AutotagService:
                 prepared[resource_type].append(revised_id)
         return prepared
 
-    async def publish_launch_rollback_to_staging(
+    async def publish_launch_rollback(
         self,
         access_token: str,
         credentials: AdobeCredentials,
@@ -3978,18 +3984,24 @@ class AutotagService:
         environments_result: List[Dict[str, Any]],
         library_name: str,
         rollback_resource_ids: Dict[str, List[str]],
+        *,
+        target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     ) -> Dict[str, Any]:
         """
-        Remove heal resources from the staging build by disabling them and publishing
-        a rollback library. Adobe blocks hard deletes until upstream revisions are
-        superseded in a published library.
+        Remove heal resources by disabling them and publishing a rollback library.
+
+        Adobe blocks hard deletes until upstream revisions are superseded in a published library.
         """
-        readiness_error = validate_launch_publish_readiness(environments_result)
+        target = normalize_launch_publish_environment(target_environment)
+        readiness_error = validate_launch_publish_readiness(
+            environments_result, target_environment=target
+        )
         if readiness_error:
             raise HTTPException(status_code=400, detail=readiness_error)
 
         development_env_id = find_launch_environment_id(environments_result, "development")
         staging_env_id = find_launch_environment_id(environments_result, "staging")
+        production_env_id = find_launch_environment_id(environments_result, "production")
 
         resources = {
             "rules": list(rollback_resource_ids.get("rules") or []),
@@ -3998,10 +4010,11 @@ class AutotagService:
         }
         total_resources = len(resources["rules"]) + len(resources["data_elements"])
         if total_resources == 0:
-            return {"skipped": True, "reason": "no_resources"}
+            return {"skipped": True, "reason": "no_resources", "environment": target}
 
-        await self.release_launch_environment(access_token, credentials, development_env_id)
-        await self.release_launch_environment(access_token, credentials, staging_env_id)
+        for stage in launch_publish_prerequisite_stages(target):
+            env_id = find_launch_environment_id(environments_result, stage)
+            await self.release_launch_environment(access_token, credentials, env_id)
 
         resources = await self.prepare_launch_rollback_resources(
             access_token, credentials, resources
@@ -4035,42 +4048,92 @@ class AutotagService:
                 list(resources.get(resource_type) or []),
             )
 
-        await self.assign_launch_library_environment(
-            access_token, credentials, library_id, development_env_id
-        )
-        dev_build = await self.create_launch_library_build(access_token, credentials, library_id)
-        dev_build_id = str((dev_build.get("data") or {}).get("id") or "")
-        await self.wait_for_launch_build(access_token, credentials, dev_build_id)
-
-        await self.transition_launch_library(access_token, credentials, library_id, "submit")
-        await self.assign_launch_library_environment(
-            access_token, credentials, library_id, staging_env_id
+        dev_build_id, dev_build = await self._build_launch_library_in_environment(
+            access_token,
+            credentials,
+            library_id,
+            development_env_id,
+            log_label="development",
         )
 
-        staging_build = await self.create_launch_library_build(access_token, credentials, library_id)
-        staging_build_id = str((staging_build.get("data") or {}).get("id") or "")
-        completed_staging_build = await self.wait_for_launch_build(
-            access_token, credentials, staging_build_id
-        )
-        library_url = extract_launch_build_artifact_url(completed_staging_build)
-        if not library_url:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Rollback staging build {staging_build_id} succeeded but no artifact URL was returned.",
-            )
-
-        return {
-            "environment": "staging",
+        result: Dict[str, Any] = {
+            "environment": target,
             "library_id": library_id,
             "library_name": library_name,
-            "library_url": library_url,
             "development_build_id": dev_build_id,
-            "staging_build_id": staging_build_id,
             "resources_disabled": {
                 "rules": len(resources.get("rules") or []),
                 "data_elements": len(resources.get("data_elements") or []),
             },
         }
+
+        if target == "development":
+            library_url = extract_launch_build_artifact_url(dev_build)
+            if not library_url:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Rollback development build {dev_build_id} succeeded but no artifact URL was returned.",
+                )
+            result["library_url"] = library_url
+            return result
+
+        staging_build_id, staging_build = await self._build_launch_library_in_environment(
+            access_token,
+            credentials,
+            library_id,
+            staging_env_id,
+            transition_before="submit",
+            log_label="staging",
+        )
+        result["staging_build_id"] = staging_build_id
+
+        if target == "staging":
+            library_url = extract_launch_build_artifact_url(staging_build)
+            if not library_url:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Rollback staging build {staging_build_id} succeeded but no artifact URL was returned.",
+                )
+            result["library_url"] = library_url
+            return result
+
+        prod_build_id, prod_build = await self._build_launch_library_in_environment(
+            access_token,
+            credentials,
+            library_id,
+            production_env_id,
+            transition_before="approve",
+            log_label="production",
+        )
+        result["production_build_id"] = prod_build_id
+        library_url = extract_launch_build_artifact_url(prod_build)
+        if not library_url:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Rollback production build {prod_build_id} succeeded but no artifact URL was returned.",
+            )
+        result["library_url"] = library_url
+        return result
+
+    async def publish_launch_rollback_to_staging(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        environments_result: List[Dict[str, Any]],
+        library_name: str,
+        rollback_resource_ids: Dict[str, List[str]],
+    ) -> Dict[str, Any]:
+        """Backward-compatible wrapper — rollback publish to staging."""
+        return await self.publish_launch_rollback(
+            access_token,
+            credentials,
+            property_id,
+            environments_result,
+            library_name,
+            rollback_resource_ids,
+            target_environment="staging",
+        )
 
     async def list_launch_rule_components(
         self,
@@ -4606,7 +4669,42 @@ class AutotagService:
             manifest_deploy_resource_ids(deploy_manifest),
         )
 
-    async def publish_launch_library_to_staging(
+    async def _build_launch_library_in_environment(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        library_id: str,
+        environment_id: str,
+        *,
+        transition_before: Optional[str] = None,
+        log_label: str = "",
+    ) -> Tuple[str, Dict[str, Any]]:
+        """Transition (optional), assign environment, build library, and wait for completion."""
+        if transition_before:
+            logger.info(
+                "Transitioning Launch library %s with action '%s' before %s build",
+                library_id,
+                transition_before,
+                log_label or environment_id,
+            )
+            await self.transition_launch_library(
+                access_token, credentials, library_id, transition_before
+            )
+        await self.assign_launch_library_environment(
+            access_token, credentials, library_id, environment_id
+        )
+        logger.info(
+            "Building Launch library %s in environment %s (%s)",
+            library_id,
+            environment_id,
+            log_label or environment_id,
+        )
+        build = await self.create_launch_library_build(access_token, credentials, library_id)
+        build_id = str((build.get("data") or {}).get("id") or "")
+        completed_build = await self.wait_for_launch_build(access_token, credentials, build_id)
+        return build_id, completed_build
+
+    async def publish_launch_library(
         self,
         access_token: str,
         credentials: AdobeCredentials,
@@ -4614,32 +4712,42 @@ class AutotagService:
         environments_result: List[Dict[str, Any]],
         library_name: str,
         *,
+        target_environment: str = DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
         deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         """
-        Publish pending Launch changes to the staging environment.
+        Publish pending Launch changes to development, staging, or production.
 
-        Follows the Adobe publishing flow:
-        development library -> dev build -> submit -> staging build.
+        Adobe publishing sequence:
+        - development: dev build only
+        - staging: dev build -> submit -> staging build
+        - production: dev build -> submit -> staging build -> approve -> production build
         """
-        readiness_error = validate_launch_publish_readiness(environments_result)
+        target = normalize_launch_publish_environment(target_environment)
+        readiness_error = validate_launch_publish_readiness(
+            environments_result, target_environment=target
+        )
         if readiness_error:
             raise HTTPException(status_code=400, detail=readiness_error)
 
         development_env_id = find_launch_environment_id(environments_result, "development")
         staging_env_id = find_launch_environment_id(environments_result, "staging")
+        production_env_id = find_launch_environment_id(environments_result, "production")
         logger.info(
-            "Starting Launch library publish to staging for property %s "
-            "(library_name=%s, development_env=%s, staging_env=%s)",
+            "Starting Launch library publish to %s for property %s "
+            "(library_name=%s, development_env=%s, staging_env=%s, production_env=%s)",
+            target,
             property_id,
             library_name,
             development_env_id,
             staging_env_id,
+            production_env_id,
         )
 
-        await self.release_launch_environment(access_token, credentials, development_env_id)
-        await self.release_launch_environment(access_token, credentials, staging_env_id)
+        for stage in launch_publish_prerequisite_stages(target):
+            env_id = find_launch_environment_id(environments_result, stage)
+            await self.release_launch_environment(access_token, credentials, env_id)
 
         resources = await self.resolve_launch_library_resources(
             access_token,
@@ -4694,7 +4802,7 @@ class AutotagService:
                     "Nothing to build — no new changes to publish. "
                     "Launch already has the latest configuration for the resources touched by this heal."
                 ),
-                "environment": "staging",
+                "environment": target,
                 "resources_added": {
                     resource_type: 0 for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
                 },
@@ -4722,53 +4830,95 @@ class AutotagService:
                 list(resources.get(resource_type) or []),
             )
 
-        await self.assign_launch_library_environment(
-            access_token, credentials, library_id, development_env_id
-        )
-        logger.info(
-            "Building Launch library %s in development environment %s",
+        dev_build_id, dev_build = await self._build_launch_library_in_environment(
+            access_token,
+            credentials,
             library_id,
             development_env_id,
-        )
-        dev_build = await self.create_launch_library_build(access_token, credentials, library_id)
-        dev_build_id = str((dev_build.get("data") or {}).get("id") or "")
-        await self.wait_for_launch_build(access_token, credentials, dev_build_id)
-
-        logger.info("Submitting Launch library %s for staging approval", library_id)
-        await self.transition_launch_library(access_token, credentials, library_id, "submit")
-        await self.assign_launch_library_environment(
-            access_token, credentials, library_id, staging_env_id
+            log_label="development",
         )
 
-        logger.info(
-            "Building Launch library %s in staging environment %s",
-            library_id,
-            staging_env_id,
-        )
-        staging_build = await self.create_launch_library_build(access_token, credentials, library_id)
-        staging_build_id = str((staging_build.get("data") or {}).get("id") or "")
-        completed_staging_build = await self.wait_for_launch_build(
-            access_token, credentials, staging_build_id
-        )
-        library_url = extract_launch_build_artifact_url(completed_staging_build)
-        if not library_url:
-            raise HTTPException(
-                status_code=500,
-                detail=f"Staging build {staging_build_id} succeeded but no artifact URL was returned.",
-            )
-
-        return {
-            "environment": "staging",
+        result: Dict[str, Any] = {
+            "environment": target,
             "library_id": library_id,
             "library_name": library_name,
-            "library_url": library_url,
             "development_build_id": dev_build_id,
-            "staging_build_id": staging_build_id,
             "resources_added": {
                 resource_type: len(resources.get(resource_type) or [])
                 for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
             },
         }
+
+        if target == "development":
+            library_url = extract_launch_build_artifact_url(dev_build)
+            if not library_url:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Development build {dev_build_id} succeeded but no artifact URL was returned.",
+                )
+            result["library_url"] = library_url
+            return result
+
+        staging_build_id, staging_build = await self._build_launch_library_in_environment(
+            access_token,
+            credentials,
+            library_id,
+            staging_env_id,
+            transition_before="submit",
+            log_label="staging",
+        )
+        result["staging_build_id"] = staging_build_id
+
+        if target == "staging":
+            library_url = extract_launch_build_artifact_url(staging_build)
+            if not library_url:
+                raise HTTPException(
+                    status_code=500,
+                    detail=f"Staging build {staging_build_id} succeeded but no artifact URL was returned.",
+                )
+            result["library_url"] = library_url
+            return result
+
+        prod_build_id, prod_build = await self._build_launch_library_in_environment(
+            access_token,
+            credentials,
+            library_id,
+            production_env_id,
+            transition_before="approve",
+            log_label="production",
+        )
+        result["production_build_id"] = prod_build_id
+        library_url = extract_launch_build_artifact_url(prod_build)
+        if not library_url:
+            raise HTTPException(
+                status_code=500,
+                detail=f"Production build {prod_build_id} succeeded but no artifact URL was returned.",
+            )
+        result["library_url"] = library_url
+        return result
+
+    async def publish_launch_library_to_staging(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        environments_result: List[Dict[str, Any]],
+        library_name: str,
+        *,
+        deploy_resource_ids: Optional[Dict[str, List[str]]] = None,
+        deploy_manifest: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        """Backward-compatible wrapper — publishes to staging."""
+        return await self.publish_launch_library(
+            access_token,
+            credentials,
+            property_id,
+            environments_result,
+            library_name,
+            target_environment="staging",
+            deploy_resource_ids=deploy_resource_ids,
+            deploy_manifest=deploy_manifest,
+        )
 
     async def delete_launch_resource(
         self,
@@ -5817,12 +5967,16 @@ async def execute_implementation(
                 rules_results,
                 data_element_results,
             )
-            library_build_result = await autotag_service.publish_launch_library_to_staging(
+            publish_environment = normalize_launch_publish_environment(
+                heal_context.get("publish_environment")
+            )
+            library_build_result = await autotag_service.publish_launch_library(
                 access_token,
                 request.credentials,
                 property_id,
                 environments_result,
                 library_name,
+                target_environment=publish_environment,
                 deploy_resource_ids=deploy_resource_ids,
                 deploy_manifest=deploy_manifest,
             )

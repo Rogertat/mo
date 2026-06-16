@@ -23,6 +23,7 @@ import {
   parseAutotagSchema,
 } from "@/lib/audit-deploy-connection"
 import { selectAdobeHealAutotagConfiguration } from "@/lib/adobe-launch-setup"
+import type { AdobeLaunchEmbedEnvironment } from "@/lib/adobe-launch-setup"
 
 type KpiRelationshipData = {
   kpis: Array<{ kpi_id: number; kpi_name: string }>
@@ -148,6 +149,7 @@ export async function runAuditAutoHealDeploy(
     rowKeys?: string[]
     scenarioIds?: string[]
     rows?: HealScenarioRow[]
+    publishEnvironment?: AdobeLaunchEmbedEnvironment
   }
 ): Promise<{ implementationId: string; configId: number }> {
   const deployPlatform = normalizeDeployAuditType(auditType)
@@ -198,6 +200,7 @@ export async function runAuditAutoHealDeploy(
           })),
           scoped_project_data: scopedProjectData,
           auto_verify: true,
+          publish_environment: options?.publishEnvironment || "staging",
         }),
       }
     )

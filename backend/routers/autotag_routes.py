@@ -27,6 +27,7 @@ from autotag_main import (
     resolve_configured_launch_property_id,
 )
 from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+from services.adobe_launch_integrity import normalize_launch_publish_environment
 from services.adobe_heal_plan import (
     build_adobe_deploy_plan,
     resolve_scoped_project_data_for_heal,
@@ -211,6 +212,7 @@ class AdobeTriggerImplementationRequest(BaseModel):
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     scoped_project_data: Optional[Dict[str, Any]] = None
     auto_verify: bool = True
+    publish_environment: str = "staging"
 
 
 class AdobeHealVerificationRequest(BaseModel):
@@ -5455,6 +5457,9 @@ async def trigger_adobe_implementation(
             "heal_rows": list(request.heal_rows or []),
             "scoped_project_data": request.scoped_project_data,
             "auto_verify": bool(request.auto_verify),
+            "publish_environment": normalize_launch_publish_environment(
+                request.publish_environment
+            ),
         }
         heal_plan = build_adobe_deploy_plan(project_data, heal_context)
         scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(

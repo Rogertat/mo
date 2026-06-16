@@ -96,6 +96,41 @@ def test_validate_launch_publish_readiness_passes_when_dev_and_staging_have_host
     assert validate_launch_publish_readiness(environments) is None
 
 
+def test_validate_launch_publish_readiness_development_only_needs_dev():
+    environments = [
+        {
+            "data": {
+                "id": "EN_DEV",
+                "attributes": {"stage": "development", "name": "Development"},
+                "relationships": {"host": {"data": {"id": "HOST1", "type": "hosts"}}},
+            }
+        }
+    ]
+    assert validate_launch_publish_readiness(environments, target_environment="development") is None
+
+
+def test_validate_launch_publish_readiness_production_requires_all_stages():
+    environments = [
+        {
+            "data": {
+                "id": "EN_DEV",
+                "attributes": {"stage": "development", "name": "Development"},
+                "relationships": {"host": {"data": {"id": "HOST1", "type": "hosts"}}},
+            }
+        },
+        {
+            "data": {
+                "id": "EN_STG",
+                "attributes": {"stage": "staging", "name": "Staging"},
+                "relationships": {"host": {"data": {"id": "HOST2", "type": "hosts"}}},
+            }
+        },
+    ]
+    message = validate_launch_publish_readiness(environments, target_environment="production")
+    assert message is not None
+    assert "production" in message.lower()
+
+
 
 
 

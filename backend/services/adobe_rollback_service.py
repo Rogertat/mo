@@ -16,6 +16,7 @@ from database import engine
 from models import AutotagConfigureDB
 from services.adobe_deploy_manifest import filter_manifest_for_rollback, manifest_rollback_resource_ids
 from services.adobe_heal_history import load_adobe_manifest_from_config, mark_adobe_manifest_rolled_back
+from services.adobe_launch_integrity import normalize_launch_publish_environment
 
 logger = logging.getLogger(__name__)
 
@@ -207,13 +208,17 @@ async def execute_adobe_rollback(
             access_token, credentials, property_id
         )
         library_name = f"Auto Heal Rollback {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-        library_build = await autotag_service.publish_launch_rollback_to_staging(
+        publish_environment = normalize_launch_publish_environment(
+            heal_context.get("publish_environment")
+        )
+        library_build = await autotag_service.publish_launch_rollback(
             access_token,
             credentials,
             property_id,
             environments,
             library_name,
             rollback_resource_ids,
+            target_environment=publish_environment,
         )
     except Exception as exc:
         library_publish_error = str(exc)

@@ -21,6 +21,7 @@ from services.adobe_heal_scenario_registry import (
     parse_form_tracking_scenario,
     scenario_to_issue_types,
 )
+from services.adobe_launch_integrity import normalize_launch_publish_environment
 
 # Re-export registry helpers used by tests and routes.
 __all__ = [
@@ -280,7 +281,14 @@ def build_adobe_deploy_plan(
                                 }
                             )
 
-    actions.append({"type": "library_build", "environment": "staging"})
+    actions.append(
+        {
+            "type": "library_build",
+            "environment": normalize_launch_publish_environment(
+                (heal_context or {}).get("publish_environment")
+            ),
+        }
+    )
 
     return {
         "urls": urls,

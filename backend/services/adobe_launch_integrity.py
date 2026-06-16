@@ -18,6 +18,27 @@ REPORT_SUITE_ENV_SPECS = (
 
 HOST_UNAVAILABLE_STATUSES = frozenset({"unavailable", "disabled", "error", "failed"})
 
+LAUNCH_PUBLISH_STAGES = ("development", "staging", "production")
+DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT = "staging"
+
+
+def normalize_launch_publish_environment(value: Any) -> str:
+    """Normalize a Launch library publish target (development, staging, or production)."""
+    stage = str(value or DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT).strip().lower()
+    if stage in LAUNCH_PUBLISH_STAGES:
+        return stage
+    return DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT
+
+
+def launch_publish_prerequisite_stages(target_environment: str) -> Tuple[str, ...]:
+    """Return Launch environment stages that must exist before publishing to the target."""
+    target = normalize_launch_publish_environment(target_environment)
+    if target == "development":
+        return ("development",)
+    if target == "staging":
+        return ("development", "staging")
+    return ("development", "staging", "production")
+
 
 def validate_report_suites_required_for_analytics_heal(
     report_suite_dev: Optional[str],

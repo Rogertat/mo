@@ -1,10 +1,28 @@
 from services.adobe_launch_integrity import (
     dedupe_launch_prepared_resources,
+    launch_publish_prerequisite_stages,
+    normalize_launch_publish_environment,
     validate_launch_environment_host_consistency,
     validate_launch_extension_inventory_consistency,
     validate_launch_host_health,
     validate_report_suites_required_for_analytics_heal,
 )
+
+
+def test_normalize_launch_publish_environment_defaults_invalid_values():
+    assert normalize_launch_publish_environment(None) == "staging"
+    assert normalize_launch_publish_environment("PRODUCTION") == "production"
+    assert normalize_launch_publish_environment("invalid") == "staging"
+
+
+def test_launch_publish_prerequisite_stages():
+    assert launch_publish_prerequisite_stages("development") == ("development",)
+    assert launch_publish_prerequisite_stages("staging") == ("development", "staging")
+    assert launch_publish_prerequisite_stages("production") == (
+        "development",
+        "staging",
+        "production",
+    )
 
 
 def test_validate_report_suites_required_blocks_empty_analytics_heal():

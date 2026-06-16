@@ -67,7 +67,11 @@ import {
   readDataLayerPaths,
   resolveProjectGoalsPayload,
 } from "@/lib/define-goals-contract"
-import { collectIssueTypesFromHealContext } from "@/lib/audit-heal-scenario-registry"
+import {
+  ADOBE_LAUNCH_EMBED_ENVIRONMENTS,
+  launchPublishEnvironmentLabel,
+  type AdobeLaunchEmbedEnvironment,
+} from "@/lib/adobe-launch-setup"
 import { canAutoSelectGoalsForHeal } from "@/lib/audit-heal-goals-resolver"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
@@ -561,6 +565,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [healVerifyRunning, setHealVerifyRunning] = useState(false)
   const [healVerifyError, setHealVerifyError] = useState<string | null>(null)
   const [healScoreDeltaBanner, setHealScoreDeltaBanner] = useState<string | null>(null)
+  const [healPublishEnvironment, setHealPublishEnvironment] =
+    useState<AdobeLaunchEmbedEnvironment>("staging")
   const lastHealDeployRef = useRef<{
     batch: {
       rowKeys: string[]
@@ -2577,6 +2583,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           rowKeys: pendingHeal.rowKeys,
           scenarioIds: pendingHeal.scenarioIds || [],
           rows: pendingHeal.rows || [],
+          publishEnvironment: healPublishEnvironment,
         }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
@@ -3461,7 +3468,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   )}
                   <div>
                     {deployPlatform === "adobe_launch"
-                      ? "We will remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated staging library."
+                      ? `We will remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
                       : "We will remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version."}
                   </div>
                   {pendingRollback?.scenarioTitle ? (
@@ -3597,6 +3604,39 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                           </li>
                         ))}
                       </ul>
+                    </div>
+                  ) : null}
+                  {deployPlatform === "adobe_launch" ? (
+                    <div className="mt-4 rounded-md border bg-background px-4 py-3">
+                      <label
+                        htmlFor="heal-publish-environment"
+                        className="mb-2 block text-xs font-semibold uppercase tracking-wide text-foreground"
+                      >
+                        Publish library to
+                      </label>
+                      <select
+                        id="heal-publish-environment"
+                        value={healPublishEnvironment}
+                        onChange={(event) =>
+                          setHealPublishEnvironment(
+                            event.target.value as AdobeLaunchEmbedEnvironment
+                          )
+                        }
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                      >
+                        {ADOBE_LAUNCH_EMBED_ENVIRONMENTS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {healPublishEnvironment === "production"
+                          ? "Production publishes through Adobe’s full approval flow (dev → staging → production). Use only when the live site embed loads the production library."
+                          : healPublishEnvironment === "development"
+                            ? "Development builds the library in the dev environment only — fastest for testing with a dev embed script."
+                            : "Staging is the default for heal deploys. Use when the site loads the staging Launch embed."}
+                      </p>
                     </div>
                   ) : null}
                   {healDeployError ? (
