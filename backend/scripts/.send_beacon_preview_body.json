@@ -1,0 +1,65 @@
+{
+  "project_data": {
+    "goals": [
+      {
+        "goal_name": "Conversion",
+        "kpi_categories": [
+          {
+            "kpi_category_name": "Form",
+            "kpis": [
+              {
+                "kpi_name": "Form KPI",
+                "metrics": [
+                  {
+                    "metric_name": "CTA Click",
+                    "events": [
+                      {
+                        "event_name": "event5",
+                        "event_id": "event5",
+                        "datalayer_event_name": "ctaClick",
+                        "event_trigger_type": "Click"
+                      }
+                    ]
+                  }
+                ],
+                "dimensions": [
+                  {
+                    "dimension_name": "Button Label",
+                    "evars": [
+                      {
+                        "evar_name": "eVar10",
+                        "data_layer_path": [
+                          "cta",
+                          "label"
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "scenario_ids": [
+    "button_tracking_summary"
+  ],
+  "issue_types": [
+    "Button / CTA"
+  ],
+  "categories": [
+    "Button / CTA Tracking"
+  ],
+  "row_keys": [
+    "https://example.com/pricing::Button / CTA Tracking::button_tracking_summary::0"
+  ],
+  "heal_rows": [
+    {
+      "scenario_id": "button_tracking_summary",
+      "category": "Button / CTA Tracking",
+      "scenario_title": "CTA click not tracked"
+    }
+  ]
+}
