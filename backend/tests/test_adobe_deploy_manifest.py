@@ -3,8 +3,24 @@ from services.adobe_deploy_manifest import (
     manifest_rollback_resource_ids,
     new_adobe_deploy_manifest,
     record_created,
+    record_rule_components,
     record_updated,
 )
+
+
+def test_record_rule_components_stores_component_chain():
+    manifest = new_adobe_deploy_manifest()
+    components = [
+        {
+            "delegate_descriptor_id": "adobe-analytics::actions::send-beacon",
+            "order": 1,
+            "settings": {"type": "link", "linkName": "CTA Click", "linkType": "o"},
+        }
+    ]
+    record_rule_components(manifest, "RL123", "CTA Click Rule", components)
+    entry = manifest["created"]["rules"][0]
+    assert entry["id"] == "RL123"
+    assert entry["components"][0]["delegate_descriptor_id"].endswith("send-beacon")
 
 
 def test_record_created_tracks_rules_and_data_elements():

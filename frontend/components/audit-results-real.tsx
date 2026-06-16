@@ -573,6 +573,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         { scenarioId: string; status: string; url: string }
       >
       deployAllGoals?: boolean
+      rows?: Array<{
+        category?: string
+        scenario_id?: string
+        scenario_title?: string
+        details?: string
+        status?: string
+        evidence?: string[]
+        recommendation?: string
+      }>
     }
     result: { implementationId: string; configId: number }
   } | null>(null)
@@ -2659,6 +2668,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           (auditData?.technical_details as { audit_depth?: string } | undefined)
             ?.audit_depth || "single",
         primaryUrl: payload.batch.url !== "__all__" ? payload.batch.url : undefined,
+        auditCategories: payload.batch.categories,
+        scenarioIds: payload.batch.scenarioIds,
+        healRows: (payload.batch.rows || []).map((row) => ({
+          scenario_id: row.scenario_id,
+          category: row.category,
+          scenario_title: row.scenario_title,
+        })),
+        deployAllGoals: payload.batch.deployAllGoals,
       })
         .then(async (summary) => {
           setHealRecords(readHealRecords(pid))

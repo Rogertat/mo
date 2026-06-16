@@ -47,6 +47,12 @@ export type HealVerificationResult = {
   beforeCategoryScore?: number
   afterCategoryScore?: number
   categoryScoreDelta?: number
+  analyticsProof?: {
+    data_layer_runtime?: boolean
+    network_beacon?: boolean
+    payload_mapping?: boolean
+  }
+  proofErrors?: string[]
 }
 
 export type AuditHealRecord = {

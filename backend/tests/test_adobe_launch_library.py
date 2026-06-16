@@ -13,9 +13,11 @@ from autotag_main import (
     extract_launch_build_failure_details,
     extract_reactor_data_resource_id,
     find_launch_environment_id,
+    format_launch_library_extension_coverage_error,
     is_launch_library_currently_live,
     is_launch_resource_library_ready,
     launch_extension_revision_is_upstream_baseline,
+    launch_extension_upstream_revision_id,
     launch_resource_has_pending_publish_changes,
     launch_library_publishing_state,
     launch_resource_extension_id,
@@ -317,15 +319,134 @@ def test_launch_extension_revision_is_upstream_baseline():
     assert not launch_extension_revision_is_upstream_baseline(
         {"attributes": {"dirty": True, "revision_number": 1}}
     )
-    assert not launch_extension_revision_is_upstream_baseline(
+    assert launch_extension_revision_is_upstream_baseline(
         {"attributes": {"dirty": False, "revision_number": 0}},
         existing_revisions=[
             {"id": "EX_REV1", "attributes": {"dirty": False, "revision_number": 1}}
         ],
     )
+    assert not launch_extension_revision_is_upstream_baseline(
+        {"attributes": {"dirty": False, "revision_number": 0}},
+        existing_revisions=[],
+    )
 
 
-def test_prepare_launch_resources_for_library_skips_upstream_extension_dependencies():
+def test_launch_extension_upstream_revision_id_prefers_latest_revision():
+    assert launch_extension_upstream_revision_id(
+        {"id": "EX_HEAD", "attributes": {"dirty": False, "revision_number": 0}},
+        existing_revisions=[
+            {"id": "EX_REV1", "attributes": {"dirty": False, "revision_number": 1}},
+            {"id": "EX_REV2", "attributes": {"dirty": False, "revision_number": 2}},
+        ],
+    ) == "EX_REV2"
+    assert launch_extension_upstream_revision_id(
+        {"id": "EX_REV1", "attributes": {"dirty": False, "revision_number": 1}},
+    ) == "EX_REV1"
+    assert launch_extension_upstream_revision_id(
+        {"id": "EX_HEAD", "attributes": {"dirty": True, "revision_number": 0}},
+        existing_revisions=[],
+    ) == ""
+
+
+def test_resolve_launch_library_revision_id_picks_latest_revision_not_fetched_id():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    revisions = [
+        {"id": "EX_REV1", "attributes": {"dirty": False, "revision_number": 1}},
+        {"id": "EX_REV2", "attributes": {"dirty": False, "revision_number": 2}},
+    ]
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        assert resource_type == "extensions"
+        if resource_id == "EX_REV1":
+            return {
+                "data": {
+                    "id": "EX_REV1",
+                    "type": "extensions",
+                    "attributes": {"dirty": False, "revision_number": 1, "name": "Core"},
+                    "relationships": {
+                        "origin": {"data": {"id": "EX_HEAD", "type": "extensions"}}
+                    },
+                }
+            }
+        return {
+            "data": {
+                "id": "EX_HEAD",
+                "type": "extensions",
+                "attributes": {"dirty": False, "revision_number": 0, "name": "Core"},
+            }
+        }
+
+    async def fake_list_revisions(_token, _creds, resource_type, resource_id):
+        assert resource_id == "EX_HEAD"
+        return revisions
+
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+    service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
+
+    resolved = asyncio.run(
+        service.resolve_launch_library_revision_id(
+            "token",
+            credentials,
+            "extensions",
+            "EX_REV1",
+        )
+    )
+    assert resolved == "EX_REV2"
+
+
+def test_add_resources_to_launch_library_skips_resources_already_present():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    posted: list[dict] = []
+
+    async def fake_list(_token, _creds, library_id, resource_type):
+        assert library_id == "LB1"
+        assert resource_type == "extensions"
+        return {"EX_ALREADY"}
+
+    async def fake_post(url, json=None, headers=None):
+        posted.append(json or {})
+
+        class Response:
+            status_code = 201
+
+        return Response()
+
+    service.list_launch_library_resource_ids = fake_list  # type: ignore[method-assign]
+
+    with patch("httpx.AsyncClient") as client_cls:
+        client = AsyncMock()
+        client.__aenter__.return_value = client
+        client.post = fake_post
+        client_cls.return_value = client
+
+        asyncio.run(
+            service.add_resources_to_launch_library(
+                "token",
+                credentials,
+                "LB1",
+                "extensions",
+                ["EX_ALREADY", "EX_NEW"],
+            )
+        )
+
+    assert posted == [{"data": [{"id": "EX_NEW", "type": "extensions"}]}]
+
+
+def test_prepare_launch_resources_for_library_includes_upstream_extensions_required_by_revised_rules():
     service = AutotagService()
     credentials = AdobeCredentials(
         client_secret="secret",
@@ -463,12 +584,12 @@ def test_prepare_launch_resources_for_library_skips_upstream_extension_dependenc
     assert prepared == {
         "rules": ["RL1_REV1"],
         "data_elements": ["DE1_REV1"],
-        "extensions": [],
+        "extensions": ["EX_UPSTREAM"],
     }
     assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
 
 
-def test_prepare_launch_resources_for_library_includes_reset_head_extension_dependencies():
+def test_prepare_launch_resources_for_library_includes_reset_head_extension_revision_required_by_rules():
     service = AutotagService()
     credentials = AdobeCredentials(
         client_secret="secret",
@@ -580,7 +701,7 @@ def test_prepare_launch_resources_for_library_includes_reset_head_extension_depe
     assert prepared == {
         "rules": ["RL1_REV1"],
         "data_elements": ["DE1_REV1"],
-        "extensions": ["EX_RESET_HEAD_LIB_REV"],
+        "extensions": ["EX_RESET_HEAD_REV1"],
     }
     assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
 
@@ -661,6 +782,66 @@ def test_prepare_launch_resources_for_library_includes_extension_with_pending_ch
         "data_elements": [],
         "extensions": ["EX_DIRTY_REV2"],
     }
+
+
+def test_validate_prepared_launch_library_resources_raises_when_extension_missing():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        if resource_type == "rules":
+            return {
+                "data": {
+                    "id": resource_id,
+                    "type": "rules",
+                    "attributes": {"name": "Heal Rule"},
+                }
+            }
+        return {
+            "data": {
+                "id": resource_id,
+                "type": "extensions",
+                "attributes": {"dirty": False, "revision_number": 1, "name": "Core"},
+            }
+        }
+
+    async def fake_components(_token, _creds, _rule_id):
+        return [
+            {
+                "id": "RC1",
+                "relationships": {
+                    "extension": {"data": {"id": "EX_REQUIRED", "type": "extensions"}}
+                },
+            }
+        ]
+
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+    service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(
+            service.validate_prepared_launch_library_resources(
+                "token",
+                credentials,
+                {"rules": ["RL1"], "data_elements": [], "extensions": []},
+            )
+        )
+    assert "EX_REQUIRED" in str(exc_info.value.detail)
+    assert "not scheduled for library publish" in str(exc_info.value.detail)
+
+
+def test_format_launch_library_extension_coverage_error_joins_issues():
+    message = format_launch_library_extension_coverage_error(
+        ["Rule RL1 depends on extension revision EX1"]
+    )
+    assert "missing required extension revisions" in message
+    assert "EX1" in message
 
 
 def test_publish_launch_library_to_staging_skips_when_no_publishable_changes():

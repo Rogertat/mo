@@ -36,9 +36,13 @@ from services.adobe_launch_rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
     interaction_rule_requires_send_beacon,
+    rule_requires_send_beacon,
     summarize_heal_send_beacon_plan,
+    validate_analytics_mapping_completeness,
+    validate_data_element_dependencies,
     validate_rules_send_beacon_readiness,
 )
+from services.adobe_heal_scenario_registry import heal_selection_requires_tracking_rules
 from services.adobe_heal_history import append_adobe_heal_history, update_adobe_heal_verification
 from services.adobe_rollback_service import AdobeRollbackDbSaveError, execute_adobe_rollback
 from services.gtm_deploy_manifest import new_deploy_manifest, record_created, record_updated
@@ -218,6 +222,15 @@ class AdobeHealVerificationRequest(BaseModel):
     after_health_score: Optional[int] = None
     score_delta: Optional[int] = None
     row_results: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class AdobeHealRuntimeProofRequest(BaseModel):
+    """Run post-heal browser proof for data layer + /b/ss/ beacon collection."""
+
+    project_id: int
+    project_data: Dict[str, Any] = Field(default_factory=dict)
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    library_build_skipped: bool = False
 
 
 class AdobeSendBeaconPreviewRequest(BaseModel):
@@ -5256,7 +5269,35 @@ async def preview_adobe_send_beacon_heal(
             for item in data_elements
             if str(item.get("evar_name") or "").strip() and str(item.get("name") or "").strip()
         }
-        send_beacon_readiness_error = validate_rules_send_beacon_readiness(rules)
+        send_beacon_readiness_error = validate_rules_send_beacon_readiness(
+            rules,
+            skip_global_rule=True,
+        )
+        de_dependency_error = validate_data_element_dependencies(
+            rules,
+            data_elements_map,
+            known_data_element_names={
+                str(item.get("name") or "").strip()
+                for item in data_elements
+                if str(item.get("name") or "").strip()
+            },
+        )
+        mapping_error = validate_analytics_mapping_completeness(
+            rules,
+            data_elements_map,
+            skip_global_rule=True,
+        )
+        validation_errors = [
+            error
+            for error in (
+                validation_error,
+                send_beacon_readiness_error,
+                de_dependency_error,
+                mapping_error,
+            )
+            if error
+        ]
+        combined_validation_error = validation_errors[0] if validation_errors else None
         preview_extension_ids = {
             "client-data-layer": "EX_PREVIEW_CDL",
             "adobe-analytics": "EX_PREVIEW_AA",
@@ -5271,6 +5312,7 @@ async def preview_adobe_send_beacon_heal(
                 "RL_PREVIEW",
                 preview_extension_ids,
                 data_elements_map,
+                skip_global_rule=True,
             )
             components = []
             send_beacon_settings: Dict[str, Any] = {}
@@ -5300,20 +5342,22 @@ async def preview_adobe_send_beacon_heal(
                     "trigger_type": rule.get("trigger_type"),
                     "beacon_type": rule.get("beacon_type"),
                     "datalayer_event_name": rule.get("event_datalayer_name"),
-                    "requires_send_beacon": interaction_rule_requires_send_beacon(rule),
+                    "requires_send_beacon": rule_requires_send_beacon(rule, skip_global_rule=True),
                     "send_beacon_settings": send_beacon_settings or (
                         build_send_beacon_settings(rule)
-                        if interaction_rule_requires_send_beacon(rule)
+                        if rule_requires_send_beacon(rule, skip_global_rule=True)
                         else {}
                     ),
                     "components": components,
                 }
             )
-        ready = validation_error is None and send_beacon_readiness_error is None
+        ready = combined_validation_error is None
         return {
             "ready": ready,
-            "validation_error": validation_error,
+            "validation_error": combined_validation_error,
             "send_beacon_readiness_error": send_beacon_readiness_error,
+            "data_element_dependency_error": de_dependency_error,
+            "analytics_mapping_error": mapping_error,
             "send_beacon_plan": summarize_heal_send_beacon_plan(rules),
             "heal_plan": {
                 "scenario_ids": heal_plan.get("scenario_ids"),
@@ -5370,6 +5414,23 @@ async def trigger_adobe_implementation(
             launch_credentials,
             property_id,
         )
+
+        heal_context_preview = {
+            "issue_types": list(request.issue_types or []),
+            "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
+            "deploy_all_goals": bool(request.deploy_all_goals),
+            "row_keys": list(request.row_keys or []),
+            "heal_rows": list(request.heal_rows or []),
+        }
+        if heal_selection_requires_tracking_rules(heal_context_preview):
+            await AutotagService().verify_analytics_report_suites_for_heal(
+                access_token,
+                launch_credentials,
+                str(schema_details.get("report_suite_dev", "")),
+                str(schema_details.get("report_suite_staging", "")),
+                str(schema_details.get("report_suite_prod", "")),
+            )
 
         complete_details = db.exec(
             select(ProjectCompleteDetailsDB).where(
@@ -5479,6 +5540,35 @@ async def trigger_adobe_implementation(
     except Exception as e:
         logger.error(f"Error triggering Adobe implementation: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error triggering Adobe implementation: {str(e)}")
+
+
+@router.post("/adobe/heal/runtime-proof", response_model=Dict[str, Any])
+async def run_adobe_heal_runtime_proof(
+    request: AdobeHealRuntimeProofRequest,
+    current_user: UserDB = Depends(get_current_user),
+):
+    """
+    Modules 4, 5, 7 — prove data layer pushes and /b/ss/ beacons after heal deploy.
+
+    Uses Define Goals contracts + heal row scenario identity (not per-site regex).
+    """
+    try:
+        from services.adobe_heal_runtime_proof import run_heal_runtime_proof
+
+        result = await run_heal_runtime_proof(
+            request.project_data,
+            list(request.heal_rows or []),
+            library_build_skipped=bool(request.library_build_skipped),
+        )
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error running Adobe heal runtime proof: %s", e)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error running Adobe heal runtime proof: {str(e)}",
+        )
 
 
 @router.post("/adobe/heal-verification", response_model=Dict[str, Any])

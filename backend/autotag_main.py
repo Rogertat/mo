@@ -27,13 +27,26 @@ from services.gtm_deploy_catalog import coerce_first_path, _normalize_datalayer_
 from services.adobe_launch_rule_components import (
     build_global_page_send_beacon_settings,
     build_rule_component_payloads,
+    components_for_deploy_manifest,
     inspect_rule_send_beacon_structure,
     interaction_rule_requires_send_beacon,
     is_pageload_trigger as _is_pageload_trigger,
     match_rules_by_name,
+    rule_requires_send_beacon,
     summarize_heal_send_beacon_plan,
+    validate_analytics_mapping_completeness,
+    validate_data_element_dependencies,
+    validate_rule_components_from_payloads,
     validate_rule_components_have_send_beacon,
     validate_rules_send_beacon_readiness,
+)
+from services.adobe_launch_integrity import (
+    dedupe_launch_prepared_resources,
+    format_report_suite_access_error,
+    validate_launch_environment_host_consistency,
+    validate_launch_extension_inventory_consistency,
+    validate_launch_host_health,
+    validate_report_suites_required_for_analytics_heal,
 )
 
 # Configure logging
@@ -348,6 +361,8 @@ def _reactor_error_detail(prefix: str, response: httpx.Response) -> str:
 LAUNCH_LIBRARY_BUILD_POLL_INTERVAL_SEC = 3.0
 LAUNCH_LIBRARY_BUILD_MAX_WAIT_SEC = 300.0
 LAUNCH_LIBRARY_RESOURCE_TYPES = ("rules", "data_elements", "extensions")
+# Extensions must be attached before rules/data elements that depend on them.
+LAUNCH_LIBRARY_ADD_ORDER = ("extensions", "data_elements", "rules")
 LAUNCH_REVISABLE_ATTRIBUTES: Dict[str, tuple[str, ...]] = {
     "rules": ("name", "enabled"),
     "data_elements": (
@@ -621,26 +636,76 @@ def launch_resource_has_pending_publish_changes(
     return True
 
 
+def describe_launch_resource_publish_state(
+    resource_data: Dict[str, Any],
+    *,
+    existing_revisions: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Summarize Launch resource publish readiness for structured deploy logging."""
+    attrs = resource_data.get("attributes") or {}
+    latest_revision_id = ""
+    if existing_revisions is not None:
+        latest_revision_id = select_latest_launch_revision_id(existing_revisions)
+    pending_publish_changes = launch_resource_has_pending_publish_changes(
+        resource_data,
+        existing_revisions=existing_revisions,
+    )
+    return {
+        "resource_id": str(resource_data.get("id") or "").strip(),
+        "origin_id": launch_resource_origin_id(resource_data),
+        "name": str(attrs.get("name") or "").strip(),
+        "dirty": attrs.get("dirty"),
+        "revision_number": attrs.get("revision_number"),
+        "existing_revision_count": len(existing_revisions or []),
+        "latest_revision_id": latest_revision_id,
+        "pending_publish_changes": pending_publish_changes,
+        "upstream_baseline": not pending_publish_changes,
+        "library_ready": is_launch_resource_library_ready(resource_data),
+    }
+
+
 def launch_extension_revision_is_upstream_baseline(
     resource_data: Dict[str, Any],
     *,
     existing_revisions: Optional[List[Dict[str, Any]]] = None,
 ) -> bool:
     """
-    True when an extension working copy is a clean published revision already
-    inherited from the Launch publishing baseline.
+    True when an extension working copy has no unpublished changes and its latest
+    revision is already inherited from the Launch publishing baseline.
 
     Skip adding these to a development library — Reactor rejects the build with
-    "revision N is already upstream". Extensions with dirty heads or revision_number 0
-    (reset head with a revision chain) are not upstream baseline and must still be
-    included when dependent rules or data elements are published.
+    "revision N is already upstream". This includes clean heads at revision_number 0
+    whose latest revision snapshot is already published.
     """
-    if launch_resource_has_pending_publish_changes(
+    return not launch_resource_has_pending_publish_changes(
+        resource_data,
+        existing_revisions=existing_revisions,
+    )
+
+
+def launch_extension_upstream_revision_id(
+    resource_data: Dict[str, Any],
+    *,
+    existing_revisions: Optional[List[Dict[str, Any]]] = None,
+) -> str:
+    """Return the latest upstream extension revision id when reuse is safe, else empty."""
+    if not launch_extension_revision_is_upstream_baseline(
         resource_data,
         existing_revisions=existing_revisions,
     ):
-        return False
-    return is_launch_resource_library_ready(resource_data)
+        return ""
+    if existing_revisions is not None:
+        latest_revision_id = select_latest_launch_revision_id(existing_revisions)
+        if latest_revision_id:
+            return latest_revision_id
+    attrs = resource_data.get("attributes") or {}
+    try:
+        revision_number = int(attrs.get("revision_number") or 0)
+    except (TypeError, ValueError):
+        revision_number = 0
+    if revision_number > 0:
+        return str(resource_data.get("id") or "").strip()
+    return ""
 
 
 def select_latest_launch_revision_id(revisions: List[Dict[str, Any]]) -> str:
@@ -673,6 +738,16 @@ def launch_resource_extension_id(resource_data: Dict[str, Any]) -> str:
     rel = (resource_data.get("relationships") or {}).get("extension") or {}
     ext_data = rel.get("data") if isinstance(rel.get("data"), dict) else {}
     return str(ext_data.get("id") or "").strip()
+
+
+def format_launch_library_extension_coverage_error(issues: List[str]) -> str:
+    """Format a pre-build validation error for missing extension revisions."""
+    if not issues:
+        return "Launch library publish is missing required extension revisions."
+    return (
+        "Launch library publish is missing required extension revisions: "
+        + "; ".join(issues)
+    )
 
 
 def extract_launch_build_failure_details(build_payload: Dict[str, Any]) -> List[str]:
@@ -1947,6 +2022,141 @@ class AutotagService:
         if readiness_error:
             raise HTTPException(status_code=400, detail=readiness_error)
 
+        for stage in ("development", "staging"):
+            env_payload = find_launch_environment_payload(environments, stage)
+            if not env_payload:
+                continue
+            host_id = launch_environment_host_id(env_payload)
+            if not host_id:
+                continue
+            host_payload = await self.get_launch_resource(
+                access_token, credentials, "hosts", host_id
+            )
+            host_error = validate_launch_host_health(
+                host_payload,
+                environment_name=launch_environment_display_name(env_payload),
+                stage=stage,
+            )
+            if host_error:
+                raise HTTPException(status_code=400, detail=host_error)
+
+        host_consistency_error = validate_launch_environment_host_consistency(environments)
+        if host_consistency_error:
+            raise HTTPException(status_code=400, detail=host_consistency_error)
+
+        extension_rows = await self.list_property_extensions(access_token, credentials, prop_id)
+        extension_error = validate_launch_extension_inventory_consistency(extension_rows)
+        if extension_error:
+            raise HTTPException(status_code=400, detail=extension_error)
+
+    async def verify_analytics_report_suites_for_heal(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        report_suite_dev: Optional[str],
+        report_suite_staging: Optional[str],
+        report_suite_prod: Optional[str],
+    ) -> None:
+        """Module 2 — verify configured RSIDs exist and are accessible before Analytics heal deploy."""
+        config_error = validate_report_suites_required_for_analytics_heal(
+            report_suite_dev,
+            report_suite_staging,
+            report_suite_prod,
+        )
+        if config_error:
+            raise HTTPException(status_code=400, detail=config_error)
+
+        configured_rsids = {
+            str(report_suite_dev or "").strip(),
+            str(report_suite_staging or "").strip(),
+            str(report_suite_prod or "").strip(),
+        }
+        configured_rsids.discard("")
+
+        accessible_rsids = await self._fetch_accessible_report_suite_ids(
+            access_token,
+            credentials,
+        )
+        if not accessible_rsids:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "Could not verify report suite IDs with Adobe Analytics. "
+                    "Confirm IMS credentials include Analytics API access."
+                ),
+            )
+
+        accessible_lower = {rsid.lower() for rsid in accessible_rsids}
+        for rsid in configured_rsids:
+            if rsid.lower() not in accessible_lower:
+                raise HTTPException(
+                    status_code=400,
+                    detail=format_report_suite_access_error(rsid, credentials.ims_org),
+                )
+
+    async def _fetch_accessible_report_suite_ids(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+    ) -> set[str]:
+        """Return report suite ids accessible to the connected IMS org via Analytics discovery."""
+        headers = {
+            "Accept": "application/json",
+            "Authorization": f"Bearer {access_token}",
+            "x-api-key": credentials.api_key,
+            "x-gw-ims-org-id": credentials.ims_org,
+        }
+        rsids: set[str] = set()
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            discovery_response = await client.get(
+                "https://analytics.adobe.io/discovery/me",
+                headers=headers,
+            )
+            if discovery_response.status_code != 200:
+                logger.warning(
+                    "Analytics discovery/me failed: %s",
+                    discovery_response.text,
+                )
+                return set()
+
+            discovery_payload = discovery_response.json() if discovery_response.text else {}
+            companies = discovery_payload.get("companies") or []
+            if not companies and isinstance(discovery_payload.get("company"), dict):
+                companies = [discovery_payload["company"]]
+
+            for company in companies:
+                if not isinstance(company, dict):
+                    continue
+                global_company_id = str(
+                    company.get("globalCompanyId") or company.get("id") or ""
+                ).strip()
+                if not global_company_id:
+                    continue
+                suites_response = await client.get(
+                    f"https://analytics.adobe.io/api/{global_company_id}/collections/suites",
+                    headers=headers,
+                )
+                if suites_response.status_code != 200:
+                    logger.warning(
+                        "Analytics suites list failed for company %s: %s",
+                        global_company_id,
+                        suites_response.text,
+                    )
+                    continue
+                suites_payload = suites_response.json() if suites_response.text else {}
+                suite_rows = suites_payload.get("content")
+                if suite_rows is None and isinstance(suites_payload, list):
+                    suite_rows = suites_payload
+                if not isinstance(suite_rows, list):
+                    suite_rows = []
+                for suite in suite_rows:
+                    if not isinstance(suite, dict):
+                        continue
+                    rsid = str(suite.get("rsid") or suite.get("id") or "").strip()
+                    if rsid:
+                        rsids.add(rsid)
+        return rsids
+
     async def iter_company_properties(
         self,
         access_token: str,
@@ -2252,8 +2462,15 @@ class AutotagService:
         data_elements_map: Dict[str, str],
         domain: str,
         client_data_layer_key: str = "client-data-layer",
+        *,
+        skip_global_rule: bool = False,
     ) -> None:
-        """Replace all components on an existing Launch rule."""
+        """
+        Module 9 — replace rule components safely: create new chain, then delete old.
+
+        On failure, roll back partial new components so the pre-heal rule stays intact.
+        """
+        old_component_ids: List[str] = []
         list_response = await client.get(
             f"{self.base_url}/rules/{rule_id}/rule_components",
             headers=headers,
@@ -2263,23 +2480,52 @@ class AutotagService:
                 if not isinstance(component, dict):
                     continue
                 component_id = str(component.get("id") or "").strip()
-                if not component_id:
-                    continue
-                await client.delete(
-                    f"{self.base_url}/rule_components/{component_id}",
-                    headers=headers,
-                )
-        await self.create_rule_components(
-            client,
-            component_url,
-            headers,
+                if component_id:
+                    old_component_ids.append(component_id)
+
+        component_payloads = build_rule_component_payloads(
             rule,
             rule_id,
             extension_ids,
             data_elements_map,
-            domain,
-            client_data_layer_key,
+            client_data_layer_key=client_data_layer_key,
+            skip_global_rule=skip_global_rule,
         )
+        validation_error = validate_rule_components_from_payloads(
+            component_payloads,
+            rule,
+            skip_global_rule=skip_global_rule,
+        )
+        if validation_error:
+            raise ValueError(validation_error)
+
+        new_component_ids: List[str] = []
+        try:
+            for payload in component_payloads:
+                response = await client.post(component_url, json=payload, headers=headers)
+                if response.status_code not in (200, 201):
+                    component_name = (
+                        (payload.get("data") or {}).get("attributes") or {}
+                    ).get("name", "component")
+                    raise ValueError(
+                        f"Failed to create {component_name} for rule {rule.get('name')}: {response.text}"
+                    )
+                created_id = str((response.json().get("data") or {}).get("id") or "").strip()
+                if created_id:
+                    new_component_ids.append(created_id)
+
+            for component_id in old_component_ids:
+                await client.delete(
+                    f"{self.base_url}/rule_components/{component_id}",
+                    headers=headers,
+                )
+        except Exception:
+            for component_id in new_component_ids:
+                await client.delete(
+                    f"{self.base_url}/rule_components/{component_id}",
+                    headers=headers,
+                )
+            raise
 
     async def create_rules(
         self,
@@ -2324,7 +2570,31 @@ class AutotagService:
         created_rules = []
         if deploy_manifest is not None:
             from services.adobe_deploy_manifest import record_created as record_adobe_created
+            from services.adobe_deploy_manifest import record_rule_components
             from services.adobe_deploy_manifest import record_updated as record_adobe_updated
+
+            async def _record_manifest_components(
+                rule_data: Dict[str, Any],
+                *,
+                updated: bool,
+            ) -> None:
+                rule_id = str((rule_data or {}).get("id") or "").strip()
+                attrs = (rule_data or {}).get("attributes") or {}
+                rule_name = str(attrs.get("name") or "").strip()
+                if not rule_id or not rule_name:
+                    return
+                components = await self.list_launch_rule_components(
+                    access_token,
+                    credentials,
+                    rule_id,
+                )
+                record_rule_components(
+                    deploy_manifest,
+                    rule_id,
+                    rule_name,
+                    components_for_deploy_manifest(components),
+                    updated=updated,
+                )
 
             def _record_rule(rule_data: Dict[str, Any], *, updated: bool) -> None:
                 attrs = (rule_data or {}).get("attributes") or {}
@@ -2352,6 +2622,7 @@ class AutotagService:
                     )
         else:
             _record_rule = None
+            _record_manifest_components = None
         
         async with httpx.AsyncClient(timeout=60.0) as client:
             if not skip_global_rule:
@@ -2390,10 +2661,13 @@ class AutotagService:
                         data_elements_map,
                         domain,
                         client_data_layer_key,
+                        skip_global_rule=skip_global_rule,
                     )
                     created_rules.append(existing_rule)
                     if _record_rule is not None:
                         _record_rule(existing_rule, updated=True)
+                    if _record_manifest_components is not None:
+                        await _record_manifest_components(existing_rule, updated=True)
                     continue
 
                 rule_payload = {
@@ -2433,10 +2707,13 @@ class AutotagService:
                                 data_elements_map,
                                 domain,
                                 client_data_layer_key,
+                                skip_global_rule=skip_global_rule,
                             )
                             created_rules.append(existing_rule)
                             if _record_rule is not None:
                                 _record_rule(existing_rule, updated=True)
+                            if _record_manifest_components is not None:
+                                await _record_manifest_components(existing_rule, updated=True)
                             continue
                     logger.error("Failed to create rule %s: %s", rule_name, rule_response.text)
                     if fail_on_rule_error:
@@ -2458,18 +2735,22 @@ class AutotagService:
                     data_elements_map,
                     domain,
                     client_data_layer_key,
+                    skip_global_rule=skip_global_rule,
                 )
 
                 created_rules.append(rule_data)
                 if _record_rule is not None:
                     _record_rule(rule_data, updated=False)
+                if _record_manifest_components is not None:
+                    await _record_manifest_components(rule_data, updated=False)
         
         return created_rules
     
     async def create_rule_components(self, client: httpx.AsyncClient, url: str, headers: Dict[str, str],
                                    rule: Dict[str, Any], rule_id: str,
                                    extension_ids: Dict[str, str], data_elements_map: Dict[str, str],
-                                   domain: str = "demo.xerago.com", client_data_layer_key: str = "client-data-layer"):
+                                   domain: str = "demo.xerago.com", client_data_layer_key: str = "client-data-layer",
+                                   *, skip_global_rule: bool = False):
         """Create rule components (events, conditions, actions) with proper order."""
         logger.info(
             "Building rule components for '%s' (trigger_type=%s, beacon_type=%s)",
@@ -2484,6 +2765,7 @@ class AutotagService:
             extension_ids,
             data_elements_map,
             client_data_layer_key=client_data_layer_key,
+            skip_global_rule=skip_global_rule,
         )
 
         for payload in component_payloads:
@@ -2504,21 +2786,27 @@ class AutotagService:
         credentials: AdobeCredentials,
         rule_intents: List[Dict[str, Any]],
         rule_results: List[Dict[str, Any]],
+        *,
+        skip_global_rule: bool = True,
     ) -> Dict[str, Any]:
-        """Module 7 — confirm interaction heal rules include Send Beacon in Reactor."""
+        """Module 7 — confirm heal rules include Send Beacon in Reactor when required."""
         inspection_rows: List[Dict[str, Any]] = []
         for intent, result in match_rules_by_name(rule_intents, rule_results):
             rule_id = str(result.get("id") or "").strip()
             if not rule_id:
                 continue
-            if not interaction_rule_requires_send_beacon(intent):
+            if not rule_requires_send_beacon(intent, skip_global_rule=skip_global_rule):
                 continue
             components = await self.list_launch_rule_components(
                 access_token,
                 credentials,
                 rule_id,
             )
-            validation_error = validate_rule_components_have_send_beacon(components, intent)
+            validation_error = validate_rule_components_have_send_beacon(
+                components,
+                intent,
+                skip_global_rule=skip_global_rule,
+            )
             if validation_error:
                 raise HTTPException(status_code=500, detail=validation_error)
             inspection_rows.append(
@@ -2954,16 +3242,14 @@ class AutotagService:
         """
         Return the revision id to add to a Launch library.
 
-        Unlike revise_launch_resource, this also returns the latest published revision
-        for clean resources that must be included because dependent rules or data
-        elements are being published in the same library.
+        Always resolves through the resource working copy and selects the highest
+        non-dirty revision_number from Reactor. Creates a new revision snapshot
+        first when the working copy still has unpublished changes.
         """
         resource_payload = await self.get_launch_resource(
             access_token, credentials, resource_type, resource_id
         )
         resource_data = resource_payload.get("data") or {}
-        if is_launch_resource_library_ready(resource_data):
-            return str(resource_data.get("id") or "").strip()
 
         head_id = launch_resource_origin_id(resource_data)
         if str(resource_data.get("id") or "").strip() != head_id:
@@ -2983,10 +3269,18 @@ class AutotagService:
             head_attrs,
         )
 
-        if launch_resource_has_pending_publish_changes(
+        publish_state = describe_launch_resource_publish_state(
             head_data,
             existing_revisions=existing_revisions,
-        ):
+        )
+        if publish_state["pending_publish_changes"]:
+            logger.info(
+                "Launch %s '%s' (%s) needs a new revision before library publish: %s",
+                resource_type,
+                resource_name or head_id,
+                head_id,
+                publish_state,
+            )
             await self._patch_launch_resource_revision(
                 access_token,
                 credentials,
@@ -2995,20 +3289,21 @@ class AutotagService:
                 head_attrs,
                 resource_name,
             )
-            revisions = await self.list_launch_resource_revisions(
-                access_token,
-                credentials,
-                resource_type,
-                head_id,
-            )
         else:
-            revisions = existing_revisions or await self.list_launch_resource_revisions(
-                access_token,
-                credentials,
+            logger.info(
+                "Launch %s '%s' (%s) reusing latest published revision for library publish: %s",
                 resource_type,
+                resource_name or head_id,
                 head_id,
+                publish_state,
             )
 
+        revisions = await self.list_launch_resource_revisions(
+            access_token,
+            credentials,
+            resource_type,
+            head_id,
+        )
         library_revision_id = select_latest_launch_revision_id(revisions)
         if not library_revision_id:
             raise HTTPException(
@@ -3019,11 +3314,12 @@ class AutotagService:
                 ),
             )
         logger.info(
-            "Resolved Launch %s '%s' revision %s for library publish (head %s)",
+            "Resolved Launch %s '%s' revision %s for library publish (head %s, state=%s)",
             resource_type,
             resource_name or head_id,
             library_revision_id,
             head_id,
+            publish_state,
         )
         return library_revision_id
 
@@ -3061,6 +3357,220 @@ class AutotagService:
 
         return sorted(extension_ids)
 
+    async def resolve_launch_extension_revision_for_library(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        extension_ref_id: str,
+    ) -> str:
+        """
+        Return the exact extension revision id to add to a library.
+
+        When a rule component already references a revision snapshot, that id is
+        reused. Otherwise the highest non-dirty revision for the extension working
+        copy is selected, creating a new snapshot first when the head is dirty.
+        """
+        extension_ref_id = str(extension_ref_id or "").strip()
+        if not extension_ref_id:
+            return ""
+
+        resource_payload = await self.get_launch_resource(
+            access_token, credentials, "extensions", extension_ref_id
+        )
+        resource_data = resource_payload.get("data") or {}
+        if is_launch_resource_library_ready(resource_data):
+            revision_id = str(resource_data.get("id") or "").strip()
+            logger.info(
+                "Resolved Launch extension revision %s from referenced snapshot (%s).",
+                revision_id,
+                extension_ref_id,
+            )
+            return revision_id
+
+        head_id = launch_resource_origin_id(resource_data)
+        head_payload = resource_payload
+        if head_id != str(resource_data.get("id") or "").strip():
+            head_payload = await self.get_launch_resource(
+                access_token, credentials, "extensions", head_id
+            )
+        head_data = head_payload.get("data") or {}
+        head_attrs = head_data.get("attributes") or {}
+        resource_name = str(head_attrs.get("name") or "").strip()
+        existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+            access_token,
+            credentials,
+            "extensions",
+            head_id,
+            head_attrs,
+        )
+
+        if launch_resource_has_pending_publish_changes(
+            head_data,
+            existing_revisions=existing_revisions,
+        ):
+            revision_id = await self.resolve_launch_library_revision_id(
+                access_token,
+                credentials,
+                "extensions",
+                head_id,
+            )
+            logger.info(
+                "Resolved Launch extension revision %s for dirty head '%s' (%s).",
+                revision_id,
+                resource_name or head_id,
+                head_id,
+            )
+            return revision_id
+
+        revisions = await self.list_launch_resource_revisions(
+            access_token,
+            credentials,
+            "extensions",
+            head_id,
+        )
+        revision_id = select_latest_launch_revision_id(revisions)
+        if revision_id:
+            logger.info(
+                "Resolved Launch extension revision %s for upstream head '%s' (%s).",
+                revision_id,
+                resource_name or head_id,
+                head_id,
+            )
+            return revision_id
+
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"Launch extension '{resource_name or head_id}' ({head_id}) has no revision "
+                "snapshot available for library publish."
+            ),
+        )
+
+    async def collect_launch_resource_extension_revision_ids(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        rule_ids: List[str],
+        data_element_ids: List[str],
+    ) -> set[str]:
+        """Return exact extension revision ids required by rules and data elements."""
+        extension_refs: set[str] = set()
+        for resource_type, resource_ids in (
+            ("data_elements", data_element_ids),
+            ("rules", rule_ids),
+        ):
+            for resource_id in resource_ids:
+                resource_payload = await self.get_launch_resource(
+                    access_token,
+                    credentials,
+                    resource_type,
+                    resource_id,
+                )
+                extension_ref = launch_resource_extension_id(
+                    resource_payload.get("data") or {}
+                )
+                if extension_ref:
+                    extension_refs.add(extension_ref)
+
+        for rule_id in rule_ids:
+            for component in await self.list_launch_rule_components(
+                access_token, credentials, rule_id
+            ):
+                extension_ref = launch_resource_extension_id(component)
+                if extension_ref:
+                    extension_refs.add(extension_ref)
+
+        revision_ids: set[str] = set()
+        for extension_ref in sorted(extension_refs):
+            revision_id = await self.resolve_launch_extension_revision_for_library(
+                access_token,
+                credentials,
+                extension_ref,
+            )
+            if revision_id:
+                revision_ids.add(revision_id)
+        return revision_ids
+
+    async def validate_prepared_launch_library_resources(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        prepared: Dict[str, List[str]],
+    ) -> None:
+        """Fail early when revised rules/data elements lack scheduled extension revisions."""
+        scheduled_extensions = {
+            str(extension_id).strip()
+            for extension_id in (prepared.get("extensions") or [])
+            if str(extension_id).strip()
+        }
+        rule_ids = [
+            str(rule_id).strip()
+            for rule_id in (prepared.get("rules") or [])
+            if str(rule_id).strip()
+        ]
+        data_element_ids = [
+            str(data_element_id).strip()
+            for data_element_id in (prepared.get("data_elements") or [])
+            if str(data_element_id).strip()
+        ]
+        if not rule_ids and not data_element_ids:
+            return
+
+        issues: List[str] = []
+        for rule_id in rule_ids:
+            rule_payload = await self.get_launch_resource(
+                access_token, credentials, "rules", rule_id
+            )
+            rule_data = rule_payload.get("data") or {}
+            rule_name = str((rule_data.get("attributes") or {}).get("name") or "").strip()
+            for component in await self.list_launch_rule_components(
+                access_token, credentials, rule_id
+            ):
+                extension_ref = launch_resource_extension_id(component)
+                if not extension_ref:
+                    continue
+                required_revision_id = await self.resolve_launch_extension_revision_for_library(
+                    access_token,
+                    credentials,
+                    extension_ref,
+                )
+                if required_revision_id and required_revision_id not in scheduled_extensions:
+                    component_id = str(component.get("id") or "").strip()
+                    issues.append(
+                        f"Rule '{rule_name or rule_id}' ({rule_id}) component {component_id} "
+                        f"depends on extension revision {required_revision_id} "
+                        f"but it is not scheduled for library publish"
+                    )
+
+        for data_element_id in data_element_ids:
+            data_element_payload = await self.get_launch_resource(
+                access_token, credentials, "data_elements", data_element_id
+            )
+            data_element_data = data_element_payload.get("data") or {}
+            data_element_name = str(
+                (data_element_data.get("attributes") or {}).get("name") or ""
+            ).strip()
+            extension_ref = launch_resource_extension_id(data_element_data)
+            if not extension_ref:
+                continue
+            required_revision_id = await self.resolve_launch_extension_revision_for_library(
+                access_token,
+                credentials,
+                extension_ref,
+            )
+            if required_revision_id and required_revision_id not in scheduled_extensions:
+                issues.append(
+                    f"Data element '{data_element_name or data_element_id}' "
+                    f"({data_element_id}) depends on extension revision "
+                    f"{required_revision_id} but it is not scheduled for library publish"
+                )
+
+        if issues:
+            raise HTTPException(
+                status_code=400,
+                detail=format_launch_library_extension_coverage_error(issues),
+            )
+
     async def _launch_resource_working_copy(
         self,
         access_token: str,
@@ -3092,6 +3602,14 @@ class AutotagService:
     ) -> Dict[str, List[str]]:
         """Revise deploy-scoped Launch resources and include required extension revisions."""
         prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
+        logger.info(
+            "Preparing Launch resources for library publish (input=%s, resources_already_revised=%s)",
+            {
+                resource_type: len(resources.get(resource_type) or [])
+                for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
+            },
+            resources_already_revised,
+        )
 
         extension_candidate_ids: set[str] = {
             str(extension_id).strip()
@@ -3123,15 +3641,43 @@ class AutotagService:
                 head_id,
                 head_attrs,
             )
-            if launch_resource_has_pending_publish_changes(
+            publish_state = describe_launch_resource_publish_state(
                 head_data,
                 existing_revisions=existing_revisions,
-            ):
+            )
+            upstream_revision_id = launch_extension_upstream_revision_id(
+                head_data,
+                existing_revisions=existing_revisions,
+            )
+            if upstream_revision_id:
+                logger.info(
+                    "Launch extension '%s' (%s) already in publishing baseline; "
+                    "reusing revision %s: %s",
+                    str(head_attrs.get("name") or "").strip() or extension_id,
+                    head_id,
+                    upstream_revision_id,
+                    publish_state,
+                )
+                continue
+            if publish_state["pending_publish_changes"]:
+                logger.info(
+                    "Pre-revising Launch extension '%s' (%s) before library publish: %s",
+                    str(head_attrs.get("name") or "").strip() or extension_id,
+                    head_id,
+                    publish_state,
+                )
                 await self.resolve_launch_library_revision_id(
                     access_token,
                     credentials,
                     "extensions",
                     extension_id,
+                )
+            else:
+                logger.info(
+                    "Launch extension '%s' (%s) has no unpublished changes before library publish: %s",
+                    str(head_attrs.get("name") or "").strip() or extension_id,
+                    head_id,
+                    publish_state,
                 )
 
         if resources_already_revised:
@@ -3171,12 +3717,27 @@ class AutotagService:
                     ):
                         logger.info(
                             "Skipping upstream Launch %s '%s' (%s); "
-                            "no unpublished changes to publish.",
+                            "no unpublished changes to publish (state=%s).",
                             resource_type,
                             resource_name or head_id,
                             head_id,
+                            describe_launch_resource_publish_state(
+                                head_data,
+                                existing_revisions=existing_revisions,
+                            ),
                         )
                         continue
+
+                    logger.info(
+                        "Revising Launch %s '%s' (%s) for library publish (state=%s).",
+                        resource_type,
+                        resource_name or head_id,
+                        head_id,
+                        describe_launch_resource_publish_state(
+                            head_data,
+                            existing_revisions=existing_revisions,
+                        ),
+                    )
 
                     revised_id = await self.revise_launch_resource(
                         access_token,
@@ -3186,15 +3747,21 @@ class AutotagService:
                     )
                     prepared[resource_type].append(revised_id)
 
-        extensions_to_include: set[str] = set()
+        required_extension_revisions: set[str] = set()
         if prepared["rules"] or prepared["data_elements"]:
-            dependency_ids = await self.collect_launch_resource_extension_dependency_ids(
-                access_token,
-                credentials,
-                prepared["rules"],
-                prepared["data_elements"],
+            required_extension_revisions.update(
+                await self.collect_launch_resource_extension_revision_ids(
+                    access_token,
+                    credentials,
+                    list(prepared["rules"]),
+                    list(prepared["data_elements"]),
+                )
             )
-            extensions_to_include.update(dependency_ids)
+            logger.info(
+                "Resolved %d Launch extension revisions required by prepared rules/data elements: %s",
+                len(required_extension_revisions),
+                sorted(required_extension_revisions),
+            )
 
         for extension_id in sorted(extension_candidate_ids):
             head_data = await self._launch_resource_working_copy(
@@ -3212,60 +3779,46 @@ class AutotagService:
                 head_id,
                 head_attrs,
             )
-            if launch_resource_has_pending_publish_changes(
+            if not launch_resource_has_pending_publish_changes(
                 head_data,
                 existing_revisions=existing_revisions,
             ):
-                extensions_to_include.add(extension_id)
-
-        seen_extension_revisions: set[str] = set()
-        for extension_id in sorted(extensions_to_include):
-            head_data = await self._launch_resource_working_copy(
+                continue
+            revision_id = await self.resolve_launch_extension_revision_for_library(
                 access_token,
                 credentials,
-                "extensions",
                 extension_id,
             )
-            head_id = launch_resource_origin_id(head_data)
-            head_attrs = head_data.get("attributes") or {}
-            resource_name = str(head_attrs.get("name") or "").strip()
-            existing_revisions = await self._launch_resource_existing_revisions_if_needed(
-                access_token,
-                credentials,
-                "extensions",
-                head_id,
-                head_attrs,
-            )
-            if launch_extension_revision_is_upstream_baseline(
-                head_data,
-                existing_revisions=existing_revisions,
-            ):
+            if revision_id:
+                required_extension_revisions.add(revision_id)
                 logger.info(
-                    "Skipping upstream Launch extension '%s' (%s); "
-                    "revision already in publishing baseline.",
-                    resource_name or extension_id,
+                    "Including dirty Launch extension candidate '%s' (%s) revision %s.",
+                    str(head_attrs.get("name") or "").strip() or extension_id,
                     head_id,
+                    revision_id,
                 )
-                continue
 
-            revision_id = await self.resolve_launch_library_revision_id(
-                access_token,
-                credentials,
-                "extensions",
-                extension_id,
-            )
-            if revision_id in seen_extension_revisions:
-                continue
-            seen_extension_revisions.add(revision_id)
-            prepared["extensions"].append(revision_id)
+        prepared["extensions"] = sorted(required_extension_revisions)
+        for revision_id in prepared["extensions"]:
             logger.info(
-                "Including Launch extension revision %s for '%s' (%s) in library publish.",
+                "Scheduled Launch extension revision %s for library publish.",
                 revision_id,
-                resource_name or extension_id,
-                head_id,
             )
 
-        return prepared
+        await self.validate_prepared_launch_library_resources(
+            access_token,
+            credentials,
+            prepared,
+        )
+
+        logger.info(
+            "Prepared Launch resources for library publish (output=%s)",
+            {
+                resource_type: len(prepared.get(resource_type) or [])
+                for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
+            },
+        )
+        return dedupe_launch_prepared_resources(prepared)
 
     async def disable_launch_resource_for_rollback(
         self,
@@ -3388,7 +3941,7 @@ class AutotagService:
         if not library_id:
             raise HTTPException(status_code=500, detail="Launch rollback library was created without an id.")
 
-        for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES:
+        for resource_type in LAUNCH_LIBRARY_ADD_ORDER:
             await self.add_resources_to_launch_library(
                 access_token,
                 credentials,
@@ -3468,7 +4021,7 @@ class AutotagService:
         credentials: AdobeCredentials,
         resources: Dict[str, List[str]],
     ) -> Dict[str, List[str]]:
-        """Include extension revisions required by library rules and data elements."""
+        """Collect extension head ids required by library rules and data elements."""
         extension_ids: set[str] = {
             str(extension_id).strip()
             for extension_id in (resources.get("extensions") or [])
@@ -3491,6 +4044,58 @@ class AutotagService:
             {"extensions": sorted(extension_ids)},
         )
 
+    async def list_launch_library_resource_ids(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        library_id: str,
+        resource_type: str,
+    ) -> set[str]:
+        """Return resource ids already attached to a Launch library."""
+        library_id = str(library_id or "").strip()
+        resource_type = str(resource_type or "").strip()
+        if not library_id or resource_type not in LAUNCH_LIBRARY_RESOURCE_TYPES:
+            return set()
+        url = f"{self.base_url}/libraries/{library_id}/{resource_type}"
+        headers = self._reactor_request_headers(access_token, credentials)
+        resource_ids: set[str] = set()
+        page_number = 1
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            while True:
+                response = await client.get(
+                    url,
+                    headers=headers,
+                    params={"page[number]": page_number, "page[size]": 100},
+                )
+                if response.status_code == 404:
+                    return set()
+                if response.status_code != 200:
+                    raise HTTPException(
+                        status_code=response.status_code,
+                        detail=_reactor_error_detail(
+                            f"Failed to list {resource_type} for Launch library {library_id}",
+                            response,
+                        ),
+                    )
+                payload = response.json()
+                for item in payload.get("data") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    resource_id = str(item.get("id") or "").strip()
+                    if resource_id:
+                        resource_ids.add(resource_id)
+                pagination = (payload.get("meta") or {}).get("pagination") or {}
+                next_page = pagination.get("next_page")
+                if next_page in (None, ""):
+                    break
+                if isinstance(next_page, int):
+                    page_number = next_page
+                elif isinstance(next_page, str) and next_page.isdigit():
+                    page_number = int(next_page)
+                else:
+                    break
+        return resource_ids
+
     async def add_resources_to_launch_library(
         self,
         access_token: str,
@@ -3503,10 +4108,34 @@ class AutotagService:
         ids = [str(resource_id).strip() for resource_id in resource_ids if str(resource_id).strip()]
         if not ids:
             return
+        existing_ids = await self.list_launch_library_resource_ids(
+            access_token,
+            credentials,
+            library_id,
+            resource_type,
+        )
+        ids_to_add = [resource_id for resource_id in ids if resource_id not in existing_ids]
+        skipped = [resource_id for resource_id in ids if resource_id in existing_ids]
+        for resource_id in skipped:
+            logger.info(
+                "Reusing existing Launch %s %s already present in library %s.",
+                resource_type,
+                resource_id,
+                library_id,
+            )
+        if not ids_to_add:
+            return
+        logger.info(
+            "Adding %d Launch %s to library %s: %s",
+            len(ids_to_add),
+            resource_type,
+            library_id,
+            ids_to_add,
+        )
         url = f"{self.base_url}/libraries/{library_id}/relationships/{resource_type}"
         headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
         payload = {
-            "data": [{"id": resource_id, "type": resource_type} for resource_id in ids],
+            "data": [{"id": resource_id, "type": resource_type} for resource_id in ids_to_add],
         }
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, json=payload, headers=headers)
@@ -3802,6 +4431,7 @@ class AutotagService:
         loop = asyncio.get_running_loop()
         deadline = loop.time() + max_wait_sec
         terminal_statuses = {"succeeded", "failed"}
+        poll_count = 0
         async with httpx.AsyncClient(timeout=60.0) as client:
             while True:
                 response = await client.get(url, headers=headers)
@@ -3811,16 +4441,44 @@ class AutotagService:
                         detail=_reactor_error_detail(f"Failed to look up build {build_id}", response),
                     )
                 build_payload = response.json()
-                status = str(
-                    ((build_payload.get("data") or {}).get("attributes") or {}).get("status") or ""
-                ).strip().lower()
+                build_data = build_payload.get("data") or {}
+                build_attrs = build_data.get("attributes") or {}
+                status = str(build_attrs.get("status") or "").strip().lower()
+                poll_count += 1
+                if status not in terminal_statuses and (
+                    poll_count in (1, 5, 10) or poll_count % 20 == 0
+                ):
+                    logger.info(
+                        "Launch build %s poll #%d status=%s",
+                        build_id,
+                        poll_count,
+                        status or "unknown",
+                    )
                 if status in terminal_statuses:
                     if status != "succeeded":
                         failure_details = extract_launch_build_failure_details(build_payload)
                         detail = f"Launch build {build_id} failed with status '{status}'."
                         if failure_details:
                             detail = f"{detail} {'; '.join(failure_details)}"
+                        logger.error(
+                            "Launch build %s failed after %d polls: status=%s details=%s "
+                            "build_attributes=%s",
+                            build_id,
+                            poll_count,
+                            status,
+                            failure_details,
+                            {
+                                key: build_attrs.get(key)
+                                for key in ("status", "created_at", "updated_at")
+                                if key in build_attrs
+                            },
+                        )
                         raise HTTPException(status_code=400, detail=detail)
+                    logger.info(
+                        "Launch build %s succeeded after %d polls",
+                        build_id,
+                        poll_count,
+                    )
                     return build_payload
                 if loop.time() >= deadline:
                     raise HTTPException(
@@ -3886,6 +4544,14 @@ class AutotagService:
 
         development_env_id = find_launch_environment_id(environments_result, "development")
         staging_env_id = find_launch_environment_id(environments_result, "staging")
+        logger.info(
+            "Starting Launch library publish to staging for property %s "
+            "(library_name=%s, development_env=%s, staging_env=%s)",
+            property_id,
+            library_name,
+            development_env_id,
+            staging_env_id,
+        )
 
         await self.release_launch_environment(access_token, credentials, development_env_id)
         await self.release_launch_environment(access_token, credentials, staging_env_id)
@@ -3897,10 +4563,24 @@ class AutotagService:
             deploy_resource_ids=deploy_resource_ids,
             deploy_manifest=deploy_manifest,
         )
+        logger.info(
+            "Resolved heal deploy resources for library publish: %s",
+            {
+                resource_type: list(resources.get(resource_type) or [])
+                for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
+            },
+        )
         resources = await self.resolve_launch_library_extension_dependencies(
             access_token,
             credentials,
             resources,
+        )
+        logger.info(
+            "Resolved Launch extension dependencies for library publish: %s",
+            {
+                resource_type: list(resources.get(resource_type) or [])
+                for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
+            },
         )
 
         resources = await self.prepare_launch_resources_for_library(
@@ -3909,7 +4589,19 @@ class AutotagService:
             resources,
         )
         total_resources = sum(len(resources.get(key) or []) for key in LAUNCH_LIBRARY_RESOURCE_TYPES)
+        logger.info(
+            "Launch library publish prepared %d resources: %s",
+            total_resources,
+            {
+                resource_type: list(resources.get(resource_type) or [])
+                for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
+            },
+        )
         if total_resources == 0:
+            logger.info(
+                "Skipping Launch library publish for property %s — no publishable changes",
+                property_id,
+            )
             return {
                 "skipped": True,
                 "reason": "no_publishable_changes",
@@ -3929,8 +4621,14 @@ class AutotagService:
         library_id = str((library_data.get("data") or {}).get("id") or "")
         if not library_id:
             raise HTTPException(status_code=500, detail="Launch library was created without an id.")
+        logger.info(
+            "Created Launch library %s (%s); assigning %d prepared resources",
+            library_id,
+            library_name,
+            total_resources,
+        )
 
-        for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES:
+        for resource_type in LAUNCH_LIBRARY_ADD_ORDER:
             await self.add_resources_to_launch_library(
                 access_token,
                 credentials,
@@ -3942,15 +4640,26 @@ class AutotagService:
         await self.assign_launch_library_environment(
             access_token, credentials, library_id, development_env_id
         )
+        logger.info(
+            "Building Launch library %s in development environment %s",
+            library_id,
+            development_env_id,
+        )
         dev_build = await self.create_launch_library_build(access_token, credentials, library_id)
         dev_build_id = str((dev_build.get("data") or {}).get("id") or "")
         await self.wait_for_launch_build(access_token, credentials, dev_build_id)
 
+        logger.info("Submitting Launch library %s for staging approval", library_id)
         await self.transition_launch_library(access_token, credentials, library_id, "submit")
         await self.assign_launch_library_environment(
             access_token, credentials, library_id, staging_env_id
         )
 
+        logger.info(
+            "Building Launch library %s in staging environment %s",
+            library_id,
+            staging_env_id,
+        )
         staging_build = await self.create_launch_library_build(access_token, credentials, library_id)
         staging_build_id = str((staging_build.get("data") or {}).get("id") or "")
         completed_staging_build = await self.wait_for_launch_build(
@@ -4577,6 +5286,19 @@ async def execute_implementation(
             or (request.report_suite_prod or "").strip()
         )
 
+        if is_heal_deploy and not use_aep_websdk_flow:
+            from services.adobe_heal_plan import heal_selection_requires_tracking_rules
+
+            if heal_selection_requires_tracking_rules(heal_context):
+                rsid_config_error = validate_report_suites_required_for_analytics_heal(
+                    request.report_suite_dev,
+                    request.report_suite_staging,
+                    request.report_suite_prod,
+                )
+                if rsid_config_error:
+                    raise HTTPException(status_code=400, detail=rsid_config_error)
+                skip_adobe_analytics = False
+
         # Initialize the progress in the database with all step definitions
         await update_step_status(config_id, implementation_id, -1, StepStatus.PENDING, initial_steps=implementation_steps)
 
@@ -4586,6 +5308,22 @@ async def execute_implementation(
             validate_launch_reactor_credentials(request.credentials)
         access_token = await autotag_service.authenticate(request.credentials)
         await update_step_status(config_id, implementation_id, 0, StepStatus.COMPLETED, {"access_token_retrieved": True})
+
+        if (
+            is_heal_deploy
+            and not use_aep_websdk_flow
+            and not skip_adobe_analytics
+        ):
+            from services.adobe_heal_plan import heal_selection_requires_tracking_rules
+
+            if heal_selection_requires_tracking_rules(heal_context):
+                await autotag_service.verify_analytics_report_suites_for_heal(
+                    access_token,
+                    request.credentials,
+                    request.report_suite_dev,
+                    request.report_suite_staging,
+                    request.report_suite_prod,
+                )
 
         if use_aep_websdk_flow:
             config_data = autotag_service._get_config_data(request.xdr_config)
@@ -4898,9 +5636,31 @@ async def execute_implementation(
                         "data elements alone are not enough to create rules."
                     ),
                 )
-            send_beacon_readiness_error = validate_rules_send_beacon_readiness(rules_to_create)
+            send_beacon_readiness_error = validate_rules_send_beacon_readiness(
+                rules_to_create,
+                skip_global_rule=reuse_launch_entities,
+            )
             if send_beacon_readiness_error:
                 raise HTTPException(status_code=400, detail=send_beacon_readiness_error)
+            known_de_names = {
+                str(item.get("name") or "").strip()
+                for item in data_elements_to_create
+                if str(item.get("name") or "").strip()
+            }
+            de_dependency_error = validate_data_element_dependencies(
+                rules_to_create,
+                data_elements_map,
+                known_data_element_names=known_de_names,
+            )
+            if de_dependency_error:
+                raise HTTPException(status_code=400, detail=de_dependency_error)
+            mapping_error = validate_analytics_mapping_completeness(
+                rules_to_create,
+                data_elements_map,
+                skip_global_rule=reuse_launch_entities,
+            )
+            if mapping_error:
+                raise HTTPException(status_code=400, detail=mapping_error)
         send_beacon_plan_summary = summarize_heal_send_beacon_plan(rules_to_create)
         if skip_adobe_analytics:
             logger.info(
@@ -4933,6 +5693,7 @@ async def execute_implementation(
                 request.credentials,
                 rules_to_create,
                 rules_results,
+                skip_global_rule=reuse_launch_entities,
             )
         await update_step_status(
             config_id,

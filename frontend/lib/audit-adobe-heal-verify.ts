@@ -4,6 +4,17 @@ import {
   type AnalyticsPresenceScenario,
 } from "@/lib/audit-api"
 import {
+  buildHealRowsForRuntimeProof,
+  downgradeVerifiedWithoutProof,
+  mergeAnalyticsProofIntoVerificationResults,
+  runAdobeHealRuntimeProof,
+} from "@/lib/audit-adobe-heal-proof"
+import { ensureProjectGoalsForAdobeHeal } from "@/lib/audit-heal-goals-resolver"
+import {
+  healSelectionRequiresSiteDataLayerPush,
+  type HealScenarioRow,
+} from "@/lib/audit-heal-scenario-registry"
+import {
   computeCategoryScoreDelta,
   computeHealthScoreDelta,
   extractCategoryScoresFromAudit,
@@ -187,6 +198,11 @@ export async function runAdobePostHealVerification(input: {
   beforeCategoryScores?: CategoryScoreMap
   auditDepth?: string
   primaryUrl?: string
+  auditCategories?: string[]
+  scenarioIds?: string[]
+  healRows?: HealScenarioRow[]
+  deployAllGoals?: boolean
+  libraryBuildSkipped?: boolean
 }): Promise<AdobeHealVerificationSummary> {
   const urls = urlsFromHealRowKeys(input.rowKeys)
   if (!urls.length || !input.projectId) {
@@ -221,7 +237,7 @@ export async function runAdobePostHealVerification(input: {
   const scenarios = await AuditApiService.getAuditScenarios(auditId)
   const afterCategoryScores = extractCategoryScoresFromAudit(completed)
   const beforeCategoryScores = input.beforeCategoryScores || {}
-  const results = buildHealVerificationResults({
+  let results = buildHealVerificationResults({
     beforeSnapshots: input.beforeSnapshots,
     scenarios,
     beforeHealthScore: input.beforeHealthScore,
@@ -229,6 +245,61 @@ export async function runAdobePostHealVerification(input: {
     beforeCategoryScores,
     afterCategoryScores,
   })
+
+  const healContextRows =
+    input.healRows && input.healRows.length > 0
+      ? input.healRows
+      : Object.values(input.beforeSnapshots).map((snapshot) => ({
+          scenario_id: snapshot.scenarioId,
+          category: snapshot.category,
+        }))
+
+  if (healSelectionRequiresSiteDataLayerPush(healContextRows, input.scenarioIds || [])) {
+    try {
+      const scopedProjectData = await ensureProjectGoalsForAdobeHeal({
+        projectId: input.projectId,
+        auditCategories: input.auditCategories || [],
+        scenarioIds: input.scenarioIds || [],
+        rows: healContextRows,
+        deployAllGoals: input.deployAllGoals === true,
+      })
+      const proof = await runAdobeHealRuntimeProof({
+        projectId: input.projectId,
+        projectData: scopedProjectData as Record<string, unknown>,
+        healRows: buildHealRowsForRuntimeProof(input.beforeSnapshots),
+        libraryBuildSkipped: input.libraryBuildSkipped,
+      })
+      if (proof.skipped) {
+        if (proof.reason === "library_build_skipped") {
+          results = Object.fromEntries(
+            Object.entries(results).map(([key, result]) => [
+              key,
+              { ...result, verificationStatus: "failed" as const },
+            ])
+          )
+        } else if (proof.reason !== "no_contracts") {
+          results = downgradeVerifiedWithoutProof(
+            results,
+            `Analytics runtime proof unavailable (${proof.reason || "skipped"}).`
+          )
+        }
+      } else if (proof.row_results && Object.keys(proof.row_results).length > 0) {
+        results = mergeAnalyticsProofIntoVerificationResults(results, proof.row_results)
+      } else {
+        results = downgradeVerifiedWithoutProof(
+          results,
+          "No analytics runtime proof was collected for the healed rows."
+        )
+      }
+    } catch (proofError) {
+      results = downgradeVerifiedWithoutProof(
+        results,
+        proofError instanceof Error
+          ? proofError.message
+          : "Analytics runtime proof failed."
+      )
+    }
+  }
 
   updateHealRecordVerification(input.projectId, results, {
     beforeHealthScore: input.beforeHealthScore,

@@ -12,7 +12,11 @@ from services.adobe_launch_rule_components import (
     build_set_variables_tracker_properties,
     interaction_rule_requires_send_beacon,
     is_pageload_trigger,
+    rule_requires_send_beacon,
     summarize_heal_send_beacon_plan,
+    validate_analytics_mapping_completeness,
+    validate_data_element_dependencies,
+    validate_rule_components_from_payloads,
     validate_rule_components_have_send_beacon,
     validate_rules_send_beacon_readiness,
 )
@@ -42,6 +46,13 @@ def test_is_pageload_trigger_normalizes_labels():
 def test_interaction_rule_requires_send_beacon():
     assert interaction_rule_requires_send_beacon(_interaction_rule()) is True
     assert interaction_rule_requires_send_beacon({"trigger_type": "pageload"}) is False
+
+
+def test_rule_requires_send_beacon_for_heal_pageload():
+    pageload = {"trigger_type": "pageload", "beacon_type": "page"}
+    assert rule_requires_send_beacon(pageload, skip_global_rule=False) is False
+    assert rule_requires_send_beacon(pageload, skip_global_rule=True) is True
+    assert rule_requires_send_beacon(_interaction_rule(), skip_global_rule=False) is True
 
 
 def test_build_set_variables_omits_missing_data_elements_without_fallback():
@@ -101,7 +112,7 @@ def test_build_rule_component_payloads_includes_send_beacon_for_interaction_rule
     }
 
 
-def test_build_rule_component_payloads_pageload_uses_append_to_list_not_send_beacon():
+def test_build_rule_component_payloads_pageload_uses_append_to_list_on_full_deploy():
     extension_ids = {
         "client-data-layer": "EX_CDL",
         "adobe-analytics": "EX_AA",
@@ -119,6 +130,38 @@ def test_build_rule_component_payloads_pageload_uses_append_to_list_not_send_bea
     ]
     assert DELEGATE_SEND_BEACON not in delegate_ids
     assert len(payloads) == 3
+
+
+def test_build_rule_component_payloads_pageload_uses_send_beacon_on_heal_deploy():
+    extension_ids = {
+        "client-data-layer": "EX_CDL",
+        "adobe-analytics": "EX_AA",
+        "common-analytics-plugins": "EX_CAP",
+    }
+    rule = {
+        **_interaction_rule(),
+        "trigger_type": "pageload",
+        "beacon_type": "page",
+        "link_settings": {},
+    }
+    payloads = build_rule_component_payloads(
+        rule,
+        "RL123",
+        extension_ids,
+        {},
+        skip_global_rule=True,
+    )
+    delegate_ids = [
+        item["data"]["attributes"]["delegate_descriptor_id"] for item in payloads
+    ]
+    assert delegate_ids == [
+        DELEGATE_DATALAYER_PUSH,
+        DELEGATE_SET_VARIABLES,
+        DELEGATE_SEND_BEACON,
+        DELEGATE_CLEAR_VARIABLES,
+    ]
+    send_beacon_payload = payloads[2]["data"]["attributes"]
+    assert json.loads(send_beacon_payload["settings"]) == {"type": "page"}
 
 
 def test_validate_rules_send_beacon_readiness_requires_event_id():
@@ -156,6 +199,46 @@ def test_validate_rule_components_have_send_beacon_rejects_missing_send_beacon()
     assert "Send Beacon" in message
 
 
+def test_validate_data_element_dependencies_blocks_missing_map_entry():
+    rule = _interaction_rule()
+    message = validate_data_element_dependencies([rule], {})
+    assert message is not None
+    assert "eVar10" in message
+
+
+def test_validate_analytics_mapping_completeness_blocks_missing_evar_mapping():
+    rule = _interaction_rule()
+    message = validate_analytics_mapping_completeness([rule], {})
+    assert message is not None
+    assert "eVar10" in message
+
+
+def test_validate_analytics_mapping_completeness_passes_with_complete_mapping():
+    rule = _interaction_rule()
+    assert (
+        validate_analytics_mapping_completeness(
+            [rule],
+            {"eVar10": "03|Global|ButtonLabel"},
+        )
+        is None
+    )
+
+
+def test_validate_rule_components_from_payloads_accepts_interaction_chain():
+    rule = _interaction_rule()
+    payloads = build_rule_component_payloads(
+        rule,
+        "RL123",
+        {
+            "client-data-layer": "EX_CDL",
+            "adobe-analytics": "EX_AA",
+            "common-analytics-plugins": "EX_CAP",
+        },
+        {"eVar10": "03|Global|ButtonLabel"},
+    )
+    assert validate_rule_components_from_payloads(payloads, rule) is None
+
+
 def test_summarize_heal_send_beacon_plan():
     summary = summarize_heal_send_beacon_plan(
         [
@@ -167,5 +250,5 @@ def test_summarize_heal_send_beacon_plan():
         "total_rules": 2,
         "interaction_rules": 1,
         "pageload_rules": 1,
-        "send_beacon_actions_planned": 1,
+        "send_beacon_actions_planned": 2,
     }
