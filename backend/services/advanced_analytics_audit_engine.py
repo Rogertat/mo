@@ -263,6 +263,7 @@ class AdvancedAnalyticsAuditEngine:
         self.browser = shared_browser  # Use shared browser if provided
         self.context = shared_context  # Use shared context if provided
         self.page = None
+        self.playwright = None
         self.owns_browser = shared_browser is None  # Flag to track if we need to close browser
         # GA4 hit storage per page
         self.ga4_hits: List[Dict[str, Any]] = []
@@ -1136,8 +1137,8 @@ class AdvancedAnalyticsAuditEngine:
             # Launch our own browser
             self.audit_logger.info("Initializing browser with stealth and audit-tuned Chromium args...")
             
-            playwright = await async_playwright().start()
-            self.browser = await playwright.chromium.launch(
+            self.playwright = await async_playwright().start()
+            self.browser = await self.playwright.chromium.launch(
                 headless=True,  # Headless mode enabled for production
                 args=get_chromium_launch_args(),
             )
@@ -5157,25 +5158,16 @@ class AdvancedAnalyticsAuditEngine:
             return None
 
     async def _cleanup(self):
-        """Cleanup browser resources with event loop check"""
-        # Check if there's a running event loop before attempting cleanup
-        if not _has_running_event_loop():
-            logger.warning("No running event loop - skipping async browser cleanup")
+        """Cleanup browser resources with event loop check."""
+        await self._cleanup_browser()
+        if not self.owns_browser:
             return
-        
         try:
-            # Always close the page (even if using shared browser)
-            if self.page:
-                await self.page.close()
-            
-            # Only close context and browser if we own them
-            if self.owns_browser:
-                if self.context:
-                    await self.context.close()
-                if self.browser:
-                    await self.browser.close()
+            if self.playwright:
+                await self.playwright.stop()
+                self.playwright = None
         except Exception as e:
-            logger.error(f"Error during cleanup: {e}")
+            logger.error(f"Error stopping Playwright during cleanup: {e}")
     
     def _is_audit_cancelled(self, audit_session_id: str) -> bool:
         """Check if the audit has been cancelled"""
@@ -5206,17 +5198,31 @@ class AdvancedAnalyticsAuditEngine:
         }
     
     async def _cleanup_browser(self):
-        """Clean up browser resources"""
+        """Clean up browser resources."""
+        if not _has_running_event_loop():
+            logger.warning("No running event loop - skipping async browser cleanup")
+            return
+
         try:
-            # Always close the page (even if using shared browser)
             if self.page:
                 await self.page.close()
-            
-            # Only close context and browser if we own them
-            if self.owns_browser:
-                if self.context:
-                    await self.context.close()
-                if self.browser:
-                    await self.browser.close()
+                self.page = None
         except Exception as e:
-            logger.error(f"Error during browser cleanup: {e}")
+            logger.error(f"Error closing audit page during cleanup: {e}")
+
+        try:
+            if self.context:
+                await self.context.close()
+                self.context = None
+        except Exception as e:
+            logger.error(f"Error closing audit context during cleanup: {e}")
+
+        if not self.owns_browser:
+            return
+
+        try:
+            if self.browser:
+                await self.browser.close()
+                self.browser = None
+        except Exception as e:
+            logger.error(f"Error closing audit browser during cleanup: {e}")

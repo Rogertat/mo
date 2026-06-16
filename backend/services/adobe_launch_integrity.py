@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -56,6 +57,49 @@ def format_report_suite_access_error(rsid: str, ims_org: str) -> str:
     return (
         f"Report suite '{rsid}' is invalid or not accessible for IMS org {org}. "
         "Verify the report suite ID in Auto-Tag configuration."
+    )
+
+
+def format_analytics_discovery_error(response_status: int, response_text: str) -> str:
+    """Turn Analytics discovery/me failures into actionable Auto-Heal errors."""
+    payload: Dict[str, Any] = {}
+    if response_text:
+        try:
+            parsed = json.loads(response_text)
+            if isinstance(parsed, dict):
+                payload = parsed
+        except json.JSONDecodeError:
+            payload = {}
+
+    error_code = str(payload.get("error_code") or "").strip()
+    message = str(payload.get("message") or "").strip()
+
+    if error_code == "403003" or "api key is invalid" in message.lower():
+        return (
+            "Adobe rejected the configured Client ID for Analytics API calls "
+            f"(error {error_code or '403003'}). "
+            "Confirm Auto-Tag Step 1 Client ID matches Adobe Developer Console, "
+            "add the Adobe Analytics API to that credential, and save configuration."
+        )
+
+    if response_status in {401, 403}:
+        return (
+            "Adobe Analytics discovery is not authorized for the configured credentials. "
+            "In Adobe Developer Console, add the Adobe Analytics API to the OAuth "
+            "Server-to-Server credential, assign Analytics access for your IMS org, "
+            "save Auto-Tag configuration, and retry."
+        )
+
+    if message:
+        return (
+            "Could not verify report suite IDs with Adobe Analytics "
+            f"(HTTP {response_status}: {message}). "
+            "Confirm IMS credentials include Analytics API access."
+        )
+
+    return (
+        "Could not verify report suite IDs with Adobe Analytics. "
+        "Confirm IMS credentials include Analytics API access."
     )
 
 

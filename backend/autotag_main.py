@@ -42,6 +42,7 @@ from services.adobe_launch_rule_components import (
 )
 from services.adobe_launch_integrity import (
     dedupe_launch_prepared_resources,
+    format_analytics_discovery_error,
     format_report_suite_access_error,
     validate_launch_environment_host_consistency,
     validate_launch_extension_inventory_consistency,
@@ -129,6 +130,13 @@ REACTOR_COMPANY_ORG_MISMATCH_DETAIL = (
     "Adobe Launch Company ID does not match the configured Organization ID. "
     "Open Auto-Tag configuration, load properties for your Organization ID, "
     "re-select the Launch property, save, and retry."
+)
+
+ANALYTICS_API_ACCESS_DETAIL = (
+    "Adobe Analytics API access is not configured for this Client ID. "
+    "In Adobe Developer Console, open the same OAuth Server-to-Server credential used in "
+    "Auto-Tag Step 1, add the Adobe Analytics API, assign a product profile with Analytics "
+    "access for your IMS organization, save Auto-Tag configuration, and retry."
 )
 
 
@@ -293,7 +301,7 @@ def resolve_adobe_credentials_from_storage(raw_data: Dict[str, Any]) -> AdobeCre
     ims_raw = _first_non_empty_storage_value(data, "ims") or "ims-na1.adobelogin.com"
     return AdobeCredentials(
         client_secret=_first_non_empty_storage_value(data, "client_secret", "secret"),
-        api_key=_first_non_empty_storage_value(data, "api_key", "client_id"),
+        api_key=_first_non_empty_storage_value(data, "client_id", "api_key"),
         ims_org=_first_non_empty_storage_value(data, "ims_org", "organization_id"),
         technical_account_id=_first_non_empty_storage_value(
             data, "technical_account_id", "account_id"
@@ -2062,6 +2070,20 @@ class AutotagService:
         if extension_error:
             raise HTTPException(status_code=400, detail=extension_error)
 
+    @staticmethod
+    def _analytics_api_headers(
+        access_token: str,
+        credentials: AdobeCredentials,
+        *,
+        accept: str = "application/json",
+    ) -> Dict[str, str]:
+        return {
+            "Accept": accept,
+            "Authorization": f"Bearer {(access_token or '').strip()}",
+            "x-api-key": (credentials.api_key or "").strip(),
+            "x-gw-ims-org-id": (credentials.ims_org or "").strip(),
+        }
+
     async def verify_analytics_report_suites_for_heal(
         self,
         access_token: str,
@@ -2086,17 +2108,14 @@ class AutotagService:
         }
         configured_rsids.discard("")
 
-        accessible_rsids = await self._fetch_accessible_report_suite_ids(
+        accessible_rsids, discovery_error = await self._fetch_accessible_report_suite_ids(
             access_token,
             credentials,
         )
         if not accessible_rsids:
             raise HTTPException(
                 status_code=400,
-                detail=(
-                    "Could not verify report suite IDs with Adobe Analytics. "
-                    "Confirm IMS credentials include Analytics API access."
-                ),
+                detail=discovery_error or ANALYTICS_API_ACCESS_DETAIL,
             )
 
         accessible_lower = {rsid.lower() for rsid in accessible_rsids}
@@ -2111,14 +2130,16 @@ class AutotagService:
         self,
         access_token: str,
         credentials: AdobeCredentials,
-    ) -> set[str]:
+    ) -> tuple[set[str], Optional[str]]:
         """Return report suite ids accessible to the connected IMS org via Analytics discovery."""
-        headers = {
-            "Accept": "application/json",
-            "Authorization": f"Bearer {access_token}",
-            "x-api-key": credentials.api_key,
-            "x-gw-ims-org-id": credentials.ims_org,
-        }
+        api_key = (credentials.api_key or "").strip()
+        if not api_key:
+            return set(), (
+                "Adobe Client ID (API key) is missing from Auto-Tag configuration. "
+                "Open Auto-Tag Step 1, save credentials, and retry."
+            )
+
+        headers = self._analytics_api_headers(access_token, credentials)
         rsids: set[str] = set()
         async with httpx.AsyncClient(timeout=60.0) as client:
             discovery_response = await client.get(
@@ -2126,11 +2147,15 @@ class AutotagService:
                 headers=headers,
             )
             if discovery_response.status_code != 200:
+                discovery_error = format_analytics_discovery_error(
+                    discovery_response.status_code,
+                    discovery_response.text,
+                )
                 logger.warning(
                     "Analytics discovery/me failed: %s",
                     discovery_response.text,
                 )
-                return set()
+                return set(), discovery_error
 
             discovery_payload = discovery_response.json() if discovery_response.text else {}
             companies = discovery_payload.get("companies") or []
@@ -2168,7 +2193,7 @@ class AutotagService:
                     rsid = str(suite.get("rsid") or suite.get("id") or "").strip()
                     if rsid:
                         rsids.add(rsid)
-        return rsids
+        return rsids, None
 
     async def iter_company_properties(
         self,
