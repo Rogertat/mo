@@ -624,6 +624,9 @@ def test_prepare_launch_resources_for_library_bumps_environment_upstream_extensi
     async def fake_env_upstream(_token, _creds, revision_id, environment_id, **kwargs):
         return revision_id == "EX_ENV_UP_REV1" and environment_id == "EN_DEV"
 
+    async def fake_ensure_dirty(*_args, **_kwargs):
+        return None
+
     async def fake_patch_revision(_token, _creds, resource_type, resource_id, _attrs, _name):
         assert resource_type == "extensions"
         assert resource_id == "EX_ENV_UP"
@@ -635,6 +638,7 @@ def test_prepare_launch_resources_for_library_bumps_environment_upstream_extensi
     service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
     service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
     service.launch_extension_revision_is_environment_upstream = fake_env_upstream  # type: ignore[method-assign]
+    service._ensure_launch_extension_dirty_for_bump = fake_ensure_dirty  # type: ignore[method-assign]
     service._patch_launch_resource_revision = fake_patch_revision  # type: ignore[method-assign]
 
     prepared = asyncio.run(
@@ -694,6 +698,194 @@ def test_schedule_launch_extension_omits_environment_upstream_without_dependent_
         )
     )
     assert scheduled == ""
+
+
+def test_schedule_launch_extension_omits_captured_environment_upstream_with_dependent_revisions():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_resolve(_token, _creds, extension_ref_id):
+        return (
+            "EX_HEAD",
+            "EX_REV1",
+            {"id": "EX_HEAD", "attributes": {"name": "Data Layer"}},
+            {
+                "id": "EX_REV1",
+                "attributes": {
+                    "name": "Data Layer",
+                    "dirty": False,
+                    "revision_number": 1,
+                    "published": False,
+                },
+            },
+        )
+
+    async def fake_env_upstream(_token, _creds, revision_id, environment_id, **kwargs):
+        return revision_id == "EX_REV1"
+
+    service._resolve_latest_launch_extension_revision = fake_resolve  # type: ignore[method-assign]
+    service.launch_extension_revision_is_environment_upstream = fake_env_upstream  # type: ignore[method-assign]
+
+    scheduled = asyncio.run(
+        service.schedule_launch_extension_revision_for_library(
+            "token",
+            credentials,
+            "EX_HEAD",
+            target_build_environment_id="EN_STAGING",
+            environment_upstream_extension_revision_ids={"EX_REV1"},
+            co_publish_with_dependent_revisions=True,
+        )
+    )
+    assert scheduled == ""
+
+
+def test_schedule_launch_extension_raises_when_co_publish_bump_unavailable():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    async def fake_resolve(_token, _creds, extension_ref_id):
+        return (
+            "EX_HEAD",
+            "EX_REV1",
+            {"id": "EX_HEAD", "attributes": {"name": "Data Layer"}},
+            {
+                "id": "EX_REV1",
+                "attributes": {
+                    "name": "Data Layer",
+                    "dirty": False,
+                    "revision_number": 1,
+                    "published": False,
+                },
+            },
+        )
+
+    async def fake_env_upstream(_token, _creds, revision_id, environment_id, **kwargs):
+        return revision_id == "EX_REV1"
+
+    async def fake_bump(_token, _creds, head_id, *, prior_revision_id=""):
+        raise HTTPException(
+            status_code=400,
+            detail="Launch extension could not create a new revision snapshot for library co-publish.",
+        )
+
+    service._resolve_latest_launch_extension_revision = fake_resolve  # type: ignore[method-assign]
+    service.launch_extension_revision_is_environment_upstream = fake_env_upstream  # type: ignore[method-assign]
+    service._bump_launch_extension_revision_snapshot = fake_bump  # type: ignore[method-assign]
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(
+            service.schedule_launch_extension_revision_for_library(
+                "token",
+                credentials,
+                "EX_HEAD",
+                target_build_environment_id="EN_STAGING",
+                co_publish_with_dependent_revisions=True,
+            )
+        )
+    assert "co-publish" in str(exc_info.value.detail).lower()
+
+
+def test_bump_launch_extension_revision_snapshot_touches_clean_head_before_revising():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+    touched = {"count": 0}
+    revised = {"count": 0}
+
+    async def fake_get(_token, _creds, resource_type, resource_id):
+        if resource_id == "EX_HEAD":
+            return {
+                "data": {
+                    "id": "EX_HEAD",
+                    "type": "extensions",
+                    "attributes": {
+                        "name": "Data Layer",
+                        "dirty": False,
+                        "revision_number": 0,
+                        "enabled": True,
+                        "delegate_descriptor_id": "gcoe-adobe-client-data-layer::extensions::extension",
+                        "settings": "{}",
+                    },
+                }
+            }
+        if resource_id == "EX_REV1":
+            return {
+                "data": {
+                    "id": "EX_REV1",
+                    "type": "extensions",
+                    "attributes": {
+                        "name": "Data Layer",
+                        "dirty": False,
+                        "revision_number": 1,
+                        "published": False,
+                    },
+                }
+            }
+        return {
+            "data": {
+                "id": resource_id,
+                "type": "extensions",
+                "attributes": {
+                    "name": "Data Layer",
+                    "dirty": False,
+                    "revision_number": 2,
+                    "published": False,
+                },
+            }
+        }
+
+    async def fake_ensure_dirty(*_args, **_kwargs):
+        touched["count"] += 1
+
+    async def fake_patch_revision(_token, _creds, resource_type, resource_id, _attrs, _name):
+        revised["count"] += 1
+        return "EX_REV2"
+
+    async def fake_list_revisions(_token, _creds, resource_type, resource_id):
+        return [
+            {
+                "id": "EX_REV1",
+                "attributes": {"dirty": False, "revision_number": 1},
+            },
+            {
+                "id": "EX_REV2",
+                "attributes": {"dirty": False, "revision_number": 2},
+            },
+        ]
+
+    service.get_launch_resource = fake_get  # type: ignore[method-assign]
+    service._ensure_launch_extension_dirty_for_bump = fake_ensure_dirty  # type: ignore[method-assign]
+    service._patch_launch_resource_revision = fake_patch_revision  # type: ignore[method-assign]
+    service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
+
+    bumped = asyncio.run(
+        service._bump_launch_extension_revision_snapshot(
+            "token",
+            credentials,
+            "EX_HEAD",
+            prior_revision_id="EX_REV1",
+        )
+    )
+    assert bumped == "EX_REV2"
+    assert touched["count"] == 1
+    assert revised["count"] == 1
 
 
 def test_launch_extension_upstream_revision_id_prefers_latest_revision():

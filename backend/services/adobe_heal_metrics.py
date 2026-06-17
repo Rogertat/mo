@@ -8,7 +8,9 @@ from services.adobe_heal_scenario_registry import (
     FORM_PHASE_TRIGGER_TYPES,
     INTERACTION_TRIGGER_TYPES,
     LAUNCH_INFRASTRUCTURE_SCENARIO_IDS,
+    _path_roots_match_interaction,
     derive_interaction_type,
+    derive_metric_interaction_type,
     is_form_tracking_scenario_id,
     parse_form_tracking_scenario,
 )
@@ -81,6 +83,11 @@ def build_metric_spec(
         event_paths.extend(_read_data_layer_paths(event))
         trigger_types.add(_normalize_trigger_type(event.get("event_trigger_type")))
 
+    dimension_paths: List[str] = []
+    if dimension_specs:
+        for dimension in dimension_specs:
+            dimension_paths.extend(dimension.get("datalayer_paths") or [])
+
     event_name = _read_datalayer_event_name(metric, *events)
     metric_id = int(metric.get("metric_id") or 0)
     selection_key = (
@@ -97,7 +104,7 @@ def build_metric_spec(
         "metric_name": metric_name,
         "selection_key": selection_key,
         "event_name": event_name,
-        "event_paths": event_paths,
+        "event_paths": event_paths + dimension_paths,
         "trigger_types": trigger_types,
         "has_pageload_trigger": "pageload" in trigger_types,
         "metric": metric,
@@ -174,11 +181,28 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
         return _metric_matches_form_phase(spec, str(parsed["phase_key"]))
 
     interaction = derive_interaction_type(row)
+    metric_interaction = derive_metric_interaction_type(spec)
+    if interaction != metric_interaction:
+        return False
+
+    roots = _collect_path_roots_from_spec(spec)
+    if roots and _path_roots_match_interaction(roots, interaction):
+        return True
+
     allowed_triggers = INTERACTION_TRIGGER_TYPES.get(interaction, set())
     if not allowed_triggers:
         return False
     trigger_types = spec.get("trigger_types") or set()
     return bool(trigger_types.intersection(allowed_triggers))
+
+
+def _collect_path_roots_from_spec(spec: Dict[str, Any]) -> Set[str]:
+    roots: Set[str] = set()
+    for path in spec.get("event_paths") or []:
+        root = str(path).split(".", 1)[0].strip().lower()
+        if root:
+            roots.add(root)
+    return roots
 
 
 def find_matching_metric_for_row(

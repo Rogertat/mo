@@ -1,7 +1,9 @@
 from services.adobe_launch_integrity import (
     dedupe_launch_prepared_resources,
+    extract_launch_analytics_report_suite_accounts,
     launch_publish_prerequisite_stages,
     normalize_launch_publish_environment,
+    validate_configured_report_suites_on_launch_property,
     validate_launch_environment_host_consistency,
     validate_launch_extension_inventory_consistency,
     validate_launch_host_health,
@@ -131,3 +133,85 @@ def test_validate_launch_environment_host_consistency_detects_drift():
     message = validate_launch_environment_host_consistency(environments)
     assert message is not None
     assert "host assignments differ" in message
+
+
+def _analytics_extension_row(accounts: dict) -> dict:
+    import json
+
+    return {
+        "data": {
+            "id": "EX_ANALYTICS",
+            "attributes": {
+                "delegate_descriptor_id": "adobe-analytics::extensionConfiguration::config",
+                "settings": json.dumps(
+                    {
+                        "libraryCode": {
+                            "type": "managed",
+                            "accounts": accounts,
+                        }
+                    }
+                ),
+            },
+        }
+    }
+
+
+def test_extract_launch_analytics_report_suite_accounts_reads_extension_settings():
+    rows = [
+        _analytics_extension_row(
+            {
+                "development": ["dev-rsid"],
+                "staging": ["staging-rsid"],
+                "production": ["prod-rsid"],
+            }
+        )
+    ]
+    accounts = extract_launch_analytics_report_suite_accounts(rows)
+    assert accounts["development"] == {"dev-rsid"}
+    assert accounts["staging"] == {"staging-rsid"}
+    assert accounts["production"] == {"prod-rsid"}
+
+
+def test_validate_configured_report_suites_on_launch_property_passes_when_aligned():
+    accounts = extract_launch_analytics_report_suite_accounts(
+        [
+            _analytics_extension_row(
+                {
+                    "development": ["dev-rsid"],
+                    "staging": ["staging-rsid"],
+                    "production": ["prod-rsid"],
+                }
+            )
+        ]
+    )
+    assert (
+        validate_configured_report_suites_on_launch_property(
+            "dev-rsid",
+            "staging-rsid",
+            "prod-rsid",
+            accounts,
+        )
+        is None
+    )
+
+
+def test_validate_configured_report_suites_on_launch_property_flags_mismatch():
+    accounts = extract_launch_analytics_report_suite_accounts(
+        [
+            _analytics_extension_row(
+                {
+                    "development": ["dev-rsid"],
+                    "staging": ["staging-rsid"],
+                    "production": ["prod-rsid"],
+                }
+            )
+        ]
+    )
+    message = validate_configured_report_suites_on_launch_property(
+        "dev-rsid",
+        "wrong-staging-rsid",
+        "prod-rsid",
+        accounts,
+    )
+    assert message is not None
+    assert "staging (wrong-staging-rsid)" in message

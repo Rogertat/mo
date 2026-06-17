@@ -2593,7 +2593,6 @@ async def execute_autotag_implementation_with_db_update(
             e,
             exc_info=True,
         )
-        raise
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(
@@ -5483,6 +5482,7 @@ async def trigger_adobe_implementation(
             await AutotagService().verify_analytics_report_suites_for_heal(
                 access_token,
                 launch_credentials,
+                property_id,
                 str(schema_details.get("report_suite_dev", "")),
                 str(schema_details.get("report_suite_staging", "")),
                 str(schema_details.get("report_suite_prod", "")),

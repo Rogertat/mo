@@ -44,7 +44,6 @@ from services.adobe_launch_integrity import (
     DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
     dedupe_launch_prepared_resources,
     format_analytics_discovery_error,
-    format_report_suite_access_error,
     launch_publish_prerequisite_stages,
     normalize_launch_publish_environment,
     validate_launch_environment_host_consistency,
@@ -2110,11 +2109,17 @@ class AutotagService:
         self,
         access_token: str,
         credentials: AdobeCredentials,
+        property_id: str,
         report_suite_dev: Optional[str],
         report_suite_staging: Optional[str],
         report_suite_prod: Optional[str],
     ) -> None:
-        """Module 2 — verify configured RSIDs exist and are accessible before Analytics heal deploy."""
+        """Verify configured RSIDs against the connected Launch property before Analytics heal deploy."""
+        from services.adobe_launch_integrity import (
+            extract_launch_analytics_report_suite_accounts,
+            validate_configured_report_suites_on_launch_property,
+        )
+
         config_error = validate_report_suites_required_for_analytics_heal(
             report_suite_dev,
             report_suite_staging,
@@ -2123,30 +2128,30 @@ class AutotagService:
         if config_error:
             raise HTTPException(status_code=400, detail=config_error)
 
-        configured_rsids = {
-            str(report_suite_dev or "").strip(),
-            str(report_suite_staging or "").strip(),
-            str(report_suite_prod or "").strip(),
-        }
-        configured_rsids.discard("")
-
-        accessible_rsids, discovery_error = await self._fetch_accessible_report_suite_ids(
-            access_token,
-            credentials,
-        )
-        if not accessible_rsids:
+        prop_id = normalize_launch_property_id(property_id)
+        if not is_usable_launch_property_id(prop_id):
             raise HTTPException(
                 status_code=400,
-                detail=discovery_error or ANALYTICS_API_ACCESS_DETAIL,
+                detail=(
+                    "Adobe Launch property is not configured. Select an existing Launch property "
+                    "in Auto-Tag configuration and save before Auto Heal."
+                ),
             )
 
-        accessible_lower = {rsid.lower() for rsid in accessible_rsids}
-        for rsid in configured_rsids:
-            if rsid.lower() not in accessible_lower:
-                raise HTTPException(
-                    status_code=400,
-                    detail=format_report_suite_access_error(rsid, credentials.ims_org),
-                )
+        extension_rows = await self.list_property_extensions(
+            access_token,
+            credentials,
+            prop_id,
+        )
+        property_accounts = extract_launch_analytics_report_suite_accounts(extension_rows)
+        alignment_error = validate_configured_report_suites_on_launch_property(
+            report_suite_dev,
+            report_suite_staging,
+            report_suite_prod,
+            property_accounts,
+        )
+        if alignment_error:
+            raise HTTPException(status_code=400, detail=alignment_error)
 
     async def _fetch_accessible_report_suite_ids(
         self,
@@ -3157,7 +3162,7 @@ class AutotagService:
         resource_id: str,
         attributes: Dict[str, Any],
         resource_name: str,
-    ) -> None:
+    ) -> str:
         """Create a new Launch revision snapshot from the working copy."""
         revise_attributes = revision_attributes_for_launch_resource(resource_type, attributes)
         if resource_type == "rules":
@@ -3197,6 +3202,81 @@ class AutotagService:
                     response,
                 ),
             )
+        try:
+            payload = response.json()
+        except ValueError:
+            payload = {}
+        revised_id = str((payload.get("data") or {}).get("id") or "").strip()
+        return revised_id
+
+    async def _patch_launch_resource_attributes(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        resource_type: str,
+        resource_id: str,
+        attributes: Dict[str, Any],
+        *,
+        resource_name: str = "",
+    ) -> None:
+        """PATCH Launch resource attributes without creating a revision snapshot."""
+        if not attributes:
+            return
+        url = f"{self.base_url}/{resource_type}/{resource_id}"
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        patch_payload = {
+            "data": {
+                "id": resource_id,
+                "type": resource_type,
+                "attributes": attributes,
+            }
+        }
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.patch(url, json=patch_payload, headers=headers)
+        if response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=400,
+                detail=_reactor_error_detail(
+                    f"Failed to update Launch {resource_type} '{resource_name or resource_id}'",
+                    response,
+                ),
+            )
+
+    async def _ensure_launch_extension_dirty_for_bump(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        head_id: str,
+        head_attrs: Dict[str, Any],
+        *,
+        resource_name: str = "",
+    ) -> None:
+        """
+        Mark a clean extension working copy dirty so Reactor can allocate a revision snapshot.
+
+        Reactor ignores revise requests on clean extension heads that already have revision
+        history, which breaks co-publish when a new rule revision depends on an extension
+        revision that is already environment-upstream.
+        """
+        if head_attrs.get("dirty") is True:
+            return
+        enabled = bool(head_attrs.get("enabled", True))
+        await self._patch_launch_resource_attributes(
+            access_token,
+            credentials,
+            "extensions",
+            head_id,
+            {"enabled": not enabled},
+            resource_name=resource_name,
+        )
+        await self._patch_launch_resource_attributes(
+            access_token,
+            credentials,
+            "extensions",
+            head_id,
+            {"enabled": enabled},
+            resource_name=resource_name,
+        )
 
     async def revise_launch_resource(
         self,
@@ -3522,8 +3602,31 @@ class AutotagService:
         head_attrs = head_data.get("attributes") or {}
         resource_name = str(head_attrs.get("name") or "").strip()
         prior_revision_id = str(prior_revision_id or "").strip()
+        prior_revision_number = 0
+        if prior_revision_id:
+            prior_payload = await self.get_launch_resource(
+                access_token, credentials, "extensions", prior_revision_id
+            )
+            prior_attrs = (prior_payload.get("data") or {}).get("attributes") or {}
+            try:
+                prior_revision_number = int(prior_attrs.get("revision_number") or 0)
+            except (TypeError, ValueError):
+                prior_revision_number = 0
 
-        await self._patch_launch_resource_revision(
+        await self._ensure_launch_extension_dirty_for_bump(
+            access_token,
+            credentials,
+            head_id,
+            head_attrs,
+            resource_name=resource_name,
+        )
+        head_payload = await self.get_launch_resource(
+            access_token, credentials, "extensions", head_id
+        )
+        head_data = head_payload.get("data") or {}
+        head_attrs = head_data.get("attributes") or {}
+
+        patched_revision_id = await self._patch_launch_resource_revision(
             access_token,
             credentials,
             "extensions",
@@ -3537,8 +3640,26 @@ class AutotagService:
             "extensions",
             head_id,
         )
-        bumped_revision_id = select_latest_launch_revision_id(revisions)
-        if not bumped_revision_id or bumped_revision_id == prior_revision_id:
+        bumped_revision_id = ""
+        bumped_revision_number = -1
+        if patched_revision_id and patched_revision_id != prior_revision_id:
+            bumped_revision_id = patched_revision_id
+        if not bumped_revision_id:
+            bumped_revision_id = select_latest_launch_revision_id(revisions)
+        for item in revisions:
+            if str(item.get("id") or "").strip() != bumped_revision_id:
+                continue
+            attrs = item.get("attributes") or {}
+            try:
+                bumped_revision_number = int(attrs.get("revision_number") or 0)
+            except (TypeError, ValueError):
+                bumped_revision_number = 0
+            break
+        if (
+            not bumped_revision_id
+            or bumped_revision_id == prior_revision_id
+            or bumped_revision_number <= prior_revision_number
+        ):
             raise HTTPException(
                 status_code=400,
                 detail=(
@@ -3640,6 +3761,17 @@ class AutotagService:
 
         if environment_upstream:
             if co_publish_with_dependent_revisions:
+                upstream_revision_ids = environment_upstream_extension_revision_ids or set()
+                if revision_id in upstream_revision_ids:
+                    logger.info(
+                        "Launch extension dependency omit (target environment baseline): "
+                        "head=%s revision=%s name='%s' environment=%s",
+                        head_id,
+                        revision_id,
+                        resource_name or head_id,
+                        target_build_environment_id,
+                    )
+                    return ""
                 bumped_revision_id = await self._bump_launch_extension_revision_snapshot(
                     access_token,
                     credentials,
@@ -3946,9 +4078,8 @@ class AutotagService:
         """
         True when a revision snapshot is inherited upstream and must not be re-added.
 
-        Environment-upstream revisions are not omitted when co-publishing with new
-        dependent rule or data element revisions — schedule_launch_extension_revision_for_library()
-        bumps the extension instead.
+        When co-publishing with dependent revisions, schedule_launch_extension_revision_for_library()
+        attempts a bump first; if Reactor cannot allocate a new snapshot, the revision is omitted.
         """
         revision_id = str(revision_id or "").strip()
         if not revision_id:
@@ -3964,6 +4095,18 @@ class AutotagService:
                 "for library publish.",
                 revision_id,
                 str(attrs.get("name") or "").strip() or revision_id,
+            )
+            return True
+
+        upstream_revision_ids = environment_upstream_extension_revision_ids or set()
+        if revision_id in upstream_revision_ids:
+            attrs = revision_data.get("attributes") or {}
+            logger.info(
+                "Skipping target-environment upstream Launch extension revision %s ('%s') "
+                "for library publish (environment=%s).",
+                revision_id,
+                str(attrs.get("name") or "").strip() or revision_id,
+                target_build_environment_id,
             )
             return True
 
@@ -6029,6 +6172,7 @@ async def execute_implementation(
                 await autotag_service.verify_analytics_report_suites_for_heal(
                     access_token,
                     request.credentials,
+                    str(request.existing_property_id or "").strip(),
                     request.report_suite_dev,
                     request.report_suite_staging,
                     request.report_suite_prod,

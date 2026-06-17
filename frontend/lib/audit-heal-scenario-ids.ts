@@ -10,6 +10,8 @@ export const SCENARIO_ISSUE_TYPES: Readonly<Record<string, readonly string[]>> =
   multiple_report_suite: ["Tag firing behavior"],
   multiple_server_calls: ["Tag firing behavior"],
   button_click_tracking: ["Button / CTA"],
+  button_tracking_summary: ["Button / CTA"],
+  aep_button_click_tracking: ["Button / CTA"],
   scroll_depth_tracking: ["Scroll depth"],
   page404_error_tagging: ["Error page"],
   gtm_tag_presence: ["Tag presence"],
