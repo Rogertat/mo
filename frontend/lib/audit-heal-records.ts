@@ -476,6 +476,49 @@ export function isImplementationNotFoundMessage(message: string): boolean {
   return /implementation not found/i.test(message)
 }
 
+function isBackendHealDeployRollbackReady(item: Record<string, unknown>): boolean {
+  const manifest =
+    (item.deploy_manifest as Record<string, unknown> | undefined) ||
+    (item.heal_manifest as Record<string, unknown> | undefined) ||
+    {}
+  const deployStatus = String(manifest.deploy_status || "").trim().toLowerCase()
+  const completedAt = String(item.completed_at || "").trim()
+  if (deployStatus === "running" || deployStatus === "failed") return false
+  if (deployStatus === "completed") return true
+  return Boolean(completedAt)
+}
+
+export function collectBackendRollbackReadyImplementationIds(
+  autotagRes: unknown,
+  historyKey: "gtm_heal_history" | "adobe_heal_history"
+): Set<string> {
+  const ids = new Set<string>()
+  for (const item of collectHealHistoryEntries(autotagRes, historyKey)) {
+    if (!item || typeof item !== "object") continue
+    const record = item as Record<string, unknown>
+    if (!isBackendHealDeployRollbackReady(record)) continue
+    const implementationId = String(record.implementation_id || "").trim()
+    if (implementationId) ids.add(implementationId)
+  }
+  return ids
+}
+
+function pruneOrphanLocalHealRecords(
+  records: Record<string, AuditHealRecord>,
+  backendImplementationIds: Set<string>
+): Record<string, AuditHealRecord> {
+  const next = { ...records }
+  for (const key of Object.keys(next)) {
+    const record = next[key]
+    const implId = String(record?.implementationId || "").trim()
+    if (!implId || record.rolledBack) continue
+    if (!backendImplementationIds.has(implId)) {
+      delete next[key]
+    }
+  }
+  return next
+}
+
 export function mergeHealRecordsFromBackend(
   projectId: number,
   autotagRes: unknown,
@@ -485,19 +528,25 @@ export function mergeHealRecordsFromBackend(
   const platform = options?.platform || (historyKey === "adobe_heal_history" ? "adobe_launch" : "gtm")
   const merged = { ...readHealRecords(projectId) }
   const backendHistory = collectHealHistoryEntries(autotagRes, historyKey)
+  const backendRollbackReadyIds = collectBackendRollbackReadyImplementationIds(
+    autotagRes,
+    historyKey
+  )
 
   for (const item of backendHistory) {
     if (!item || typeof item !== "object") continue
-    const implId = String((item as { implementation_id?: string }).implementation_id || "").trim()
+    const historyItem = item as Record<string, unknown>
+    if (!isBackendHealDeployRollbackReady(historyItem)) continue
+    const implId = String(historyItem.implementation_id || "").trim()
     if (!implId) continue
 
     const manifest =
-      (item as { deploy_manifest?: Record<string, unknown> }).deploy_manifest ||
-      (item as { heal_manifest?: Record<string, unknown> }).heal_manifest ||
+      (historyItem.deploy_manifest as Record<string, unknown> | undefined) ||
+      (historyItem.heal_manifest as Record<string, unknown> | undefined) ||
       {}
     const healCtx = (manifest.heal_context || {}) as Record<string, unknown>
     const rowKeys = [
-      ...((item as { row_keys?: unknown[] }).row_keys || []),
+      ...((historyItem.row_keys as unknown[] | undefined) || []),
       ...(Array.isArray(healCtx.row_keys) ? healCtx.row_keys : []),
     ]
       .map((key) => String(key || "").trim())
@@ -507,16 +556,15 @@ export function mergeHealRecordsFromBackend(
 
     const actorEmail =
       String(
-        (item as { actor_email?: string }).actor_email ||
+        historyItem.actor_email ||
           manifest.healed_by_email ||
           ""
       ).trim() || undefined
-    const actorRole = String((item as { actor_role?: string }).actor_role || "").trim() || undefined
+    const actorRole = String(historyItem.actor_role || "").trim() || undefined
     const healedAt =
-      String(
-        (item as { completed_at?: string }).completed_at || manifest.healed_at || ""
-      ).trim() || new Date().toISOString()
-    const configId = Number((item as { config_id?: number }).config_id || 0) || undefined
+      String(historyItem.completed_at || manifest.healed_at || "").trim() ||
+      new Date().toISOString()
+    const configId = Number(historyItem.config_id || 0) || undefined
     const rolledBack = Boolean(manifest.rolled_back)
     const rolledBackAt = manifest.rolled_back_at
       ? String(manifest.rolled_back_at)
@@ -531,8 +579,8 @@ export function mergeHealRecordsFromBackend(
       : []
     const scenarioIds = Array.isArray(healCtx.scenario_ids)
       ? healCtx.scenario_ids.map((value) => String(value))
-      : Array.isArray((item as { scenario_ids?: unknown[] }).scenario_ids)
-        ? ((item as { scenario_ids?: unknown[] }).scenario_ids || []).map((value) => String(value))
+      : Array.isArray(historyItem.scenario_ids)
+        ? (historyItem.scenario_ids as unknown[]).map((value) => String(value))
         : []
     const verification = (manifest.verification || {}) as Record<string, unknown>
     const rowResults = Array.isArray(verification.row_results)
@@ -616,7 +664,8 @@ export function mergeHealRecordsFromBackend(
         !!localImplId &&
         prior?.rolledBack !== true &&
         !rolledBack &&
-        backendImplMatchesLocal
+        backendImplMatchesLocal &&
+        backendRollbackReadyIds.has(localImplId)
 
       merged[key] = {
         rowKey: prior?.rowKey || rowKey,
@@ -677,10 +726,12 @@ export function mergeHealRecordsFromBackend(
     merged[key] = normalizeHealRecord(merged[key])
   })
 
+  const pruned = pruneOrphanLocalHealRecords(merged, backendRollbackReadyIds)
+
   if (projectId) {
-    writeHealRecords(projectId, merged)
+    writeHealRecords(projectId, pruned)
   }
-  return merged
+  return pruned
 }
 
 export function mergeAdobeHealRecordsFromBackend(

@@ -104,7 +104,7 @@ async def global_exception_handler(request: Request, exc: Exception):
         content={
             "detail": "An unexpected error occurred",
             "error_type": exc.__class__.__name__,
-            "error_message": str(exc)
+            "status_code": 500,
         }
     )
 

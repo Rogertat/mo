@@ -2722,7 +2722,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         beforeSnapshots: payload.batch.beforeSnapshots,
         beforeHealthScore: auditData?.health_score,
       })
-      setHealRecords(readHealRecords(pid))
+      void getAutotagByProject(pid)
+        .then((res) => setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res)))
+        .catch(() => setHealRecords(readHealRecords(pid)))
       setSelectedIssuesByUrl({})
       lastHealDeployRef.current = null
       setHealVerifyError(null)

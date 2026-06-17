@@ -48,8 +48,13 @@ from services.adobe_heal_history import (
     append_adobe_heal_history,
     build_heal_manifest_from_completion,
     load_adobe_manifest_from_config,
+    load_adobe_heal_history_entry,
     materialize_adobe_heal_manifest_from_completion,
     preserve_heal_histories_in_schema_update,
+    register_adobe_heal_deploy_started,
+    is_adobe_heal_rollback_eligible,
+    ADOBE_HEAL_DEPLOY_STATUS_RUNNING,
+    ADOBE_HEAL_DEPLOY_STATUS_FAILED,
     update_adobe_heal_verification,
 )
 from services.adobe_rollback_service import (
@@ -57,6 +62,7 @@ from services.adobe_rollback_service import (
     execute_adobe_rollback,
     find_adobe_config_by_implementation_id,
 )
+from core.exceptions import AppError, ExternalServiceError, ValidationError
 from services.gtm_deploy_manifest import new_deploy_manifest, record_created, record_updated
 from services.gtm_rollback_service import (
     GtmRollbackDbSaveError,
@@ -622,6 +628,7 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
                 logger.info(f" Extension created successfully: {extension_id}")
                 
                 # Find and update the autotag configuration with this property ID
+                db_saved = True
                 if extension_id:
                     try:
                         # Find autotag config with this property ID
@@ -633,23 +640,27 @@ async def adobe_extension_proxy(extension_data: ExtensionCreateRequest, db: Sess
                         ).first()
                         
                         if autotag_config:
-                            # Store the extension ID in a new column or in an existing JSON field
-                            # For now, we'll just log it since we don't have an extension_id column
                             logger.info(f"Found autotag config for property {extension_data.property_id}: {autotag_config.id}")
                             logger.info(f"Storing extension ID {extension_id} in the database")
                             
-                            # Update the extension_id field in the database
                             autotag_config.analytics_extension_id = extension_id
                             db.add(autotag_config)
                             db.commit()
                             logger.info(" Successfully stored extension ID in database")
                     except Exception as db_error:
-                        logger.error(f"Error updating autotag config with extension ID: {str(db_error)}")
+                        db.rollback()
+                        db_saved = False
+                        logger.error(
+                            "Error updating autotag config with extension ID: %s",
+                            db_error,
+                            exc_info=True,
+                        )
                 
                 return {
                     "success": True,
                     "extension_id": extension_id,
                     "property_id": extension_data.property_id,
+                    "db_saved": db_saved,
                     "data": extension_response
                 }
             else:
@@ -2576,7 +2587,13 @@ async def execute_autotag_implementation_with_db_update(
                     "error": str(e),
                 },
             )
-        logger.error(f"Adobe deploy failed for config {config_id}: {e}", exc_info=True)
+        logger.error(
+            "Adobe deploy failed for config %s: %s",
+            config_id,
+            e,
+            exc_info=True,
+        )
+        raise
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(
@@ -3491,6 +3508,7 @@ def _save_gtm_progress(
         "steps": steps,
         "results": results or {},
         "error": error,
+        "implementation_finalized": status == "completed",
     }
     config.auto_tag_status = "failed" if status == "error" else ("completed" if status == "completed" else "implementing")
     config.implementation_results = json.dumps(payload)
@@ -5168,8 +5186,23 @@ def _execute_gtm_implementation_with_db_update(
                         "error": str(e),
                     },
                 )
-        except Exception:
-            pass
+        except Exception as persist_error:
+            logger.error(
+                "Failed to persist GTM deploy failure state for config %s: %s",
+                config_id,
+                persist_error,
+                exc_info=True,
+                extra={"implementation_id": implementation_id},
+            )
+            try:
+                db.rollback()
+            except Exception as rollback_error:
+                logger.warning(
+                    "GTM deploy failure rollback failed for config %s: %s",
+                    config_id,
+                    rollback_error,
+                    exc_info=True,
+                )
     finally:
         db.close()
 
@@ -5503,9 +5536,17 @@ async def trigger_adobe_implementation(
                 "total_steps": heal_deploy_step_count,
                 "steps": [],
                 "results": {},
+                "implementation_finalized": False,
             }
         )
         config.error_details = None
+        register_adobe_heal_deploy_started(
+            config,
+            implementation_id,
+            heal_context,
+            actor_email=getattr(current_user, "email", None),
+            actor_user_id=getattr(current_user, "id", None),
+        )
         db.add(config)
         db.commit()
 
@@ -5660,21 +5701,6 @@ async def rollback_adobe_implementation(
     """Remove Adobe Launch rules and data elements created by an Auto Heal deploy."""
     actor_user_id, actor_email = actor_fields(current_user)
     try:
-        config = find_adobe_config_by_implementation_id(db, request.implementation_id)
-        if not config:
-            raise HTTPException(
-                status_code=404,
-                detail=(
-                    f"Implementation '{request.implementation_id}' was not found. "
-                    "The browser heal record is out of sync with the server — refresh the audit page "
-                    "to reload heal history, or run Auto Heal again before rolling back."
-                ),
-            )
-        if config.id != request.config_id:
-            raise HTTPException(status_code=400, detail="Config ID does not match implementation")
-        if config.project_id != request.project_id:
-            raise HTTPException(status_code=400, detail="Project ID does not match configuration")
-
         result = await execute_adobe_rollback(
             db,
             implementation_id=request.implementation_id,
@@ -5720,13 +5746,16 @@ async def rollback_adobe_implementation(
             "warning": str(e),
             "message": "Adobe Launch rollback completed, but saving status to the app failed.",
         }
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e)) from e
+    except AppError:
+        raise
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Error rolling back Adobe implementation: {str(e)}")
-        raise HTTPException(status_code=500, detail=f"Error rolling back Adobe implementation: {str(e)}")
+        logger.error("Error rolling back Adobe implementation: %s", e, exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Error rolling back Adobe implementation",
+        ) from e
 
 
 @router.post("/gtm/rollback", response_model=Dict[str, Any])
@@ -5794,14 +5823,19 @@ async def rollback_gtm_implementation(
             "warning": str(e),
         }
     except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
+        raise ValidationError(str(e), client_message=str(e)) from e
     except RuntimeError as e:
-        raise HTTPException(status_code=502, detail=str(e))
+        raise ExternalServiceError(str(e), client_message=str(e)) from e
+    except AppError:
+        raise
     except HTTPException:
         raise
     except Exception as e:
-        logger.error("Error rolling back GTM implementation: %s", str(e))
-        raise HTTPException(status_code=500, detail=f"Error rolling back GTM implementation: {str(e)}")
+        logger.error("Error rolling back GTM implementation: %s", e, exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail="Error rolling back GTM implementation",
+        ) from e
 
 @router.post("/trigger-implementation", response_model=Dict[str, Any])
 async def trigger_autotag_implementation(
@@ -6007,6 +6041,7 @@ async def get_implementation_status(
             "current_step": current_step,
             "total_steps": total_steps,
             "steps": formatted_steps,
+            "implementation_finalized": bool(implementation_results.get("implementation_finalized")),
             "started_at": config.created_at.isoformat() if config.created_at else None,
             "completed_at": config.updated_at.isoformat() if status in ["completed", "error", "failed"] else None,
             "error": error_message,

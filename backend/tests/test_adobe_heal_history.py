@@ -3,10 +3,12 @@ import json
 from services.adobe_heal_history import (
     append_adobe_heal_history,
     build_heal_manifest_from_completion,
+    is_adobe_heal_rollback_eligible,
     load_adobe_manifest_from_config,
     mark_adobe_manifest_rolled_back,
     materialize_adobe_heal_manifest_from_completion,
     preserve_heal_histories_in_schema_update,
+    register_adobe_heal_deploy_started,
     update_adobe_heal_verification,
 )
 
@@ -116,3 +118,37 @@ def test_materialize_adobe_heal_manifest_from_completion():
     assert manifest is not None
     assert manifest["property_id"] == "PR55"
     assert manifest["created"]["rules"][0]["id"] == "RL3"
+    assert manifest["deploy_status"] == "completed"
+
+
+def test_register_adobe_heal_deploy_started_marks_running_without_completed_at():
+    config = _FakeConfig()
+    register_adobe_heal_deploy_started(
+        config,
+        "adobe_impl_4",
+        {"row_keys": ["key1"], "scenario_ids": ["rsid_detection"]},
+        actor_email="healer@example.com",
+    )
+    schema = json.loads(config.auto_tag_schema_details)
+    entry = schema["adobe_heal_history"][0]
+    assert entry["implementation_id"] == "adobe_impl_4"
+    assert entry["completed_at"] is None
+    assert entry["heal_manifest"]["deploy_status"] == "running"
+    assert is_adobe_heal_rollback_eligible(entry["heal_manifest"], history_item=entry) is False
+
+
+def test_completed_heal_history_entry_is_rollback_eligible():
+    config = _FakeConfig()
+    append_adobe_heal_history(
+        config,
+        "adobe_impl_5",
+        {
+            "heal_context": {"row_keys": ["key1"]},
+            "deploy_status": "completed",
+            "created": {"rules": [], "data_elements": []},
+        },
+    )
+    schema = json.loads(config.auto_tag_schema_details)
+    entry = schema["adobe_heal_history"][0]
+    assert entry["completed_at"]
+    assert is_adobe_heal_rollback_eligible(entry["heal_manifest"], history_item=entry) is True
