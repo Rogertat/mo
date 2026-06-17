@@ -67,8 +67,13 @@ import {
   readDataLayerPaths,
   resolveProjectGoalsPayload,
 } from "@/lib/define-goals-contract"
-import { collectIssueTypesFromHealContext } from "@/lib/audit-heal-scenario-registry"
+import {
+  ADOBE_LAUNCH_EMBED_ENVIRONMENTS,
+  launchPublishEnvironmentLabel,
+  type AdobeLaunchEmbedEnvironment,
+} from "@/lib/adobe-launch-setup"
 import { canAutoSelectGoalsForHeal } from "@/lib/audit-heal-goals-resolver"
+import { collectIssueTypesFromHealContext } from "@/lib/audit-heal-scenario-registry"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
 import {
@@ -120,6 +125,7 @@ import {
   healScoreDeltaSummary,
   healVerificationSummary,
   isAlreadyRolledBackMessage,
+  isImplementationNotFoundMessage,
   mergeAdobeHealRecordsFromBackend,
   mergeHealRecordsFromBackend,
   readHealRecords,
@@ -561,6 +567,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [healVerifyRunning, setHealVerifyRunning] = useState(false)
   const [healVerifyError, setHealVerifyError] = useState<string | null>(null)
   const [healScoreDeltaBanner, setHealScoreDeltaBanner] = useState<string | null>(null)
+  const [healPublishEnvironment, setHealPublishEnvironment] =
+    useState<AdobeLaunchEmbedEnvironment>("staging")
   const lastHealDeployRef = useRef<{
     batch: {
       rowKeys: string[]
@@ -573,6 +581,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         { scenarioId: string; status: string; url: string }
       >
       deployAllGoals?: boolean
+      rows?: Array<{
+        category?: string
+        scenario_id?: string
+        scenario_title?: string
+        details?: string
+        status?: string
+        evidence?: string[]
+        recommendation?: string
+      }>
     }
     result: { implementationId: string; configId: number }
   } | null>(null)
@@ -614,6 +631,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   })
   const [healDeploying, setHealDeploying] = useState(false)
   const [healDeployError, setHealDeployError] = useState<string | null>(null)
+  const [healFlowPreparing, setHealFlowPreparing] = useState(false)
+  const [healFlowError, setHealFlowError] = useState<string | null>(null)
+  const adobeHealBlockersProceedingRef = useRef(false)
   const [deployDialogOpen, setDeployDialogOpen] = useState(false)
   const [deployFailureMessage, setDeployFailureMessage] = useState<string | null>(null)
   const [activeImplementationId, setActiveImplementationId] = useState<string | null>(null)
@@ -2286,6 +2306,38 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return keys
   }, [selectedIssuesByUrl, healRecords, deployPlatform])
 
+  const buildAuditReturnUrl = React.useCallback(() => {
+    if (typeof window === "undefined") return "/audit"
+    const url = new URL(window.location.href)
+    if (effectiveProjectId && !url.searchParams.get("projectId")) {
+      url.searchParams.set("projectId", String(effectiveProjectId))
+    }
+    return `${url.pathname}${url.search}${url.hash}`
+  }, [effectiveProjectId])
+
+  const handleConnectDeploy = React.useCallback(() => {
+    gtmResumeOpenedRef.current = false
+    if (deployPlatform === "gtm") {
+      storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
+      const hasOAuthResume = Boolean(
+        effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
+      )
+      setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
+    }
+    setGtmDialogOpen(true)
+  }, [buildAuditReturnUrl, deployPlatform, effectiveProjectId])
+
+  const openConnectForHeal = React.useCallback(() => {
+    if (!effectiveProjectId) {
+      setHealFlowError(
+        "Link this audit to a project before using Auto Heal. Open the audit from a project or add ?projectId= to the URL."
+      )
+      return
+    }
+    setHealFlowError(null)
+    handleConnectDeploy()
+  }, [effectiveProjectId, handleConnectDeploy])
+
   const openHealConfirmInternal = React.useCallback(
     (
       url: string,
@@ -2302,7 +2354,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       options?: { deployAllGoals?: boolean; rowKeys?: string[] },
       validation?: AdobeHealValidationResult | null
     ) => {
-      const issueTypes = getIssueTypesFromRows(rowsForTypes)
+      const scenarioIds = Array.from(
+        new Set(
+          rowsForTypes
+            .map((r) => String(r.scenario_id || "").trim())
+            .filter(Boolean)
+        )
+      )
+      const issueTypes = collectIssueTypesFromHealContext([], scenarioIds)
       const rowKeys =
         options?.rowKeys && options.rowKeys.length > 0
           ? options.rowKeys
@@ -2317,13 +2376,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 )
               )
             )
-      const scenarioIds = Array.from(
-        new Set(
-          rowsForTypes
-            .map((r) => String(r.scenario_id || "").trim())
-            .filter(Boolean)
-        )
-      )
       const beforeSnapshots = buildBeforeSnapshotsFromHealRows({
         healUrl: url,
         rowKeys,
@@ -2363,8 +2415,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         deployAllGoals: options?.deployAllGoals === true,
       })
       setHealConfirmOpen(true)
+      setHealFlowError(null)
     },
-    [getIssueTypesFromRows, goalMetrics, resolvedAuditType]
+    [goalMetrics, resolvedAuditType]
   )
 
   const openHealConfirm = React.useCallback(
@@ -2382,77 +2435,99 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }>,
       options?: { deployAllGoals?: boolean; rowKeys?: string[] }
     ) => {
-      if (deployPlatform === "adobe_launch") {
-        const scenarioIds = Array.from(
-          new Set(
-            rowsForTypes
-              .map((r) => String(r.scenario_id || "").trim())
-              .filter(Boolean)
-          )
+      if (rowsForTypes.length === 0) {
+        setHealFlowError("Select at least one issue to auto heal.")
+        return
+      }
+      if (!effectiveProjectId) {
+        setHealFlowError(
+          "Link this audit to a project before using Auto Heal. Open the audit from a project or add ?projectId= to the URL."
         )
-        const issueTypes = collectIssueTypesFromHealContext(
-          getIssueTypesFromRows(rowsForTypes),
-          scenarioIds
-        )
-        let goalsAutoSelectable = definedSignals.goalsAutoSelectable
-        if (!definedSignals.goalsConfigured && effectiveProjectId) {
-          goalsAutoSelectable = await canAutoSelectGoalsForHeal({
-            projectId: effectiveProjectId,
-            auditCategories: categories,
-            scenarioIds,
-            rows: rowsForTypes,
-            deployAllGoals: options?.deployAllGoals === true,
-          })
-        }
-        const validation = validateAdobeHealPrerequisites({
-          healUrl: url,
-          rows: rowsForTypes,
-          scenarioIds,
-          urlGroups,
-          goalMetrics,
-          goalsLoaded: definedSignals.loaded,
-          goalsConfigured: definedSignals.goalsConfigured,
-          goalsAutoSelectable,
-        })
-        setAdobeHealValidation(validation)
-        if (validation.hasBlockers) {
-          const rowKeys =
-            options?.rowKeys && options.rowKeys.length > 0
-              ? options.rowKeys
-              : rowsForTypes.map((r, idx) =>
-                  healRecordStorageKey(
-                    url,
-                    buildIssueRowKey(
-                      String(r.category || ""),
-                      r.scenario_id,
-                      r.scenario_title,
-                      idx
-                    )
-                  )
-                )
-          setPendingHeal({
-            url,
-            categories,
-            issueTypes,
-            rows: rowsForTypes,
-            rowKeys,
-            scenarioIds,
-            beforeSnapshots: buildBeforeSnapshotsFromHealRows({
-              healUrl: url,
-              rowKeys,
-              rows: rowsForTypes,
-            }),
-            deployAllGoals: options?.deployAllGoals === true,
-          })
-          setAdobeHealBlockersOpen(true)
-          return
-        }
-
-        openHealConfirmInternal(url, categories, rowsForTypes, options, validation)
         return
       }
 
-      openHealConfirmInternal(url, categories, rowsForTypes, options, null)
+      setHealFlowPreparing(true)
+      setHealFlowError(null)
+      try {
+        if (deployPlatform === "adobe_launch") {
+          const scenarioIds = Array.from(
+            new Set(
+              rowsForTypes
+                .map((r) => String(r.scenario_id || "").trim())
+                .filter(Boolean)
+            )
+          )
+          const issueTypes = collectIssueTypesFromHealContext([], scenarioIds)
+          let goalsAutoSelectable = definedSignals.goalsAutoSelectable
+          if (
+            definedSignals.loaded &&
+            !definedSignals.goalsConfigured &&
+            effectiveProjectId
+          ) {
+            goalsAutoSelectable = await canAutoSelectGoalsForHeal({
+              projectId: effectiveProjectId,
+              auditCategories: categories,
+              scenarioIds,
+              rows: rowsForTypes,
+              deployAllGoals: options?.deployAllGoals === true,
+            })
+          }
+          const validation = validateAdobeHealPrerequisites({
+            healUrl: url,
+            rows: rowsForTypes,
+            scenarioIds,
+            urlGroups,
+            goalMetrics,
+            goalsLoaded: definedSignals.loaded,
+            goalsConfigured: definedSignals.goalsConfigured,
+            goalsAutoSelectable,
+          })
+          setAdobeHealValidation(validation)
+          if (validation.hasBlockers) {
+            const rowKeys =
+              options?.rowKeys && options.rowKeys.length > 0
+                ? options.rowKeys
+                : rowsForTypes.map((r, idx) =>
+                    healRecordStorageKey(
+                      url,
+                      buildIssueRowKey(
+                        String(r.category || ""),
+                        r.scenario_id,
+                        r.scenario_title,
+                        idx
+                      )
+                    )
+                  )
+            setPendingHeal({
+              url,
+              categories,
+              issueTypes,
+              rows: rowsForTypes,
+              rowKeys,
+              scenarioIds,
+              beforeSnapshots: buildBeforeSnapshotsFromHealRows({
+                healUrl: url,
+                rowKeys,
+                rows: rowsForTypes,
+              }),
+              deployAllGoals: options?.deployAllGoals === true,
+            })
+            setAdobeHealBlockersOpen(true)
+            return
+          }
+
+          openHealConfirmInternal(url, categories, rowsForTypes, options, validation)
+          return
+        }
+
+        openHealConfirmInternal(url, categories, rowsForTypes, options, null)
+      } catch (err) {
+        setHealFlowError(
+          err instanceof Error ? err.message : "Could not prepare Auto Heal. Try again."
+        )
+      } finally {
+        setHealFlowPreparing(false)
+      }
     },
     [
       deployPlatform,
@@ -2460,7 +2535,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       definedSignals.goalsConfigured,
       definedSignals.goalsAutoSelectable,
       effectiveProjectId,
-      getIssueTypesFromRows,
       goalMetrics,
       openHealConfirmInternal,
       urlGroups,
@@ -2469,6 +2543,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const handleAdobeHealBlockersProceed = React.useCallback(() => {
     if (!pendingHeal) return
+    adobeHealBlockersProceedingRef.current = true
     setAdobeHealBlockersOpen(false)
     openHealConfirmInternal(
       pendingHeal.url,
@@ -2480,11 +2555,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       },
       adobeHealValidation
     )
+    adobeHealBlockersProceedingRef.current = false
   }, [adobeHealValidation, openHealConfirmInternal, pendingHeal])
 
   const handleToolbarHealNow = React.useCallback(() => {
     const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m || {}))
-    if (rows.length === 0 || !effectiveProjectId) return
+    if (rows.length === 0) {
+      setHealFlowError("Select at least one issue to auto heal.")
+      return
+    }
+    if (!effectiveProjectId) {
+      setHealFlowError(
+        "Link this audit to a project before using Auto Heal. Open the audit from a project or add ?projectId= to the URL."
+      )
+      return
+    }
     const categoriesToHeal = Array.from(new Set(rows.map((r) => r.category).filter(Boolean)))
     const urlsWithSelection = Object.entries(selectedIssuesByUrl)
       .filter(([, m]) => Object.keys(m || {}).length > 0)
@@ -2501,7 +2586,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const handleRunActions = React.useCallback(() => {
     const rows = Object.values(selectedIssuesByUrl).flatMap((m) => Object.values(m || {}))
-    if (rows.length === 0 || !effectiveProjectId) return
+    if (rows.length === 0) {
+      setHealFlowError("Select at least one issue to auto heal.")
+      return
+    }
+    if (!effectiveProjectId) {
+      setHealFlowError(
+        "Link this audit to a project before using Auto Heal. Open the audit from a project or add ?projectId= to the URL."
+      )
+      return
+    }
     const categoriesToHeal = Array.from(new Set(rows.map((r) => r.category).filter(Boolean)))
     const urlsWithSelection = Object.entries(selectedIssuesByUrl)
       .filter(([, m]) => Object.keys(m || {}).length > 0)
@@ -2516,30 +2610,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     })
   }, [selectedIssuesByUrl, effectiveProjectId, openHealConfirm])
 
-  const buildAuditReturnUrl = React.useCallback(() => {
-    if (typeof window === "undefined") return "/audit"
-    const url = new URL(window.location.href)
-    if (effectiveProjectId && !url.searchParams.get("projectId")) {
-      url.searchParams.set("projectId", String(effectiveProjectId))
-    }
-    return `${url.pathname}${url.search}${url.hash}`
-  }, [effectiveProjectId])
-
-  const handleConnectDeploy = React.useCallback(() => {
-    gtmResumeOpenedRef.current = false
-    if (deployPlatform === "gtm") {
-      storeGtmOAuthAuditReturnUrl(buildAuditReturnUrl())
-      const hasOAuthResume = Boolean(
-        effectiveProjectId && peekGtmOAuthResumeStep2(effectiveProjectId)
-      )
-      setGtmSetupPhase(hasOAuthResume ? "configuration" : "credentials")
-    }
-    setGtmDialogOpen(true)
-  }, [buildAuditReturnUrl, deployPlatform, effectiveProjectId])
-
   const handleAutoHealProceed = React.useCallback(async () => {
     const healProjectId = effectiveProjectId ?? projectId
-    if (!healProjectId || !pendingHeal?.categories?.length || healDeploying) return
+    if (!healProjectId || healDeploying) return
+    if (!pendingHeal?.categories?.length) {
+      setHealDeployError(
+        "This heal selection has no audit categories. Refresh the audit results and try again."
+      )
+      return
+    }
     setHealDeploying(true)
     setHealDeployError(null)
     try {
@@ -2568,6 +2647,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           rowKeys: pendingHeal.rowKeys,
           scenarioIds: pendingHeal.scenarioIds || [],
           rows: pendingHeal.rows || [],
+          publishEnvironment: healPublishEnvironment,
         }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
@@ -2659,6 +2739,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           (auditData?.technical_details as { audit_depth?: string } | undefined)
             ?.audit_depth || "single",
         primaryUrl: payload.batch.url !== "__all__" ? payload.batch.url : undefined,
+        auditCategories: payload.batch.categories,
+        scenarioIds: payload.batch.scenarioIds,
+        healRows: (payload.batch.rows || []).map((row) => ({
+          scenario_id: row.scenario_id,
+          category: row.category,
+          scenario_title: row.scenario_title,
+        })),
+        deployAllGoals: payload.batch.deployAllGoals,
       })
         .then(async (summary) => {
           setHealRecords(readHealRecords(pid))
@@ -2857,6 +2945,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           err instanceof Error ? err.message : "Failed to roll back Auto Heal."
         if (isAlreadyRolledBackMessage(message)) {
           finalizeRollbackUi(pid, storageKey, implementationId)
+          return
+        }
+        if (isImplementationNotFoundMessage(message)) {
+          try {
+            const res = await getAutotagByProject(pid)
+            setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res))
+          } catch {
+            // keep existing local records if refresh fails
+          }
+          setRollbackError(
+            "This heal deploy could not be found on the server. The audit view was refreshed from backend heal history. If Roll Back is still shown, run Auto Heal again, then roll back using the new deploy."
+          )
           return
         }
         setRollbackError(message)
@@ -3369,7 +3469,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 setGtmDialogOpen(false)
               }}
             />
-          ) : null}
+          ) : (
+            <p className="text-sm text-muted-foreground">
+              Link this audit to a project before connecting {deployPlatformLabel(deployPlatform)} for
+              Auto Heal.
+            </p>
+          )}
         </DialogContent>
       </Dialog>
 
@@ -3444,7 +3549,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   )}
                   <div>
                     {deployPlatform === "adobe_launch"
-                      ? "We will remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated staging library."
+                      ? `We will remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
                       : "We will remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version."}
                   </div>
                   {pendingRollback?.scenarioTitle ? (
@@ -3503,12 +3608,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </AlertDialogContent>
       </AlertDialog>
 
+      <AlertDialog open={healFlowPreparing} onOpenChange={() => undefined}>
+        <AlertDialogContent className="max-w-md">
+          <AlertDialogHeader>
+            <AlertDialogTitle>Preparing Auto Heal</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="flex items-center gap-3 text-sm text-muted-foreground">
+                <div className="h-4 w-4 shrink-0 animate-spin rounded-full border-2 border-indigo-700 border-t-transparent" />
+                <span>Checking prerequisites and goal mappings…</span>
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+        </AlertDialogContent>
+      </AlertDialog>
+
       <AuditAdobeHealBlockersDialog
         open={adobeHealBlockersOpen}
         validation={adobeHealValidation}
         onOpenChange={(open) => {
           setAdobeHealBlockersOpen(open)
-          if (!open) {
+          if (!open && !adobeHealBlockersProceedingRef.current) {
             setAdobeHealValidation(null)
           }
         }}
@@ -3580,6 +3699,39 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                           </li>
                         ))}
                       </ul>
+                    </div>
+                  ) : null}
+                  {deployPlatform === "adobe_launch" ? (
+                    <div className="mt-4 rounded-md border bg-background px-4 py-3">
+                      <label
+                        htmlFor="heal-publish-environment"
+                        className="mb-2 block text-xs font-semibold uppercase tracking-wide text-foreground"
+                      >
+                        Publish library to
+                      </label>
+                      <select
+                        id="heal-publish-environment"
+                        value={healPublishEnvironment}
+                        onChange={(event) =>
+                          setHealPublishEnvironment(
+                            event.target.value as AdobeLaunchEmbedEnvironment
+                          )
+                        }
+                        className="w-full rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground"
+                      >
+                        {ADOBE_LAUNCH_EMBED_ENVIRONMENTS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                      <p className="mt-2 text-xs text-muted-foreground">
+                        {healPublishEnvironment === "production"
+                          ? "Production publishes through Adobe’s full approval flow (dev → staging → production). Use only when the live site embed loads the production library."
+                          : healPublishEnvironment === "development"
+                            ? "Development builds the library in the dev environment only — fastest for testing with a dev embed script."
+                            : "Staging is the default for heal deploys. Use when the site loads the staging Launch embed."}
+                      </p>
                     </div>
                   ) : null}
                   {healDeployError ? (
@@ -3898,6 +4050,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           <CardTitle className="text-lg">Issue List</CardTitle>
         </CardHeader>
         <CardContent className="space-y-4">
+          {healFlowError ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+              <div className="flex items-start justify-between gap-3">
+                <span>{healFlowError}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  className="h-7 shrink-0 px-2 text-amber-900 hover:bg-amber-100"
+                  onClick={() => setHealFlowError(null)}
+                >
+                  Dismiss
+                </Button>
+              </div>
+            </div>
+          ) : null}
           <div className="rounded-lg border border-gray-200 bg-white p-3 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
               <div className="max-w-xl space-y-1">
@@ -4004,7 +4172,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               }
               onSelectAll={() => {
                 if (!deployConfigured) {
-                  setGtmDialogOpen(true)
+                  openConnectForHeal()
                   return
                 }
                 if (allHealableRowsSelected) {
@@ -4020,7 +4188,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 rollbackReadyEntries.length > 0
                   ? () => {
                       if (!deployConfigured) {
-                        setGtmDialogOpen(true)
+                        openConnectForHeal()
                         return
                       }
                       if (allRollbackRowsSelected) {
@@ -4044,14 +4212,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               selectedCount={selectedHealCount}
               onAutoHealAll={() => {
                 if (!deployConfigured) {
-                  setGtmDialogOpen(true)
+                  openConnectForHeal()
                   return
                 }
                 handleToolbarHealNow()
               }}
               onRunActions={() => {
                 if (!deployConfigured) {
-                  setGtmDialogOpen(true)
+                  openConnectForHeal()
                   return
                 }
                 handleRunActions()
@@ -4073,7 +4241,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               rollbackSelectedCount={selectedRollbackCount}
               onRollBackActions={() => {
                 if (!deployConfigured) {
-                  setGtmDialogOpen(true)
+                  openConnectForHeal()
                   return
                 }
                 handleToolbarRollBack()
@@ -4087,7 +4255,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               allRollbackRowsSelected={allRollbackRowsSelected}
               onRollBackAll={() => {
                 if (!deployConfigured) {
-                  setGtmDialogOpen(true)
+                  openConnectForHeal()
                   return
                 }
                 handleToolbarRollBack()
@@ -4618,10 +4786,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             }
                                             onClick={() => {
                                               if (!deployConfigured) {
-                                                setGtmDialogOpen(true)
+                                                openConnectForHeal()
                                                 return
                                               }
                                               if (!effectiveProjectId) {
+                                                setHealFlowError(
+                                                  "Link this audit to a project before using Auto Heal. Open the audit from a project or add ?projectId= to the URL."
+                                                )
                                                 return
                                               }
                                               const rowForHeal = {

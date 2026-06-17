@@ -15,7 +15,13 @@ from autotag_main import AdobeCredentials, autotag_service, resolve_adobe_creden
 from database import engine
 from models import AutotagConfigureDB
 from services.adobe_deploy_manifest import filter_manifest_for_rollback, manifest_rollback_resource_ids
-from services.adobe_heal_history import load_adobe_manifest_from_config, mark_adobe_manifest_rolled_back
+from services.adobe_heal_history import (
+    load_adobe_manifest_from_config,
+    mark_adobe_manifest_rolled_back,
+    materialize_adobe_heal_manifest_from_completion,
+    append_adobe_heal_history,
+)
+from services.adobe_launch_integrity import normalize_launch_publish_environment
 
 logger = logging.getLogger(__name__)
 
@@ -51,9 +57,13 @@ def find_adobe_config_by_implementation_id(
     db: Session,
     implementation_id: str,
 ) -> Optional[AutotagConfigureDB]:
+    impl_id = str(implementation_id or "").strip()
+    if not impl_id:
+        return None
+
     direct = db.exec(
         select(AutotagConfigureDB).where(
-            AutotagConfigureDB.implementation_id == implementation_id
+            AutotagConfigureDB.implementation_id == impl_id
         )
     ).first()
     if direct:
@@ -61,8 +71,27 @@ def find_adobe_config_by_implementation_id(
 
     configs = db.exec(select(AutotagConfigureDB)).all()
     for cfg in configs:
-        if load_adobe_manifest_from_config(cfg, implementation_id):
+        if load_adobe_manifest_from_config(cfg, impl_id):
             return cfg
+
+    for cfg in configs:
+        raw_results = getattr(cfg, "implementation_results", None)
+        if isinstance(raw_results, str):
+            try:
+                results = json.loads(raw_results)
+            except json.JSONDecodeError:
+                results = {}
+        elif isinstance(raw_results, dict):
+            results = raw_results
+        else:
+            results = {}
+        if str(results.get("implementation_id") or "").strip() == impl_id:
+            return cfg
+
+    for cfg in configs:
+        if materialize_adobe_heal_manifest_from_completion(cfg, impl_id):
+            return cfg
+
     return None
 
 
@@ -147,13 +176,35 @@ async def execute_adobe_rollback(
     rolled_back_by_email: Optional[str] = None,
     rolled_back_by_user_id: Optional[int] = None,
 ) -> Dict[str, Any]:
-    config = db.get(AutotagConfigureDB, config_id)
+    config = find_adobe_config_by_implementation_id(db, implementation_id)
     if not config:
-        raise ValueError(f"Configuration {config_id} not found")
+        raise ValueError("No Adobe heal manifest found for this implementation")
+    if config.id != config_id:
+        raise ValueError("Config ID does not match implementation")
     if config.project_id != project_id:
         raise ValueError("Config ID and Project ID mismatch")
 
     manifest = load_adobe_manifest_from_config(config, implementation_id)
+    if not manifest:
+        manifest = materialize_adobe_heal_manifest_from_completion(config, implementation_id)
+        if manifest:
+            append_adobe_heal_history(
+                config,
+                implementation_id,
+                manifest,
+                actor_email=manifest.get("healed_by_email"),
+                actor_user_id=manifest.get("healed_by_user_id"),
+            )
+            try:
+                _persist_rollback_state(
+                    int(config.id),
+                    auto_tag_schema_details=config.auto_tag_schema_details,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Adobe heal manifest materialized before rollback but schema save failed: %s",
+                    exc,
+                )
     if not manifest:
         raise ValueError("No Adobe heal manifest found for this implementation")
     if manifest.get("rolled_back"):
@@ -207,13 +258,17 @@ async def execute_adobe_rollback(
             access_token, credentials, property_id
         )
         library_name = f"Auto Heal Rollback {datetime.now(timezone.utc).strftime('%Y%m%d%H%M%S')}"
-        library_build = await autotag_service.publish_launch_rollback_to_staging(
+        publish_environment = normalize_launch_publish_environment(
+            heal_context.get("publish_environment")
+        )
+        library_build = await autotag_service.publish_launch_rollback(
             access_token,
             credentials,
             property_id,
             environments,
             library_name,
             rollback_resource_ids,
+            target_environment=publish_environment,
         )
     except Exception as exc:
         library_publish_error = str(exc)

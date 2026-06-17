@@ -27,13 +27,36 @@ from autotag_main import (
     resolve_configured_launch_property_id,
 )
 from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+from services.adobe_launch_integrity import normalize_launch_publish_environment
 from services.adobe_heal_plan import (
     build_adobe_deploy_plan,
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
-from services.adobe_heal_history import append_adobe_heal_history, update_adobe_heal_verification
-from services.adobe_rollback_service import AdobeRollbackDbSaveError, execute_adobe_rollback
+from services.adobe_launch_rule_components import (
+    build_rule_component_payloads,
+    build_send_beacon_settings,
+    interaction_rule_requires_send_beacon,
+    rule_requires_send_beacon,
+    summarize_heal_send_beacon_plan,
+    validate_analytics_mapping_completeness,
+    validate_data_element_dependencies,
+    validate_rules_send_beacon_readiness,
+)
+from services.adobe_heal_scenario_registry import heal_selection_requires_tracking_rules
+from services.adobe_heal_history import (
+    append_adobe_heal_history,
+    build_heal_manifest_from_completion,
+    load_adobe_manifest_from_config,
+    materialize_adobe_heal_manifest_from_completion,
+    preserve_heal_histories_in_schema_update,
+    update_adobe_heal_verification,
+)
+from services.adobe_rollback_service import (
+    AdobeRollbackDbSaveError,
+    execute_adobe_rollback,
+    find_adobe_config_by_implementation_id,
+)
 from services.gtm_deploy_manifest import new_deploy_manifest, record_created, record_updated
 from services.gtm_rollback_service import (
     GtmRollbackDbSaveError,
@@ -200,6 +223,7 @@ class AdobeTriggerImplementationRequest(BaseModel):
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     scoped_project_data: Optional[Dict[str, Any]] = None
     auto_verify: bool = True
+    publish_environment: str = "staging"
 
 
 class AdobeHealVerificationRequest(BaseModel):
@@ -211,6 +235,28 @@ class AdobeHealVerificationRequest(BaseModel):
     after_health_score: Optional[int] = None
     score_delta: Optional[int] = None
     row_results: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class AdobeHealRuntimeProofRequest(BaseModel):
+    """Run post-heal browser proof for data layer + /b/ss/ beacon collection."""
+
+    project_id: int
+    project_data: Dict[str, Any] = Field(default_factory=dict)
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    library_build_skipped: bool = False
+
+
+class AdobeSendBeaconPreviewRequest(BaseModel):
+    """Preview scoped heal rules and Send Beacon component chain without Adobe API calls."""
+
+    project_data: Dict[str, Any] = Field(default_factory=dict)
+    issue_types: List[str] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)
+    scenario_ids: List[str] = Field(default_factory=list)
+    deploy_all_goals: bool = False
+    row_keys: List[str] = Field(default_factory=list)
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    scoped_project_data: Optional[Dict[str, Any]] = None
 
 
 class GtmRollbackRequest(BaseModel):
@@ -2451,44 +2497,46 @@ async def execute_autotag_implementation_with_db_update(
         if heal_context:
             with DatabaseSessionManager() as db:
                 config = db.get(AutotagConfigureDB, config_id)
-                if config:
-                    raw_completion = config.completion_details
-                    if isinstance(raw_completion, dict):
-                        completion = raw_completion
-                    elif isinstance(raw_completion, str):
-                        try:
-                            completion = json.loads(raw_completion)
-                        except json.JSONDecodeError:
-                            completion = {}
-                    else:
-                        completion = {}
-                    deploy_manifest = (completion or {}).get("deploy_manifest") or {}
-                    heal_manifest = {
-                        "heal_context": heal_context,
-                        "heal_plan": (completion or {}).get("heal_plan") or {},
-                        "library_build": (completion or {}).get("library_build") or {},
-                        "property_id": (completion or {}).get("property_id"),
-                        "healed_by_email": actor_email,
-                        "healed_by_user_id": actor_user_id,
-                        "rolled_back": False,
-                    }
-                    if isinstance(deploy_manifest, dict):
-                        heal_manifest.update(
-                            {
-                                "created": deploy_manifest.get("created") or {"rules": [], "data_elements": []},
-                                "updated": deploy_manifest.get("updated") or {"rules": [], "data_elements": []},
-                                "property_id": deploy_manifest.get("property_id")
-                                or heal_manifest.get("property_id"),
-                            }
-                        )
-                    append_adobe_heal_history(
-                        config,
-                        implementation_id,
-                        heal_manifest,
-                        actor_email=actor_email,
-                        actor_user_id=actor_user_id,
+                if config and not load_adobe_manifest_from_config(config, implementation_id):
+                    materialized = materialize_adobe_heal_manifest_from_completion(
+                        config, implementation_id
                     )
-                    db.add(config)
+                    if materialized:
+                        append_adobe_heal_history(
+                            config,
+                            implementation_id,
+                            materialized,
+                            actor_email=actor_email,
+                            actor_user_id=actor_user_id,
+                        )
+                        db.add(config)
+                    else:
+                        raw_completion = config.completion_details
+                        if isinstance(raw_completion, dict):
+                            completion = raw_completion
+                        elif isinstance(raw_completion, str):
+                            try:
+                                completion = json.loads(raw_completion)
+                            except json.JSONDecodeError:
+                                completion = {}
+                        else:
+                            completion = {}
+                        if completion:
+                            heal_manifest = build_heal_manifest_from_completion(
+                                heal_context=heal_context,
+                                completion_details=completion,
+                                property_id=str(completion.get("property_id") or "").strip() or None,
+                                healed_by_email=actor_email,
+                                healed_by_user_id=actor_user_id,
+                            )
+                            append_adobe_heal_history(
+                                config,
+                                implementation_id,
+                                heal_manifest,
+                                actor_email=actor_email,
+                                actor_user_id=actor_user_id,
+                            )
+                            db.add(config)
 
         logger.info(f" Implementation {implementation_id} completed successfully for config {config_id}")
         with DatabaseSessionManager() as db:
@@ -2603,6 +2651,14 @@ async def save_autotag_configuration(
         ).first()
 
         if existing_config:
+            try:
+                existing_schema = json.loads(existing_config.auto_tag_schema_details or "{}")
+            except json.JSONDecodeError:
+                existing_schema = {}
+            auto_tag_schema_details = preserve_heal_histories_in_schema_update(
+                existing_schema,
+                auto_tag_schema_details,
+            )
             existing_config.auto_tag_schema_details = json.dumps(auto_tag_schema_details)
             existing_config.auto_tag_project_details = json.dumps(auto_tag_project_details)
             existing_config.auto_tag_status = "configured"
@@ -5199,6 +5255,147 @@ async def trigger_gtm_implementation(
         raise HTTPException(status_code=500, detail=f"Error triggering GTM implementation: {str(e)}")
 
 
+@router.post("/adobe/heal/send-beacon-preview", response_model=Dict[str, Any])
+async def preview_adobe_send_beacon_heal(
+    request: AdobeSendBeaconPreviewRequest,
+    current_user: UserDB = Depends(get_current_user),
+):
+    """
+    Preview scoped Auto-Heal rules and Send Beacon component chains without calling Adobe Reactor.
+
+    Use this to verify Define Goals + heal selection produce the expected:
+    Event → Set Variables → Send Beacon → Clear Variables chain before deploy.
+    """
+    try:
+        heal_context = {
+            "issue_types": list(request.issue_types or []),
+            "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
+            "deploy_all_goals": bool(request.deploy_all_goals),
+            "row_keys": list(request.row_keys or []),
+            "heal_rows": list(request.heal_rows or []),
+            "scoped_project_data": request.scoped_project_data,
+        }
+        project_data = request.project_data if isinstance(request.project_data, dict) else {}
+        heal_plan = build_adobe_deploy_plan(project_data, heal_context)
+        scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
+            project_data,
+            heal_context,
+        )
+        validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
+        deploy_xdr_config = {**scoped_project_data}
+        service = AutotagService()
+        rules = service.extract_rules(deploy_xdr_config)
+        data_elements = service.extract_data_elements(deploy_xdr_config)
+        data_elements_map = {
+            str(item.get("evar_name") or "").strip(): str(item.get("name") or "").strip()
+            for item in data_elements
+            if str(item.get("evar_name") or "").strip() and str(item.get("name") or "").strip()
+        }
+        send_beacon_readiness_error = validate_rules_send_beacon_readiness(
+            rules,
+            skip_global_rule=True,
+        )
+        de_dependency_error = validate_data_element_dependencies(
+            rules,
+            data_elements_map,
+            known_data_element_names={
+                str(item.get("name") or "").strip()
+                for item in data_elements
+                if str(item.get("name") or "").strip()
+            },
+        )
+        mapping_error = validate_analytics_mapping_completeness(
+            rules,
+            data_elements_map,
+            skip_global_rule=True,
+        )
+        validation_errors = [
+            error
+            for error in (
+                validation_error,
+                send_beacon_readiness_error,
+                de_dependency_error,
+                mapping_error,
+            )
+            if error
+        ]
+        combined_validation_error = validation_errors[0] if validation_errors else None
+        preview_extension_ids = {
+            "client-data-layer": "EX_PREVIEW_CDL",
+            "adobe-analytics": "EX_PREVIEW_AA",
+            "common-analytics-plugins": "EX_PREVIEW_CAP",
+        }
+        rule_previews: List[Dict[str, Any]] = []
+        for rule in rules:
+            if not isinstance(rule, dict):
+                continue
+            component_payloads = build_rule_component_payloads(
+                rule,
+                "RL_PREVIEW",
+                preview_extension_ids,
+                data_elements_map,
+                skip_global_rule=True,
+            )
+            components = []
+            send_beacon_settings: Dict[str, Any] = {}
+            for payload in component_payloads:
+                attrs = (payload.get("data") or {}).get("attributes") or {}
+                delegate_id = str(attrs.get("delegate_descriptor_id") or "")
+                settings_raw = attrs.get("settings")
+                try:
+                    settings = json.loads(settings_raw) if isinstance(settings_raw, str) else settings_raw
+                except json.JSONDecodeError:
+                    settings = {}
+                if not isinstance(settings, dict):
+                    settings = {}
+                components.append(
+                    {
+                        "delegate_descriptor_id": delegate_id,
+                        "name": attrs.get("name"),
+                        "order": attrs.get("order"),
+                        "settings": settings,
+                    }
+                )
+                if delegate_id.endswith("::actions::send-beacon"):
+                    send_beacon_settings = settings
+            rule_previews.append(
+                {
+                    "rule_name": rule.get("name"),
+                    "trigger_type": rule.get("trigger_type"),
+                    "beacon_type": rule.get("beacon_type"),
+                    "datalayer_event_name": rule.get("event_datalayer_name"),
+                    "requires_send_beacon": rule_requires_send_beacon(rule, skip_global_rule=True),
+                    "send_beacon_settings": send_beacon_settings or (
+                        build_send_beacon_settings(rule)
+                        if rule_requires_send_beacon(rule, skip_global_rule=True)
+                        else {}
+                    ),
+                    "components": components,
+                }
+            )
+        ready = combined_validation_error is None
+        return {
+            "ready": ready,
+            "validation_error": combined_validation_error,
+            "send_beacon_readiness_error": send_beacon_readiness_error,
+            "data_element_dependency_error": de_dependency_error,
+            "analytics_mapping_error": mapping_error,
+            "send_beacon_plan": summarize_heal_send_beacon_plan(rules),
+            "heal_plan": {
+                "scenario_ids": heal_plan.get("scenario_ids"),
+                "form_contexts": heal_plan.get("form_contexts"),
+                "actions": heal_plan.get("actions"),
+            },
+            "rules": rule_previews,
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error previewing Adobe Send Beacon heal: %s", e)
+        raise HTTPException(status_code=500, detail=f"Error previewing Send Beacon heal: {str(e)}")
+
+
 @router.post("/adobe/trigger-implementation", response_model=Dict[str, Any])
 async def trigger_adobe_implementation(
     background_tasks: BackgroundTasks,
@@ -5241,6 +5438,23 @@ async def trigger_adobe_implementation(
             property_id,
         )
 
+        heal_context_preview = {
+            "issue_types": list(request.issue_types or []),
+            "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
+            "deploy_all_goals": bool(request.deploy_all_goals),
+            "row_keys": list(request.row_keys or []),
+            "heal_rows": list(request.heal_rows or []),
+        }
+        if heal_selection_requires_tracking_rules(heal_context_preview):
+            await AutotagService().verify_analytics_report_suites_for_heal(
+                access_token,
+                launch_credentials,
+                str(schema_details.get("report_suite_dev", "")),
+                str(schema_details.get("report_suite_staging", "")),
+                str(schema_details.get("report_suite_prod", "")),
+            )
+
         complete_details = db.exec(
             select(ProjectCompleteDetailsDB).where(
                 ProjectCompleteDetailsDB.project_id == request.project_id,
@@ -5264,6 +5478,9 @@ async def trigger_adobe_implementation(
             "heal_rows": list(request.heal_rows or []),
             "scoped_project_data": request.scoped_project_data,
             "auto_verify": bool(request.auto_verify),
+            "publish_environment": normalize_launch_publish_environment(
+                request.publish_environment
+            ),
         }
         heal_plan = build_adobe_deploy_plan(project_data, heal_context)
         scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
@@ -5303,6 +5520,8 @@ async def trigger_adobe_implementation(
             report_suite_prod=str(schema_details.get("report_suite_prod", "")),
             heal_context=heal_context,
             existing_property_id=property_id,
+            healed_by_email=getattr(current_user, "email", None),
+            healed_by_user_id=getattr(current_user, "id", None),
         )
 
         log_activity(
@@ -5349,6 +5568,35 @@ async def trigger_adobe_implementation(
     except Exception as e:
         logger.error(f"Error triggering Adobe implementation: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error triggering Adobe implementation: {str(e)}")
+
+
+@router.post("/adobe/heal/runtime-proof", response_model=Dict[str, Any])
+async def run_adobe_heal_runtime_proof(
+    request: AdobeHealRuntimeProofRequest,
+    current_user: UserDB = Depends(get_current_user),
+):
+    """
+    Modules 4, 5, 7 — prove data layer pushes and /b/ss/ beacons after heal deploy.
+
+    Uses Define Goals contracts + heal row scenario identity (not per-site regex).
+    """
+    try:
+        from services.adobe_heal_runtime_proof import run_heal_runtime_proof
+
+        result = await run_heal_runtime_proof(
+            request.project_data,
+            list(request.heal_rows or []),
+            library_build_skipped=bool(request.library_build_skipped),
+        )
+        return result
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error running Adobe heal runtime proof: %s", e)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error running Adobe heal runtime proof: {str(e)}",
+        )
 
 
 @router.post("/adobe/heal-verification", response_model=Dict[str, Any])
@@ -5412,9 +5660,18 @@ async def rollback_adobe_implementation(
     """Remove Adobe Launch rules and data elements created by an Auto Heal deploy."""
     actor_user_id, actor_email = actor_fields(current_user)
     try:
-        config = db.get(AutotagConfigureDB, request.config_id)
+        config = find_adobe_config_by_implementation_id(db, request.implementation_id)
         if not config:
-            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+            raise HTTPException(
+                status_code=404,
+                detail=(
+                    f"Implementation '{request.implementation_id}' was not found. "
+                    "The browser heal record is out of sync with the server — refresh the audit page "
+                    "to reload heal history, or run Auto Heal again before rolling back."
+                ),
+            )
+        if config.id != request.config_id:
+            raise HTTPException(status_code=400, detail="Config ID does not match implementation")
         if config.project_id != request.project_id:
             raise HTTPException(status_code=400, detail="Project ID does not match configuration")
 

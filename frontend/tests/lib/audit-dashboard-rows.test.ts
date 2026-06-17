@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest"
+import type { AuditDashboardProject } from "@/lib/audit-api"
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
 
 const normalizeAuditType = (value: unknown) => {
@@ -45,7 +45,7 @@ describe("buildAuditDashboardRows", () => {
             },
           ],
         },
-      ],
+      ] as unknown as AuditDashboardProject[],
       normalizeAuditType
     )
 

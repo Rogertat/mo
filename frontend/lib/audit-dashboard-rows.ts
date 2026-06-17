@@ -1,28 +1,15 @@
 import { enrichProjectFromAudits } from "@/lib/audit-project-status"
-import type { AuditType } from "@/lib/audit-api"
+import type { AnalyticsPresenceAudit, AuditDashboardProject, AuditType } from "@/lib/audit-api"
 
-export type AuditDashboardProject = Record<string, unknown> & {
-  id?: number
-  xdr_status?: number
-  created_date?: string
-  audits?: AuditDashboardAudit[]
-}
-
-export type AuditDashboardAudit = Record<string, unknown> & {
-  id?: number
-  audit_session_id?: string
-  overall_status?: string
-  health_score?: number
-  created_date?: string
-  created_at?: string
-  updated_at?: string
-  finished_at?: string
-  started_at?: string
-  technical_details?: { audit_type?: string }
+type DashboardAudit = AnalyticsPresenceAudit & {
   audit_type?: string
   analytics_tool?: string
   selected_tool?: string
   tool?: string
+  created_at?: string
+  updated_at?: string
+  finished_at?: string
+  started_at?: string
 }
 
 export function buildAuditDashboardRows(
@@ -35,7 +22,9 @@ export function buildAuditDashboardRows(
       return [project]
     }
 
-    const audits = Array.isArray(project.audits) ? project.audits : []
+    const audits: DashboardAudit[] = Array.isArray(project.audits)
+      ? (project.audits as DashboardAudit[])
+      : []
 
     if (audits.length === 0) {
       return [
@@ -51,11 +40,13 @@ export function buildAuditDashboardRows(
     }
 
     return audits.map((audit, index) => {
+      const xdrStatus =
+        typeof project.xdr_status === "number" ? project.xdr_status : undefined
       const { cleanStatus, healthScore, auditSessionId } = enrichProjectFromAudits(
         audit,
         audits,
-        project.xdr_status,
-        project.id as number
+        xdrStatus,
+        project.id
       )
 
       const runCreatedAt =

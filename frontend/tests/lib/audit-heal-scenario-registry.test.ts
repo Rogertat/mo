@@ -1,8 +1,12 @@
 import {
   collectIssueTypesFromHealContext,
+  findMatchingGoalMetricForHeal,
+  healRowMatchesMetricSpec,
   healSelectionRequiresDataLayerContract,
+  healSelectionRequiresSiteDataLayerPush,
   scenarioToIssueTypes,
 } from "../../lib/audit-heal-scenario-registry"
+import type { GoalMetricSpec } from "../../lib/audit-interaction-utils"
 
 describe("audit-heal-scenario-registry", () => {
   it("maps structured scenario ids to issue types", () => {
@@ -31,6 +35,67 @@ describe("audit-heal-scenario-registry", () => {
         [{ scenario_id: "form_tracking_1_formstart" }],
         ["form_tracking_1_formstart"]
       )
+    ).toBe(true)
+    expect(
+      healSelectionRequiresSiteDataLayerPush(
+        [{ scenario_id: "form_tracking_1_formstart" }],
+        ["form_tracking_1_formstart"]
+      )
+    ).toBe(true)
+  })
+
+  it("requires Define Goals metrics but not site datalayer push for error page scenarios", () => {
+    expect(
+      healSelectionRequiresDataLayerContract(
+        [{ scenario_id: "page404_error_tagging", category: "Error Detection" }],
+        ["page404_error_tagging"]
+      )
+    ).toBe(true)
+    expect(
+      healSelectionRequiresSiteDataLayerPush(
+        [{ scenario_id: "page404_error_tagging", category: "Error Detection" }],
+        ["page404_error_tagging"]
+      )
+    ).toBe(false)
+  })
+
+  it("matches error page heal rows to pageload metrics by trigger type (not metric name)", () => {
+    const pageloadMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Site health",
+      kpiName: "404 KPI",
+      metricId: 99,
+      metricName: "Any Instance Pageload Metric",
+      eventName: "errorPageView",
+      dimensions: [{ name: "Requested URL", datalayerPaths: ["page.requestedUrl"] }],
+      eventPaths: ["page.pageType"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const row = { scenario_id: "page404_error_tagging", category: "Error Detection" }
+    expect(healRowMatchesMetricSpec(pageloadMetric, row)).toBe(true)
+    expect(findMatchingGoalMetricForHeal([pageloadMetric], row)?.metricId).toBe(99)
+  })
+
+  it("matches form start rows to focus-trigger metrics", () => {
+    const formStartMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Form",
+      kpiName: "Form KPI",
+      metricId: 1,
+      metricName: "Form Start",
+      eventName: "formStart",
+      dimensions: [{ name: "Form name", datalayerPaths: ["form.name"] }],
+      eventPaths: ["form.name"],
+      triggerTypes: new Set(["focus"]),
+    }
+
+    expect(
+      healRowMatchesMetricSpec(formStartMetric, {
+        scenario_id: "form_tracking_1_formStart",
+        category: "Form & Engagement Tracking Audit",
+      })
     ).toBe(true)
   })
 })

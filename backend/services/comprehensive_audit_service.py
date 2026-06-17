@@ -190,20 +190,28 @@ def _has_running_event_loop() -> bool:
         return False
 
 async def _safe_cleanup_browser_resources(context=None, browser=None, playwright=None):
-    """Safely clean up browser resources with event loop check"""
+    """Safely clean up browser resources with event loop check."""
     if not _has_running_event_loop():
         logger.warning("No running event loop - skipping async browser cleanup")
         return
-    
+
     try:
         if context:
             await context.close()
+    except Exception as e:
+        logger.debug(f"Error closing browser context during cleanup: {e}")
+
+    try:
         if browser:
             await browser.close()
+    except Exception as e:
+        logger.debug(f"Error closing browser during cleanup: {e}")
+
+    try:
         if playwright:
             await playwright.stop()
     except Exception as e:
-        logger.error(f"Error during browser cleanup: {e}")
+        logger.error(f"Error stopping Playwright during cleanup: {e}")
 
 class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
@@ -1089,30 +1097,17 @@ class ComprehensiveAuditService:
             
             except Exception as engine_error:
                 logger.error(f"Advanced analytics engine failed: {engine_error}")
-                # Ensure browser cleanup even on error
-                if shared_browser and shared_context:
-                    try:
-                        # Use safe cleanup that checks for running event loop
-                        await _safe_cleanup_browser_resources(
-                            context=shared_context,
-                            browser=shared_browser,
-                            playwright=shared_playwright
-                        )
-                    except Exception as e:
-                        # Log error but continue with cleanup
-                        logger.debug(f"Error during audit cleanup: {e}")
-                        pass
                 raise
             finally:
-                # OPTIMIZATION: Clean up shared browser after all URLs processed
-                if shared_browser and shared_context:
+                # Per-URL audit runs create isolated contexts; only the shared browser
+                # and Playwright driver need teardown here (shared_context stays None).
+                if shared_browser or shared_playwright:
                     audit_logger.info("Cleaning up shared browser...")
                     try:
-                        # Use safe cleanup that checks for running event loop
                         await _safe_cleanup_browser_resources(
                             context=shared_context,
                             browser=shared_browser,
-                            playwright=shared_playwright
+                            playwright=shared_playwright,
                         )
                         audit_logger.info("Shared browser cleaned up successfully")
                     except Exception as cleanup_error:

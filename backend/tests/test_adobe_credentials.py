@@ -1,10 +1,9 @@
 """Adobe credential normalization for Reactor API requests."""
 
-import json
-
 import pytest
 from fastapi import HTTPException
 
+from services.adobe_launch_integrity import format_analytics_discovery_error
 from autotag_main import (
     AdobeCredentials,
     DEFAULT_ADOBE_OAUTH_SCOPES,
@@ -15,6 +14,15 @@ from autotag_main import (
     resolve_adobe_credentials_from_storage,
     validate_launch_reactor_credentials,
 )
+
+
+def test_format_analytics_discovery_error_maps_invalid_api_key():
+    detail = format_analytics_discovery_error(
+        403,
+        '{"error_code":"403003","message":"Api Key is invalid"}',
+    )
+    assert "403003" in detail
+    assert "Analytics API" in detail
 
 
 def test_adobe_credentials_strip_leading_whitespace_from_ims_org():
@@ -45,6 +53,19 @@ def test_resolve_adobe_credentials_reads_scope_singular_from_saved_schema():
     assert creds.ims_org == "71A2F92C57DB73627F000101@AdobeOrg"
     assert creds.company_id == "CO1234567890ABCDEF0123456789ABCD"
     assert "additional_info.projectedProductContext" in creds.scopes
+
+
+def test_resolve_adobe_credentials_prefers_client_id_over_legacy_api_key():
+    creds = resolve_adobe_credentials_from_storage(
+        {
+            "client_id": "current-client-id",
+            "api_key": "stale-legacy-api-key",
+            "client_secret": "secret",
+            "organization_id": "org@AdobeOrg",
+            "company_id": "COabc",
+        }
+    )
+    assert creds.api_key == "current-client-id"
 
 
 def test_resolve_adobe_credentials_prefers_scopes_plural_when_present():

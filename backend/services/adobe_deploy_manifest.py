@@ -35,6 +35,35 @@ def new_adobe_deploy_manifest(
     }
 
 
+def record_rule_components(
+    manifest: Dict[str, Any],
+    rule_id: str,
+    rule_name: str,
+    components: List[Dict[str, Any]],
+    *,
+    updated: bool = False,
+    scenario_id: Optional[str] = None,
+) -> None:
+    """Module 14 — store the deployed rule component chain on the heal manifest."""
+    bucket_name = "updated" if updated else "created"
+    bucket = manifest.setdefault(bucket_name, {}).setdefault("rules", [])
+    entry: Dict[str, Any] = {
+        "id": str(rule_id or "").strip(),
+        "name": str(rule_name or "").strip(),
+        "components": list(components or []),
+    }
+    if scenario_id:
+        entry["scenario_id"] = str(scenario_id)
+    if not entry["id"] or not entry["name"]:
+        return
+
+    for index, item in enumerate(bucket):
+        if item.get("id") == entry["id"]:
+            bucket[index] = {**item, **entry}
+            return
+    bucket.append(entry)
+
+
 def record_created(
     manifest: Dict[str, Any],
     entity_type: str,

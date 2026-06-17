@@ -12,15 +12,20 @@ export function normalizeDeployAuditType(auditType?: string | null): DeployAudit
   return normalizeAuditTypeValue(auditType) ?? "adobe_launch"
 }
 
-export function parseAutotagSchema(res: unknown): Record<string, unknown> | null {
-  const latest = (res as { configurations?: Array<{ auto_tag_schema_details?: unknown }> })
-    ?.configurations?.[0]
-  if (!latest) return null
+export type HealHistorySchemaKey = "adobe_heal_history" | "gtm_heal_history"
 
-  const raw = latest.auto_tag_schema_details
+type AutotagConfigurationRow = {
+  id?: number
+  auto_tag_schema_details?: unknown
+}
+
+export function parseAutotagSchemaRecord(raw: unknown): Record<string, unknown> | null {
   if (typeof raw === "string") {
     try {
-      return JSON.parse(raw) as Record<string, unknown>
+      const parsed = JSON.parse(raw) as unknown
+      return parsed && typeof parsed === "object"
+        ? (parsed as Record<string, unknown>)
+        : null
     } catch {
       return null
     }
@@ -29,6 +34,46 @@ export function parseAutotagSchema(res: unknown): Record<string, unknown> | null
     return raw as Record<string, unknown>
   }
   return null
+}
+
+function autotagConfigurations(res: unknown): AutotagConfigurationRow[] {
+  const configurations = (res as { configurations?: AutotagConfigurationRow[] })?.configurations
+  return Array.isArray(configurations) ? configurations : []
+}
+
+/** Schema from the newest autotag row (API returns configs newest-first). */
+export function parseAutotagSchema(res: unknown): Record<string, unknown> | null {
+  const latest = autotagConfigurations(res)[0]
+  if (!latest) return null
+  return parseAutotagSchemaRecord(latest.auto_tag_schema_details)
+}
+
+/** Merge heal history from every autotag row — history is stored on the config that ran deploy. */
+export function collectHealHistoryEntries(
+  res: unknown,
+  historyKey: HealHistorySchemaKey
+): unknown[] {
+  const merged: unknown[] = []
+  const seenImplementationIds = new Set<string>()
+
+  for (const config of autotagConfigurations(res)) {
+    const schema = parseAutotagSchemaRecord(config.auto_tag_schema_details)
+    if (!schema) continue
+    const history = schema[historyKey]
+    if (!Array.isArray(history)) continue
+
+    for (const item of history) {
+      if (!item || typeof item !== "object") continue
+      const implementationId = String(
+        (item as { implementation_id?: string }).implementation_id || ""
+      ).trim()
+      if (implementationId && seenImplementationIds.has(implementationId)) continue
+      if (implementationId) seenImplementationIds.add(implementationId)
+      merged.push(item)
+    }
+  }
+
+  return merged
 }
 
 export function isAdobeLaunchConfigurationSaved(res: unknown): boolean {

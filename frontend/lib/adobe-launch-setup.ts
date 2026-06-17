@@ -179,3 +179,13 @@ export const ADOBE_LAUNCH_EMBED_ENVIRONMENTS = [
 
 export type AdobeLaunchEmbedEnvironment =
   (typeof ADOBE_LAUNCH_EMBED_ENVIRONMENTS)[number]["value"]
+
+export function launchPublishEnvironmentLabel(
+  value: string | undefined | null
+): string {
+  const normalized = String(value || "staging").trim().toLowerCase()
+  const match = ADOBE_LAUNCH_EMBED_ENVIRONMENTS.find(
+    (option) => option.value === normalized
+  )
+  return match?.label || "Staging"
+}

@@ -4,6 +4,10 @@
  */
 
 import { LAUNCH_INFRASTRUCTURE_SCENARIO_IDS } from "@/lib/audit-heal-scenario-ids"
+import {
+  healRowMatchesMetricSpec,
+  type HealScenarioRow,
+} from "@/lib/audit-heal-scenario-registry"
 
 export type GoalMetricSpec = {
   goalName: string
@@ -16,6 +20,8 @@ export type GoalMetricSpec = {
   eventPaths: string[]
   /** True when the metric template includes at least one Pageload-trigger event. */
   hasPageloadTrigger?: boolean
+  /** Normalized event_trigger_type values from metric events. */
+  triggerTypes?: Set<string>
 }
 
 export type AuditRowContext = {
@@ -465,19 +471,9 @@ export function findMatchingGoalMetric(
 /** Scenario-row to metric pairing for heal scoping (no free-text pattern tables). */
 export function healRowMatchesMetric(
   metric: GoalMetricSpec,
-  row: AuditRowContext
+  row: HealScenarioRow & AuditRowContext
 ): boolean {
-  const matched = findMatchingGoalMetric([metric], row)
-  if (matched?.metricId === metric.metricId) {
-    return true
-  }
-
-  const scenarioKey = String(row.scenario_id || "").trim().toLowerCase()
-  if (!LAUNCH_INFRASTRUCTURE_SCENARIO_IDS.has(scenarioKey)) {
-    return false
-  }
-
-  return metric.hasPageloadTrigger === true
+  return healRowMatchesMetricSpec(metric, row)
 }
 
 function detectContextWrapper(
