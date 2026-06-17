@@ -201,7 +201,7 @@ export async function runAuditAutoHealDeploy(
           })),
           scoped_project_data: scopedProjectData,
           auto_verify: true,
-          publish_environment: options?.publishEnvironment || "staging",
+          publish_environment: options?.publishEnvironment || "production",
         }),
       }
     )
