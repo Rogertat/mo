@@ -224,6 +224,16 @@ export function collectMetricDataLayerPaths(metric: GoalMetricSpec): string[] {
     .filter(Boolean)
 }
 
+/** First segment of each data layer path (e.g. internalCampaign from internalCampaign.ctatext). */
+export function collectMetricDataLayerPathRoots(metric: GoalMetricSpec): Set<string> {
+  const roots = new Set<string>()
+  for (const path of collectMetricDataLayerPaths(metric)) {
+    const root = path.split(".")[0]?.trim().toLowerCase()
+    if (root) roots.add(root)
+  }
+  return roots
+}
+
 export function metricHasHealableDataLayerContract(metric: GoalMetricSpec): boolean {
   return Boolean(String(metric.eventName || "").trim()) && collectMetricDataLayerPaths(metric).length > 0
 }
@@ -388,7 +398,7 @@ export type HealGoalsScopeContext = {
 
 /**
  * Scope saved Define Goals to metrics that match the heal selection.
- * Uses audit row / scenario_id matching (findMatchingGoalMetric), not name patterns.
+ * Uses audit row / scenario_id matching (healRowMatchesMetricSpec), not name patterns.
  */
 export function scopeProjectGoalsForHeal(
   projectData: Record<string, unknown>,

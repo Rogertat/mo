@@ -179,9 +179,12 @@ class DatabaseSessionManager:
                 # Force rollback if commit fails
                 try:
                     self.session.rollback()
-                except Exception as e:
-                    logger.error(f"❌ Error during rollback: {str(e)}")
-                    pass
+                except Exception as rollback_error:
+                    logger.error(
+                        "Forced rollback failed during session cleanup: %s",
+                        rollback_error,
+                        exc_info=True,
+                    )
             finally:
                 # Always close the session
                 try:
@@ -244,8 +247,12 @@ def get_db() -> Generator[Session, None, None]:
             try:
                 conn = session.connection()
                 conn.invalidate()
-            except Exception:
-                pass
+            except Exception as invalidate_error:
+                logger.warning(
+                    "Could not invalidate database connection after commit failure: %s",
+                    invalidate_error,
+                    exc_info=True,
+                )
             # Convert to HTTPException for proper API error response
             raise HTTPException(
                 status_code=503,

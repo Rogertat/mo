@@ -76,8 +76,111 @@ def validate_report_suites_required_for_analytics_heal(
 def format_report_suite_access_error(rsid: str, ims_org: str) -> str:
     org = str(ims_org or "").strip() or "your IMS org"
     return (
-        f"Report suite '{rsid}' is invalid or not accessible for IMS org {org}. "
-        "Verify the report suite ID in Auto-Tag configuration."
+        f"Report suite '{rsid}' is invalid or not configured on the connected Launch property. "
+        f"Verify the report suite ID in Auto-Tag configuration for IMS org {org}."
+    )
+
+
+def _extension_row_payload(extension_row: Dict[str, Any]) -> Dict[str, Any]:
+    if not isinstance(extension_row, dict):
+        return {}
+    data = extension_row.get("data")
+    if isinstance(data, dict):
+        return data
+    return extension_row
+
+
+def _is_adobe_analytics_extension_row(extension_row: Dict[str, Any]) -> bool:
+    payload = _extension_row_payload(extension_row)
+    attrs = payload.get("attributes") if isinstance(payload.get("attributes"), dict) else {}
+    descriptor = str(attrs.get("delegate_descriptor_id") or "").strip().lower()
+    return descriptor.startswith("adobe-analytics::extensionconfiguration")
+
+
+def _normalize_report_suite_accounts(accounts: Any) -> Dict[str, Set[str]]:
+    normalized: Dict[str, Set[str]] = {
+        "development": set(),
+        "staging": set(),
+        "production": set(),
+    }
+    if not isinstance(accounts, dict):
+        return normalized
+
+    for stage, configured in accounts.items():
+        stage_key = str(stage or "").strip().lower()
+        if stage_key not in normalized:
+            continue
+        values: List[str]
+        if isinstance(configured, list):
+            values = [str(entry or "").strip() for entry in configured]
+        else:
+            values = [str(configured or "").strip()]
+        normalized[stage_key] = {value for value in values if value}
+    return normalized
+
+
+def extract_launch_analytics_report_suite_accounts(
+    extension_rows: List[Dict[str, Any]],
+) -> Dict[str, Set[str]]:
+    """Read report suite accounts from the Adobe Analytics Launch extension settings."""
+    for extension_row in extension_rows:
+        if not _is_adobe_analytics_extension_row(extension_row):
+            continue
+        payload = _extension_row_payload(extension_row)
+        attrs = payload.get("attributes") if isinstance(payload.get("attributes"), dict) else {}
+        settings_raw = attrs.get("settings")
+        if not settings_raw:
+            continue
+        try:
+            settings = json.loads(settings_raw) if isinstance(settings_raw, str) else settings_raw
+        except (json.JSONDecodeError, TypeError):
+            logger.warning("Adobe Analytics extension settings could not be parsed as JSON.")
+            continue
+        if not isinstance(settings, dict):
+            continue
+        library_code = settings.get("libraryCode")
+        if not isinstance(library_code, dict):
+            continue
+        accounts = _normalize_report_suite_accounts(library_code.get("accounts"))
+        if any(accounts.values()):
+            return accounts
+    return {}
+
+
+def validate_configured_report_suites_on_launch_property(
+    report_suite_dev: Optional[str],
+    report_suite_staging: Optional[str],
+    report_suite_prod: Optional[str],
+    property_accounts: Dict[str, Set[str]],
+) -> Optional[str]:
+    """
+  Compare Auto-Tag RSIDs with the connected Launch property's Analytics extension.
+
+  When no Analytics extension is installed yet, only the required-field check applies.
+  """
+    if not property_accounts or not any(property_accounts.values()):
+        return None
+
+    mismatches: List[str] = []
+    for stage, configured in (
+        ("development", report_suite_dev),
+        ("staging", report_suite_staging),
+        ("production", report_suite_prod),
+    ):
+        rsid = str(configured or "").strip()
+        if not rsid:
+            continue
+        allowed = {value.lower() for value in property_accounts.get(stage, set())}
+        if rsid.lower() not in allowed:
+            mismatches.append(f"{stage} ({rsid})")
+
+    if not mismatches:
+        return None
+
+    return (
+        "Auto-Tag report suite IDs do not match the Adobe Analytics extension on this Launch property: "
+        f"{', '.join(mismatches)}. "
+        "Update report suite IDs in Auto-Tag configuration or align the Launch extension accounts."
     )
 
 

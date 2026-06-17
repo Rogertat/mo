@@ -14,6 +14,8 @@ SCENARIO_ISSUE_TYPES: Dict[str, List[str]] = {
     "multiple_report_suite": ["Tag firing behavior"],
     "multiple_server_calls": ["Tag firing behavior"],
     "button_click_tracking": ["Button / CTA"],
+    "button_tracking_summary": ["Button / CTA"],
+    "aep_button_click_tracking": ["Button / CTA"],
     "scroll_depth_tracking": ["Scroll depth"],
     "page404_error_tagging": ["Error page"],
     "gtm_tag_presence": ["Tag presence"],
@@ -82,6 +84,68 @@ def is_form_tracking_scenario_id(scenario_id: str) -> bool:
     return str(scenario_id or "").strip().lower().startswith("form_tracking_")
 
 
+def is_cta_interaction_scenario_id(scenario_id: str) -> bool:
+    sid = str(scenario_id or "").strip().lower()
+    if not sid:
+        return False
+    if sid in {
+        "button_click_tracking",
+        "button_tracking_summary",
+        "aep_button_click_tracking",
+    }:
+        return True
+    return sid.startswith("cta_interaction_")
+
+
+PATH_ROOTS_BY_INTERACTION: Dict[str, Set[str]] = {
+    "Click": {"internalcampaign"},
+    "Form": {"form"},
+    "Search": {"searches", "search"},
+    "Scroll": {"scroll"},
+    "Video": {"video"},
+    "Page Load": {"page"},
+}
+
+
+def _collect_path_roots(spec: Dict[str, Any]) -> Set[str]:
+    roots: Set[str] = set()
+    for path in spec.get("event_paths") or []:
+        root = str(path).split(".", 1)[0].strip().lower()
+        if root:
+            roots.add(root)
+    return roots
+
+
+def derive_metric_interaction_type(spec: Dict[str, Any]) -> str:
+    roots = _collect_path_roots(spec)
+    if "internalcampaign" in roots:
+        return "Click"
+    if "form" in roots:
+        return "Form"
+    if "searches" in roots or "search" in roots:
+        return "Search"
+    if "scroll" in roots:
+        return "Scroll"
+    if "video" in roots:
+        return "Video"
+
+    trigger_types = spec.get("trigger_types") or set()
+    if "scroll" in trigger_types:
+        return "Scroll"
+    if "focus" in trigger_types or "submit" in trigger_types:
+        return "Form"
+    if "click" in trigger_types and "pageload" not in trigger_types:
+        return "Click"
+    if "pageload" in trigger_types or spec.get("has_pageload_trigger"):
+        return "Page Load"
+    return "Page Load"
+
+
+def _path_roots_match_interaction(roots: Set[str], interaction: str) -> bool:
+    allowed = PATH_ROOTS_BY_INTERACTION.get(interaction, set())
+    return bool(roots.intersection(allowed))
+
+
 def parse_form_tracking_scenario(scenario_id: str) -> Optional[Dict[str, Any]]:
     """Parse form_tracking_{index}_{phase} without regex."""
     sid = str(scenario_id or "").strip()
@@ -110,6 +174,8 @@ def scenario_to_issue_types(scenario_id: str) -> List[str]:
         return list(mapped)
     if is_form_tracking_scenario_id(sid):
         return ["Form"]
+    if is_cta_interaction_scenario_id(sid):
+        return ["Button / CTA"]
     return []
 
 

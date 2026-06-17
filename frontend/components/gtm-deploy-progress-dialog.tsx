@@ -15,6 +15,7 @@ import {
   getImplementationStatus,
   type ImplementationStatus,
 } from "@/lib/api/autotag-api"
+import { isImplementationDeployComplete } from "@/lib/implementation-deploy-status"
 
 type GtmDeployProgressDialogProps = {
   open: boolean
@@ -30,10 +31,7 @@ function isValidCompletedStatus(
   response: ImplementationStatus,
   implementationId: string
 ): boolean {
-  if (String(response.implementation_id || "") !== implementationId) return false
-  if (response.status !== "completed") return false
-  if (response.steps?.some((step) => step.status === "running")) return false
-  return true
+  return isImplementationDeployComplete(response, implementationId)
 }
 
 function normalizeDeployErrorText(raw: string): string {

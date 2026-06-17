@@ -4,6 +4,7 @@
  */
 
 import type { GoalMetricSpec } from "@/lib/audit-interaction-utils"
+import { collectMetricDataLayerPathRoots } from "@/lib/define-goals-contract"
 import {
   LAUNCH_INFRASTRUCTURE_SCENARIO_IDS,
   SCENARIO_ISSUE_TYPES,
@@ -128,6 +129,55 @@ function metricMatchesFormPhase(metric: GoalMetricSpec, phaseKey: string): boole
   return false
 }
 
+const PATH_ROOTS_BY_INTERACTION: Readonly<Record<string, ReadonlySet<string>>> = {
+  Click: new Set(["internalcampaign"]),
+  Form: new Set(["form"]),
+  Search: new Set(["searches", "search"]),
+  Scroll: new Set(["scroll"]),
+  Video: new Set(["video"]),
+  "Page Load": new Set(["page"]),
+}
+
+function pathRootsMatchInteraction(roots: Set<string>, interaction: string): boolean {
+  const allowed = PATH_ROOTS_BY_INTERACTION[interaction]
+  if (!allowed) return false
+  for (const root of roots) {
+    if (allowed.has(root)) return true
+  }
+  return false
+}
+
+/** Classify a Define Goals metric by data layer path roots, then event triggers. */
+export function deriveMetricInteractionType(metric: GoalMetricSpec): string {
+  const roots = collectMetricDataLayerPathRoots(metric)
+
+  if ([...roots].some((root) => root === "internalcampaign")) return "Click"
+  if ([...roots].some((root) => root === "form")) return "Form"
+  if ([...roots].some((root) => root === "searches" || root === "search")) return "Search"
+  if ([...roots].some((root) => root === "scroll")) return "Scroll"
+  if ([...roots].some((root) => root === "video")) return "Video"
+
+  const triggers = metricTriggerTypes(metric)
+  if (triggers.has("scroll")) return "Scroll"
+  if (triggers.has("focus") || triggers.has("submit")) return "Form"
+  if (triggers.has("click") && !triggers.has("pageload")) return "Click"
+  if (triggers.has("pageload") || metric.hasPageloadTrigger) return "Page Load"
+  return "Page Load"
+}
+
+export function isCtaInteractionScenarioId(scenarioId: string): boolean {
+  const sid = String(scenarioId || "").trim().toLowerCase()
+  if (!sid) return false
+  if (
+    sid === "button_click_tracking" ||
+    sid === "button_tracking_summary" ||
+    sid === "aep_button_click_tracking"
+  ) {
+    return true
+  }
+  return sid.startsWith("cta_interaction_")
+}
+
 /** Match audit heal rows to Define Goals metrics using scenario + trigger metadata. */
 export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenarioRow): boolean {
   const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
@@ -143,8 +193,16 @@ export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenar
     return metricMatchesFormPhase(metric, parsed.phaseKey)
   }
 
-  const interaction = deriveHealInteractionType(row)
-  const allowedTriggers = INTERACTION_TRIGGER_TYPES[interaction]
+  const rowInteraction = deriveHealInteractionType(row)
+  const metricInteraction = deriveMetricInteractionType(metric)
+  if (rowInteraction !== metricInteraction) return false
+
+  const roots = collectMetricDataLayerPathRoots(metric)
+  if (roots.size > 0 && pathRootsMatchInteraction(roots, rowInteraction)) {
+    return true
+  }
+
+  const allowedTriggers = INTERACTION_TRIGGER_TYPES[rowInteraction]
   if (!allowedTriggers || allowedTriggers.size === 0) return false
 
   const triggers = metricTriggerTypes(metric)
@@ -178,6 +236,7 @@ export function scenarioToIssueTypes(scenarioId: string): string[] {
   const mapped = SCENARIO_ISSUE_TYPES[sid]
   if (mapped?.length) return [...mapped]
   if (isFormTrackingScenarioId(sid)) return ["Form"]
+  if (isCtaInteractionScenarioId(sid)) return ["Button / CTA"]
   return []
 }
 

@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 HEAL_HISTORY_SCHEMA_KEYS = ("adobe_heal_history", "gtm_heal_history")
+
+ADOBE_HEAL_DEPLOY_STATUS_RUNNING = "running"
+ADOBE_HEAL_DEPLOY_STATUS_COMPLETED = "completed"
+ADOBE_HEAL_DEPLOY_STATUS_FAILED = "failed"
 
 
 def preserve_heal_histories_in_schema_update(
@@ -51,6 +55,7 @@ def build_heal_manifest_from_completion(
         "property_id": resolved_property_id,
         "healed_by_email": healed_by_email,
         "healed_by_user_id": healed_by_user_id,
+        "deploy_status": ADOBE_HEAL_DEPLOY_STATUS_COMPLETED,
         "rolled_back": False,
         "created": manifest_source.get("created") or {"rules": [], "data_elements": []},
         "updated": manifest_source.get("updated") or {"rules": [], "data_elements": []},
@@ -60,6 +65,78 @@ def build_heal_manifest_from_completion(
     return heal_manifest
 
 
+def register_adobe_heal_deploy_started(
+    config: Any,
+    implementation_id: str,
+    heal_context: Dict[str, Any],
+    *,
+    actor_email: Optional[str] = None,
+    actor_user_id: Optional[int] = None,
+) -> None:
+    """Persist an in-flight heal deploy so rollback lookup survives implementation_id churn."""
+    started_at = datetime.now(timezone.utc).isoformat()
+    heal_manifest = {
+        "heal_context": heal_context,
+        "heal_plan": {},
+        "deploy_status": ADOBE_HEAL_DEPLOY_STATUS_RUNNING,
+        "started_at": started_at,
+        "rolled_back": False,
+        "created": {"rules": [], "data_elements": []},
+        "updated": {"rules": [], "data_elements": []},
+        "healed_by_email": actor_email,
+        "healed_by_user_id": actor_user_id,
+    }
+    append_adobe_heal_history(
+        config,
+        implementation_id,
+        heal_manifest,
+        actor_email=actor_email,
+        actor_user_id=actor_user_id,
+        completed=False,
+        started_at=started_at,
+    )
+
+
+def mark_adobe_heal_deploy_failed(
+    config: Any,
+    implementation_id: str,
+    error_message: str,
+) -> None:
+    """Mark a heal deploy as failed in persisted history."""
+    manifest = load_adobe_manifest_from_config(config, implementation_id)
+    if not manifest:
+        return
+    manifest["deploy_status"] = ADOBE_HEAL_DEPLOY_STATUS_FAILED
+    manifest["deploy_error"] = str(error_message or "").strip()
+    append_adobe_heal_history(
+        config,
+        implementation_id,
+        manifest,
+        actor_email=manifest.get("healed_by_email"),
+        actor_user_id=manifest.get("healed_by_user_id"),
+        completed=False,
+        started_at=manifest.get("started_at"),
+    )
+
+
+def is_adobe_heal_rollback_eligible(
+    manifest: Dict[str, Any],
+    *,
+    history_item: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """True when the persisted heal deploy is complete and safe to roll back."""
+    deploy_status = str(manifest.get("deploy_status") or "").strip().lower()
+    if deploy_status == ADOBE_HEAL_DEPLOY_STATUS_COMPLETED:
+        return True
+    if deploy_status in (
+        ADOBE_HEAL_DEPLOY_STATUS_RUNNING,
+        ADOBE_HEAL_DEPLOY_STATUS_FAILED,
+    ):
+        return False
+    completed_at = (history_item or {}).get("completed_at")
+    return bool(str(completed_at or "").strip())
+
+
 def append_adobe_heal_history(
     config: Any,
     implementation_id: str,
@@ -67,6 +144,8 @@ def append_adobe_heal_history(
     *,
     actor_email: Optional[str] = None,
     actor_user_id: Optional[int] = None,
+    completed: bool = True,
+    started_at: Optional[str] = None,
 ) -> None:
     try:
         schema = json.loads(config.auto_tag_schema_details or "{}")
@@ -84,11 +163,14 @@ def append_adobe_heal_history(
     ]
 
     heal_context = heal_manifest.get("heal_context") or {}
+    deploy_status = str(heal_manifest.get("deploy_status") or "").strip().lower()
+    is_completed = completed and deploy_status != ADOBE_HEAL_DEPLOY_STATUS_RUNNING
     history.append(
         {
             "implementation_id": str(implementation_id),
             "config_id": config.id,
-            "completed_at": datetime.now(timezone.utc).isoformat(),
+            "started_at": started_at or heal_manifest.get("started_at"),
+            "completed_at": datetime.now(timezone.utc).isoformat() if is_completed else None,
             "actor_email": actor_email or heal_manifest.get("healed_by_email"),
             "actor_user_id": actor_user_id or heal_manifest.get("healed_by_user_id"),
             "row_keys": list(heal_context.get("row_keys") or []),
@@ -136,6 +218,14 @@ def load_adobe_manifest_from_config(
     config: Any,
     implementation_id: str,
 ) -> Optional[Dict[str, Any]]:
+    manifest, _history_item = load_adobe_heal_history_entry(config, implementation_id)
+    return manifest
+
+
+def load_adobe_heal_history_entry(
+    config: Any,
+    implementation_id: str,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
     try:
         schema = json.loads(config.auto_tag_schema_details or "{}")
     except json.JSONDecodeError:
@@ -146,8 +236,8 @@ def load_adobe_manifest_from_config(
             continue
         manifest = (item or {}).get("heal_manifest")
         if isinstance(manifest, dict):
-            return manifest
-    return None
+            return manifest, item if isinstance(item, dict) else None
+    return None, None
 
 
 def materialize_adobe_heal_manifest_from_completion(

@@ -64,6 +64,52 @@ def _sample_project_data():
     }
 
 
+def test_heal_row_matches_internal_campaign_click_for_button_summary():
+    goals = [
+        {
+            "goal_name": "Engagement",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Traffic and Engagement",
+                    "kpis": [
+                        {
+                            "kpi_name": "CTR",
+                            "metrics": [
+                                {
+                                    "metric_name": "Internal Campaign Click",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "internalcampaignClick",
+                                            "event_trigger_type": "Pageload",
+                                        }
+                                    ],
+                                }
+                            ],
+                            "dimensions": [
+                                {
+                                    "dimension_name": "Internal Campaign CTA Text",
+                                    "evars": [
+                                        {
+                                            "evar_name": "eVar22",
+                                            "data_layer_path": ["internalCampaign.ctatext"],
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    specs = list_metric_specs_from_goals(goals)
+    cta_metric = next(spec for spec in specs if spec["metric_name"] == "Internal Campaign Click")
+    assert heal_row_matches_metric(
+        cta_metric,
+        {"scenario_id": "button_tracking_summary", "category": "Button Click Tracking"},
+    )
+
+
 def test_heal_row_matches_form_start_by_trigger_type():
     specs = list_metric_specs_from_goals(_sample_project_data()["goals"])
     form_start = next(spec for spec in specs if spec["metric_name"] == "Form Start")

@@ -120,6 +120,11 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 from pydantic import BaseModel
 
+from core.exception_handlers import register_exception_handlers
+from logging_config import setup_application_logging
+
+setup_application_logging()
+
 # Import database and routers with error handling
 try:
     from database import get_db, engine, create_db_and_tables
@@ -669,6 +674,8 @@ app = FastAPI(
     docs_url="/docs",
     redoc_url="/redoc"
 )
+
+register_exception_handlers(app)
 
 
 @app.on_event("startup")

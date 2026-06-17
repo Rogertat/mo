@@ -10,6 +10,7 @@ import {
   buildTechnicalFixSnippet,
   formatTechnicalFixWithDeploymentGuidance,
   findMatchingGoalMetric,
+  type GoalMetricSpec,
 } from "../../lib/audit-interaction-utils"
 
 describe("audit-interaction-utils", () => {
@@ -55,6 +56,18 @@ describe("audit-interaction-utils", () => {
   })
 
   it("enriches scroll scenario row with scenario title as interaction column", () => {
+    const scrollMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Engagement",
+      kpiName: "Scroll KPI",
+      metricId: 5,
+      metricName: "Scroll Depth",
+      eventName: "scrollDepth",
+      dimensions: [{ name: "Scroll Percent", datalayerPaths: ["scroll.percent"] }],
+      eventPaths: ["scroll.percent"],
+      triggerTypes: new Set(["scroll"]),
+    }
+
     const enriched = enrichAuditRow(
       {
         scenario_id: "scroll_depth_tracking",
@@ -65,7 +78,7 @@ describe("audit-interaction-utils", () => {
           "Scroll depth analysis completed; not all 25/50/75/100% milestones were observed in GA4 payloads.",
       },
       "https://example.com/page",
-      [],
+      [scrollMetric],
       "gtm",
       "Mistracked"
     )
@@ -212,7 +225,8 @@ describe("audit-interaction-utils", () => {
                       events: [
                         {
                           datalayer_event_name: "cta_click",
-                          datalayer_path: ["data.link_text", "data.link_url"],
+                          event_trigger_type: "Click",
+                          datalayer_path: ["internalCampaign.ctatext", "internalCampaign.category"],
                         },
                       ],
                     },

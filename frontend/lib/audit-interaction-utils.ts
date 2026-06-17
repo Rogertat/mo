@@ -5,6 +5,7 @@
 
 import { LAUNCH_INFRASTRUCTURE_SCENARIO_IDS } from "@/lib/audit-heal-scenario-ids"
 import {
+  findMatchingGoalMetricForHeal,
   healRowMatchesMetricSpec,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
@@ -371,101 +372,12 @@ function toCamelCase(str: string): string {
 
 export { extractGoalMetricsFromProject } from "@/lib/define-goals-contract"
 
-function scoreMetricMatch(
-  metric: GoalMetricSpec,
-  scenarioId: string,
-  category: string,
-  interactionType: string
-): number {
-  const name = metric.metricName.toLowerCase()
-  const event = metric.eventName.toLowerCase()
-  const id = scenarioId.toLowerCase()
-  const cat = category.toLowerCase()
-  let score = 0
-
-  if (CTA_SCENARIO_RE.test(id) || CTA_SCENARIO_RE.test(cat)) {
-    if (/cta|button|link click/i.test(name)) score += 10
-    if (/cta|click/i.test(event)) score += 8
-    if (name.includes("internal campaign")) score -= 5
-  }
-  if (INTERNAL_CAMPAIGN_RE.test(id) || INTERNAL_CAMPAIGN_RE.test(cat)) {
-    if (/internal campaign/i.test(name)) score += 12
-    if (event.includes("internalcampaign")) score += 10
-  }
-  if (FORM_SCENARIO_RE.test(id) || interactionType === "Form") {
-    if (/form/i.test(name)) score += 10
-    if (/form/i.test(event)) score += 8
-    if (id.includes("form_start") && /start/i.test(name)) score += 6
-    if (id.includes("submit") && /submit|complete/i.test(name)) score += 6
-  }
-  if (SCROLL_SCENARIO_RE.test(id) || interactionType === "Scroll") {
-    if (/scroll/i.test(name)) score += 10
-  }
-  if (VIDEO_SCENARIO_RE.test(id) || interactionType === "Video") {
-    if (/video/i.test(name)) score += 10
-  }
-  if (SEARCH_SCENARIO_RE.test(id) || interactionType === "Search") {
-    if (/search/i.test(name)) score += 10
-  }
-
-  const scenarioKey = id.toLowerCase()
-  if (
-    interactionType === "Page Load" ||
-    LAUNCH_INFRASTRUCTURE_SCENARIO_IDS.has(scenarioKey)
-  ) {
-    const lowerName = name
-    const lowerEvent = event
-    const lowerCategory = cat
-    if (
-      lowerName.includes("page") ||
-      lowerName.includes("beacon") ||
-      lowerName.includes("library") ||
-      lowerName.includes("rsid") ||
-      lowerName.includes("presence") ||
-      lowerName.includes("pagename") ||
-      lowerName.includes("launch") ||
-      lowerName.includes("analytics")
-    ) {
-      score += 10
-    }
-    if (
-      lowerEvent.includes("page") ||
-      lowerEvent.includes("beacon") ||
-      lowerEvent.includes("pageload")
-    ) {
-      score += 8
-    }
-    if (lowerCategory.includes("tag presence") || lowerCategory.includes("library validation")) {
-      score += 6
-    }
-  }
-
-  return score
-}
-
+/** @deprecated Use findMatchingGoalMetricForHeal from audit-heal-scenario-registry. */
 export function findMatchingGoalMetric(
   metrics: GoalMetricSpec[],
   row: AuditRowContext
 ): GoalMetricSpec | null {
-  if (!metrics.length) return null
-  const interactionType = deriveInteractionType(
-    row.scenario_id,
-    row.category,
-    row.scenario_title
-  )
-  const id = String(row.scenario_id || "")
-  const cat = String(row.category || "")
-
-  let best: GoalMetricSpec | null = null
-  let bestScore = 0
-  for (const m of metrics) {
-    const s = scoreMetricMatch(m, id, cat, interactionType)
-    if (s > bestScore) {
-      bestScore = s
-      best = m
-    }
-  }
-  return bestScore >= 6 ? best : null
+  return findMatchingGoalMetricForHeal(metrics, row)
 }
 
 /** Scenario-row to metric pairing for heal scoping (no free-text pattern tables). */
@@ -625,78 +537,8 @@ export function buildTechnicalFixSnippet(
 ): { snippet: string; available: boolean } {
   const pushFn = options.isGtm ? "dataLayer.push" : "adobeDataLayer.push"
 
-  const buildFallbackDataLayerSnippet = (): { snippet: string; available: boolean } => {
-    const id = String(options.scenarioId || "").toLowerCase()
-    const title = String(options.scenarioTitle || "").toLowerCase()
-    const cat = String(options.category || "").toLowerCase()
-    const it = String(options.interactionType || "").toLowerCase()
-    const blob = `${id} ${title} ${cat} ${it}`
-
-    // Prefer a deterministic event name similar to what Define Goals doc generates.
-    const eventName = (() => {
-      if (blob.includes("form load") || id.includes("form_load") || id.includes("formload")) return "formLoad"
-      if (blob.includes("form start") || id.includes("form_start") || id.includes("formstart")) return "formStart"
-      if (blob.includes("form complete") || id.includes("form_complete") || id.includes("formcomplete")) return "formComplete"
-      if (blob.includes("abandon") || id.includes("abandon")) return "formAbandonment"
-      if (blob.includes("validation") || id.includes("validation")) return "formValidationError"
-      if (blob.includes("internal campaign") || id.includes("internalcampaign")) return "internalcampaignClick"
-      if (blob.includes("search") && blob.includes("with result")) return "searchWithResult"
-      if (blob.includes("search") && blob.includes("without result")) return "searchWithoutResult"
-      if (blob.includes("search") && blob.includes("result") && blob.includes("click")) return "searchResultClick"
-      if (blob.includes("scroll")) return "scrollDepth"
-      if (blob.includes("video") && blob.includes("start")) return "videoStart"
-      if (blob.includes("video") && (blob.includes("complete") || blob.includes("end"))) return "videoComplete"
-      if (blob.includes("hover")) return "hover"
-      if (blob.includes("click") || blob.includes("cta") || blob.includes("button") || blob.includes("link")) return "ctaClick"
-      return "eventName"
-    })()
-
-    // Mirror the Define Goals doc style: nested wrapper objects for common domains.
-    const obj: Record<string, any> = { event: eventName }
-
-    const formPayload = {
-      name: "<Form Name>",
-      category: "<Form Category>",
-      applicationStatus: "<Application Status>",
-      fieldAbandonment: "<Field Abandonment>",
-      validationError: "<Validation Error Name with Field Name>",
-    }
-    const internalCampaignPayload = {
-      category: "<Internal Campaign Category>",
-      title: "<Internal Campaign Title>",
-      ctatext: "<Internal Campaign CTA Text>",
-      slot: "<Internal Campaign Slot>",
-    }
-
-    if (eventName.toLowerCase().startsWith("form")) {
-      obj.form = formPayload
-    } else if (eventName === "internalcampaignClick") {
-      obj.internalCampaign = internalCampaignPayload
-    } else if (eventName.toLowerCase().startsWith("search")) {
-      obj.search = { keyword: "<Search Keyword>" }
-    } else if (eventName === "scrollDepth") {
-      obj.scroll = { percent: "<Scroll Percent>" }
-    } else if (eventName.toLowerCase().startsWith("video")) {
-      obj.video = { name: "<Video Name>", action: "<start|complete>", percent: "<Watch Percent>" }
-    } else if (eventName === "ctaClick") {
-      obj.link_text = options.interactionLabel !== "—" ? options.interactionLabel : "<Interaction Label>"
-      obj.link_url = parseHrefFromText(
-        options.details || "",
-        options.recommendation || "",
-        ...(options.evidence || [])
-      ) || "<Click URL>"
-    }
-
-    const jsonString = JSON.stringify(obj, null, 2)
-    const code = `${pushFn}(${jsonString});`
-    return {
-      snippet: formatTechnicalFixWithDeploymentGuidance(code, options.isGtm),
-      available: true,
-    }
-  }
-
   if (!metric) {
-    return buildFallbackDataLayerSnippet()
+    return { snippet: "", available: false }
   }
 
   const href =
@@ -787,7 +629,7 @@ export function enrichAuditRow(
   let technicalFix = ""
   let technicalFixAvailable = false
   if (shouldShowTechnicalFix(row.status)) {
-    const metric = findMatchingGoalMetric(goalMetrics, row)
+    const metric = findMatchingGoalMetricForHeal(goalMetrics, row)
     const built = buildTechnicalFixSnippet(metric, {
       isGtm,
       interactionType,

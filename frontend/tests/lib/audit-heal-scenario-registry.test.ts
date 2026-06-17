@@ -98,4 +98,51 @@ describe("audit-heal-scenario-registry", () => {
       })
     ).toBe(true)
   })
+
+  it("matches button/CTA rows to internalCampaign metrics with pageload triggers", () => {
+    const ctaMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Click-Through Rate (CTR)",
+      metricId: 27,
+      metricName: "Internal Campaign Click",
+      eventName: "internalcampaignClick",
+      dimensions: [
+        { name: "Internal Campaign CTA Text", datalayerPaths: ["internalCampaign.ctatext"] },
+      ],
+      eventPaths: [],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const row = {
+      scenario_id: "button_tracking_summary",
+      category: "Button Click Tracking",
+    }
+    expect(healRowMatchesMetricSpec(ctaMetric, row)).toBe(true)
+    expect(findMatchingGoalMetricForHeal([ctaMetric], row)?.metricId).toBe(27)
+    expect(scenarioToIssueTypes("button_tracking_summary")).toEqual(["Button / CTA"])
+  })
+
+  it("does not match button/CTA rows to internal search metrics", () => {
+    const searchMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Internal Search",
+      metricId: 33,
+      metricName: "Search Result Click",
+      eventName: "searchresultClick",
+      dimensions: [{ name: "Search Keyword", datalayerPaths: ["searches.withResult"] }],
+      eventPaths: [],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    expect(
+      healRowMatchesMetricSpec(searchMetric, {
+        scenario_id: "button_tracking_summary",
+        category: "Button Click Tracking",
+      })
+    ).toBe(false)
+  })
 })

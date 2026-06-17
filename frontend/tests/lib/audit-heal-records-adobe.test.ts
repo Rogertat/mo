@@ -1,6 +1,7 @@
 import {
   healScoreDeltaDetail,
   healStatusLabel,
+  mergeAdobeHealRecordsFromBackend,
   saveHealRecordsForBatch,
   updateHealRecordVerification,
   readHealRecords,
@@ -92,5 +93,30 @@ describe("audit-heal-records adobe verification", () => {
       "Healed ✓ Verified"
     )
     expect(healScoreDeltaDetail(record).overall).toBe("Health score 52 → 71 (+19)")
+  })
+
+  it("drops orphan local heal records that are missing from backend history", () => {
+    saveHealRecordsForBatch(projectId, {
+      rowKeys: [storageKey],
+      url: "https://example.com/apply",
+      implementationId: "adobe_impl_orphan",
+      configId: 9,
+      issueTypes: ["Form"],
+      categories: ["Form & Engagement Tracking Audit"],
+      platform: "adobe_launch",
+    })
+
+    const merged = mergeAdobeHealRecordsFromBackend(projectId, {
+      configurations: [
+        {
+          auto_tag_schema_details: {
+            adobe_heal_history: [],
+          },
+        },
+      ],
+    })
+
+    expect(merged[storageKey]).toBeUndefined()
+    expect(readHealRecords(projectId)[storageKey]).toBeUndefined()
   })
 })
