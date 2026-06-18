@@ -460,8 +460,8 @@ export function ScanResultStep({
               <h3 className="text-base font-semibold mb-4">How would you like to proceed?</h3>
               <div
                 className={
-                  !isAdminUser && hideUrlListAudit
-                    ? "grid w-full max-w-2xl grid-cols-1 gap-4 md:mx-auto"
+                  hideUrlListAudit
+                    ? "mx-auto grid w-full max-w-2xl grid-cols-1 gap-4"
                     : "mx-auto grid w-full max-w-5xl grid-cols-1 gap-4 md:grid-cols-2"
                 }
               >

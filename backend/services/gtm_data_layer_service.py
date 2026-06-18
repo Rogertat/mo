@@ -74,11 +74,33 @@ def _is_ga4_collect(host: str, path: str) -> bool:
     """Return True if request looks like GA4 collect endpoint."""
     h = (host or "").lower()
     p = (path or "").rstrip("/") or "/"
+    # Google Ads CCM beacons (/ccm/collect) also send en=page_view — exclude them.
+    if p == "/ccm/collect" or p.startswith("/ccm/"):
+        return False
     if p not in GA4_PATHS:
         return False
     if h in GA4_HOSTS_EXACT:
         return True
     return any(h.endswith(suf) for suf in GA4_HOST_SUFFIXES)
+
+
+def _merge_ga4_post_body_into_query(qs: dict, qs_body: dict) -> None:
+    """Merge GA4 POST body params without duplicating `en` from query + body."""
+    body_en = qs_body.get("en")
+    for k, v in qs_body.items():
+        if k == "en":
+            continue
+        if k.startswith("ep."):
+            qs[k] = v if isinstance(v, list) else [v]
+            continue
+        if k not in qs:
+            qs[k] = v if isinstance(v, list) else [v]
+        elif isinstance(v, list):
+            qs.setdefault(k, []).extend(v)
+        else:
+            qs.setdefault(k, []).append(v)
+    if body_en is not None:
+        qs["en"] = body_en if isinstance(body_en, list) else [body_en]
 
 
 def _parse_ga4_collect_events(
@@ -133,8 +155,7 @@ def _parse_ga4_collect_events(
                     pass
             try:
                 qs_body = parse_qs(body)
-                for k, v in qs_body.items():
-                    qs.setdefault(k, []).extend(v) if isinstance(v, list) else qs.setdefault(k, []).append(v)
+                _merge_ga4_post_body_into_query(qs, qs_body)
             except Exception:
                 pass
 

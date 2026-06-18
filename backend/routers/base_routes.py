@@ -41,7 +41,7 @@ import uuid
 from websocket_manager import websocket_manager
 from websocket_auth import get_websocket_auth_middleware
 from services.web_proxy_settings import WEB_PROXY_SETTING_KEY
-from sqlalchemy import text
+from sqlalchemy import text, union_all
 from sqlalchemy.orm import load_only
 import re
 import random
@@ -351,6 +351,7 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
 
 def _serialize_analytics_presence_audit_summary(audit: AnalyticsPresenceAuditDB) -> Dict[str, Any]:
     """Serialize audit list rows returned by dashboard and per-project endpoints."""
+    created = audit.created_date
     return {
         "id": audit.id,
         "audit_session_id": audit.audit_session_id,
@@ -361,9 +362,9 @@ def _serialize_analytics_presence_audit_summary(audit: AnalyticsPresenceAuditDB)
         "passed_scenarios": audit.passed_scenarios,
         "failed_scenarios": audit.failed_scenarios,
         "warning_scenarios": audit.warning_scenarios,
-        "created_date": audit.created_date.isoformat(),
-        "recommendations": audit.recommendations,
-        "technical_details": audit.technical_details,
+        "created_date": created.isoformat() if created else None,
+        "recommendations": audit.recommendations or [],
+        "technical_details": audit.technical_details or {},
     }
 
 
@@ -407,6 +408,11 @@ def _analytics_presence_audit_list_statement(
     return statement
 
 
+# Dashboard audit fetch: UNION ALL chunks use per-project LIMIT (index-friendly) without
+# MySQL window-function sort-buffer blowups on large analytics_presence_audits tables.
+_DASHBOARD_AUDIT_UNION_CHUNK_SIZE = 15
+
+
 def _fetch_analytics_presence_audits_for_projects(
     db: Session,
     project_ids: List[int],
@@ -416,17 +422,46 @@ def _fetch_analytics_presence_audits_for_projects(
         return {}
 
     _ensure_analytics_presence_indexes(db)
+    unique_ids = list(dict.fromkeys(project_ids))
+    if not unique_ids:
+        return {}
+
     audits_by_project: Dict[int, List[AnalyticsPresenceAuditDB]] = {}
-    for project_id in dict.fromkeys(project_ids):
-        rows = db.exec(
-            _analytics_presence_audit_list_statement(
-                project_id,
-                limit=per_project_limit,
-            )
-        ).all()
-        if rows:
-            audits_by_project[project_id] = list(rows)
-    return audits_by_project
+
+    def _rows_for_project_ids(project_id_batch: List[int]) -> List[AnalyticsPresenceAuditDB]:
+        if not project_id_batch:
+            return []
+        statements = [
+            _analytics_presence_audit_list_statement(project_id, limit=per_project_limit)
+            for project_id in project_id_batch
+        ]
+        if len(statements) == 1:
+            combined = statements[0]
+        else:
+            combined = union_all(*statements)
+        return list(db.exec(combined).all())
+
+    try:
+        chunk_size = _DASHBOARD_AUDIT_UNION_CHUNK_SIZE
+        for start in range(0, len(unique_ids), chunk_size):
+            batch = unique_ids[start : start + chunk_size]
+            for row in _rows_for_project_ids(batch):
+                audits_by_project.setdefault(row.project_id, []).append(row)
+        return audits_by_project
+    except Exception as union_err:
+        # Fallback: indexed per-project LIMIT queries (safe on MySQL sort buffer).
+        logger.warning(
+            "[analytics-presence] dashboard union fetch failed, falling back per-project: %s",
+            union_err,
+        )
+        audits_by_project = {}
+        for project_id in unique_ids:
+            rows = db.exec(
+                _analytics_presence_audit_list_statement(project_id, limit=per_project_limit)
+            ).all()
+            if rows:
+                audits_by_project[project_id] = list(rows)
+        return audits_by_project
 
 
 # -----------------------------------------------------------------------------
