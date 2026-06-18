@@ -6,6 +6,15 @@ import json
 import re
 from typing import Any, Dict, List, Optional, Set, Tuple
 
+from services.adobe_trigger_types import (
+    CUSTOM_LINK_TYPE,
+    LINK_BEACON_TYPE,
+    PAGE_BEACON_TYPE,
+    beacon_type_for_canonical_trigger,
+    canonicalize_trigger_type,
+    is_pageload_trigger,
+)
+
 DELEGATE_DATALAYER_PUSH = "gcoe-adobe-client-data-layer::events::datalayer-push"
 DELEGATE_SET_VARIABLES = "adobe-analytics::actions::set-variables"
 DELEGATE_SEND_BEACON = "adobe-analytics::actions::send-beacon"
@@ -15,10 +24,6 @@ DELEGATE_APPEND_TO_LIST = "common-analytics-plugins::actions::initialize-apl"
 EXTENSION_CLIENT_DATA_LAYER = "client-data-layer"
 EXTENSION_ADOBE_ANALYTICS = "adobe-analytics"
 EXTENSION_COMMON_PLUGINS = "common-analytics-plugins"
-
-LINK_BEACON_TYPE = "link"
-PAGE_BEACON_TYPE = "page"
-CUSTOM_LINK_TYPE = "o"
 
 DATA_ELEMENT_TOKEN_RE = re.compile(r"%([^%]+)%")
 
@@ -34,6 +39,7 @@ __all__ = [
     "components_for_deploy_manifest",
     "inspect_rule_send_beacon_structure",
     "interaction_rule_requires_send_beacon",
+    "canonicalize_trigger_type",
     "is_pageload_trigger",
     "rule_requires_send_beacon",
     "summarize_heal_send_beacon_plan",
@@ -43,12 +49,6 @@ __all__ = [
     "validate_rule_components_from_payloads",
     "validate_rules_send_beacon_readiness",
 ]
-
-
-def is_pageload_trigger(trigger_type: Any) -> bool:
-    """Return True for Pageload / Page Load / page-load style trigger labels."""
-    normalized = re.sub(r"[\s_-]+", "", str(trigger_type or "").strip().lower())
-    return normalized == "pageload"
 
 
 def rule_requires_send_beacon(rule: Dict[str, Any], *, skip_global_rule: bool = False) -> bool:

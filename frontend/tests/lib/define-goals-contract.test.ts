@@ -5,6 +5,12 @@ import {
   resolveProjectGoalsPayload,
   scopeProjectGoalsForHeal,
 } from "../../lib/define-goals-contract"
+import { setHealInteractionMappings } from "../../lib/heal-interaction-config"
+import { defaultHealInteractionMappingsForTests } from "../fixtures/heal-interaction-config.fixture"
+
+beforeAll(() => {
+  setHealInteractionMappings(defaultHealInteractionMappingsForTests())
+})
 
 const sampleGoalTree = {
   goals: [

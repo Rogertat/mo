@@ -1,14 +1,22 @@
 /**
- * Structured audit scenario metadata for Auto Heal (mirrors backend adobe_heal_plan.py).
- * Uses scenario_id and interaction classification — not free-text regex matching.
+ * Structured audit scenario metadata for Auto Heal.
+ * Interaction mappings are loaded from GET /api/heal/interaction-mappings.
  */
 
 import type { GoalMetricSpec } from "@/lib/audit-interaction-utils"
 import { collectMetricDataLayerPathRoots } from "@/lib/define-goals-contract"
 import {
-  LAUNCH_INFRASTRUCTURE_SCENARIO_IDS,
-  SCENARIO_ISSUE_TYPES,
-} from "@/lib/audit-heal-scenario-ids"
+  PAGELOAD_CANONICAL,
+  ensureHealInteractionMappingsLoaded,
+  getFormPhaseTriggerTypesMap,
+  getInteractionTriggerTypesMap,
+  getInteractionTypesRequiringDataLayer,
+  getIssueTypeToInteractionMap,
+  getLaunchInfrastructureScenarioIds,
+  getPathRootsByInteractionMap,
+  getScenarioIssueTypesMap,
+  normalizeTriggerType,
+} from "@/lib/heal-interaction-config"
 
 export type HealScenarioRow = {
   scenario_id?: string
@@ -16,53 +24,7 @@ export type HealScenarioRow = {
   category?: string
 }
 
-export { LAUNCH_INFRASTRUCTURE_SCENARIO_IDS, SCENARIO_ISSUE_TYPES }
-
-const INTERACTION_TYPES_REQUIRING_DATA_LAYER = new Set([
-  "Form",
-  "Click",
-  "Scroll",
-  "Search",
-  "Video",
-  "Hover",
-])
-
-/** Issue-type labels from SCENARIO_ISSUE_TYPES → interaction bucket for heal matching. */
-export const ISSUE_TYPE_TO_INTERACTION: Readonly<Record<string, string>> = {
-  Form: "Form",
-  "Button / CTA": "Click",
-  "Scroll depth": "Scroll",
-  "Internal search": "Search",
-  "Error page": "Page Load",
-  "Tag presence": "Page Load",
-  "Library validation": "Page Load",
-  "Tracking stability": "Page Load",
-  "Tag firing behavior": "Page Load",
-}
-
-export const FORM_PHASE_TRIGGER_TYPES: Readonly<Record<string, ReadonlySet<string>>> = {
-  formstart: new Set(["focus"]),
-  formsubmit: new Set(["submit"]),
-  fielderror: new Set(["click", "change"]),
-  formload: new Set(["pageload", "click"]),
-  formabandon: new Set(["click", "blur"]),
-}
-
-export const INTERACTION_TRIGGER_TYPES: Readonly<Record<string, ReadonlySet<string>>> = {
-  Form: new Set(["focus", "submit", "click", "blur", "change"]),
-  Click: new Set(["click"]),
-  Scroll: new Set(["scroll", "pageload"]),
-  Search: new Set(["click", "submit", "pageload"]),
-  Video: new Set(["click", "pageload"]),
-  Hover: new Set(["click", "mouseover"]),
-  "Page Load": new Set(["pageload"]),
-}
-
-function normalizeTriggerType(value: unknown): string {
-  return String(value || "Pageload").trim().toLowerCase()
-}
-
-export { normalizeTriggerType }
+export { ensureHealInteractionMappingsLoaded, normalizeTriggerType, PAGELOAD_CANONICAL }
 
 export function parseFormTrackingScenario(scenarioId: string): {
   formIndex: number
@@ -92,9 +54,10 @@ export function parseFormTrackingScenario(scenarioId: string): {
 export function deriveHealInteractionType(row: HealScenarioRow): string {
   const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
   const category = String(row.category || "").trim().toLowerCase()
+  const issueTypeToInteraction = getIssueTypeToInteractionMap()
 
   for (const issueType of scenarioToIssueTypes(scenarioId)) {
-    const interaction = ISSUE_TYPE_TO_INTERACTION[issueType]
+    const interaction = issueTypeToInteraction[issueType]
     if (interaction) return interaction
   }
 
@@ -107,7 +70,7 @@ export function deriveHealInteractionType(row: HealScenarioRow): string {
     return "Click"
   }
 
-  if (LAUNCH_INFRASTRUCTURE_SCENARIO_IDS.has(scenarioId)) return "Page Load"
+  if (getLaunchInfrastructureScenarioIds().has(scenarioId)) return "Page Load"
 
   return "Page Load"
 }
@@ -116,11 +79,11 @@ function metricTriggerTypes(metric: GoalMetricSpec): Set<string> {
   if (metric.triggerTypes && metric.triggerTypes.size > 0) {
     return metric.triggerTypes
   }
-  return metric.hasPageloadTrigger ? new Set(["pageload"]) : new Set()
+  return new Set()
 }
 
 function metricMatchesFormPhase(metric: GoalMetricSpec, phaseKey: string): boolean {
-  const allowed = FORM_PHASE_TRIGGER_TYPES[phaseKey]
+  const allowed = getFormPhaseTriggerTypesMap()[phaseKey]
   if (!allowed) return true
   const triggers = metricTriggerTypes(metric)
   for (const trigger of allowed) {
@@ -129,17 +92,8 @@ function metricMatchesFormPhase(metric: GoalMetricSpec, phaseKey: string): boole
   return false
 }
 
-const PATH_ROOTS_BY_INTERACTION: Readonly<Record<string, ReadonlySet<string>>> = {
-  Click: new Set(["internalcampaign"]),
-  Form: new Set(["form"]),
-  Search: new Set(["searches", "search"]),
-  Scroll: new Set(["scroll"]),
-  Video: new Set(["video"]),
-  "Page Load": new Set(["page"]),
-}
-
 function pathRootsMatchInteraction(roots: Set<string>, interaction: string): boolean {
-  const allowed = PATH_ROOTS_BY_INTERACTION[interaction]
+  const allowed = getPathRootsByInteractionMap()[interaction]
   if (!allowed) return false
   for (const root of roots) {
     if (allowed.has(root)) return true
@@ -150,18 +104,19 @@ function pathRootsMatchInteraction(roots: Set<string>, interaction: string): boo
 /** Classify a Define Goals metric by data layer path roots, then event triggers. */
 export function deriveMetricInteractionType(metric: GoalMetricSpec): string {
   const roots = collectMetricDataLayerPathRoots(metric)
+  const pathRootsByInteraction = getPathRootsByInteractionMap()
 
-  if ([...roots].some((root) => root === "internalcampaign")) return "Click"
-  if ([...roots].some((root) => root === "form")) return "Form"
-  if ([...roots].some((root) => root === "searches" || root === "search")) return "Search"
-  if ([...roots].some((root) => root === "scroll")) return "Scroll"
-  if ([...roots].some((root) => root === "video")) return "Video"
+  for (const [interaction, allowedRoots] of Object.entries(pathRootsByInteraction)) {
+    for (const root of roots) {
+      if (allowedRoots.has(root)) return interaction
+    }
+  }
 
   const triggers = metricTriggerTypes(metric)
   if (triggers.has("scroll")) return "Scroll"
   if (triggers.has("focus") || triggers.has("submit")) return "Form"
-  if (triggers.has("click") && !triggers.has("pageload")) return "Click"
-  if (triggers.has("pageload") || metric.hasPageloadTrigger) return "Page Load"
+  if (triggers.has("click") && !triggers.has(PAGELOAD_CANONICAL)) return "Click"
+  if (triggers.has(PAGELOAD_CANONICAL) || metric.hasPageloadTrigger) return "Page Load"
   return "Page Load"
 }
 
@@ -183,8 +138,8 @@ export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenar
   const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
   if (!scenarioId) return false
 
-  if (LAUNCH_INFRASTRUCTURE_SCENARIO_IDS.has(scenarioId)) {
-    return metric.hasPageloadTrigger === true || metricTriggerTypes(metric).has("pageload")
+  if (getLaunchInfrastructureScenarioIds().has(scenarioId)) {
+    return metric.hasPageloadTrigger === true || metricTriggerTypes(metric).has(PAGELOAD_CANONICAL)
   }
 
   if (isFormTrackingScenarioId(scenarioId)) {
@@ -202,7 +157,7 @@ export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenar
     return true
   }
 
-  const allowedTriggers = INTERACTION_TRIGGER_TYPES[rowInteraction]
+  const allowedTriggers = getInteractionTriggerTypesMap()[rowInteraction]
   if (!allowedTriggers || allowedTriggers.size === 0) return false
 
   const triggers = metricTriggerTypes(metric)
@@ -233,7 +188,7 @@ export function isFormTrackingScenarioId(scenarioId: string): boolean {
 export function scenarioToIssueTypes(scenarioId: string): string[] {
   const sid = String(scenarioId || "").trim().toLowerCase()
   if (!sid) return []
-  const mapped = SCENARIO_ISSUE_TYPES[sid]
+  const mapped = getScenarioIssueTypesMap()[sid]
   if (mapped?.length) return [...mapped]
   if (isFormTrackingScenarioId(sid)) return ["Form"]
   if (isCtaInteractionScenarioId(sid)) return ["Button / CTA"]
@@ -271,7 +226,7 @@ export function healSelectionRequiresSiteDataLayerPush(
 
   for (const row of rowSources) {
     const interactionType = deriveHealInteractionType(row)
-    if (INTERACTION_TYPES_REQUIRING_DATA_LAYER.has(interactionType)) {
+    if (getInteractionTypesRequiringDataLayer().has(interactionType)) {
       return true
     }
     if (isFormTrackingScenarioId(String(row.scenario_id || ""))) {
@@ -304,5 +259,5 @@ export function healSelectionRequiresDataLayerContract(
     return true
   }
 
-  return !scenarioKeys.every((scenarioId) => LAUNCH_INFRASTRUCTURE_SCENARIO_IDS.has(scenarioId))
+  return !scenarioKeys.every((scenarioId) => getLaunchInfrastructureScenarioIds().has(scenarioId))
 }

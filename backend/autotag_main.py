@@ -24,6 +24,10 @@ from database import DatabaseSessionManager
 from models import AutotagConfigureDB
 from env_defaults import env_aep_sandbox_name
 from services.gtm_deploy_catalog import coerce_first_path, _normalize_datalayer_path
+from services.adobe_trigger_types import (
+    beacon_type_for_canonical_trigger,
+    canonicalize_trigger_type,
+)
 from services.adobe_launch_rule_components import (
     build_global_page_send_beacon_settings,
     build_rule_component_payloads,
@@ -1141,64 +1145,82 @@ class AutotagService:
                         for event_idx, event in enumerate(events):
                             logger.info(f"        Processing event {event_idx + 1}: {event.get('event_name', 'Unnamed')}")
                             event_scope = event.get('event_scope', 'Global')
-                            trigger_type = event.get('event_trigger_type', 'Pageload')
+                            trigger_type = event.get('event_trigger_type')
+                            canonical = canonicalize_trigger_type(trigger_type)
+                            if canonical is None:
+                                logger.error(
+                                    "Skipping rule for metric '%s': missing or unknown "
+                                    "event_trigger_type %r",
+                                    metric_name,
+                                    trigger_type,
+                                )
+                                continue
+
                             # Use metric_name as the event_name for display in Adobe Launch UI
-                            event_name = metric_name 
-                            event_rule_name = event.get('event_name');
-                            
-                            logger.info(f"          Event scope: {event_scope}, trigger type: {trigger_type}, event name: {event_name}")
-                            
-                            rule_name = self.generate_rule_name(event_scope, trigger_type, metric_name, counter)
-                            
+                            event_name = metric_name
+                            event_rule_name = event.get('event_name')
+
+                            logger.info(
+                                "          Event scope: %s, trigger type: %s, canonical: %s, event name: %s",
+                                event_scope,
+                                trigger_type,
+                                canonical,
+                                event_name,
+                            )
+
+                            rule_name = self.generate_rule_name(
+                                event_scope, trigger_type, metric_name, counter
+                            )
+
                             # Get datalayer_event_name directly from the event, without fallback
                             event_datalayer_name = event.get('datalayer_event_name')
                             if event_datalayer_name is None:
-                                logger.warning(f"Datalayer event name not found for metric: {metric_name}, event: {event.get('event_name')}. Setting eventKey to empty string.")
-                                event_datalayer_name = "" # Ensure it's an empty string if original was null
+                                logger.warning(
+                                    "Datalayer event name not found for metric: %s, event: %s. "
+                                    "Setting eventKey to empty string.",
+                                    metric_name,
+                                    event.get('event_name'),
+                                )
+                                event_datalayer_name = ""
 
-                            event_key = event_datalayer_name # event_key will now be exactly datalayer_event_name or an empty string
+                            event_key = event_datalayer_name
 
-                            # Determine rule type and settings based on trigger type
                             if _is_pageload_trigger(trigger_type):
                                 rule_type = 'page_load'
-                                beacon_type = 'page'
+                                beacon_type = beacon_type_for_canonical_trigger(canonical)
                                 link_settings = {}
                             else:
                                 rule_type = 'non_page_load'
-                                beacon_type = 'link'
+                                beacon_type = beacon_type_for_canonical_trigger(canonical)
                                 link_settings = {
                                     "linkName": metric_name,
                                     "linkType": "o"
                                 }
-                            
+
                             # Get associated dimensions and eVars for this metric/event
                             associated_evars = []
                             dimensions = kpi.get('dimensions', [])
                             logger.info(f"          Found {len(dimensions)} dimensions for associated eVars")
-                            
+
                             for dimension in dimensions:
                                 evars = dimension.get('evars', [])
                                 logger.info(f"            Found {len(evars)} eVars in dimension {dimension.get('dimension_name', 'Unnamed')}")
-                                
+
                                 for evar in evars:
                                     associated_evars.append({
                                         "name": evar.get('evar_name', 'eVar1'),
                                         "dimension_name": dimension.get('dimension_name', ''),
                                         "data_layer_path": evar.get('data_layer_path', [])
                                     })
-                            
+
                             rules.append({
                                 "name": rule_name,
                                 "event_scope": event_scope,
-                                "trigger_type": (
-                                    "pageload"
-                                    if _is_pageload_trigger(trigger_type)
-                                    else trigger_type.lower().strip()
-                                ),
+                                "trigger_type": canonical,
                                 "metric_name": metric_name,
                                 "event_name": event_rule_name,
-                                "event_key": event_key, # This will be the datalayer_event_name or an empty string
-                                "event_datalayer_name": event_datalayer_name, # Add this to the rule object
+                                "event_key": event_key,
+                                "event_datalayer_name": event_datalayer_name,
                                 "rule_type": rule_type,
                                 "beacon_type": beacon_type,
                                 "link_settings": link_settings,

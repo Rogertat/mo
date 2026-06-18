@@ -3,7 +3,6 @@
  * Technical Fix is built from Define Goals metrics/dimensions when a project is linked.
  */
 
-import { LAUNCH_INFRASTRUCTURE_SCENARIO_IDS } from "@/lib/audit-heal-scenario-ids"
 import {
   findMatchingGoalMetricForHeal,
   healRowMatchesMetricSpec,

@@ -22,6 +22,7 @@ from services.adobe_heal_scenario_registry import (
     scenario_to_issue_types,
 )
 from services.adobe_launch_integrity import normalize_launch_publish_environment
+from services.adobe_trigger_types import validate_goals_event_trigger_types
 
 # Re-export registry helpers used by tests and routes.
 __all__ = [
@@ -152,6 +153,10 @@ def validate_heal_deploy_project_data(
             "Selected metrics are missing datalayer_event_name on their events. "
             "Open Define Goals and save explicit event names before Auto Heal."
         )
+
+    trigger_error = validate_goals_event_trigger_types(goals)
+    if trigger_error:
+        return trigger_error
 
     return None
 

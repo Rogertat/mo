@@ -2,6 +2,7 @@ import { saveProjectCompleteDetailsAction } from "@/app/actions"
 import { getGoalNamesFromAuditCategories, metricMatchesAuditIssueTypes } from "@/lib/constants/audit-to-goal-mapping"
 import {
   collectIssueTypesFromHealContext,
+  ensureHealInteractionMappingsLoaded,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
 import { ensureProjectGoalsForAdobeHeal } from "@/lib/audit-heal-goals-resolver"
@@ -77,7 +78,7 @@ function createKpiDetails(
           event_id: e.id,
           event_name: e.name,
           event_scope: e.event_scope || "Global",
-          event_trigger_type: e.event_trigger_type || "Pageload",
+          event_trigger_type: e.event_trigger_type,
           datalayer_path: e.datalayer_path || [],
           datalayer_event_name: e.datalayer_event_name,
           aep_xdm_path: e.aep_xdm_path ?? undefined,
@@ -153,6 +154,7 @@ export async function runAuditAutoHealDeploy(
     publishEnvironment?: AdobeLaunchEmbedEnvironment
   }
 ): Promise<{ implementationId: string; configId: number }> {
+  await ensureHealInteractionMappingsLoaded()
   const deployPlatform = normalizeDeployAuditType(auditType)
 
   if (deployPlatform === "adobe_launch") {

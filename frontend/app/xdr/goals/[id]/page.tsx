@@ -222,7 +222,7 @@ const transformMetricData = (metric: any, kpiId: number) => ({
     datalayer_path: e.datalayer_path || [],
     unique_event_recording: "",
     event_scope: e.event_scope || "Global",
-    event_trigger_type: e.event_trigger_type || "Pageload",
+    event_trigger_type: e.event_trigger_type ?? "",
   })),
 });
 
@@ -894,7 +894,7 @@ const createKpiDetails = (
           event_id: e.id,
           event_name: e.name,
           event_scope: e.event_scope || "Global",
-          event_trigger_type: e.event_trigger_type || "Pageload",
+          event_trigger_type: e.event_trigger_type ?? "",
           datalayer_path: e.datalayer_path || [],
           datalayer_event_name: e.datalayer_event_name,
           aep_xdm_path: e.aep_xdm_path ?? undefined,

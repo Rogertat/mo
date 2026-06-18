@@ -73,7 +73,13 @@ import {
   type AdobeLaunchEmbedEnvironment,
 } from "@/lib/adobe-launch-setup"
 import { canAutoSelectGoalsForHeal } from "@/lib/audit-heal-goals-resolver"
-import { collectIssueTypesFromHealContext } from "@/lib/audit-heal-scenario-registry"
+import {
+  collectIssueTypesFromHealContext,
+  ensureHealInteractionMappingsLoaded,
+} from "@/lib/audit-heal-scenario-registry"
+import {
+  areHealInteractionMappingsLoaded,
+} from "@/lib/heal-interaction-config"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
 import {
@@ -651,6 +657,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     expectedEventNames: new Set(),
   })
   const [goalMetrics, setGoalMetrics] = useState<GoalMetricSpec[]>([])
+  const [healMappingsReady, setHealMappingsReady] = useState(areHealInteractionMappingsLoaded)
+  const [healMappingsError, setHealMappingsError] = useState<string | null>(null)
 
   // Real API state
   const [auditData, setAuditData] = useState<AnalyticsPresenceAudit | null>(null)
@@ -690,6 +698,37 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     () => autoHealConnectDisabledTitle(deployPlatform),
     [deployPlatform]
   )
+
+  useEffect(() => {
+    if (areHealInteractionMappingsLoaded()) {
+      setHealMappingsReady(true)
+      setHealMappingsError(null)
+      return
+    }
+
+    let cancelled = false
+    void ensureHealInteractionMappingsLoaded()
+      .then(() => {
+        if (!cancelled) {
+          setHealMappingsReady(true)
+          setHealMappingsError(null)
+        }
+      })
+      .catch((error) => {
+        if (!cancelled) {
+          setHealMappingsReady(false)
+          setHealMappingsError(
+            error instanceof Error
+              ? error.message
+              : "Failed to load heal interaction mappings for this instance."
+          )
+        }
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [])
 
   useEffect(() => {
     if (!effectiveProjectId) {
@@ -2449,6 +2488,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setHealFlowPreparing(true)
       setHealFlowError(null)
       try {
+        await ensureHealInteractionMappingsLoaded()
         if (deployPlatform === "adobe_launch") {
           const scenarioIds = Array.from(
             new Set(
@@ -3372,13 +3412,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
   }
 
-  if (loading) {
+  if (loading || !healMappingsReady) {
     return (
       <div className="p-8">
         <div className="flex items-center justify-center py-12">
         <div className="text-center max-w-md">
             <div className="mx-auto h-12 w-12 animate-spin rounded-full border-4 border-green-600 border-t-transparent"></div>
-            <p className="mt-4 text-sm text-gray-600">Loading audit results...</p>
+            <p className="mt-4 text-sm text-gray-600">
+              {loading ? "Loading audit results..." : "Loading heal configuration..."}
+            </p>
             {sessionWaitHint ? (
               <p className="mt-3 text-xs text-gray-500 leading-relaxed">{sessionWaitHint}</p>
             ) : null}
@@ -3388,14 +3430,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     )
   }
 
-  if (displayError) {
+  if (displayError || healMappingsError) {
     return (
       <div className="p-8">
         <div className="flex items-center justify-center py-12">
           <div className="text-center">
             <XCircle className="mx-auto h-12 w-12 text-red-600" />
             <p className="mt-4 text-sm font-semibold text-gray-900">Error Loading Results</p>
-            <p className="mt-2 text-sm text-gray-600">{displayError}</p>
+            <p className="mt-2 text-sm text-gray-600">{displayError || healMappingsError}</p>
             <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
           </div>
         </div>

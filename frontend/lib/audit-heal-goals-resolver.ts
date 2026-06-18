@@ -15,6 +15,7 @@ import {
 } from "@/lib/define-goals-contract"
 import {
   healRowsFromScenarioIds,
+  ensureHealInteractionMappingsLoaded,
   normalizeTriggerType,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
@@ -60,9 +61,11 @@ function relationshipMetricToSpec(
   const events = Array.isArray(metric.events) ? metric.events : []
   const eventPaths = events.flatMap((event) => readDataLayerPaths(event))
   const eventName = readDataLayerEventName(metric, ...events)
-  const triggerTypes = new Set(
-    events.map((event) => normalizeTriggerType(event.event_trigger_type))
-  )
+  const triggerTypes = new Set<string>()
+  for (const event of events) {
+    const canonical = normalizeTriggerType(event.event_trigger_type)
+    if (canonical) triggerTypes.add(canonical)
+  }
   const hasPageloadTrigger = triggerTypes.has("pageload")
 
   return {
@@ -139,7 +142,7 @@ function buildKpiDetailsForHeal(
         event_id: event.id,
         event_name: event.name,
         event_scope: event.event_scope || "Global",
-        event_trigger_type: event.event_trigger_type || "Pageload",
+        event_trigger_type: event.event_trigger_type,
         datalayer_path: event.datalayer_path || [],
         datalayer_event_name: event.datalayer_event_name,
         aep_xdm_path: event.aep_xdm_path ?? undefined,
@@ -175,6 +178,7 @@ async function buildIndustryGoalDetails(input: {
   healRows: HealScenarioRow[]
   deployAllGoals: boolean
 }) {
+  await ensureHealInteractionMappingsLoaded()
   const project = await ProjectsApi.getProjectById(input.projectId)
   const industryId = project.project_industry_id
   if (!industryId) {
@@ -309,6 +313,7 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
   rows: HealScenarioRow[]
   deployAllGoals?: boolean
 }): Promise<Record<string, unknown>> {
+  await ensureHealInteractionMappingsLoaded()
   const healRows =
     input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
 

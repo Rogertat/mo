@@ -10,6 +10,7 @@ import {
   normalizeTriggerType,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
+import { PAGELOAD_CANONICAL } from "@/lib/adobe-trigger-types"
 
 const GOALS_CONTAINER_KEYS = ["details", "project_data", "projectData"] as const
 
@@ -272,11 +273,12 @@ function readMetricTriggerTypes(events: unknown[]): {
   for (const event of events) {
     const eventRecord = asRecord(event)
     if (!eventRecord) continue
-    triggerTypes.add(normalizeTriggerType(eventRecord.event_trigger_type))
+    const canonical = normalizeTriggerType(eventRecord.event_trigger_type)
+    if (canonical) triggerTypes.add(canonical)
   }
   return {
     triggerTypes,
-    hasPageloadTrigger: triggerTypes.has("pageload"),
+    hasPageloadTrigger: triggerTypes.has(PAGELOAD_CANONICAL),
   }
 }
 

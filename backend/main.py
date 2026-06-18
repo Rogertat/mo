@@ -147,7 +147,7 @@ else:
     )
 
 try:
-    from routers import base_routes, mapping_routes, autotag_routes
+    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes
     routers_available = True
 except ImportError as e:
     print("Routers import failed: %s" % e)
@@ -685,6 +685,11 @@ async def startup_scheduler_event():
         try:
             # Always run schema bootstrap on service startup (including additive column fixes).
             create_db_and_tables()
+            from services.heal_interaction_config_service import bootstrap_heal_interaction_mappings
+
+            inserted = bootstrap_heal_interaction_mappings()
+            if inserted:
+                logger.info("Seeded %s heal interaction mapping rows", inserted)
         except Exception as e:
             logger.exception(f"Database bootstrap failed during startup: {e}")
 
@@ -873,6 +878,7 @@ if routers_available:
     app.include_router(base_routes.router)
     app.include_router(mapping_routes.router)
     app.include_router(autotag_routes.router)
+    app.include_router(heal_interaction_routes.router)
     logger.info(" Base routers included successfully")
     _agent_dbg(
         "H3",

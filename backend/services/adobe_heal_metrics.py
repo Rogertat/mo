@@ -5,14 +5,18 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional, Set
 
 from services.adobe_heal_scenario_registry import (
-    FORM_PHASE_TRIGGER_TYPES,
-    INTERACTION_TRIGGER_TYPES,
-    LAUNCH_INFRASTRUCTURE_SCENARIO_IDS,
     _path_roots_match_interaction,
     derive_interaction_type,
     derive_metric_interaction_type,
+    form_phase_trigger_types_map,
+    interaction_trigger_types_map,
     is_form_tracking_scenario_id,
+    launch_infrastructure_scenario_ids,
     parse_form_tracking_scenario,
+)
+from services.adobe_trigger_types import (
+    PAGELOAD_CANONICAL,
+    canonicalize_trigger_type,
 )
 
 EVENT_NAME_KEYS = ("datalayer_event_name", "event_datalayer_event_name")
@@ -55,8 +59,8 @@ def _read_datalayer_event_name(*nodes: Any) -> str:
     return ""
 
 
-def _normalize_trigger_type(value: Any) -> str:
-    return str(value or "Pageload").strip().lower()
+def _normalize_trigger_type(value: Any) -> Optional[str]:
+    return canonicalize_trigger_type(value)
 
 
 def _metric_events(metric: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -81,7 +85,9 @@ def build_metric_spec(
     trigger_types: Set[str] = set()
     for event in events:
         event_paths.extend(_read_data_layer_paths(event))
-        trigger_types.add(_normalize_trigger_type(event.get("event_trigger_type")))
+        canonical = _normalize_trigger_type(event.get("event_trigger_type"))
+        if canonical:
+            trigger_types.add(canonical)
 
     dimension_paths: List[str] = []
     if dimension_specs:
@@ -106,7 +112,7 @@ def build_metric_spec(
         "event_name": event_name,
         "event_paths": event_paths + dimension_paths,
         "trigger_types": trigger_types,
-        "has_pageload_trigger": "pageload" in trigger_types,
+        "has_pageload_trigger": PAGELOAD_CANONICAL in trigger_types,
         "metric": metric,
     }
 
@@ -159,7 +165,7 @@ def list_metric_specs_from_goals(goals: List[Any]) -> List[Dict[str, Any]]:
 
 
 def _metric_matches_form_phase(spec: Dict[str, Any], phase_key: str) -> bool:
-    allowed = FORM_PHASE_TRIGGER_TYPES.get(phase_key)
+    allowed = form_phase_trigger_types_map().get(phase_key)
     if not allowed:
         return True
     return bool(spec.get("trigger_types") and spec["trigger_types"].intersection(allowed))
@@ -171,7 +177,7 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
     if not scenario_id:
         return False
 
-    if scenario_id in LAUNCH_INFRASTRUCTURE_SCENARIO_IDS:
+    if scenario_id in launch_infrastructure_scenario_ids():
         return bool(spec.get("has_pageload_trigger"))
 
     if is_form_tracking_scenario_id(scenario_id):
@@ -189,7 +195,7 @@ def heal_row_matches_metric(spec: Dict[str, Any], row: Dict[str, Any]) -> bool:
     if roots and _path_roots_match_interaction(roots, interaction):
         return True
 
-    allowed_triggers = INTERACTION_TRIGGER_TYPES.get(interaction, set())
+    allowed_triggers = interaction_trigger_types_map().get(interaction, set())
     if not allowed_triggers:
         return False
     trigger_types = spec.get("trigger_types") or set()
