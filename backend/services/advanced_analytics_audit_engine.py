@@ -267,6 +267,8 @@ class AdvancedAnalyticsAuditEngine:
         self.owns_browser = shared_browser is None  # Flag to track if we need to close browser
         # GA4 hit storage per page
         self.ga4_hits: List[Dict[str, Any]] = []
+        self._page_load_ga4_hits: List[Dict[str, Any]] = []
+        self._ga4_collect_request_seq: int = 0
         # GTM network evidence per page
         self.gtm_script_requests: List[str] = []
         self.gtm_script_loaded: bool = False
@@ -329,11 +331,40 @@ class AdvancedAnalyticsAuditEngine:
         h = (host or "").lower()
         # Normalize path a bit (some stacks may include trailing slashes)
         p = (path or "").rstrip("/") or "/"
+        # Google Ads / Floodlight CCM beacons use /ccm/collect (also en=page_view) — not GA4.
+        if p == "/ccm/collect" or p.startswith("/ccm/"):
+            return False
         if p not in GA4_PATHS:
             return False
         if h in GA4_HOSTS_EXACT:
             return True
         return any(h.endswith(suf) for suf in GA4_HOST_SUFFIXES)
+
+    @staticmethod
+    def _merge_ga4_post_body_into_query(qs: Dict[str, Any], qs_body: Dict[str, Any]) -> None:
+        """
+        Merge a GA4 POST body into query params.
+
+        GA4 POST /g/collect often puts metadata (tid, dl, v) in the query string and
+        event fields (en, ep.*) in the body. Extending both `en` lists duplicates events.
+        """
+        body_en = qs_body.get("en")
+
+        for k, v in qs_body.items():
+            if k == "en":
+                continue
+            if k.startswith("ep."):
+                qs[k] = v if isinstance(v, list) else [v]
+                continue
+            if k not in qs:
+                qs[k] = v if isinstance(v, list) else [v]
+            elif isinstance(v, list):
+                qs.setdefault(k, []).extend(v)
+            else:
+                qs.setdefault(k, []).append(v)  # type: ignore[arg-type]
+
+        if body_en is not None:
+            qs["en"] = body_en if isinstance(body_en, list) else [body_en]
 
     def _parse_ga4_collect_events(
         self,
@@ -436,11 +467,7 @@ class AdvancedAnalyticsAuditEngine:
 
                 try:
                     qs_body = parse_qs(body)
-                    for k, v in qs_body.items():
-                        if isinstance(v, list):
-                            qs.setdefault(k, []).extend(v)
-                        else:
-                            qs.setdefault(k, []).append(v)  # type: ignore[arg-type]
+                    self._merge_ga4_post_body_into_query(qs, qs_body)
                 except Exception:
                     pass
 
@@ -500,6 +527,57 @@ class AdvancedAnalyticsAuditEngine:
             return out
         except Exception:
             return []
+
+    def _append_ga4_collect_events(
+        self,
+        *,
+        request_url: str,
+        query: str,
+        post_data: str,
+        fallback_url: str,
+    ) -> None:
+        """Parse one GA4 /g/collect network request and append events with a shared request id."""
+        events = self._parse_ga4_collect_events(
+            query=query,
+            post_data=post_data,
+            fallback_url=fallback_url,
+        )
+        if not events:
+            return
+        self._ga4_collect_request_seq += 1
+        request_id = self._ga4_collect_request_seq
+        for event in events:
+            event["collectRequestId"] = request_id
+            event["collectUrl"] = request_url
+        self.ga4_hits.extend(events)
+
+    @staticmethod
+    def _duplicate_ga4_collect_evidence(
+        events_for_page: List[Dict[str, Any]],
+        current_url: str,
+    ) -> List[str]:
+        """
+        Flag duplicates only when the same event fires from more than one distinct
+        GA4 /g/collect HTTP request (not batched events in one request, not Ads /ccm/collect).
+        """
+        request_ids_by_key: Dict[Tuple[str, str], set] = {}
+        for event in events_for_page:
+            key = (event.get("eventName", ""), event.get("measurementId", ""))
+            request_id = event.get("collectRequestId")
+            bucket = request_ids_by_key.setdefault(key, set())
+            if request_id is not None:
+                bucket.add(request_id)
+            else:
+                bucket.add(f"legacy:{id(event)}")
+
+        dup_evidence: List[str] = []
+        for (name, mid), request_ids in request_ids_by_key.items():
+            if len(request_ids) > 1:
+                dup_evidence.append(
+                    f'Duplicate GA4 event "{name}" ({mid}) on {current_url} - '
+                    f"g/collect requests={len(request_ids)}"
+                )
+        return dup_evidence
 
     def _normalize_url_for_cta_dr_match(self, u: str) -> str:
         """Normalize URL for comparing dl/dr/origin (scheme, www, trailing slash, no query)."""
@@ -660,10 +738,15 @@ class AdvancedAnalyticsAuditEngine:
             if self.audit_type == "gtm":
                 # Reset GA4 and console state for this run
                 self.ga4_hits = []
+                self._page_load_ga4_hits = []
+                self._ga4_collect_request_seq = 0
                 self.gtm_script_requests = []
                 self.gtm_script_loaded = False
                 self.gtm_console_issues = []
                 await self._collect_ga4_hits_only(url)
+                # Snapshot initial navigation hits only — scroll analysis reloads the page
+                # and would otherwise produce a second page_view on the same URL.
+                self._page_load_ga4_hits = list(self.ga4_hits)
                 # Validate GTM presence/runtime immediately after initial page load.
                 # Later interaction phases may alter page context and cause false negatives.
                 tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
@@ -1171,13 +1254,12 @@ class AdvancedAnalyticsAuditEngine:
                     except Exception:
                         post_data = ""
 
-                    events = self._parse_ga4_collect_events(
+                    self._append_ga4_collect_events(
+                        request_url=url_str,
                         query=parsed.query,
                         post_data=post_data,
                         fallback_url=url,
                     )
-                    if events:
-                        self.ga4_hits.extend(events)
             except Exception:
                 pass
 
@@ -1221,15 +1303,8 @@ class AdvancedAnalyticsAuditEngine:
                 self.page.on("request", handle_request)
                 self._ga4_request_listener_attached = True
             except Exception:
-                # Best-effort capture: continue if listener attach fails
                 self.page.on("request", handle_request)
                 self._ga4_request_listener_attached = True
-        else:
-            # Ensure at least page is also listening in case context listener isn't supported
-            try:
-                self.page.on("request", handle_request)
-            except Exception:
-                pass
         self.page.on("console", handle_console)
 
         # Record GTM/GA4 "queued" events even when GA/GTM loads late.
@@ -3713,13 +3788,12 @@ class AdvancedAnalyticsAuditEngine:
                     except Exception:
                         post_data = ""
 
-                    events = self._parse_ga4_collect_events(
+                    self._append_ga4_collect_events(
+                        request_url=url_str,
                         query=parsed.query,
                         post_data=post_data,
                         fallback_url=url,
                     )
-                    if events:
-                        self.ga4_hits.extend(events)
             except Exception:
                 # GA4 parsing is best-effort; ignore failures
                 pass
@@ -4284,15 +4358,18 @@ class AdvancedAnalyticsAuditEngine:
             ),
         })
 
-        # duplicate events
-        dup_evidence: List[str] = []
-        counts: Dict[Tuple[str, str], int] = {}
-        for e in events_for_page:
-            key = (e.get("eventName", ""), e.get("measurementId", ""))
-            counts[key] = counts.get(key, 0) + e.get("count", 1)
-        for (name, mid), c in counts.items():
-            if c > 1:
-                dup_evidence.append(f'Duplicate GA4 event "{name}" ({mid}) on {current_url} - count={c}')
+        # duplicate events — use initial page-load /g/collect requests only (scroll reload excluded)
+        dup_source = getattr(self, "_page_load_ga4_hits", None) or ga4_events
+        page_load_events_for_page: List[Dict[str, Any]] = []
+        for e in dup_source:
+            page_url = e.get("pageUrl") or current_url
+            if _normalize(page_url) == normalized_current:
+                page_load_events_for_page.append(e)
+
+        dup_evidence = self._duplicate_ga4_collect_evidence(
+            page_load_events_for_page,
+            current_url,
+        )
         if dup_evidence:
             scenarios.append({
                 "scenario_id": "ga4_duplicate_events",
