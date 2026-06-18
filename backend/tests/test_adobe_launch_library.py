@@ -609,6 +609,8 @@ def test_prepare_launch_resources_for_library_bumps_environment_upstream_extensi
         return []
 
     async def fake_revise(_token, _creds, resource_type, resource_id):
+        if str(resource_id).endswith("_REV1"):
+            return str(resource_id)
         return f"{resource_id}_REV1"
 
     async def fake_components(_token, _creds, _rule_id):
@@ -636,6 +638,7 @@ def test_prepare_launch_resources_for_library_bumps_environment_upstream_extensi
     service.get_launch_resource = fake_get  # type: ignore[method-assign]
     service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
     service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
+    service.revise_launch_resource_for_co_publish = fake_revise  # type: ignore[method-assign]
     service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
     service.launch_extension_revision_is_environment_upstream = fake_env_upstream  # type: ignore[method-assign]
     service._ensure_launch_extension_dirty_for_bump = fake_ensure_dirty  # type: ignore[method-assign]
@@ -729,8 +732,14 @@ def test_schedule_launch_extension_omits_captured_environment_upstream_with_depe
     async def fake_env_upstream(_token, _creds, revision_id, environment_id, **kwargs):
         return revision_id == "EX_REV1"
 
+    async def fake_co_publish_bump(_token, _creds, head_id, revision_id, **kwargs):
+        assert head_id == "EX_HEAD"
+        assert revision_id == "EX_REV1"
+        return "EX_REV2"
+
     service._resolve_latest_launch_extension_revision = fake_resolve  # type: ignore[method-assign]
     service.launch_extension_revision_is_environment_upstream = fake_env_upstream  # type: ignore[method-assign]
+    service._schedule_extension_revision_for_co_publish = fake_co_publish_bump  # type: ignore[method-assign]
 
     scheduled = asyncio.run(
         service.schedule_launch_extension_revision_for_library(
@@ -742,7 +751,7 @@ def test_schedule_launch_extension_omits_captured_environment_upstream_with_depe
             co_publish_with_dependent_revisions=True,
         )
     )
-    assert scheduled == ""
+    assert scheduled == "EX_REV2"
 
 
 def test_schedule_launch_extension_raises_when_co_publish_bump_unavailable():
@@ -1003,7 +1012,7 @@ def test_add_resources_to_launch_library_skips_resources_already_present():
     assert posted == [{"data": [{"id": "EX_NEW", "type": "extensions"}]}]
 
 
-def test_prepare_launch_resources_for_library_skips_published_upstream_extensions_required_by_revised_rules():
+def test_prepare_launch_resources_for_library_bumps_published_upstream_extensions_for_co_publish():
     service = AutotagService()
     credentials = AdobeCredentials(
         client_secret="secret",
@@ -1107,6 +1116,8 @@ def test_prepare_launch_resources_for_library_skips_published_upstream_extension
 
     async def fake_revise(_token, _creds, resource_type, resource_id):
         revised.append((resource_type, resource_id))
+        if str(resource_id).endswith("_REV1"):
+            return str(resource_id)
         return f"{resource_id}_REV1"
 
     async def fake_resolve_revision(_token, _creds, resource_type, resource_id):
@@ -1122,12 +1133,19 @@ def test_prepare_launch_resources_for_library_skips_published_upstream_extension
             }
         ]
 
+    async def fake_co_publish_bump(_token, _creds, head_id, revision_id, **kwargs):
+        if head_id == "EX_UPSTREAM":
+            return "EX_UPSTREAM_REV2"
+        return revision_id
+
     service._launch_resource_working_copy = fake_working_copy  # type: ignore[method-assign]
     service.get_launch_resource = fake_get  # type: ignore[method-assign]
     service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
     service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
+    service.revise_launch_resource_for_co_publish = fake_revise  # type: ignore[method-assign]
     service.resolve_launch_library_revision_id = fake_resolve_revision  # type: ignore[method-assign]
     service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
+    service._schedule_extension_revision_for_co_publish = fake_co_publish_bump  # type: ignore[method-assign]
 
     prepared = asyncio.run(
         service.prepare_launch_resources_for_library(
@@ -1143,9 +1161,10 @@ def test_prepare_launch_resources_for_library_skips_published_upstream_extension
     assert prepared == {
         "rules": ["RL1_REV1"],
         "data_elements": ["DE1_REV1"],
-        "extensions": [],
+        "extensions": ["EX_UPSTREAM_REV2"],
     }
-    assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
+    assert ("rules", "RL1") in revised
+    assert ("data_elements", "DE1") in revised
 
 
 def test_prepare_launch_resources_for_library_includes_reset_head_extension_revision_required_by_rules():
@@ -1244,6 +1263,8 @@ def test_prepare_launch_resources_for_library_includes_reset_head_extension_revi
 
     async def fake_revise(_token, _creds, resource_type, resource_id):
         revised.append((resource_type, resource_id))
+        if str(resource_id).endswith("_REV1"):
+            return str(resource_id)
         return f"{resource_id}_REV1"
 
     async def fake_resolve_revision(_token, _creds, resource_type, resource_id):
@@ -1263,6 +1284,7 @@ def test_prepare_launch_resources_for_library_includes_reset_head_extension_revi
     service.get_launch_resource = fake_get  # type: ignore[method-assign]
     service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
     service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
+    service.revise_launch_resource_for_co_publish = fake_revise  # type: ignore[method-assign]
     service.resolve_launch_library_revision_id = fake_resolve_revision  # type: ignore[method-assign]
     service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
 
@@ -1278,7 +1300,8 @@ def test_prepare_launch_resources_for_library_includes_reset_head_extension_revi
         "data_elements": ["DE1_REV1"],
         "extensions": ["EX_RESET_HEAD_REV1"],
     }
-    assert revised == [("rules", "RL1"), ("data_elements", "DE1")]
+    assert ("rules", "RL1") in revised
+    assert ("data_elements", "DE1") in revised
 
 
 def test_prepare_launch_resources_for_library_includes_extension_with_pending_changes():
@@ -1323,6 +1346,8 @@ def test_prepare_launch_resources_for_library_includes_extension_with_pending_ch
         return []
 
     async def fake_revise(_token, _creds, resource_type, resource_id):
+        if str(resource_id).endswith("_REV1"):
+            return str(resource_id)
         return f"{resource_id}_REV1"
 
     async def fake_resolve_revision(_token, _creds, resource_type, resource_id):
@@ -1342,6 +1367,7 @@ def test_prepare_launch_resources_for_library_includes_extension_with_pending_ch
     service.get_launch_resource = fake_get  # type: ignore[method-assign]
     service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
     service.revise_launch_resource = fake_revise  # type: ignore[method-assign]
+    service.revise_launch_resource_for_co_publish = fake_revise  # type: ignore[method-assign]
     service.resolve_launch_library_revision_id = fake_resolve_revision  # type: ignore[method-assign]
     service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
 
@@ -1420,7 +1446,7 @@ def test_validate_prepared_launch_library_resources_raises_when_extension_missin
     assert "not scheduled for library publish" in str(exc_info.value.detail)
 
 
-def test_validate_prepared_launch_library_resources_allows_published_upstream_extension_omit():
+def test_validate_prepared_launch_library_resources_requires_co_publish_extension_revision():
     service = AutotagService()
     credentials = AdobeCredentials(
         client_secret="secret",
@@ -1462,23 +1488,22 @@ def test_validate_prepared_launch_library_resources_allows_published_upstream_ex
             }
         ]
 
-    async def fake_list_revisions(_token, _creds, resource_type, resource_id):
-        return [
-            {
-                "id": resource_id,
-                "attributes": {"dirty": False, "revision_number": 1, "published": True},
-            }
-        ]
+    async def fake_schedule(_token, _creds, extension_ref, **kwargs):
+        return "EX_ANALYTICS_REV2"
 
     service.get_launch_resource = fake_get  # type: ignore[method-assign]
     service.list_launch_rule_components = fake_components  # type: ignore[method-assign]
-    service.list_launch_resource_revisions = fake_list_revisions  # type: ignore[method-assign]
+    service.schedule_launch_extension_revision_for_library = fake_schedule  # type: ignore[method-assign]
 
     asyncio.run(
         service.validate_prepared_launch_library_resources(
             "token",
             credentials,
-            {"rules": ["RL1"], "data_elements": [], "extensions": []},
+            {
+                "rules": ["RL1"],
+                "data_elements": [],
+                "extensions": ["EX_ANALYTICS_REV2"],
+            },
         )
     )
 
