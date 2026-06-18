@@ -13,8 +13,8 @@ describe("isImplementationDeployComplete", () => {
       total_steps: 7,
       implementation_finalized: true,
       steps: [
-        { id: "auth", name: "Authentication", description: "", status: "completed" },
-        { id: "library_build", name: "Library Build", description: "", status: "completed" },
+        { id: "auth", name: "Authentication", description: "", status: "completed", started_at: "2024-03-10T10:00:00Z", completed_at: "2024-03-10T10:01:00Z" },
+        { id: "library_build", name: "Library Build", description: "", status: "completed", started_at: "2024-03-10T10:01:00Z", completed_at: "2024-03-10T10:05:00Z" },
       ],
       started_at: null,
       completed_at: null,
@@ -33,8 +33,8 @@ describe("isImplementationDeployComplete", () => {
       total_steps: 7,
       implementation_finalized: false,
       steps: [
-        { id: "auth", name: "Authentication", description: "", status: "completed" },
-        { id: "library_build", name: "Library Build", description: "", status: "pending" },
+        { id: "auth", name: "Authentication", description: "", status: "completed", started_at: "2024-03-10T10:00:00Z", completed_at: "2024-03-10T10:01:00Z" },
+        { id: "library_build", name: "Library Build", description: "", status: "pending", started_at: null, completed_at: null },
       ],
       started_at: null,
       completed_at: null,
