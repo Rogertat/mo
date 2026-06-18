@@ -922,13 +922,17 @@ class ComprehensiveAuditService:
                 failed_scenarios_calc = len([s for s in all_scenario_results if s.get('status') == 'FAIL'])
                 warning_scenarios_calc = len([s for s in all_scenario_results if s.get('status') == 'WARN'])
 
-                health_score_calc = int((passed_scenarios_calc / total_scenarios_calc) * 100) if total_scenarios_calc > 0 else 0
-                if health_score_calc >= 80:
-                    overall_status_calc = "PASS"
-                elif health_score_calc >= 60:
-                    overall_status_calc = "WARN"
-                else:
-                    overall_status_calc = "FAIL"
+                from services.audit_weighted_scoring import (
+                    calculate_weighted_health_score,
+                    category_scores_to_percentage_map,
+                    overall_status_from_weighted_score,
+                )
+
+                weighted_score_result = calculate_weighted_health_score(all_scenario_results)
+                health_score_calc = int(weighted_score_result.get("health_score", 0))
+                category_breakdown_calc = weighted_score_result.get("category_scores") or {}
+                category_scores_calc = category_scores_to_percentage_map(category_breakdown_calc)
+                overall_status_calc = overall_status_from_weighted_score(health_score_calc)
 
                 failed_url_set = {f.get("url", "") for f in failed_urls if f.get("url")}
                 requested_urls = list(urls_to_process)
@@ -944,6 +948,7 @@ class ComprehensiveAuditService:
                     "passed_scenarios": passed_scenarios_calc,
                     "failed_scenarios": failed_scenarios_calc,
                     "warning_scenarios": warning_scenarios_calc,
+                    "category_scores": category_scores_calc,
                 }
                 # Persist issue count aligned with Audit UI / Excel Summary (category-based, not raw rows)
                 evidence_summary_calc["total_issues_found"] = count_ui_aligned_total_issues(
@@ -973,6 +978,7 @@ class ComprehensiveAuditService:
                     "failed_urls": [f.get("url") for f in failed_urls if f.get("url")],
                     "per_url_details": all_technical_details,
                     "scenario_url_mapping": scenario_url_mapping,  # Map scenarios to their source URLs
+                    "category_breakdown": category_breakdown_calc,
                     # Persist audit_type so exports can filter by platform (launch / aep_websdk / gtm)
                     "audit_type": audit_type_normalized,
                 }
@@ -1473,7 +1479,19 @@ class ComprehensiveAuditService:
                 passed_s = len([s for s in persisted if s.status == "PASS"])
                 failed_s = len([s for s in persisted if s.status == "FAIL"])
                 warning_s = len([s for s in persisted if s.status == "WARN"])
-                health = int((passed_s / total_s) * 100) if total_s > 0 else 0
+                from services.audit_weighted_scoring import (
+                    calculate_weighted_health_score,
+                    category_scores_to_percentage_map,
+                    scenarios_dicts_from_db_rows,
+                )
+
+                scenario_dicts = scenarios_dicts_from_db_rows(persisted)
+                weighted_live = calculate_weighted_health_score(scenario_dicts)
+                health = int(weighted_live.get("health_score", 0))
+                category_breakdown_live = weighted_live.get("category_scores") or {}
+                category_scores_live = category_scores_to_percentage_map(
+                    category_breakdown_live
+                )
                 completed_pages = len({s.source_url for s in persisted if s.source_url})
 
                 audit.health_score = health
@@ -1493,6 +1511,7 @@ class ComprehensiveAuditService:
                     "passed_scenarios": passed_s,
                     "failed_scenarios": failed_s,
                     "warning_scenarios": warning_s,
+                    "category_scores": category_scores_live,
                     "live_partial": True,
                     "completed_urls": completed_pages,
                     "total_urls": total_urls,
@@ -1500,6 +1519,7 @@ class ComprehensiveAuditService:
                 audit.evidence_summary = live_es
 
                 live_td = dict(audit.technical_details or {})
+                live_td["category_breakdown"] = category_breakdown_live
                 live_td["live_partial"] = True
                 live_td["multi_url_analysis"] = total_urls > 1
                 if audit_type:

@@ -144,7 +144,7 @@ import {
   applyAdobeHealVerificationToAuditView,
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
-import { extractCategoryScoresFromAudit, formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
+import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
 import {
   autoHealConnectDisabledTitle,
   deployConnectBannerText,
@@ -2760,7 +2760,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         scenarioIds: payload.batch.scenarioIds,
         platform: "adobe_launch",
         beforeSnapshots: payload.batch.beforeSnapshots,
-        beforeHealthScore: auditData?.health_score,
       })
       void getAutotagByProject(pid)
         .then((res) => setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res)))
@@ -2769,14 +2768,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       lastHealDeployRef.current = null
       setHealVerifyError(null)
       setHealScoreDeltaBanner(null)
+      if (!auditData?.id) {
+        setHealVerifyError(
+          "Original audit id is required to calculate heal score impact."
+        )
+        return
+      }
       setHealVerifyRunning(true)
-      const beforeCategoryScores = extractCategoryScoresFromAudit(auditData)
       void runAdobePostHealVerification({
         projectId: pid,
+        originalAuditId: auditData.id,
         rowKeys: payload.batch.rowKeys,
         beforeSnapshots: payload.batch.beforeSnapshots || {},
-        beforeHealthScore: auditData?.health_score,
-        beforeCategoryScores,
         auditDepth:
           (auditData?.technical_details as { audit_depth?: string } | undefined)
             ?.audit_depth || "single",
@@ -2804,24 +2807,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               audit: auditData,
               scenarios,
               rowResults: summary.rowResults,
+              beforeHealthScore: summary.beforeHealthScore,
               afterHealthScore: summary.afterHealthScore,
               afterCategoryScores: summary.afterCategoryScores,
+              scoreDelta: summary.scoreDelta,
             })
             setAuditData(patched.audit)
             setScenarios(patched.scenarios)
           }
           try {
-            await persistAdobeHealVerification({
+            const persisted = await persistAdobeHealVerification({
               projectId: pid,
               configId: payload.result.configId,
               implementationId: payload.result.implementationId,
+              originalAuditId: auditData.id,
               verificationAuditId: summary.verificationAuditId,
               beforeHealthScore: summary.beforeHealthScore,
               afterHealthScore: summary.afterHealthScore,
               scoreDelta: summary.scoreDelta,
+              beforeCategoryScores: summary.beforeCategoryScores,
+              afterCategoryScores: summary.afterCategoryScores,
+              scenarioCount: summary.scenarioCount,
               rowResults: Object.entries(summary.rowResults).map(([storageKey, result]) => ({
                 storage_key: storageKey,
                 scenario_id: result.scenarioId,
+                source_url: result.url,
+                url: result.url,
                 category: result.category,
                 before_status: result.beforeStatus,
                 after_status: result.afterStatus,
@@ -2834,6 +2845,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 category_score_delta: result.categoryScoreDelta,
               })),
             })
+            if (persisted.originalAuditUpdated && auditData.id) {
+              const refreshed = await AuditApiService.getAuditById(auditData.id)
+              const refreshedScenarios = await AuditApiService.getAuditScenarios(
+                auditData.id
+              )
+              setAuditData(refreshed)
+              setScenarios(refreshedScenarios)
+            }
           } catch {
             // Local heal records already hold verification; backend sync is best-effort.
           }

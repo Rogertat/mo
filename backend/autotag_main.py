@@ -56,8 +56,6 @@ from services.adobe_launch_integrity import (
     validate_report_suites_required_for_analytics_heal,
 )
 
-# Configure logging
-logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 app = FastAPI(
@@ -7175,7 +7173,11 @@ register_exception_handlers(app)
 if __name__ == "__main__":
     import uvicorn
     import os
-    
+
+    from logging_config import setup_application_logging
+
+    setup_application_logging()
+
     # Get port from environment variable
     PORT = int(os.getenv('PORT', '8000'))
     

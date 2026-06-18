@@ -3,6 +3,7 @@ import {
   buildBeforeSnapshotsFromHealRows,
   buildHealVerificationResults,
   deriveVerificationStatus,
+  enrichHealVerificationWithImpact,
   findScenarioStatusOnUrl,
   urlsFromHealRowKeys,
 } from "../../lib/audit-adobe-heal-verify"
@@ -63,11 +64,11 @@ describe("audit-adobe-heal-verify", () => {
           recommendation: "",
         },
       ],
-      afterHealthScore: 71,
     })
     const key = "https://example.com/apply::Form::form_tracking_1_formStart::0"
     expect(results[key]?.verificationStatus).toBe("verified")
     expect(results[key]?.afterStatus).toBe("PASS")
+    expect(results[key]?.beforeHealthScore).toBeUndefined()
     expect(findScenarioStatusOnUrl(
       [
         {
@@ -84,6 +85,105 @@ describe("audit-adobe-heal-verify", () => {
       "https://example.com/apply",
       "form_tracking_1_formStart"
     )).toBe("PASS")
+  })
+
+  it("enriches verification results with patched audit impact scores", () => {
+    const results = buildHealVerificationResults({
+      beforeSnapshots: {
+        key: {
+          scenarioId: "form_tracking_1_formStart",
+          status: "FAIL",
+          url: "https://example.com/apply",
+          category: "Form & Engagement Tracking Audit",
+        },
+      },
+      scenarios: [
+        {
+          id: 1,
+          scenario_id: "form_tracking_1_formStart",
+          scenario_title: "Form start",
+          status: "PASS",
+          source_url: "https://example.com/apply",
+          evidence: [],
+          details: "",
+          recommendation: "",
+        },
+      ],
+    })
+    const enriched = enrichHealVerificationWithImpact(results, {
+      beforeHealthScore: 52,
+      afterHealthScore: 71,
+      scoreDelta: 19,
+      beforeCategoryScores: { "Form & Engagement Tracking Audit": 40 },
+      afterCategoryScores: { "Form & Engagement Tracking Audit": 58 },
+    })
+    expect(enriched.key?.beforeHealthScore).toBe(52)
+    expect(enriched.key?.afterHealthScore).toBe(71)
+    expect(enriched.key?.scoreDelta).toBe(19)
+  })
+
+  it("patches audit view only for verified rows", () => {
+    const patched = applyAdobeHealVerificationToAuditView({
+      audit: {
+        id: 1,
+        audit_session_id: "s1",
+        url: "https://example.com",
+        overall_status: "COMPLETED",
+        health_score: 52,
+        total_scenarios: 2,
+        passed_scenarios: 0,
+        failed_scenarios: 2,
+        warning_scenarios: 0,
+        created_date: "2026-06-12",
+        recommendations: [],
+      },
+      scenarios: [
+        {
+          id: 1,
+          scenario_id: "form_tracking_1_formStart",
+          scenario_title: "Form start",
+          status: "FAIL",
+          source_url: "https://example.com/apply",
+          evidence: [],
+          details: "",
+          recommendation: "",
+        },
+        {
+          id: 2,
+          scenario_id: "button_click_tracking",
+          scenario_title: "Button click",
+          status: "FAIL",
+          source_url: "https://example.com/apply",
+          evidence: [],
+          details: "",
+          recommendation: "",
+        },
+      ],
+      rowResults: {
+        verified: {
+          scenarioId: "form_tracking_1_formStart",
+          url: "https://example.com/apply",
+          beforeStatus: "FAIL",
+          afterStatus: "PASS",
+          verificationStatus: "verified",
+        },
+        failed: {
+          scenarioId: "button_click_tracking",
+          url: "https://example.com/apply",
+          beforeStatus: "FAIL",
+          afterStatus: "FAIL",
+          verificationStatus: "failed",
+        },
+      },
+      afterHealthScore: 71,
+      afterCategoryScores: {
+        "Form & Engagement Tracking Audit": 58,
+      },
+    })
+
+    expect(patched.audit.health_score).toBe(71)
+    expect(patched.scenarios[0]?.status).toBe("PASS")
+    expect(patched.scenarios[1]?.status).toBe("FAIL")
   })
 
   it("patches audit view with post-heal score and scenario status", () => {

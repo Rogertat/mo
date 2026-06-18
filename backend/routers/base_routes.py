@@ -4518,22 +4518,40 @@ def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(ge
     if audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
     
-    # Convert to response model - normalize recommendations like the ID endpoint does
+    return _analytics_presence_audit_response(db, audit)
+
+def _analytics_presence_audit_response(
+    db: Session,
+    audit,
+) -> AnalyticsPresenceAudit:
+    """Build API audit payload with PRD weighted scores derived from scenario rows."""
+    from sqlmodel import select
+    from models import AnalyticsPresenceScenarioDB
+    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+
+    scenario_rows = list(
+        db.exec(
+            select(AnalyticsPresenceScenarioDB).where(
+                AnalyticsPresenceScenarioDB.audit_id == audit.id
+            )
+        ).all()
+    )
+    snapshot = build_weighted_audit_snapshot(audit, scenario_rows)
     return AnalyticsPresenceAudit(
         id=audit.id,
         project_id=audit.project_id,
         url=audit.url,
         audit_session_id=audit.audit_session_id,
-        overall_status=audit.overall_status,
-        health_score=audit.health_score,
-        total_scenarios=audit.total_scenarios,
-        passed_scenarios=audit.passed_scenarios,
-        failed_scenarios=audit.failed_scenarios,
-        warning_scenarios=audit.warning_scenarios,
-        evidence_summary=audit.evidence_summary or {},
-        recommendations=audit.recommendations or [],  # Normalize: ensure it's always an array
-        technical_details=audit.technical_details or {},
-        created_date=audit.created_date.isoformat()
+        overall_status=snapshot["overall_status"],
+        health_score=snapshot["health_score"],
+        total_scenarios=snapshot["total_scenarios"],
+        passed_scenarios=snapshot["passed_scenarios"],
+        failed_scenarios=snapshot["failed_scenarios"],
+        warning_scenarios=snapshot["warning_scenarios"],
+        evidence_summary=snapshot["evidence_summary"],
+        recommendations=audit.recommendations or [],
+        technical_details=snapshot["technical_details"],
+        created_date=audit.created_date.isoformat(),
     )
 
 @router.get("/api/analytics-presence-audit/by-id/{audit_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
@@ -4548,24 +4566,7 @@ def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_
     if audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
     
-    # Convert to response model - only use fields that exist in the database model
-    # Handle missing fields gracefully by providing defaults
-    return AnalyticsPresenceAudit(
-        id=audit.id,
-        project_id=audit.project_id,
-        url=audit.url,
-        audit_session_id=audit.audit_session_id,
-        overall_status=audit.overall_status,
-        health_score=audit.health_score,
-        total_scenarios=audit.total_scenarios,
-        passed_scenarios=audit.passed_scenarios,
-        failed_scenarios=audit.failed_scenarios,
-        warning_scenarios=audit.warning_scenarios,
-        evidence_summary=audit.evidence_summary or {},
-        recommendations=audit.recommendations or [],
-        technical_details=audit.technical_details or {},
-        created_date=audit.created_date.isoformat()
-    )
+    return _analytics_presence_audit_response(db, audit)
 
 @router.get("/api/analytics-presence-audit", response_model=List[AnalyticsPresenceAudit], tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audits(

@@ -583,6 +583,16 @@ export function mergeHealRecordsFromBackend(
         ? (historyItem.scenario_ids as unknown[]).map((value) => String(value))
         : []
     const verification = (manifest.verification || {}) as Record<string, unknown>
+    const verificationBeforeCategoryScores =
+      verification.before_category_scores &&
+      typeof verification.before_category_scores === "object"
+        ? (verification.before_category_scores as Record<string, number>)
+        : undefined
+    const verificationAfterCategoryScores =
+      verification.after_category_scores &&
+      typeof verification.after_category_scores === "object"
+        ? (verification.after_category_scores as Record<string, number>)
+        : undefined
     const rowResults = Array.isArray(verification.row_results)
       ? (verification.row_results as Array<Record<string, unknown>>)
       : []
@@ -599,6 +609,7 @@ export function mergeHealRecordsFromBackend(
       const healedActor = isAdminActor({ email: actorEmail, role: actorRole })
         ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
         : { userEmail: actorEmail, userRole: actorRole }
+      const rowCategory = rowResult?.category ? String(rowResult.category) : ""
       const events: HealStatusEvent[] = [
         ...(prior?.history || []),
         {
@@ -630,11 +641,15 @@ export function mergeHealRecordsFromBackend(
           beforeCategoryScore:
             typeof rowResult?.before_category_score === "number"
               ? (rowResult.before_category_score as number)
-              : undefined,
+              : rowCategory && verificationBeforeCategoryScores?.[rowCategory] != null
+                ? verificationBeforeCategoryScores[rowCategory]
+                : undefined,
           afterCategoryScore:
             typeof rowResult?.after_category_score === "number"
               ? (rowResult.after_category_score as number)
-              : undefined,
+              : rowCategory && verificationAfterCategoryScores?.[rowCategory] != null
+                ? verificationAfterCategoryScores[rowCategory]
+                : undefined,
           categoryScoreDelta:
             typeof rowResult?.category_score_delta === "number"
               ? (rowResult.category_score_delta as number)
@@ -698,11 +713,15 @@ export function mergeHealRecordsFromBackend(
         beforeCategoryScore:
           typeof rowResult?.before_category_score === "number"
             ? (rowResult.before_category_score as number)
-            : prior?.beforeCategoryScore,
+            : rowCategory && verificationBeforeCategoryScores?.[rowCategory] != null
+              ? verificationBeforeCategoryScores[rowCategory]
+              : prior?.beforeCategoryScore,
         afterCategoryScore:
           typeof rowResult?.after_category_score === "number"
             ? (rowResult.after_category_score as number)
-            : prior?.afterCategoryScore,
+            : rowCategory && verificationAfterCategoryScores?.[rowCategory] != null
+              ? verificationAfterCategoryScores[rowCategory]
+              : prior?.afterCategoryScore,
         categoryScoreDelta:
           typeof rowResult?.category_score_delta === "number"
             ? (rowResult.category_score_delta as number)

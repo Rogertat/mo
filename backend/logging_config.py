@@ -1,8 +1,41 @@
 import logging
 import logging.handlers
+import os
 from pathlib import Path
 from datetime import datetime
 import json
+
+# Set ENABLE_LOGS=true to emit logs to console and a per-run text file (default: false).
+_ENABLE_LOGS_VALUES = frozenset({"true", "1", "yes"})
+
+_current_run_log_path: Path | None = None
+
+
+def is_logs_enabled() -> bool:
+    """Return True when ENABLE_LOGS is set to a truthy value."""
+    return os.getenv("ENABLE_LOGS", "false").strip().lower() in _ENABLE_LOGS_VALUES
+
+
+def get_current_run_log_path() -> Path | None:
+    """Return the text log file path for the current process, if logging is enabled."""
+    return _current_run_log_path
+
+
+def _generate_run_log_path(logs_dir: Path, prefix: str = "application") -> Path:
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+    return logs_dir / f"{prefix}_{timestamp}.log"
+
+
+def _clear_root_handlers(root_logger: logging.Logger) -> None:
+    for handler in root_logger.handlers[:]:
+        root_logger.removeHandler(handler)
+        handler.close()
+
+
+def _suppress_noisy_loggers() -> None:
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+    logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 
 class ColoredFormatter(logging.Formatter):
     """Colored formatter for console output"""
@@ -68,152 +101,83 @@ class ResponseLogFilter(logging.Filter):
 
 def _configure_root_logging(
     *,
-    system_dir: Path,
-    system_log_name: str = "adobe_aep_integration.log",
-    json_log_name: str = "adobe_aep_integration.jsonl",
+    logs_dir: Path,
+    log_prefix: str = "application",
 ) -> None:
-    """Configure shared console, file, JSON, and error log handlers."""
-    root_logger = logging.getLogger()
-    for handler in root_logger.handlers[:]:
-        root_logger.removeHandler(handler)
+    """Configure console and per-run text file handlers when ENABLE_LOGS is true."""
+    global _current_run_log_path
 
+    root_logger = logging.getLogger()
+    _clear_root_handlers(root_logger)
+
+    if not is_logs_enabled():
+        logging.disable(logging.CRITICAL)
+        root_logger.setLevel(logging.CRITICAL)
+        _current_run_log_path = None
+        return
+
+    logging.disable(logging.NOTSET)
     root_logger.setLevel(logging.INFO)
+
+    text_formatter = logging.Formatter(
+        "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
 
     console_handler = logging.StreamHandler()
     console_handler.setLevel(logging.INFO)
-    console_formatter = ColoredFormatter(
-        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
+    console_handler.setFormatter(
+        ColoredFormatter(
+            "%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
     )
-    console_handler.setFormatter(console_formatter)
     root_logger.addHandler(console_handler)
 
-    system_file_handler = logging.handlers.RotatingFileHandler(
-        system_dir / system_log_name,
-        maxBytes=50 * 1024 * 1024,
-        backupCount=5,
-        encoding='utf-8'
-    )
-    system_file_handler.setLevel(logging.INFO)
-    system_file_formatter = logging.Formatter(
-        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
-    )
-    system_file_handler.setFormatter(system_file_formatter)
-    root_logger.addHandler(system_file_handler)
+    run_log_path = _generate_run_log_path(logs_dir, prefix=log_prefix)
+    _current_run_log_path = run_log_path
+    file_handler = logging.FileHandler(run_log_path, mode="w", encoding="utf-8")
+    file_handler.setLevel(logging.INFO)
+    file_handler.setFormatter(text_formatter)
+    root_logger.addHandler(file_handler)
 
-    json_file_handler = logging.handlers.RotatingFileHandler(
-        system_dir / json_log_name,
-        maxBytes=50 * 1024 * 1024,
-        backupCount=5,
-        encoding='utf-8'
-    )
-    json_file_handler.setLevel(logging.INFO)
-    json_file_handler.setFormatter(JSONFormatter())
-    root_logger.addHandler(json_file_handler)
-
-    error_file_handler = logging.handlers.RotatingFileHandler(
-        system_dir / 'errors.log',
-        maxBytes=10 * 1024 * 1024,
-        backupCount=3,
-        encoding='utf-8'
-    )
-    error_file_handler.setLevel(logging.ERROR)
-    error_file_handler.setFormatter(system_file_formatter)
-    root_logger.addHandler(error_file_handler)
+    _suppress_noisy_loggers()
 
 
 def setup_application_logging() -> None:
-    """Setup structured application logging for the primary API service."""
+    """Setup application logging for the primary API service."""
     logs_dir = Path("logs")
     logs_dir.mkdir(exist_ok=True)
-    system_dir = logs_dir / "system"
-    system_dir.mkdir(exist_ok=True)
-    _configure_root_logging(
-        system_dir=system_dir,
-        system_log_name="application.log",
-        json_log_name="application.jsonl",
-    )
+    _configure_root_logging(logs_dir=logs_dir, log_prefix="application")
 
 
 def setup_response_logging():
-    """Setup enhanced logging configuration with response logging"""
-    
-    # Create logs directory
+    """Setup enhanced logging configuration with response logging."""
     logs_dir = Path("logs")
     logs_dir.mkdir(exist_ok=True)
-    
-    system_dir = logs_dir / "system"
-    system_dir.mkdir(exist_ok=True)
-    
+
     responses_dir = logs_dir / "responses"
     responses_dir.mkdir(exist_ok=True)
-    
-    # Create today's response directory
+
     today = datetime.now().strftime("%Y-%m-%d")
     today_dir = responses_dir / today
     today_dir.mkdir(exist_ok=True)
-    
-    _configure_root_logging(system_dir=system_dir)
-    
-    # Performance Log Handler
-    perf_logger = logging.getLogger('performance')
-    perf_handler = logging.handlers.RotatingFileHandler(
-        system_dir / 'performance.log',
-        maxBytes=25*1024*1024,  # 25MB
-        backupCount=3,
-        encoding='utf-8'
-    )
-    perf_handler.setLevel(logging.INFO)
-    perf_formatter = logging.Formatter(
-        '%(asctime)s - PERFORMANCE - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
-    )
-    perf_handler.setFormatter(perf_formatter)
-    perf_logger.addHandler(perf_handler)
-    perf_logger.setLevel(logging.INFO)
-    perf_logger.propagate = False  # Don't propagate to root logger
-    
-    # Adobe API Log Handler (for API request/response details)
-    adobe_logger = logging.getLogger('adobe_api')
-    adobe_handler = logging.handlers.RotatingFileHandler(
-        system_dir / 'adobe_api.log',
-        maxBytes=25*1024*1024,  # 25MB
-        backupCount=3,
-        encoding='utf-8'
-    )
-    adobe_handler.setLevel(logging.DEBUG)
-    adobe_formatter = logging.Formatter(
-        '%(asctime)s - ADOBE_API - %(levelname)s - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
-    )
-    adobe_handler.setFormatter(adobe_formatter)
-    adobe_logger.addHandler(adobe_handler)
-    adobe_logger.setLevel(logging.DEBUG)
-    adobe_logger.propagate = False
-    
-    # Suppress noisy external library logs
-    logging.getLogger('httpx').setLevel(logging.WARNING)
-    logging.getLogger('httpcore').setLevel(logging.WARNING)
-    logging.getLogger('uvicorn.access').setLevel(logging.WARNING)
-    
-    # Create a startup log entry
+
+    _configure_root_logging(logs_dir=logs_dir, log_prefix="adobe_aep_integration")
+
+    if not is_logs_enabled():
+        return
+
+    run_log_path = get_current_run_log_path()
     logger = logging.getLogger(__name__)
     logger.info("=" * 80)
-    logger.info("🚀 ADOBE AEP INTEGRATION SERVICE - ENHANCED LOGGING INITIALIZED")
+    logger.info("ADOBE AEP INTEGRATION SERVICE - LOGGING INITIALIZED")
     logger.info("=" * 80)
-    logger.info(f"📁 Log Directory: {logs_dir.absolute()}")
-    logger.info(f"📊 System Logs: {system_dir.absolute()}")
-    logger.info(f"📋 Response Logs: {responses_dir.absolute()}")
-    logger.info(f"📅 Today's Logs: {today_dir.absolute()}")
-    logger.info("🔧 Log Features:")
-    logger.info("   - Console logging with colors")
-    logger.info("   - System log files with rotation")
-    logger.info("   - JSON structured logging")
-    logger.info("   - Error-specific logging")
-    logger.info("   - Performance logging")
-    logger.info("   - Adobe API request/response logging")
-    logger.info("   - Response logs in separate files by date")
+    logger.info("Log directory: %s", logs_dir.absolute())
+    if run_log_path:
+        logger.info("Run log file: %s", run_log_path.absolute())
+    logger.info("Response logs: %s", responses_dir.absolute())
+    logger.info("Today's response logs: %s", today_dir.absolute())
     logger.info("=" * 80)
 
 def get_performance_logger():

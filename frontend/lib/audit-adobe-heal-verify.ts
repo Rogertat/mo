@@ -14,10 +14,10 @@ import {
   healSelectionRequiresSiteDataLayerPush,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
+import { computeAdobeHealImpact } from "@/lib/audit-auto-heal-service"
 import {
   computeCategoryScoreDelta,
   computeHealthScoreDelta,
-  extractCategoryScoresFromAudit,
   type CategoryScoreMap,
 } from "@/lib/audit-heal-score-delta"
 import {
@@ -39,7 +39,9 @@ export type AdobeHealVerificationSummary = {
   beforeHealthScore?: number
   afterHealthScore?: number
   scoreDelta?: number
+  beforeCategoryScores?: CategoryScoreMap
   afterCategoryScores?: CategoryScoreMap
+  scenarioCount?: number
   verificationAuditId?: number
   rowResults: Record<string, HealVerificationResult>
 }
@@ -125,16 +127,8 @@ export function findScenarioStatusOnUrl(
 export function buildHealVerificationResults(input: {
   beforeSnapshots: Record<string, HealBeforeSnapshot>
   scenarios: ReadonlyArray<AnalyticsPresenceScenario>
-  beforeHealthScore?: number
-  afterHealthScore?: number
-  beforeCategoryScores?: CategoryScoreMap
-  afterCategoryScores?: CategoryScoreMap
 }): Record<string, HealVerificationResult> {
   const results: Record<string, HealVerificationResult> = {}
-  const overallDelta = computeHealthScoreDelta(
-    input.beforeHealthScore,
-    input.afterHealthScore
-  )
 
   Object.entries(input.beforeSnapshots).forEach(([storageKey, snapshot]) => {
     const afterStatus =
@@ -148,13 +142,6 @@ export function buildHealVerificationResults(input: {
       afterStatus
     )
     const category = String(snapshot.category || "").trim()
-    const categoryDelta = category
-      ? computeCategoryScoreDelta(
-          category,
-          input.beforeCategoryScores || {},
-          input.afterCategoryScores || {}
-        )
-      : { category: "" }
 
     results[storageKey] = {
       scenarioId: snapshot.scenarioId,
@@ -163,16 +150,62 @@ export function buildHealVerificationResults(input: {
       beforeStatus: snapshot.status,
       afterStatus,
       verificationStatus,
-      beforeHealthScore: overallDelta.before,
-      afterHealthScore: overallDelta.after,
-      scoreDelta: overallDelta.delta,
-      beforeCategoryScore: categoryDelta.before,
-      afterCategoryScore: categoryDelta.after,
-      categoryScoreDelta: categoryDelta.delta,
     }
   })
 
   return results
+}
+
+export type HealImpactScores = {
+  beforeHealthScore?: number
+  afterHealthScore?: number
+  scoreDelta?: number
+  beforeCategoryScores?: CategoryScoreMap
+  afterCategoryScores?: CategoryScoreMap
+}
+
+export function enrichHealVerificationWithImpact(
+  results: Record<string, HealVerificationResult>,
+  impact: HealImpactScores | null | undefined
+): Record<string, HealVerificationResult> {
+  if (
+    !impact ||
+    impact.beforeHealthScore == null ||
+    impact.afterHealthScore == null
+  ) {
+    return results
+  }
+
+  const overallDelta = computeHealthScoreDelta(
+    impact.beforeHealthScore,
+    impact.afterHealthScore
+  )
+
+  return Object.fromEntries(
+    Object.entries(results).map(([storageKey, result]) => {
+      const category = String(result.category || "").trim()
+      const categoryDelta = category
+        ? computeCategoryScoreDelta(
+            category,
+            impact.beforeCategoryScores || {},
+            impact.afterCategoryScores || {}
+          )
+        : { category: "" }
+
+      return [
+        storageKey,
+        {
+          ...result,
+          beforeHealthScore: overallDelta.before,
+          afterHealthScore: overallDelta.after,
+          scoreDelta: overallDelta.delta,
+          beforeCategoryScore: categoryDelta.before,
+          afterCategoryScore: categoryDelta.after,
+          categoryScoreDelta: categoryDelta.delta,
+        },
+      ]
+    })
+  )
 }
 
 async function waitForAuditComplete(
@@ -192,10 +225,9 @@ async function waitForAuditComplete(
 
 export async function runAdobePostHealVerification(input: {
   projectId: number
+  originalAuditId: number
   rowKeys: string[]
   beforeSnapshots: Record<string, HealBeforeSnapshot>
-  beforeHealthScore?: number
-  beforeCategoryScores?: CategoryScoreMap
   auditDepth?: string
   primaryUrl?: string
   auditCategories?: string[]
@@ -234,16 +266,10 @@ export async function runAdobePostHealVerification(input: {
     throw new Error("Verification audit completed without an audit id.")
   }
 
-  const scenarios = await AuditApiService.getAuditScenarios(auditId)
-  const afterCategoryScores = extractCategoryScoresFromAudit(completed)
-  const beforeCategoryScores = input.beforeCategoryScores || {}
+  const verificationScenarios = await AuditApiService.getAuditScenarios(auditId)
   let results = buildHealVerificationResults({
     beforeSnapshots: input.beforeSnapshots,
-    scenarios,
-    beforeHealthScore: input.beforeHealthScore,
-    afterHealthScore: completed.health_score,
-    beforeCategoryScores,
-    afterCategoryScores,
+    scenarios: verificationScenarios,
   })
 
   const healContextRows =
@@ -301,21 +327,38 @@ export async function runAdobePostHealVerification(input: {
     }
   }
 
+  const impact = await computeAdobeHealImpact({
+    originalAuditId: input.originalAuditId,
+    rowResults: Object.entries(results).map(([storageKey, result]) => ({
+      storage_key: storageKey,
+      scenario_id: result.scenarioId,
+      source_url: result.url,
+      url: result.url,
+      category: result.category,
+      verification_status: result.verificationStatus,
+      after_status: result.afterStatus,
+    })),
+  })
+
+  results = enrichHealVerificationWithImpact(results, impact ?? undefined)
+
   updateHealRecordVerification(input.projectId, results, {
-    beforeHealthScore: input.beforeHealthScore,
+    beforeHealthScore: impact?.beforeHealthScore,
     verificationAuditId: auditId,
   })
 
   const overallDelta = computeHealthScoreDelta(
-    input.beforeHealthScore,
-    completed.health_score
+    impact?.beforeHealthScore,
+    impact?.afterHealthScore
   )
 
   return {
     beforeHealthScore: overallDelta.before,
     afterHealthScore: overallDelta.after,
     scoreDelta: overallDelta.delta,
-    afterCategoryScores,
+    beforeCategoryScores: impact?.beforeCategoryScores,
+    afterCategoryScores: impact?.afterCategoryScores,
+    scenarioCount: impact?.scenarioCount,
     verificationAuditId: auditId,
     rowResults: results,
   }
@@ -325,8 +368,10 @@ export function applyAdobeHealVerificationToAuditView(input: {
   audit: AnalyticsPresenceAudit
   scenarios: ReadonlyArray<AnalyticsPresenceScenario>
   rowResults: Record<string, HealVerificationResult>
+  beforeHealthScore?: number
   afterHealthScore?: number
   afterCategoryScores?: CategoryScoreMap
+  scoreDelta?: number
 }): {
   audit: AnalyticsPresenceAudit
   scenarios: AnalyticsPresenceScenario[]
@@ -334,10 +379,11 @@ export function applyAdobeHealVerificationToAuditView(input: {
   const updatedScenarios = input.scenarios.map((scenario) => ({ ...scenario }))
 
   Object.values(input.rowResults).forEach((result) => {
+    if (result.verificationStatus !== "verified") return
     const scenarioId = String(result.scenarioId || "").trim().toLowerCase()
     const url = String(result.url || "").trim().toLowerCase()
     const afterStatus = String(result.afterStatus || "").trim()
-    if (!scenarioId || !afterStatus) return
+    if (!scenarioId || !afterStatus || afterStatus === "UNKNOWN") return
 
     updatedScenarios.forEach((scenario, index) => {
       const sid = String(scenario.scenario_id || "").trim().toLowerCase()
@@ -348,21 +394,78 @@ export function applyAdobeHealVerificationToAuditView(input: {
     })
   })
 
-  let audit: AnalyticsPresenceAudit = { ...input.audit }
+  const passed = updatedScenarios.filter(
+    (scenario) => String(scenario.status || "").toUpperCase() === "PASS"
+  ).length
+  const failed = updatedScenarios.filter((scenario) => {
+    const status = String(scenario.status || "").toUpperCase()
+    return status === "FAIL" || status === "ORPHAN"
+  }).length
+  const warning = updatedScenarios.filter(
+    (scenario) => String(scenario.status || "").toUpperCase() === "WARN"
+  ).length
+
+  let audit: AnalyticsPresenceAudit = {
+    ...input.audit,
+    total_scenarios: updatedScenarios.length,
+    passed_scenarios: passed,
+    failed_scenarios: failed,
+    warning_scenarios: warning,
+  }
   if (input.afterHealthScore != null) {
     audit = { ...audit, health_score: input.afterHealthScore }
+  }
+
+  const healImpact =
+    input.beforeHealthScore != null && input.afterHealthScore != null
+      ? {
+          before_health_score: input.beforeHealthScore,
+          after_health_score: input.afterHealthScore,
+          score_delta:
+            input.scoreDelta ??
+            input.afterHealthScore - input.beforeHealthScore,
+          after_category_scores: input.afterCategoryScores || {},
+        }
+      : undefined
+
+  if (
+    (input.afterCategoryScores &&
+      Object.keys(input.afterCategoryScores).length > 0) ||
+    healImpact
+  ) {
+    audit = {
+      ...audit,
+      evidence_summary: {
+        ...(audit.evidence_summary ?? {}),
+        ...(input.afterCategoryScores &&
+        Object.keys(input.afterCategoryScores).length > 0
+          ? {
+              category_scores: {
+                ...(audit.evidence_summary?.category_scores ?? {}),
+                ...input.afterCategoryScores,
+              },
+            }
+          : {}),
+        ...(healImpact ? { heal_impact: healImpact } : {}),
+      } as AnalyticsPresenceAudit["evidence_summary"],
+    }
   }
 
   if (input.afterCategoryScores && Object.keys(input.afterCategoryScores).length > 0) {
     audit = {
       ...audit,
-      evidence_summary: {
-        ...(audit.evidence_summary ?? {}),
-        category_scores: {
-          ...(audit.evidence_summary?.category_scores ?? {}),
-          ...input.afterCategoryScores,
+      technical_details: {
+        ...(audit.technical_details ?? {}),
+        category_breakdown: {
+          ...Object.fromEntries(
+            Object.entries(input.afterCategoryScores).map(([category, score]) => [
+              category,
+              { score_percentage: score },
+            ])
+          ),
         },
-      } as AnalyticsPresenceAudit["evidence_summary"],
+        ...(healImpact ? { heal_impact: healImpact } : {}),
+      } as AnalyticsPresenceAudit["technical_details"],
     }
   }
 
