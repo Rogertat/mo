@@ -21,6 +21,15 @@ def get_current_run_log_path() -> Path | None:
     return _current_run_log_path
 
 
+def get_main_logs_dir(base_logs_dir: Path | None = None) -> Path:
+    """Return the directory used for primary application run logs (logs/main/)."""
+    logs_dir = base_logs_dir or Path("logs")
+    logs_dir.mkdir(exist_ok=True)
+    main_dir = logs_dir / "main"
+    main_dir.mkdir(exist_ok=True)
+    return main_dir
+
+
 def _generate_run_log_path(logs_dir: Path, prefix: str = "application") -> Path:
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     return logs_dir / f"{prefix}_{timestamp}.log"
@@ -146,15 +155,15 @@ def _configure_root_logging(
 
 def setup_application_logging() -> None:
     """Setup application logging for the primary API service."""
-    logs_dir = Path("logs")
-    logs_dir.mkdir(exist_ok=True)
-    _configure_root_logging(logs_dir=logs_dir, log_prefix="application")
+    main_logs_dir = get_main_logs_dir()
+    _configure_root_logging(logs_dir=main_logs_dir, log_prefix="application")
 
 
 def setup_response_logging():
     """Setup enhanced logging configuration with response logging."""
     logs_dir = Path("logs")
     logs_dir.mkdir(exist_ok=True)
+    main_logs_dir = get_main_logs_dir(logs_dir)
 
     responses_dir = logs_dir / "responses"
     responses_dir.mkdir(exist_ok=True)
@@ -163,7 +172,7 @@ def setup_response_logging():
     today_dir = responses_dir / today
     today_dir.mkdir(exist_ok=True)
 
-    _configure_root_logging(logs_dir=logs_dir, log_prefix="adobe_aep_integration")
+    _configure_root_logging(logs_dir=main_logs_dir, log_prefix="adobe_aep_integration")
 
     if not is_logs_enabled():
         return
@@ -173,7 +182,7 @@ def setup_response_logging():
     logger.info("=" * 80)
     logger.info("ADOBE AEP INTEGRATION SERVICE - LOGGING INITIALIZED")
     logger.info("=" * 80)
-    logger.info("Log directory: %s", logs_dir.absolute())
+    logger.info("Log directory: %s", main_logs_dir.absolute())
     if run_log_path:
         logger.info("Run log file: %s", run_log_path.absolute())
     logger.info("Response logs: %s", responses_dir.absolute())

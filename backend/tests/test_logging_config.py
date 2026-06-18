@@ -57,7 +57,7 @@ def test_logs_disabled_produces_no_output(temp_logs_dir, monkeypatch, capsys):
     assert captured.out == ""
     assert captured.err == ""
     assert logging_config.get_current_run_log_path() is None
-    assert list(temp_logs_dir.glob("application_*.log")) == []
+    assert list((temp_logs_dir / "main").glob("application_*.log")) == []
 
 
 def test_logs_enabled_writes_console_and_file(temp_logs_dir, monkeypatch, capsys):
@@ -75,6 +75,7 @@ def test_logs_enabled_writes_console_and_file(temp_logs_dir, monkeypatch, capsys
 
     log_path = logging_config.get_current_run_log_path()
     assert log_path is not None
+    assert log_path.parent.name == "main"
     assert log_path.exists()
     content = log_path.read_text(encoding="utf-8")
     assert "autotag_main" in content
@@ -99,5 +100,6 @@ def test_each_startup_creates_new_log_file(temp_logs_dir, monkeypatch):
         second_path = logging_config.get_current_run_log_path()
 
     assert first_path != second_path
+    assert first_path.parent.name == "main"
     assert first_path.name.startswith("application_")
     assert second_path.name == "application_20260618_999999.log"

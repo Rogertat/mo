@@ -681,6 +681,10 @@ register_exception_handlers(app)
 @app.on_event("startup")
 async def startup_scheduler_event():
     """Start server-side audit scheduler loop."""
+    from websocket_manager import websocket_manager
+
+    websocket_manager.register_main_loop(asyncio.get_running_loop())
+
     if database_available:
         try:
             # Always run schema bootstrap on service startup (including additive column fixes).
