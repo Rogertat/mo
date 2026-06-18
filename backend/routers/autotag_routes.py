@@ -71,6 +71,7 @@ from services.gtm_rollback_service import (
     finalize_deploy_workspace_after_publish,
     find_config_by_implementation_id,
 )
+from repositories.autotag_config_repository import close_read_session
 from services.gtm_workspace_utils import (
     create_container_workspace,
     persist_workspace_on_config,
@@ -5247,9 +5248,10 @@ async def trigger_gtm_implementation(
             "deploy_all_goals": bool(request.deploy_all_goals),
             "row_keys": list(request.row_keys or []),
         }
-        log_activity(
-            db,
-            actor=current_user,
+        actor_user_id, actor_email = actor_fields(current_user)
+        log_activity_fresh_session(
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
             category="deploy",
             action="GTM_DEPLOY_START",
             description=f"Started GTM deploy for project {request.project_id}",
@@ -5268,8 +5270,8 @@ async def trigger_gtm_implementation(
             implementation_id,
             request.config_id,
             heal_context,
-            getattr(current_user, "id", None),
-            getattr(current_user, "email", None),
+            actor_user_id,
+            actor_email,
             request.project_id,
         )
 
@@ -5436,6 +5438,7 @@ async def trigger_adobe_implementation(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Trigger scoped Adobe Launch Auto-Heal deploy on the connected property."""
+    actor_user_id, actor_email = actor_fields(current_user)
     try:
         config = db.get(AutotagConfigureDB, request.config_id)
         if not config:
@@ -5459,17 +5462,6 @@ async def trigger_adobe_implementation(
                 ),
             )
 
-        launch_credentials = SimpleDataProcessor.normalize_credentials(schema_details)
-        access_token = await AutotagService().verify_launch_deploy_access(
-            launch_credentials,
-            property_id=property_id,
-        )
-        await AutotagService().verify_launch_heal_publish_readiness(
-            access_token,
-            launch_credentials,
-            property_id,
-        )
-
         heal_context_preview = {
             "issue_types": list(request.issue_types or []),
             "categories": list(request.categories or []),
@@ -5478,15 +5470,6 @@ async def trigger_adobe_implementation(
             "row_keys": list(request.row_keys or []),
             "heal_rows": list(request.heal_rows or []),
         }
-        if heal_selection_requires_tracking_rules(heal_context_preview):
-            await AutotagService().verify_analytics_report_suites_for_heal(
-                access_token,
-                launch_credentials,
-                property_id,
-                str(schema_details.get("report_suite_dev", "")),
-                str(schema_details.get("report_suite_staging", "")),
-                str(schema_details.get("report_suite_prod", "")),
-            )
 
         complete_details = db.exec(
             select(ProjectCompleteDetailsDB).where(
@@ -5502,13 +5485,31 @@ async def trigger_adobe_implementation(
         if not project_data.get("goals"):
             project_data = project_details if isinstance(project_details, dict) else {}
 
+        # Release the request DB connection before Adobe API calls that may take minutes.
+        close_read_session(db, context="Adobe heal trigger verification")
+
+        launch_credentials = SimpleDataProcessor.normalize_credentials(schema_details)
+        access_token = await AutotagService().verify_launch_deploy_access(
+            launch_credentials,
+            property_id=property_id,
+        )
+        await AutotagService().verify_launch_heal_publish_readiness(
+            access_token,
+            launch_credentials,
+            property_id,
+        )
+        if heal_selection_requires_tracking_rules(heal_context_preview):
+            await AutotagService().verify_analytics_report_suites_for_heal(
+                access_token,
+                launch_credentials,
+                property_id,
+                str(schema_details.get("report_suite_dev", "")),
+                str(schema_details.get("report_suite_staging", "")),
+                str(schema_details.get("report_suite_prod", "")),
+            )
+
         heal_context = {
-            "issue_types": list(request.issue_types or []),
-            "categories": list(request.categories or []),
-            "scenario_ids": list(request.scenario_ids or []),
-            "deploy_all_goals": bool(request.deploy_all_goals),
-            "row_keys": list(request.row_keys or []),
-            "heal_rows": list(request.heal_rows or []),
+            **heal_context_preview,
             "scoped_project_data": request.scoped_project_data,
             "auto_verify": bool(request.auto_verify),
             "publish_environment": normalize_launch_publish_environment(
@@ -5525,30 +5526,37 @@ async def trigger_adobe_implementation(
 
         implementation_id = f"adobe_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
         heal_deploy_step_count = 7
-        config.implementation_id = implementation_id
-        config.auto_tag_status = "implementing"
-        config.updated_at = datetime.now(timezone.utc)
-        config.implementation_results = json.dumps(
-            {
-                "implementation_id": implementation_id,
-                "status": "running",
-                "current_step": 0,
-                "total_steps": heal_deploy_step_count,
-                "steps": [],
-                "results": {},
-                "implementation_finalized": False,
-            }
-        )
-        config.error_details = None
-        register_adobe_heal_deploy_started(
-            config,
-            implementation_id,
-            heal_context,
-            actor_email=getattr(current_user, "email", None),
-            actor_user_id=getattr(current_user, "id", None),
-        )
-        db.add(config)
-        db.commit()
+
+        with DatabaseSessionManager() as write_db:
+            config = write_db.get(AutotagConfigureDB, request.config_id)
+            if not config:
+                raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+            if config.project_id != request.project_id:
+                raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+
+            config.implementation_id = implementation_id
+            config.auto_tag_status = "implementing"
+            config.updated_at = datetime.now(timezone.utc)
+            config.implementation_results = json.dumps(
+                {
+                    "implementation_id": implementation_id,
+                    "status": "running",
+                    "current_step": 0,
+                    "total_steps": heal_deploy_step_count,
+                    "steps": [],
+                    "results": {},
+                    "implementation_finalized": False,
+                }
+            )
+            config.error_details = None
+            register_adobe_heal_deploy_started(
+                config,
+                implementation_id,
+                heal_context,
+                actor_email=actor_email,
+                actor_user_id=actor_user_id,
+            )
+            write_db.add(config)
 
         implementation_request = ImplementationRequest(
             credentials=SimpleDataProcessor.normalize_credentials(schema_details),
@@ -5561,13 +5569,13 @@ async def trigger_adobe_implementation(
             report_suite_prod=str(schema_details.get("report_suite_prod", "")),
             heal_context=heal_context,
             existing_property_id=property_id,
-            healed_by_email=getattr(current_user, "email", None),
-            healed_by_user_id=getattr(current_user, "id", None),
+            healed_by_email=actor_email,
+            healed_by_user_id=actor_user_id,
         )
 
-        log_activity(
-            db,
-            actor=current_user,
+        log_activity_fresh_session(
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
             category="deploy",
             action="ADOBE_HEAL_START",
             description=f"Started Adobe Launch Auto-Heal for project {request.project_id}",
@@ -5587,8 +5595,8 @@ async def trigger_adobe_implementation(
             implementation_id,
             implementation_request,
             request.config_id,
-            getattr(current_user, "id", None),
-            getattr(current_user, "email", None),
+            actor_user_id,
+            actor_email,
             request.project_id,
         )
 
@@ -5904,9 +5912,10 @@ async def trigger_autotag_implementation(
         db.add(config)
         db.commit()
         
-        log_activity(
-            db,
-            actor=current_user,
+        actor_user_id, actor_email = actor_fields(current_user)
+        log_activity_fresh_session(
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
             category="deploy",
             action="ADOBE_DEPLOY_START",
             description=f"Started Adobe deploy for project {project_id}",
@@ -5924,8 +5933,8 @@ async def trigger_autotag_implementation(
             implementation_id,
             implementation_request,
             config_id,
-            getattr(current_user, "id", None),
-            getattr(current_user, "email", None),
+            actor_user_id,
+            actor_email,
             project_id,
         )
         
