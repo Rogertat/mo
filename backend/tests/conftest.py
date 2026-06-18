@@ -11,6 +11,30 @@ import os
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
+class _HealMappingRow:
+    def __init__(self, data: dict):
+        self.mapping_kind = data["mapping_kind"]
+        self.source_key = data["source_key"]
+        self.target_key = data.get("target_key")
+        self.canonical_trigger = data.get("canonical_trigger")
+        self.is_active = data.get("is_active", True)
+
+
+@pytest.fixture(scope="session", autouse=True)
+def heal_interaction_mappings_cache():
+    """Warm in-memory heal interaction mappings for unit tests without MySQL."""
+    from services.heal_interaction_defaults import default_heal_interaction_mapping_rows
+    from services.heal_interaction_mappings import HealInteractionMappings
+    import services.heal_interaction_config_service as heal_config_service
+
+    rows = [
+        _HealMappingRow(row) for row in default_heal_interaction_mapping_rows()
+    ]
+    heal_config_service._cached_mappings = HealInteractionMappings.from_rows(rows)
+    yield
+    heal_config_service.invalidate_heal_interaction_mappings_cache()
+
+
 @pytest.fixture
 def mock_db_session():
     """Create a mock database session"""

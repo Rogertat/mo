@@ -12,8 +12,13 @@ import {
   findMatchingGoalMetric,
   type GoalMetricSpec,
 } from "../../lib/audit-interaction-utils"
+import { setHealInteractionMappings } from "../../lib/heal-interaction-config"
+import { defaultHealInteractionMappingsForTests } from "../fixtures/heal-interaction-config.fixture"
 
 describe("audit-interaction-utils", () => {
+  beforeEach(() => {
+    setHealInteractionMappings(defaultHealInteractionMappingsForTests())
+  })
   it("parses CTA label from details", () => {
     expect(
       parseInteractionLabel('CTA "Talk to Us" was clicked but no GA4 collect hit was detected')

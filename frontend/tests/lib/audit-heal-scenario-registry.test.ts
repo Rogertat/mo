@@ -6,7 +6,13 @@ import {
   healSelectionRequiresSiteDataLayerPush,
   scenarioToIssueTypes,
 } from "../../lib/audit-heal-scenario-registry"
+import { setHealInteractionMappings } from "../../lib/heal-interaction-config"
+import { defaultHealInteractionMappingsForTests } from "../fixtures/heal-interaction-config.fixture"
 import type { GoalMetricSpec } from "../../lib/audit-interaction-utils"
+
+beforeAll(() => {
+  setHealInteractionMappings(defaultHealInteractionMappingsForTests())
+})
 
 describe("audit-heal-scenario-registry", () => {
   it("maps structured scenario ids to issue types", () => {

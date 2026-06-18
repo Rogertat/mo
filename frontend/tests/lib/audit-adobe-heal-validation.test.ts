@@ -3,6 +3,8 @@ import {
   type AdobeHealValidationRow,
 } from "../../lib/audit-adobe-heal-validation"
 import type { GoalMetricSpec } from "../../lib/audit-interaction-utils"
+import { setHealInteractionMappings } from "../../lib/heal-interaction-config"
+import { defaultHealInteractionMappingsForTests } from "../fixtures/heal-interaction-config.fixture"
 
 const baseMetric: GoalMetricSpec = {
   goalName: "Goal",
@@ -17,6 +19,10 @@ const baseMetric: GoalMetricSpec = {
 }
 
 describe("audit-adobe-heal-validation", () => {
+  beforeEach(() => {
+    setHealInteractionMappings(defaultHealInteractionMappingsForTests())
+  })
+
   const urlGroups = [
     {
       url: "https://example.com/contact",

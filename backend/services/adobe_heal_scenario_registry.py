@@ -1,83 +1,43 @@
-"""Structured audit scenario metadata for Adobe Auto Heal (mirrors frontend registry)."""
+"""Structured audit scenario metadata for Adobe Auto Heal (DB-backed interaction mappings)."""
 
 from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set
 
-SCENARIO_ISSUE_TYPES: Dict[str, List[str]] = {
-    "adobe_launch": ["Tag presence"],
-    "aep_alloy_launch": ["Tag presence"],
-    "adobe_analytics_beacons": ["Tag presence"],
-    "adobe_analytics_js": ["Library validation"],
-    "rsid_detection": ["Library validation"],
-    "pagename_detection": ["Library validation"],
-    "multiple_report_suite": ["Tag firing behavior"],
-    "multiple_server_calls": ["Tag firing behavior"],
-    "button_click_tracking": ["Button / CTA"],
-    "button_tracking_summary": ["Button / CTA"],
-    "aep_button_click_tracking": ["Button / CTA"],
-    "scroll_depth_tracking": ["Scroll depth"],
-    "page404_error_tagging": ["Error page"],
-    "gtm_tag_presence": ["Tag presence"],
-    "gtm_library_validation": ["Library validation"],
-    "gtm_error_detection": ["Error page"],
-}
+from services.heal_interaction_config_service import get_heal_interaction_mappings
+from services.heal_interaction_mappings import HealInteractionMappings
 
-LAUNCH_INFRASTRUCTURE_SCENARIO_IDS: Set[str] = {
-    "adobe_launch",
-    "aep_alloy_launch",
-    "adobe_analytics_beacons",
-    "adobe_analytics_js",
-    "rsid_detection",
-    "pagename_detection",
-    "multiple_report_suite",
-    "multiple_server_calls",
-    "aep_config_id",
-    "aep_interact_ee",
-    "aep_page_view",
-    "gtm_tag_presence",
-    "gtm_library_validation",
-    "gtm_error_detection",
-}
 
-INTERACTION_TYPES_REQUIRING_RULES: Set[str] = {
-    "Form",
-    "Click",
-    "Scroll",
-    "Search",
-    "Video",
-    "Hover",
-}
+def _mappings() -> HealInteractionMappings:
+    return get_heal_interaction_mappings()
 
-ISSUE_TYPE_TO_INTERACTION: Dict[str, str] = {
-    "Form": "Form",
-    "Button / CTA": "Click",
-    "Scroll depth": "Scroll",
-    "Internal search": "Search",
-    "Error page": "Page Load",
-    "Tag presence": "Page Load",
-    "Library validation": "Page Load",
-    "Tracking stability": "Page Load",
-    "Tag firing behavior": "Page Load",
-}
 
-FORM_PHASE_TRIGGER_TYPES: Dict[str, Set[str]] = {
-    "formstart": {"focus"},
-    "formsubmit": {"submit"},
-    "fielderror": {"click", "change"},
-    "formload": {"pageload", "click"},
-    "formabandon": {"click", "blur"},
-}
+def scenario_issue_types_map() -> Dict[str, List[str]]:
+    return _mappings().scenario_issue_types
 
-INTERACTION_TRIGGER_TYPES: Dict[str, Set[str]] = {
-    "Form": {"focus", "submit", "click", "blur", "change"},
-    "Click": {"click"},
-    "Scroll": {"scroll", "pageload"},
-    "Search": {"click", "submit", "pageload"},
-    "Video": {"click", "pageload"},
-    "Hover": {"click", "mouseover"},
-    "Page Load": {"pageload"},
-}
+
+def launch_infrastructure_scenario_ids() -> Set[str]:
+    return _mappings().launch_infrastructure_scenario_ids
+
+
+def interaction_types_requiring_rules() -> Set[str]:
+    return _mappings().interaction_types_requiring_rules
+
+
+def issue_type_to_interaction_map() -> Dict[str, str]:
+    return _mappings().issue_type_to_interaction
+
+
+def form_phase_trigger_types_map() -> Dict[str, Set[str]]:
+    return _mappings().form_phase_trigger_types
+
+
+def interaction_trigger_types_map() -> Dict[str, Set[str]]:
+    return _mappings().interaction_trigger_types
+
+
+def path_roots_by_interaction_map() -> Dict[str, Set[str]]:
+    return _mappings().path_roots_by_interaction
 
 
 def is_form_tracking_scenario_id(scenario_id: str) -> bool:
@@ -97,16 +57,6 @@ def is_cta_interaction_scenario_id(scenario_id: str) -> bool:
     return sid.startswith("cta_interaction_")
 
 
-PATH_ROOTS_BY_INTERACTION: Dict[str, Set[str]] = {
-    "Click": {"internalcampaign"},
-    "Form": {"form"},
-    "Search": {"searches", "search"},
-    "Scroll": {"scroll"},
-    "Video": {"video"},
-    "Page Load": {"page"},
-}
-
-
 def _collect_path_roots(spec: Dict[str, Any]) -> Set[str]:
     roots: Set[str] = set()
     for path in spec.get("event_paths") or []:
@@ -118,16 +68,10 @@ def _collect_path_roots(spec: Dict[str, Any]) -> Set[str]:
 
 def derive_metric_interaction_type(spec: Dict[str, Any]) -> str:
     roots = _collect_path_roots(spec)
-    if "internalcampaign" in roots:
-        return "Click"
-    if "form" in roots:
-        return "Form"
-    if "searches" in roots or "search" in roots:
-        return "Search"
-    if "scroll" in roots:
-        return "Scroll"
-    if "video" in roots:
-        return "Video"
+    path_roots = path_roots_by_interaction_map()
+    for interaction, allowed_roots in path_roots.items():
+        if roots.intersection(allowed_roots):
+            return interaction
 
     trigger_types = spec.get("trigger_types") or set()
     if "scroll" in trigger_types:
@@ -142,7 +86,7 @@ def derive_metric_interaction_type(spec: Dict[str, Any]) -> str:
 
 
 def _path_roots_match_interaction(roots: Set[str], interaction: str) -> bool:
-    allowed = PATH_ROOTS_BY_INTERACTION.get(interaction, set())
+    allowed = path_roots_by_interaction_map().get(interaction, set())
     return bool(roots.intersection(allowed))
 
 
@@ -169,7 +113,7 @@ def scenario_to_issue_types(scenario_id: str) -> List[str]:
     sid = str(scenario_id or "").strip().lower()
     if not sid:
         return []
-    mapped = SCENARIO_ISSUE_TYPES.get(sid)
+    mapped = scenario_issue_types_map().get(sid)
     if mapped:
         return list(mapped)
     if is_form_tracking_scenario_id(sid):
@@ -191,9 +135,10 @@ def derive_interaction_type(row: Dict[str, Any]) -> str:
     """Classify heal row interaction from scenario registry and category (no metric-name patterns)."""
     scenario_id = str(row.get("scenario_id") or "").strip().lower()
     category = str(row.get("category") or "").strip().lower()
+    issue_map = issue_type_to_interaction_map()
 
     for issue_type in scenario_to_issue_types(scenario_id):
-        interaction = ISSUE_TYPE_TO_INTERACTION.get(issue_type)
+        interaction = issue_map.get(issue_type)
         if interaction:
             return interaction
 
@@ -211,7 +156,7 @@ def derive_interaction_type(row: Dict[str, Any]) -> str:
     if "interaction" in category or "cta" in category or "button" in category:
         return "Click"
 
-    if scenario_id in LAUNCH_INFRASTRUCTURE_SCENARIO_IDS:
+    if scenario_id in launch_infrastructure_scenario_ids():
         return "Page Load"
 
     return "Page Load"
@@ -289,15 +234,18 @@ def parse_heal_storage_key(storage_key: str) -> Dict[str, str]:
 def heal_selection_requires_tracking_rules(heal_context: Dict[str, Any]) -> bool:
     """True when the heal selection needs Launch rules from Define Goals metrics."""
     rows = heal_rows_from_context(heal_context)
+    infrastructure = launch_infrastructure_scenario_ids()
+    requires_rules = interaction_types_requiring_rules()
+
     if not rows:
         scenario_ids = [str(s).strip().lower() for s in (heal_context.get("scenario_ids") or []) if str(s).strip()]
         if not scenario_ids:
             return True
-        return not all(scenario_id in LAUNCH_INFRASTRUCTURE_SCENARIO_IDS for scenario_id in scenario_ids)
+        return not all(scenario_id in infrastructure for scenario_id in scenario_ids)
 
     for row in rows:
         interaction = derive_interaction_type(row)
-        if interaction in INTERACTION_TYPES_REQUIRING_RULES:
+        if interaction in requires_rules:
             return True
         if is_form_tracking_scenario_id(str(row.get("scenario_id") or "")):
             return True
@@ -305,4 +253,4 @@ def heal_selection_requires_tracking_rules(heal_context: Dict[str, Any]) -> bool
     scenario_keys = [str(row.get("scenario_id") or "").strip().lower() for row in rows if row.get("scenario_id")]
     if not scenario_keys:
         return True
-    return not all(scenario_id in LAUNCH_INFRASTRUCTURE_SCENARIO_IDS for scenario_id in scenario_keys)
+    return not all(scenario_id in infrastructure for scenario_id in scenario_keys)
