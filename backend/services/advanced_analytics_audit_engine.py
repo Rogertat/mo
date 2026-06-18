@@ -38,6 +38,69 @@ GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
 BUSINESS_EVENTS = {"purchase", "add_to_cart", "form_submit"}
 
+# GA4 event names used for link/button CTA tracking on some GTM sites (e.g. UOB uses custom_link).
+GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset({
+    "custom_link",
+    "internal_link",
+    "internal_campaign_click",
+    "outbound_link",
+    "nav_click",
+    "navigation_click",
+})
+
+GA4_CTA_BASELINE_EVENT_NAMES = frozenset({
+    "scroll",
+    "page_view",
+    "page_scroll",
+    "user_engagement",
+    "scroll_depth",
+    "scrolldepth",
+    "scroll depth",
+    "percent_scrolled",
+    "percentage_scrolled",
+})
+
+
+def _normalize_ga4_cta_event_name(raw: str) -> str:
+    try:
+        return re.sub(r"[\s\-_]+", "_", (raw or "").strip().lower())
+    except Exception:
+        return (raw or "").strip().lower()
+
+
+def _is_non_cta_baseline_ga4_event_name(norm_name: str) -> bool:
+    """True if this normalized GA4 event is ambient page noise, not a CTA click."""
+    if not norm_name:
+        return False
+    baseline = {_normalize_ga4_cta_event_name(n) for n in GA4_CTA_BASELINE_EVENT_NAMES}
+    if norm_name in baseline:
+        return True
+    if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
+        return True
+    if "scroll" in norm_name:
+        return True
+    if norm_name.startswith("user_engagement"):
+        return True
+    return False
+
+
+def is_ga4_cta_click_proof_event_name(norm_name: str) -> bool:
+    """
+    True when a normalized GA4 event name counts as button/link click proof.
+    Accepts click-style names (cta_click) and link-style aliases (custom_link).
+    """
+    if not norm_name or _is_non_cta_baseline_ga4_event_name(norm_name):
+        return False
+    if norm_name in ("file_download", "form_submit", "generate_lead"):
+        return True
+    if norm_name in GA4_CTA_LINK_PROOF_EVENT_NAMES:
+        return True
+    if norm_name.endswith("_link"):
+        return True
+    if "click" in norm_name or norm_name.endswith("_click"):
+        return True
+    return False
+
 # Card/listing context for CTAs that share the same label (e.g. many "Book Appointment" buttons).
 _CTA_CARD_CONTEXT_JS = """(el) => {
   const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
@@ -2175,54 +2238,20 @@ class AdvancedAnalyticsAuditEngine:
                 (ev.get("eventName") or ev.get("en") or ev.get("event_name") or "")
                 .strip()
             )
-            try:
-                return re.sub(r"[\s\-_]+", "_", (raw or "").lower())
-            except Exception:
-                return (raw or "").lower()
+            return _normalize_ga4_cta_event_name(raw)
 
-        false_positive_names = {
-            "scroll",
-            "page_view",
-            "page_scroll",
-            "user_engagement",
-            "scroll_depth",
-            "scrolldepth",
-            "scroll depth",
-            "percent_scrolled",
-            "percentage_scrolled",
-        }
+        false_positive_names = set(GA4_CTA_BASELINE_EVENT_NAMES)
 
         def _baseline_norm_token(n: str) -> str:
-            try:
-                return re.sub(r"[\s\-_]+", "_", (n or "").strip().lower())
-            except Exception:
-                return (n or "").strip().lower()
+            return _normalize_ga4_cta_event_name(n)
 
         false_positive_norm = {_baseline_norm_token(n) for n in false_positive_names}
 
         def _is_non_cta_baseline_ga4_norm(norm_name: str) -> bool:
-            """True if this event name is ambient / non-CTA (scroll, page_view, engagement, etc.)."""
-            if not norm_name:
-                return False
-            if norm_name in false_positive_norm:
-                return True
-            if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
-                return True
-            if "scroll" in norm_name:
-                return True
-            if norm_name.startswith("user_engagement"):
-                return True
-            return False
+            return _is_non_cta_baseline_ga4_event_name(norm_name)
 
         def _is_valid_cta_click_proof_norm(norm_name: str) -> bool:
-            """Strict CTA success: click-like or a small set of conversion/download events (not baseline noise)."""
-            if not norm_name or _is_non_cta_baseline_ga4_norm(norm_name):
-                return False
-            if norm_name in ("file_download", "form_submit", "generate_lead"):
-                return True
-            if "click" in norm_name or norm_name.endswith("_click"):
-                return True
-            return False
+            return is_ga4_cta_click_proof_event_name(norm_name)
 
         def filter_false_positive_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             """Drop scroll/page_view/engagement-style hits so they cannot count as CTA proof."""
@@ -2793,7 +2822,7 @@ class AdvancedAnalyticsAuditEngine:
                     params = ev.get("parameters", {}) or {}
                 except Exception:
                     params = {}
-                is_click = 1 if ("click" in nn or nn.endswith("_click")) else 0
+                is_click = 1 if is_ga4_cta_click_proof_event_name(nn) else 0
                 # Many sites store CTA text in custom params like ep.event_details / ep.link_text / ep.event_label
                 has_cta_details = 1 if any(k in params for k in ("ep.event_details", "ep.link_text", "ep.event_label", "ep.label")) else 0
                 has_any_params = 1 if bool(params) else 0
