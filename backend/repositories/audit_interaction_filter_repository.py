@@ -46,7 +46,6 @@ def seed_default_audit_interaction_filters(session: Session) -> int:
                     label=item["label"],
                     description=item.get("description"),
                     engine_gate=item.get("engine_gate"),
-                    detection_status=item.get("detection_status", "unsupported"),
                     is_active=True,
                     sort_order=int(item.get("sort_order") or 0),
                     created_at=now,
@@ -55,6 +54,30 @@ def seed_default_audit_interaction_filters(session: Session) -> int:
             )
             inserted += 1
         session.commit()
+    else:
+        existing_keys = {
+            row.key
+            for row in session.exec(select(AuditInteractionFilterKeyDB)).all()
+        }
+        for item in DEFAULT_FILTER_KEYS:
+            key = str(item["key"])
+            if key in existing_keys:
+                continue
+            session.add(
+                AuditInteractionFilterKeyDB(
+                    key=key,
+                    label=item["label"],
+                    description=item.get("description"),
+                    engine_gate=item.get("engine_gate"),
+                    is_active=True,
+                    sort_order=int(item.get("sort_order") or 0),
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            inserted += 1
+        if inserted:
+            session.commit()
 
     existing_mappings = session.exec(select(AuditInteractionFilterMappingDB)).all()
     if not existing_mappings:
@@ -95,7 +118,6 @@ def replace_audit_interaction_filters(
                 label=item.label,
                 description=item.description,
                 engine_gate=item.engine_gate,
-                detection_status=item.detection_status,
                 is_active=item.is_active,
                 sort_order=item.sort_order if item.sort_order else index,
                 created_at=now,
@@ -144,7 +166,6 @@ def create_filter_key_row(session: Session, payload: Dict[str, Any]) -> AuditInt
         label=str(payload.get("label") or payload["key"]).strip(),
         description=payload.get("description"),
         engine_gate=payload.get("engine_gate"),
-        detection_status=str(payload.get("detection_status") or "unsupported"),
         is_active=bool(payload.get("is_active", True)),
         sort_order=int(payload.get("sort_order") or 0),
         created_at=now,
@@ -168,7 +189,6 @@ def update_filter_key_row(
         "label",
         "description",
         "engine_gate",
-        "detection_status",
         "is_active",
         "sort_order",
     ):

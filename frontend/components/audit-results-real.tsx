@@ -454,7 +454,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     defaultAuditResultsRowFilters()
   )
   const [interactionFilterOptions, setInteractionFilterOptions] = useState<
-    Array<{ key: string; label: string; detection_status?: string }>
+    Array<{ key: string; label: string }>
   >([])
   type SelectedIssueRow = {
     key: string
@@ -621,10 +621,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     [auditData?.technical_details]
   )
 
-  const showInfrastructureIssues = React.useMemo(
-    () => auditData?.show_infrastructure_issues !== false,
-    [auditData?.show_infrastructure_issues]
-  )
+  const showInfrastructureIssues = React.useMemo(() => {
+    const toggleOn = auditData?.show_infrastructure_issues !== false
+    const scope = auditData?.interaction_scope
+    if (Array.isArray(scope) && scope.length > 0) {
+      return toggleOn && scope.includes("page_load")
+    }
+    return toggleOn
+  }, [auditData?.show_infrastructure_issues, auditData?.interaction_scope])
 
   const deployPlatform = React.useMemo(
     () => normalizeDeployAuditType(resolvedAuditType),
@@ -2655,6 +2659,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           scenarioIds: pendingHeal.scenarioIds || [],
           rows: pendingHeal.rows || [],
           publishEnvironment: healPublishEnvironment,
+          originalAuditId: auditData?.id,
         }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
@@ -3157,7 +3162,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         const allOptions = getActiveFilterKeysSync().map((item) => ({
           key: item.key,
           label: item.label,
-          detection_status: item.detection_status,
         }))
         const scopeFromAudit =
           auditData?.interaction_scope ||

@@ -840,6 +840,7 @@ class AnalyticsPresenceAuditDB(SQLModel, table=True):
     technical_details: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     interaction_scope: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
     show_infrastructure_issues: bool = Field(default=True)
+    performance_metrics: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
@@ -936,7 +937,6 @@ class AuditInteractionFilterKeyDB(SQLModel, table=True):
     label: str = Field(max_length=128)
     description: Optional[str] = Field(default=None, sa_column=Column(Text))
     engine_gate: Optional[str] = Field(default=None, max_length=64)
-    detection_status: str = Field(default="unsupported", max_length=16)
     is_active: bool = Field(default=True, index=True)
     sort_order: int = Field(default=0)
     created_at: datetime = Field(default_factory=utc_now)

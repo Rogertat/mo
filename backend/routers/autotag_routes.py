@@ -216,6 +216,7 @@ class GtmTriggerImplementationRequest(BaseModel):
     categories: List[str] = Field(default_factory=list)
     deploy_all_goals: bool = False
     row_keys: List[str] = Field(default_factory=list)
+    original_audit_id: Optional[int] = None
 
 
 class AdobeTriggerImplementationRequest(BaseModel):
@@ -231,6 +232,7 @@ class AdobeTriggerImplementationRequest(BaseModel):
     scoped_project_data: Optional[Dict[str, Any]] = None
     auto_verify: bool = True
     publish_environment: str = "staging"
+    original_audit_id: Optional[int] = None
 
 
 class AdobeHealImpactRequest(BaseModel):
@@ -2509,12 +2511,13 @@ async def execute_autotag_implementation_with_db_update(
     project_id: Optional[int] = None,
 ):
     """Execute auto-tag implementation and update database with results."""
+    heal_context = implementation_request.heal_context or {}
+    original_audit_id = heal_context.get("original_audit_id")
     try:
         from autotag_main import execute_implementation
 
         await execute_implementation(implementation_id, implementation_request, config_id)
 
-        heal_context = implementation_request.heal_context or {}
         if heal_context:
             with DatabaseSessionManager() as db:
                 config = db.get(AutotagConfigureDB, config_id)
@@ -2580,7 +2583,31 @@ async def execute_autotag_implementation_with_db_update(
                 },
             )
 
+        if original_audit_id:
+            from services.audit_workflow_timing import complete_auto_heal_stage
+
+            complete_auto_heal_stage(
+                int(original_audit_id),
+                success=True,
+                implementation_id=implementation_id,
+            )
+
     except Exception as e:
+        if original_audit_id:
+            try:
+                from services.audit_workflow_timing import complete_auto_heal_stage
+
+                complete_auto_heal_stage(
+                    int(original_audit_id),
+                    success=False,
+                    implementation_id=implementation_id,
+                )
+            except Exception as timing_error:
+                logger.warning(
+                    "Failed to record Auto-Heal timing failure for audit_id=%s: %s",
+                    original_audit_id,
+                    timing_error,
+                )
         with DatabaseSessionManager() as db:
             log_activity_for_actor(
                 db,
@@ -5166,7 +5193,32 @@ def _execute_gtm_implementation_with_db_update(
                     "deploy_type": deploy_type,
                 },
             )
+            original_audit_id = (heal_context or {}).get("original_audit_id")
+            if original_audit_id:
+                from services.audit_workflow_timing import complete_auto_heal_stage
+
+                complete_auto_heal_stage(
+                    int(original_audit_id),
+                    success=True,
+                    implementation_id=implementation_id,
+                )
     except Exception as e:
+        original_audit_id = (heal_context or {}).get("original_audit_id")
+        if original_audit_id:
+            try:
+                from services.audit_workflow_timing import complete_auto_heal_stage
+
+                complete_auto_heal_stage(
+                    int(original_audit_id),
+                    success=False,
+                    implementation_id=implementation_id,
+                )
+            except Exception as timing_error:
+                logger.warning(
+                    "Failed to record GTM Auto-Heal timing failure for audit_id=%s: %s",
+                    original_audit_id,
+                    timing_error,
+                )
         try:
             config = db.get(AutotagConfigureDB, config_id)
             if config:
@@ -5257,6 +5309,14 @@ async def trigger_gtm_implementation(
             "deploy_all_goals": bool(request.deploy_all_goals),
             "row_keys": list(request.row_keys or []),
         }
+        if request.original_audit_id:
+            heal_context["original_audit_id"] = request.original_audit_id
+            from services.audit_workflow_timing import start_auto_heal_stage
+
+            start_auto_heal_stage(
+                request.original_audit_id,
+                implementation_id=implementation_id,
+            )
         actor_user_id, actor_email = actor_fields(current_user)
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
@@ -5525,6 +5585,8 @@ async def trigger_adobe_implementation(
                 request.publish_environment
             ),
         }
+        if request.original_audit_id:
+            heal_context["original_audit_id"] = request.original_audit_id
         heal_plan = build_adobe_deploy_plan(project_data, heal_context)
         scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
             project_data, heal_context
@@ -5535,6 +5597,14 @@ async def trigger_adobe_implementation(
 
         implementation_id = f"adobe_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
         heal_deploy_step_count = 7
+
+        if request.original_audit_id:
+            from services.audit_workflow_timing import start_auto_heal_stage
+
+            start_auto_heal_stage(
+                request.original_audit_id,
+                implementation_id=implementation_id,
+            )
 
         with DatabaseSessionManager() as write_db:
             config = write_db.get(AutotagConfigureDB, request.config_id)

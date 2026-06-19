@@ -987,6 +987,10 @@ class AnalyticsPresenceAuditBase(BaseModel):
     technical_details: Optional[Dict] = Field(None, description="Technical details and metadata")
     interaction_scope: Optional[List[str]] = Field(None, description="Interaction types selected at audit start")
     show_infrastructure_issues: bool = Field(True, description="Whether infrastructure rows are shown in results UI")
+    performance_metrics: Optional[Dict] = Field(
+        None,
+        description="Workflow stage timing (audit, diagnosis, auto_heal, total)",
+    )
 
 class AnalyticsPresenceAuditCreate(AnalyticsPresenceAuditBase):
     pass
@@ -1004,6 +1008,7 @@ class AnalyticsPresenceAuditUpdate(BaseModel):
     evidence_summary: Optional[Dict] = None
     recommendations: Optional[List[str]] = None
     technical_details: Optional[Dict] = None
+    performance_metrics: Optional[Dict] = None
 
 class AnalyticsPresenceAudit(AnalyticsPresenceAuditBase):
     id: int

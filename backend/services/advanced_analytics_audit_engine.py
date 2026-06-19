@@ -22,7 +22,9 @@ from services.audit_interaction_scope import (
     GATE_FORM_TRACKING,
     GATE_SCROLL_DEPTH,
     gate_enabled,
+    infrastructure_enabled,
 )
+from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
 from services.playwright_audit_browser import (
     get_chromium_launch_args,
     get_cta_audit_timing,
@@ -820,13 +822,18 @@ class AdvancedAnalyticsAuditEngine:
                 # Snapshot initial navigation hits only — scroll analysis reloads the page
                 # and would otherwise produce a second page_view on the same URL.
                 self._page_load_ga4_hits = list(self.ga4_hits)
+                scope_runner = getattr(self, "interaction_scope_runner", None)
+                run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
                 # Validate GTM presence/runtime immediately after initial page load.
                 # Later interaction phases may alter page context and cause false negatives.
-                tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
-                library_validation_scenarios = await self._run_gtm_library_validation(url)
+                tag_presence_scenarios = (
+                    await self._run_gtm_tag_presence_audit(url) if run_infrastructure else []
+                )
+                library_validation_scenarios = (
+                    await self._run_gtm_library_validation(url) if run_infrastructure else []
+                )
 
                 # GTM interaction scenarios: forms first on the loaded URL, then CTAs (may navigate away).
-                scope_runner = getattr(self, "interaction_scope_runner", None)
                 form_scenarios = (
                     await self._run_gtm_form_checks(url)
                     if gate_enabled(scope_runner, GATE_FORM_TRACKING, audit_logger)
@@ -846,10 +853,14 @@ class AdvancedAnalyticsAuditEngine:
                 )
                 await self._merge_data_layer_pushes_from_page()
                 # Error detection based on console output
-                error_scenarios = self._generate_gtm_error_detection_scenarios(url)
+                error_scenarios = (
+                    self._generate_gtm_error_detection_scenarios(url) if run_infrastructure else []
+                )
                 # Core GA4 behavior scenarios should use all hits captured across
                 # the full audit flow (initial navigation + CTA/form interactions).
-                ga4_core_scenarios = self._generate_ga4_scenarios(self.ga4_hits, url)
+                ga4_core_scenarios = (
+                    self._generate_ga4_scenarios(self.ga4_hits, url) if run_infrastructure else []
+                )
 
                 scenario_results = (
                     ga4_core_scenarios
@@ -883,7 +894,7 @@ class AdvancedAnalyticsAuditEngine:
                 page404_results = None
                 attempted_404 = False
                 effective_base_url = base_url or url
-                if effective_base_url:
+                if run_infrastructure and effective_base_url:
                     normalized_current = url.replace('https://', '').replace('http://', '').rstrip('/')
                     normalized_base = effective_base_url.replace('https://', '').replace('http://', '').rstrip('/')
                     if normalized_current == normalized_base:
@@ -1113,7 +1124,11 @@ class AdvancedAnalyticsAuditEngine:
             detection_results = await self._reconcile_late_detection_signals(detection_results)
             
             # Generate scenario results based on detection and CTA results
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
             scenario_results = self._generate_scenario_results(detection_results, cta_results, scroll_results)
+            if not run_infrastructure:
+                scenario_results = filter_out_infrastructure_scenarios(scenario_results)
             if probe_scenarios:
                 scenario_results.extend(probe_scenarios)
 
@@ -1138,18 +1153,24 @@ class AdvancedAnalyticsAuditEngine:
                 if int(form_results.get("forms_found", 0) or 0) > 0:
                     scenario_results.extend(form_results.get('form_scenarios', []))
             else:
-                # Do not mark as FAIL when the analysis couldn't be performed (timeouts/selectors/CMP/bot protections)
-                scenario_results.append({
-                    "scenario_id": "form_tracking_analysis",
-                    "scenario_title": "Form Tracking Analysis",
-                    "status": "WARN",
-                    "evidence": ["Form tracking analysis returned no results (engine did not run or failed silently)"],
-                    "details": "Form tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
-                    "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate form beacons manually for this page."
-                })
+                form_in_scope = (
+                    not scope_runner
+                    or not scope_runner.is_scoped
+                    or scope_runner.should_run(GATE_FORM_TRACKING)
+                )
+                if form_in_scope:
+                    # Do not mark as FAIL when the analysis couldn't be performed (timeouts/selectors/CMP/bot protections)
+                    scenario_results.append({
+                        "scenario_id": "form_tracking_analysis",
+                        "scenario_title": "Form Tracking Analysis",
+                        "status": "WARN",
+                        "evidence": ["Form tracking analysis returned no results (engine did not run or failed silently)"],
+                        "details": "Form tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
+                        "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate form beacons manually for this page.",
+                    })
             
             # Add 404 tracking scenario (only for base URL)
-            if attempted_404:
+            if run_infrastructure and attempted_404:
                 scenario_results.append(
                     page404_results
                     or {

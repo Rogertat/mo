@@ -48,6 +48,31 @@ export type AuditHealImpact = {
   scenario_count?: number
 }
 
+export interface AuditWorkflowStageMetrics {
+  stage?: string
+  label?: string
+  started_at?: string
+  ended_at?: string | null
+  duration_ms?: number | null
+  duration_seconds?: number | null
+  implementation_id?: string
+  success?: boolean
+}
+
+export interface AuditWorkflowPerformanceMetrics {
+  workflow_started_at?: string
+  audit?: AuditWorkflowStageMetrics | null
+  diagnosis?: AuditWorkflowStageMetrics | null
+  auto_heal?: AuditWorkflowStageMetrics | null
+  total?: {
+    started_at?: string
+    ended_at?: string | null
+    duration_ms?: number | null
+    duration_seconds?: number | null
+    includes_auto_heal?: boolean
+  }
+}
+
 export interface AnalyticsPresenceAudit {
   id: number
   audit_session_id: string
@@ -99,6 +124,7 @@ export interface AnalyticsPresenceAudit {
     }
     rsids?: string[]
   }
+  performance_metrics?: AuditWorkflowPerformanceMetrics
   // Additional fields from comprehensive validator
   all_issues?: Array<{
     category: string

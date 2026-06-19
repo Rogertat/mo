@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
-import { Badge } from "@/components/ui/badge"
 import { Label } from "@/components/ui/label"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
@@ -117,11 +116,6 @@ export function InteractionScopePicker({
                 onClick={() => toggleInteraction(option.key)}
               >
                 {option.label}
-                {option.detection_status !== "ready" ? (
-                  <Badge variant="outline" className="ml-1 text-[10px] px-1 py-0">
-                    {option.detection_status}
-                  </Badge>
-                ) : null}
               </Button>
             )
           })}

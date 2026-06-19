@@ -7,6 +7,7 @@ from typing import List, Optional, Set
 from services.audit_interaction_filter_service import get_audit_interaction_filters
 
 # Known engine gate ids (see Module 4 in filter_implementation.md)
+GATE_INFRASTRUCTURE = "infrastructure_audit"
 GATE_FORM_TRACKING = "form_tracking"
 GATE_SCROLL_DEPTH = "scroll_depth"
 GATE_INTERNAL_SEARCH = "internal_search"
@@ -17,6 +18,7 @@ GATE_LOCATION_PROBE = "location_probe"
 GATE_CLICK_TO_TOP_PROBE = "click_to_top_probe"
 
 ALL_INTERACTION_GATES = {
+    GATE_INFRASTRUCTURE,
     GATE_FORM_TRACKING,
     GATE_SCROLL_DEPTH,
     GATE_INTERNAL_SEARCH,
@@ -122,6 +124,14 @@ class InteractionScopeRunner:
             "ran_engines": list(self.ran_engines),
             "skipped_engines": list(self.skipped_engines),
         }
+
+
+def infrastructure_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    """Return True when page-load / infrastructure scenarios should run and be emitted."""
+    return gate_enabled(runner, GATE_INFRASTRUCTURE, audit_logger)
 
 
 def gate_enabled(

@@ -152,6 +152,7 @@ export async function runAuditAutoHealDeploy(
     scenarioIds?: string[]
     rows?: HealScenarioRow[]
     publishEnvironment?: AdobeLaunchEmbedEnvironment
+    originalAuditId?: number
   }
 ): Promise<{ implementationId: string; configId: number }> {
   await ensureHealInteractionMappingsLoaded()
@@ -204,6 +205,7 @@ export async function runAuditAutoHealDeploy(
           scoped_project_data: scopedProjectData,
           auto_verify: true,
           publish_environment: options?.publishEnvironment || "production",
+          original_audit_id: options?.originalAuditId,
         }),
       }
     )
@@ -361,6 +363,7 @@ export async function runAuditAutoHealDeploy(
           categories: auditCategories,
           deploy_all_goals: options?.deployAllGoals === true,
           row_keys: options?.rowKeys || [],
+          original_audit_id: options?.originalAuditId,
         }),
       }
     )

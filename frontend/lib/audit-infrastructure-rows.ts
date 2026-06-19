@@ -43,7 +43,7 @@ function scenarioIdLooksInfrastructure(scenarioId: string): boolean {
 /** True when a row is infrastructure / page-load and controlled by show_infrastructure_issues. */
 export function isInfrastructureAuditRow(row: AuditTableRow): boolean {
   const filterKey = row.interactionFilterKey
-  if (filterKey === "infrastructure") return true
+  if (filterKey === "infrastructure" || filterKey === "page_load") return true
   if (filterKey) return false
   const scenarioId = String(row.scenario_id || "").trim()
   return scenarioIdLooksInfrastructure(scenarioId)

@@ -31,7 +31,6 @@ type AuditResultsFiltersPanelProps = {
   interactionFilterOptions: Array<{
     key: string
     label: string
-    detection_status?: string
   }>
   issueTypes: string[]
   healUsers: string[]
@@ -383,7 +382,6 @@ export function AuditResultsFiltersPanel({
                     : "h-8 border-gray-300 bg-white text-gray-800 hover:bg-gray-50"
                 }
                 onClick={() => toggleInteractionType(option.key)}
-                title={option.detection_status}
               >
                 {option.label}
               </Button>

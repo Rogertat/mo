@@ -35,7 +35,6 @@ class FilterKeyPayload(BaseModel):
     label: str
     description: Optional[str] = None
     engine_gate: Optional[str] = None
-    detection_status: str = "unsupported"
     is_active: bool = True
     sort_order: int = 0
 
@@ -44,7 +43,6 @@ class FilterKeyPatchPayload(BaseModel):
     label: Optional[str] = None
     description: Optional[str] = None
     engine_gate: Optional[str] = None
-    detection_status: Optional[str] = None
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
 
@@ -97,7 +95,6 @@ def read_active_filter_keys(db: Session = Depends(get_db)) -> List[Dict[str, Any
             "label": item.label,
             "description": item.description,
             "engine_gate": item.engine_gate,
-            "detection_status": item.detection_status,
             "sort_order": item.sort_order,
         }
         for item in filters.filter_keys
@@ -116,7 +113,6 @@ def read_filter_key(key: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
         "label": row.label,
         "description": row.description,
         "engine_gate": row.engine_gate,
-        "detection_status": row.detection_status,
         "is_active": row.is_active,
         "sort_order": row.sort_order,
         "heal_issue_types": filters.filter_key_to_issue_types.get(row.key, []),
@@ -146,7 +142,6 @@ def create_filter_key(payload: FilterKeyPayload, db: Session = Depends(get_db)) 
         "label": row.label,
         "description": row.description,
         "engine_gate": row.engine_gate,
-        "detection_status": row.detection_status,
         "is_active": row.is_active,
         "sort_order": row.sort_order,
     }
@@ -167,7 +162,6 @@ def patch_filter_key(
         "label": row.label,
         "description": row.description,
         "engine_gate": row.engine_gate,
-        "detection_status": row.detection_status,
         "is_active": row.is_active,
         "sort_order": row.sort_order,
     }

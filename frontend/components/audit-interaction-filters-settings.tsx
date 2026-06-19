@@ -37,7 +37,6 @@ function payloadToState(payload: AuditInteractionFiltersApiPayload): AuditIntera
       label: String(item.label || item.key || ""),
       description: item.description ?? null,
       engine_gate: item.engine_gate ?? null,
-      detection_status: String(item.detection_status || "unsupported"),
       is_active: item.is_active !== false,
       sort_order: Number(item.sort_order || 0),
       heal_issue_types: item.heal_issue_types || [],
@@ -160,14 +159,6 @@ export function AuditInteractionFiltersSettings() {
                 value={item.engine_gate || ""}
                 className="mt-1"
                 onChange={(e) => updateKey(index, { engine_gate: e.target.value })}
-              />
-            </div>
-            <div>
-              <Label className="text-xs text-gray-600">Detection status</Label>
-              <Input
-                value={item.detection_status}
-                className="mt-1"
-                onChange={(e) => updateKey(index, { detection_status: e.target.value })}
               />
             </div>
             <div className="md:col-span-2">

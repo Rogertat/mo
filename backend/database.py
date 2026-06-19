@@ -400,6 +400,36 @@ def create_db_and_tables():
             f" projects.project_detected_tools schema check completed. "
             f"(Took {time.time() - ensure_detected_tools_start:.2f}s)"
         )
+
+        # Backward-compatible schema fix: ensure analytics_presence_audits.performance_metrics exists.
+        ensure_perf_metrics_start = time.time()
+        with engine.connect() as connection:
+            inspector = inspect(connection)
+            audit_columns = {
+                col.get("name") for col in inspector.get_columns("analytics_presence_audits")
+            }
+            if "performance_metrics" not in audit_columns:
+                dialect = connection.dialect.name
+                if dialect == "sqlite":
+                    connection.execute(
+                        text(
+                            "ALTER TABLE analytics_presence_audits "
+                            "ADD COLUMN performance_metrics JSON"
+                        )
+                    )
+                else:
+                    connection.execute(
+                        text(
+                            "ALTER TABLE analytics_presence_audits "
+                            "ADD COLUMN performance_metrics JSON NULL"
+                        )
+                    )
+                connection.commit()
+                logger.info(" Added missing column analytics_presence_audits.performance_metrics")
+        logger.info(
+            f" analytics_presence_audits.performance_metrics schema check completed. "
+            f"(Took {time.time() - ensure_perf_metrics_start:.2f}s)"
+        )
         
         end_time = time.time()
         logger.info(f" Database initialization completed successfully in {end_time - start_time:.2f} seconds!")

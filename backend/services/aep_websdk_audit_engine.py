@@ -392,7 +392,11 @@ class AepWebSdkAuditEngine:
                 GATE_FORM_TRACKING,
                 GATE_SCROLL_DEPTH,
                 gate_enabled,
+                infrastructure_enabled,
             )
+            from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
+
+            run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
 
             cta_results = (
                 await self._run_cta_tracking_analysis(url)
@@ -411,7 +415,7 @@ class AepWebSdkAuditEngine:
             )
 
             page404_results = None
-            if base_url:
+            if run_infrastructure and base_url:
                 normalized_current = url.replace("https://", "").replace("http://", "").rstrip("/")
                 normalized_base = base_url.replace("https://", "").replace("http://", "").rstrip("/")
                 if normalized_current == normalized_base:
@@ -422,6 +426,8 @@ class AepWebSdkAuditEngine:
             scenario_results = self._generate_aep_scenario_results(
                 detection_results, cta_results, form_results, scroll_results
             )
+            if not run_infrastructure:
+                scenario_results = filter_out_infrastructure_scenarios(scenario_results)
 
             if cta_results:
                 ui_cta_scenarios = [

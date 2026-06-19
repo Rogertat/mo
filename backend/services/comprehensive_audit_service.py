@@ -437,6 +437,19 @@ class ComprehensiveAuditService:
         if self.is_audit_cancelled(audit_session_id):
             audit_logger.info(f"Comprehensive audit cancelled before starting: {audit_session_id}")
             return self._create_cancelled_result(url)
+
+        from services.audit_workflow_timing import (
+            STAGE_AUDIT,
+            STAGE_DIAGNOSIS,
+            AuditWorkflowTiming,
+        )
+
+        timing = AuditWorkflowTiming(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+        )
+        timing.start_workflow()
+        timing.start_stage(STAGE_AUDIT)
         
         try:
             audit_type_normalized = str(audit_type or "launch").strip().lower()
@@ -677,6 +690,10 @@ class ComprehensiveAuditService:
                 "total_urls": len(urls_to_process),
                 "completed_urls": 0
             })
+
+            timing.end_stage(STAGE_AUDIT)
+            timing.start_stage(STAGE_DIAGNOSIS)
+            audit_logger.info("Audit stage complete; starting diagnosis stage")
             
             # Use advanced analytics audit engine for actual website analysis
             try:
@@ -1393,6 +1410,18 @@ class ComprehensiveAuditService:
             })
             
             raise
+        finally:
+            if timing.is_stage_open():
+                timing.end_stage(timing.open_stage_name())
+            timing.finalize_total(includes_auto_heal=False)
+            try:
+                timing.persist()
+                timing.log_metrics(logger, audit_logger)
+            except Exception as timing_error:
+                logger.warning(
+                    "Failed to persist audit workflow timing metrics: %s",
+                    timing_error,
+                )
 
     def _persist_completed_url_live(
         self,

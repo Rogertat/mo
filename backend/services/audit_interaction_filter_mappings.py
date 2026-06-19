@@ -23,7 +23,6 @@ class AuditInteractionFilterKey:
     label: str
     description: Optional[str] = None
     engine_gate: Optional[str] = None
-    detection_status: str = "unsupported"
     is_active: bool = True
     sort_order: int = 0
     heal_issue_types: List[str] = field(default_factory=list)
@@ -49,7 +48,6 @@ class AuditInteractionFilters:
                     "label": item.label,
                     "description": item.description,
                     "engine_gate": item.engine_gate,
-                    "detection_status": item.detection_status,
                     "is_active": item.is_active,
                     "sort_order": item.sort_order,
                     "heal_issue_types": list(item.heal_issue_types),
@@ -121,7 +119,6 @@ class AuditInteractionFilters:
                     label=str(getattr(row, "label", "") or key),
                     description=getattr(row, "description", None),
                     engine_gate=getattr(row, "engine_gate", None),
-                    detection_status=str(getattr(row, "detection_status", "") or "unsupported"),
                     is_active=bool(getattr(row, "is_active", True)),
                     sort_order=int(getattr(row, "sort_order", 0) or 0),
                     heal_issue_types=list(issue_types_by_key.get(key, [])),
@@ -144,7 +141,6 @@ class AuditInteractionFilters:
                     label=str(item.get("label") or key),
                     description=item.get("description"),
                     engine_gate=item.get("engine_gate"),
-                    detection_status=str(item.get("detection_status") or "unsupported"),
                     is_active=bool(item.get("is_active", True)),
                     sort_order=int(item.get("sort_order") or 0),
                     heal_issue_types=[

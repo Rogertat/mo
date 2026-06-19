@@ -5,7 +5,6 @@ export type AuditInteractionFilterKeySpec = {
   label: string
   description?: string | null
   engine_gate?: string | null
-  detection_status: string
   is_active: boolean
   sort_order: number
   heal_issue_types?: readonly string[]
@@ -46,7 +45,6 @@ function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditI
         label: String(item.label || item.key || "").trim(),
         description: item.description ?? null,
         engine_gate: item.engine_gate ?? null,
-        detection_status: String(item.detection_status || "unsupported"),
         is_active: item.is_active !== false,
         sort_order: Number(item.sort_order || 0),
         heal_issue_types: item.heal_issue_types || [],
@@ -146,7 +144,6 @@ export function auditInteractionFiltersStateToApiPayload(
       label: item.label,
       description: item.description,
       engine_gate: item.engine_gate,
-      detection_status: item.detection_status,
       is_active: item.is_active,
       sort_order: item.sort_order,
       heal_issue_types: [...(item.heal_issue_types || [])],
