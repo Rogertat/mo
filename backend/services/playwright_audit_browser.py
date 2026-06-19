@@ -135,4 +135,12 @@ async def apply_playwright_stealth_to_context(context: Any, audit_logger: Any = 
 async def new_audit_browser_context(browser: Any, audit_logger: Any = None) -> Any:
     context = await browser.new_context(**get_browser_context_options())
     await apply_playwright_stealth_to_context(context, audit_logger=audit_logger)
+    try:
+        from services.audit_data_layer_logging import AUDIT_DATA_LAYER_HOOK_SCRIPT
+
+        await context.add_init_script(AUDIT_DATA_LAYER_HOOK_SCRIPT)
+        if audit_logger:
+            audit_logger.info("Installed Data Layer capture hook for audit browser context")
+    except Exception as exc:
+        logger.debug("Data Layer audit hook init failed: %s", exc)
     return context

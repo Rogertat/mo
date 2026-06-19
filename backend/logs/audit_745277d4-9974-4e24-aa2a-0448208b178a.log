@@ -1,8 +1,0 @@
-2025-10-12 16:44:02,099 - audit_745277d4-9974-4e24-aa2a-0448208b178a - INFO - Starting analytics presence audit | Data: {"url": "https://test.example.com", "project_id": 584, "audit_session_id": "745277d4-9974-4e24-aa2a-0448208b178a"}
-2025-10-12 16:44:02,119 - audit_745277d4-9974-4e24-aa2a-0448208b178a - ERROR - Advanced analytics audit engine failed: unmatched '}' (advanced_analytics_audit_engine.py, line 111)
-2025-10-12 16:44:02,127 - audit_745277d4-9974-4e24-aa2a-0448208b178a - INFO - Falling back to legacy real audit engine
-2025-10-12 16:44:02,134 - audit_745277d4-9974-4e24-aa2a-0448208b178a - INFO - Starting comprehensive audit for URL: https://test.example.com
-2025-10-12 16:44:04,267 - audit_745277d4-9974-4e24-aa2a-0448208b178a - INFO - Navigating to https://test.example.com
-2025-10-12 16:44:06,959 - audit_745277d4-9974-4e24-aa2a-0448208b178a - ERROR - Error during audit: net::ERR_NAME_NOT_RESOLVED at https://test.example.com/
-2025-10-12 16:44:06,966 - audit_745277d4-9974-4e24-aa2a-0448208b178a - INFO - Legacy real audit engine completed successfully
-2025-10-12 16:44:06,976 - audit_745277d4-9974-4e24-aa2a-0448208b178a - INFO - SUCCESS: Analytics presence audit completed | Data: {"health_score": 0, "total_scenarios": 86, "passed_scenarios": 0, "failed_scenarios": 0, "warning_scenarios": 0, "duration_seconds": 4.88225}

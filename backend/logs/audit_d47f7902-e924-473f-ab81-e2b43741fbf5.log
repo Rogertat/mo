@@ -1,6 +1,0 @@
-2025-10-10 20:07:47,014 - audit_d47f7902-e924-473f-ab81-e2b43741fbf5 - INFO - Starting analytics presence audit | Data: {"url": "xerabank.xerago.com", "project_id": 570, "audit_session_id": "d47f7902-e924-473f-ab81-e2b43741fbf5"}
-2025-10-10 20:07:47,017 - audit_d47f7902-e924-473f-ab81-e2b43741fbf5 - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
-2025-10-10 20:07:47,020 - audit_d47f7902-e924-473f-ab81-e2b43741fbf5 - INFO - Creating mock audit results for testing
-2025-10-10 20:07:47,021 - audit_d47f7902-e924-473f-ab81-e2b43741fbf5 - INFO - Saving audit results to database
-2025-10-10 20:07:47,028 - audit_d47f7902-e924-473f-ab81-e2b43741fbf5 - INFO - SUCCESS: Created audit record with ID: 3
-2025-10-10 20:07:47,041 - audit_d47f7902-e924-473f-ab81-e2b43741fbf5 - INFO - SUCCESS: Saved 7 scenario records

@@ -340,6 +340,8 @@ class AdvancedAnalyticsAuditEngine:
         self.audit_type = (audit_type or "launch").strip().lower()
         # Base URL for multi-page audits; used for "first page only" rules (e.g., nav CTAs).
         self.base_url: Optional[str] = None
+        self._audit_data_layer_pushes: List[Dict[str, Any]] = []
+        self._data_layer_hook_installed = False
 
     def _page_label(self, url: str) -> str:
         """Return a compact, human-readable page label for details text."""
@@ -778,6 +780,7 @@ class AdvancedAnalyticsAuditEngine:
         self.audit_session_id = audit_session_id  # Store for use in helper methods
         # Persist base URL so CTA flows can apply "first page only" behavior.
         self.base_url = base_url or url
+        self._reset_audit_data_layer_pushes()
         mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
         audit_logger.info(f"Starting {mode_label} audit for {url}")
         
@@ -807,6 +810,7 @@ class AdvancedAnalyticsAuditEngine:
                 self.gtm_script_loaded = False
                 self.gtm_console_issues = []
                 await self._collect_ga4_hits_only(url)
+                await self._merge_data_layer_pushes_from_page()
                 # Snapshot initial navigation hits only — scroll analysis reloads the page
                 # and would otherwise produce a second page_view on the same URL.
                 self._page_load_ga4_hits = list(self.ga4_hits)
@@ -818,9 +822,12 @@ class AdvancedAnalyticsAuditEngine:
                 # GTM interaction scenarios: forms first on the loaded URL, then CTAs (may navigate away).
                 # Ensures form_start beacons are captured before CTA noise or page changes.
                 form_scenarios = await self._run_gtm_form_checks(url)
+                await self._merge_data_layer_pushes_from_page()
                 cta_scenarios = await self._run_gtm_cta_checks(url)
+                await self._merge_data_layer_pushes_from_page()
                 # Scroll depth analysis (shared analyzer)
                 scroll_results = await self._run_scroll_depth_analysis(url)
+                await self._merge_data_layer_pushes_from_page()
                 # Error detection based on console output
                 error_scenarios = self._generate_gtm_error_detection_scenarios(url)
                 # Core GA4 behavior scenarios should use all hits captured across
@@ -947,6 +954,9 @@ class AdvancedAnalyticsAuditEngine:
                     else:
                         recommendations.append(rec)
 
+                await self._merge_data_layer_pushes_from_page()
+                self._log_data_layer_details_for_scenarios(audit_logger, scenario_results)
+
                 return {
                     "audit_session_id": audit_logger.audit_session_id,
                     "url": url,
@@ -964,6 +974,7 @@ class AdvancedAnalyticsAuditEngine:
 
             # Run Adobe Analytics detection
             detection_results = await self._detect_adobe_analytics(url)
+            await self._merge_data_layer_pushes_from_page()
 
             # Retry once if we likely hit anti-bot/interstitial content.
             # This reduces false FAIL classifications when the first pass is challenged.
@@ -993,6 +1004,7 @@ class AdvancedAnalyticsAuditEngine:
                     detection_results["challenge_retry_attempted"] = True
                     detection_results["challenge_retry_initial_detected"] = True
                     detection_results["challenge_retry_final_detected"] = True
+                await self._merge_data_layer_pushes_from_page()
 
             # Check for cancellation after Adobe Analytics detection
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1011,6 +1023,8 @@ class AdvancedAnalyticsAuditEngine:
                     f"CTA tracking analysis timed out after {self.CTA_ANALYSIS_TIMEOUT_SECONDS} seconds for {url}"
                 )
                 cta_results = None
+            else:
+                await self._merge_data_layer_pushes_from_page()
             
             # Check for cancellation after CTA analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1020,6 +1034,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Run form tracking analysis
             form_results = await self._run_form_tracking_analysis(url)
+            await self._merge_data_layer_pushes_from_page()
             
             # Check for cancellation after form analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1029,6 +1044,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Run scroll depth analysis
             scroll_results = await self._run_scroll_depth_analysis(url)
+            await self._merge_data_layer_pushes_from_page()
             
             # Check for cancellation after scroll depth analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1244,6 +1260,9 @@ class AdvancedAnalyticsAuditEngine:
                 }
             
             audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
+
+            await self._merge_data_layer_pushes_from_page()
+            self._log_data_layer_details_for_scenarios(audit_logger, scenario_results)
             
             return {
                 "audit_session_id": audit_logger.audit_session_id,
@@ -1291,6 +1310,55 @@ class AdvancedAnalyticsAuditEngine:
             
             self.context = await new_audit_browser_context(self.browser, audit_logger=self.audit_logger)
             self.page = await self.context.new_page()
+        await self._ensure_data_layer_hook_installed()
+
+    def _reset_audit_data_layer_pushes(self) -> None:
+        self._audit_data_layer_pushes = []
+
+    async def _ensure_data_layer_hook_installed(self) -> None:
+        if not self.context or self._data_layer_hook_installed:
+            return
+        try:
+            from services.audit_data_layer_logging import AUDIT_DATA_LAYER_HOOK_SCRIPT
+
+            await self.context.add_init_script(AUDIT_DATA_LAYER_HOOK_SCRIPT)
+            self._data_layer_hook_installed = True
+            if self.audit_logger:
+                self.audit_logger.info("Installed Data Layer capture hook for audit browser context")
+        except Exception as exc:
+            logger.debug("Data Layer hook install skipped: %s", exc)
+
+    async def _merge_data_layer_pushes_from_page(self) -> None:
+        if not self.page:
+            return
+        try:
+            pushes = await self.page.evaluate("() => window.__healProofPushes || []")
+        except Exception as exc:
+            logger.debug("Failed to read Data Layer pushes from page: %s", exc)
+            return
+        if not isinstance(pushes, list):
+            return
+        for push in pushes:
+            if isinstance(push, dict):
+                self._audit_data_layer_pushes.append(push)
+
+    def _log_data_layer_details_for_scenarios(
+        self,
+        audit_logger: AuditLogger,
+        scenario_results: List[Dict[str, Any]],
+    ) -> None:
+        from services.audit_data_layer_logging import (
+            load_active_project_goals,
+            log_all_scenarios_data_layer_details,
+        )
+
+        goals = load_active_project_goals(getattr(audit_logger, "project_id", None))
+        log_all_scenarios_data_layer_details(
+            audit_logger,
+            scenario_results,
+            self._audit_data_layer_pushes,
+            goals,
+        )
 
     async def _collect_ga4_hits_only(self, url: str) -> None:
         """Navigate and capture GA4 /g/collect hits (GTM audit mode)."""
