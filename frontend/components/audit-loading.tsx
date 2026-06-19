@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
 import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup"
+import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
 
 /** Latest URL counters from audit log rows (engine writes these in `data`). */
 function extractLatestUrlStatsFromRawLogs(serverLogs: unknown[]): {
@@ -1165,7 +1166,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
                   key={key}
                   className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800"
                 >
-                  {key}
+                  {getFilterKeyLabelSync(key)}
                 </span>
               ))}
             </div>

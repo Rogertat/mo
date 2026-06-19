@@ -3154,26 +3154,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       try {
         await ensureAuditInteractionFiltersLoaded()
         if (cancelled) return
-        setInteractionFilterOptions(
-          getActiveFilterKeysSync().map((item) => ({
-            key: item.key,
-            label: item.label,
-            detection_status: item.detection_status,
-          }))
+        const allOptions = getActiveFilterKeysSync().map((item) => ({
+          key: item.key,
+          label: item.label,
+          detection_status: item.detection_status,
+        }))
+        const scopeFromAudit =
+          auditData?.interaction_scope ||
+          (auditData?.technical_details?.interaction_scope as string[] | undefined)
+        const scopeKeys = new Set(
+          (Array.isArray(scopeFromAudit) ? scopeFromAudit : [])
+            .map((key) => String(key || "").trim())
+            .filter(Boolean)
         )
-        const pid = resolveEffectiveProjectId(projectId)
-        if (pid) {
-          const raw = sessionStorage.getItem(`audit_interaction_scope_${pid}`)
-          if (raw) {
-            const parsed = JSON.parse(raw) as unknown
-            if (Array.isArray(parsed)) {
-              setRowFilters((prev) => ({
-                ...prev,
-                interactionTypes: parsed.map((value) => String(value || "").trim()).filter(Boolean),
-              }))
-            }
-          }
-        }
+        setInteractionFilterOptions(
+          scopeKeys.size > 0
+            ? allOptions.filter((option) => scopeKeys.has(option.key))
+            : allOptions
+        )
       } catch (error) {
         console.warn("Failed to load interaction filter config", error)
       }
@@ -3181,7 +3179,24 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     return () => {
       cancelled = true
     }
-  }, [projectId, resolveEffectiveProjectId])
+  }, [auditData?.interaction_scope, auditData?.technical_details])
+
+  useEffect(() => {
+    const pid = resolveEffectiveProjectId(projectId)
+    if (!pid || auditData?.interaction_scope?.length) return
+    try {
+      const raw = sessionStorage.getItem(`audit_interaction_scope_${pid}`)
+      if (!raw) return
+      const parsed = JSON.parse(raw) as unknown
+      if (!Array.isArray(parsed)) return
+      setRowFilters((prev) => ({
+        ...prev,
+        interactionTypes: parsed.map((value) => String(value || "").trim()).filter(Boolean),
+      }))
+    } catch {
+      // ignore invalid session payload
+    }
+  }, [projectId, resolveEffectiveProjectId, auditData?.interaction_scope])
 
   useEffect(() => {
     const pid = resolveEffectiveProjectId(projectId)

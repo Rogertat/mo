@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { QuickScanResponse } from "@/lib/audit-api"
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
+import { InteractionScopePicker } from "@/components/interaction-scope-picker"
 
 interface ScanResultStepProps {
   readonly scanResults: QuickScanResponse | null
@@ -17,6 +18,8 @@ interface ScanResultStepProps {
   readonly analyticsImplementationType?: "adobe_analytics" | "aep_websdk"
   readonly projectId?: number
   readonly onToolSelected?: (tool: string) => Promise<void>
+  readonly interactionScope?: string[]
+  readonly onInteractionScopeChange?: (scope: string[]) => void
 }
 
 /**
@@ -226,6 +229,8 @@ export function ScanResultStep({
   analyticsImplementationType,
   projectId,
   onToolSelected,
+  interactionScope = [],
+  onInteractionScopeChange,
 }: ScanResultStepProps) {
   const [selectedTool, setSelectedTool] = useState<string | null>(null)
   const [isUpdating, setIsUpdating] = useState(false)
@@ -302,6 +307,7 @@ export function ScanResultStep({
   const implLabel = getImplementationLabel(scanResults)
   const detectedTools = getDetectedTools(scanResults)
   const needsSelection = detectedTools.count > 1 && !selectedTool
+  const canRunAudit = !needsSelection && interactionScope.length > 0
 
   const handleToolSelect = async (toolValue: string) => {
     setSelectedTool(toolValue)
@@ -395,6 +401,18 @@ export function ScanResultStep({
           </div>
         )}
 
+        {/* Interaction scope — shown after platform (GTM / Adobe) is resolved */}
+        {!needsSelection && onInteractionScopeChange ? (
+          <div className="p-4 border border-gray-200 rounded-lg bg-gray-50/80">
+            <InteractionScopePicker
+              value={interactionScope}
+              onChange={onInteractionScopeChange}
+              projectId={projectId}
+              label="Select interactions to diagnose"
+            />
+          </div>
+        ) : null}
+
         {/* Conditional: How would you like to proceed / We recommend - Only show if tool selected or single tool */}
         {!needsSelection && (
           <div className="flex-shrink-0">
@@ -413,7 +431,8 @@ export function ScanResultStep({
                         <Button
                           type="button"
                           onClick={onRunAudit}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 sm:self-center"
+                          disabled={!canRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 sm:self-center disabled:opacity-50"
                         >
                           Run full audit
                         </Button>
@@ -445,7 +464,8 @@ export function ScanResultStep({
                       <Button
                         type="button"
                         onClick={onRunAudit}
-                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0"
+                        disabled={!canRunAudit}
+                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 disabled:opacity-50"
                       >
                         Run Audit of any 25 url
                       </Button>
@@ -484,7 +504,8 @@ export function ScanResultStep({
                             e.stopPropagation()
                             onRunAudit()
                           }}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                          disabled={!canRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full disabled:opacity-50"
                         >
                           Run full audit
                         </Button>
@@ -530,7 +551,8 @@ export function ScanResultStep({
                           onRunAudit()
                         }}
                         type="button"
-                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                        disabled={!canRunAudit}
+                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full disabled:opacity-50"
                       >
                         Run Audit of any 25 url
                       </Button>
@@ -545,7 +567,8 @@ export function ScanResultStep({
                       <div className="flex flex-col flex-1 gap-4">
                         <Button
                           onClick={onUrlListAudit}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                          disabled={!canRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full disabled:opacity-50"
                         >
                           Choose and run Specific 25 URLs
                         </Button>

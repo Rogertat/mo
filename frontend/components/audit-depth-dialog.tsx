@@ -13,11 +13,10 @@ import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
-import { Badge } from "@/components/ui/badge"
 import { FileSearch, Clock } from "lucide-react"
 import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
-import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
-import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
+import { InteractionScopePicker } from "@/components/interaction-scope-picker"
+import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
 import {
   estimateAuditChecks,
   estimateAuditDuration,
@@ -40,6 +39,8 @@ interface AuditDepthDialogProps {
   readonly defaultAuditType?: "adobe_launch" | "aep_websdk" | "gtm"
   readonly allowedAuditTypes?: Array<"adobe_launch" | "aep_websdk" | "gtm">
   readonly initialInteractionScope?: string[]
+  /** When platform and/or interactions were chosen earlier (e.g. diagnostic dashboard), skip ahead. */
+  readonly startStep?: 1 | 2 | 3 | 4
 }
 
 const STEP_LABELS = ["Platform", "Interactions", "Depth", "Review"]
@@ -53,15 +54,14 @@ export function AuditDepthDialog({
   defaultAuditType,
   allowedAuditTypes,
   initialInteractionScope,
+  startStep = 1,
 }: AuditDepthDialogProps) {
-  const [step, setStep] = useState(1)
+  const [step, setStep] = useState(startStep)
   const [selectedDepth, setSelectedDepth] = useState("single")
   const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "adobe_launch")
-  const [interactionScope, setInteractionScope] = useState<string[]>([])
-  const [filterOptions, setFilterOptions] = useState<AuditInteractionFilterKeySpec[]>([])
+  const [interactionScope, setInteractionScope] = useState<string[]>(initialInteractionScope || [])
   const [showInfrastructureIssues, setShowInfrastructureIssues] = useState(true)
   const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
-  const [filtersLoading, setFiltersLoading] = useState(false)
 
   const resolvedAllowedAuditTypes = useMemo(
     () =>
@@ -74,54 +74,19 @@ export function AuditDepthDialog({
 
   useEffect(() => {
     if (!open) {
-      setStep(1)
+      setStep(startStep)
       return
     }
+    setStep(startStep)
     if (defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)) {
       setAuditType(defaultAuditType)
     } else {
       setAuditType(resolvedAllowedAuditTypes[0] || "adobe_launch")
     }
-  }, [open, defaultAuditType, resolvedAllowedAuditTypes])
-
-  useEffect(() => {
-    if (!open) return
-    let cancelled = false
-    setFiltersLoading(true)
-    ;(async () => {
-      try {
-        await ensureAuditInteractionFiltersLoaded()
-        const { getActiveFilterKeysSync } = await import("@/lib/audit-interaction-filter-taxonomy")
-        const keys = getActiveFilterKeysSync()
-        if (cancelled) return
-        setFilterOptions(keys)
-        const stored =
-          initialInteractionScope && initialInteractionScope.length > 0
-            ? initialInteractionScope
-            : (() => {
-                if (!projectId) return []
-                try {
-                  const raw = sessionStorage.getItem(`audit_interaction_scope_${projectId}`)
-                  if (!raw) return []
-                  const parsed = JSON.parse(raw) as unknown
-                  return Array.isArray(parsed)
-                    ? parsed.map((v) => String(v || "").trim()).filter(Boolean)
-                    : []
-                } catch {
-                  return []
-                }
-              })()
-        setInteractionScope(stored.length > 0 ? stored : keys.map((item) => item.key))
-      } catch (error) {
-        console.warn("Failed to load interaction filter options", error)
-      } finally {
-        if (!cancelled) setFiltersLoading(false)
-      }
-    })()
-    return () => {
-      cancelled = true
+    if (initialInteractionScope && initialInteractionScope.length > 0) {
+      setInteractionScope(initialInteractionScope)
     }
-  }, [open, projectId, initialInteractionScope])
+  }, [open, defaultAuditType, resolvedAllowedAuditTypes, startStep, initialInteractionScope])
 
   useEffect(() => {
     try {
@@ -138,16 +103,6 @@ export function AuditDepthDialog({
       setSelectedDepth("25")
     }
   }, [canChooseExtendedDepth, selectedDepth])
-
-  const toggleInteraction = (key: string) => {
-    setInteractionScope((prev) =>
-      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
-    )
-  }
-
-  const selectAllInteractions = () => {
-    setInteractionScope(filterOptions.map((item) => item.key))
-  }
 
   const canAdvanceFromStep = (currentStep: number): boolean => {
     if (currentStep === 2) return interactionScope.length > 0
@@ -172,7 +127,10 @@ export function AuditDepthDialog({
 
   const estimatedChecks = estimateAuditChecks(interactionScope, selectedDepth)
   const estimatedDuration = estimateAuditDuration(interactionScope, selectedDepth)
-  const scopeSummary = summarizeInteractionScopeLabels(interactionScope, filterOptions)
+  const scopeSummary = useMemo(
+    () => summarizeInteractionScopeLabels(interactionScope, getActiveFilterKeysSync()),
+    [interactionScope]
+  )
 
   const platformLabel =
     auditType === "aep_websdk"
@@ -239,58 +197,11 @@ export function AuditDepthDialog({
           )}
 
           {step === 2 && (
-            <div className="space-y-2">
-              <div className="flex items-center justify-between gap-2">
-                <Label className="text-sm font-medium">Interaction types</Label>
-                <div className="flex gap-2">
-                  <Button type="button" variant="ghost" size="sm" className="h-7 text-xs" onClick={selectAllInteractions}>
-                    Select all
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    className="h-7 text-xs"
-                    onClick={() => setInteractionScope([])}
-                  >
-                    Clear
-                  </Button>
-                </div>
-              </div>
-              {filtersLoading ? (
-                <p className="text-sm text-gray-500">Loading interaction types…</p>
-              ) : (
-                <div className="flex flex-wrap gap-2">
-                  {filterOptions.map((option) => {
-                    const selected = interactionScope.includes(option.key)
-                    return (
-                      <Button
-                        key={option.key}
-                        type="button"
-                        size="sm"
-                        variant={selected ? "default" : "outline"}
-                        className={
-                          selected
-                            ? "h-8 bg-primary text-white"
-                            : "h-8 border-gray-300 bg-white text-gray-800"
-                        }
-                        onClick={() => toggleInteraction(option.key)}
-                      >
-                        {option.label}
-                        {option.detection_status !== "ready" ? (
-                          <Badge variant="outline" className="ml-1 text-[10px] px-1 py-0">
-                            {option.detection_status}
-                          </Badge>
-                        ) : null}
-                      </Button>
-                    )
-                  })}
-                </div>
-              )}
-              {interactionScope.length === 0 ? (
-                <p className="text-xs text-amber-700">Select at least one interaction type to continue.</p>
-              ) : null}
-            </div>
+            <InteractionScopePicker
+              value={interactionScope}
+              onChange={setInteractionScope}
+              projectId={projectId}
+            />
           )}
 
           {step === 3 && (

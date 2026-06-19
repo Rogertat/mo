@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set
 
 from services.audit_interaction_scope import (
     GATE_CLICK_TO_TOP_PROBE,
-    GATE_CTA_TRACKING,
     GATE_DROPDOWN_PROBE,
     GATE_LOCATION_PROBE,
     InteractionScopeRunner,
@@ -21,13 +20,24 @@ from services.interaction_probes.phone_whatsapp_probe import run_phone_whatsapp_
 logger = logging.getLogger(__name__)
 
 
-def _should_run_link_probes(runner: Optional[InteractionScopeRunner]) -> bool:
+def _scoped_keys(runner: Optional[InteractionScopeRunner]) -> Optional[Set[str]]:
     if not runner or not runner.is_scoped:
+        return None
+    return set(runner.interaction_scope or [])
+
+
+def _should_run_phone_probe(runner: Optional[InteractionScopeRunner]) -> bool:
+    scope = _scoped_keys(runner)
+    if scope is None:
         return True
-    scope = set(runner.interaction_scope or [])
-    if scope.intersection({"click_phone", "click_whatsapp"}):
+    return "click_phone" in scope
+
+
+def _should_run_whatsapp_probe(runner: Optional[InteractionScopeRunner]) -> bool:
+    scope = _scoped_keys(runner)
+    if scope is None:
         return True
-    return runner.should_run(GATE_CTA_TRACKING)
+    return "click_whatsapp" in scope
 
 
 async def run_interaction_probes(
@@ -42,15 +52,22 @@ async def run_interaction_probes(
 
     scenarios: List[Dict[str, Any]] = []
 
-    if _should_run_link_probes(scope_runner):
+    run_phone = _should_run_phone_probe(scope_runner)
+    run_whatsapp = _should_run_whatsapp_probe(scope_runner)
+    if run_phone or run_whatsapp:
         if scope_runner and scope_runner.is_scoped:
-            scope_runner.record_run(GATE_CTA_TRACKING)
+            if run_phone:
+                scope_runner.record_run("click_phone")
+            if run_whatsapp:
+                scope_runner.record_run("click_whatsapp")
         try:
             scenarios.extend(
                 await run_phone_whatsapp_probes(
                     page,
                     audit_logger=audit_logger,
                     project_config=project_config,
+                    run_phone=run_phone,
+                    run_whatsapp=run_whatsapp,
                 )
             )
         except Exception as exc:
