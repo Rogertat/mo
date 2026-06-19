@@ -4,6 +4,7 @@
  */
 
 import {
+  findGoalMetricByInteractionType,
   findMatchingGoalMetricForHeal,
   healRowMatchesMetricSpec,
   type HealScenarioRow,
@@ -490,6 +491,180 @@ function buildPropertiesFromMetric(
   return properties
 }
 
+function detectFallbackFormEventName(scenarioId: string | undefined, isGtm: boolean): string {
+  const id = String(scenarioId || "").toLowerCase()
+  if (id.includes("submit")) {
+    return isGtm ? "form_submit" : "formSubmit"
+  }
+  return isGtm ? "form_start" : "formStart"
+}
+
+function buildDefaultTechnicalFixDataLayerObject(
+  interactionType: string,
+  isGtm: boolean,
+  options: {
+    label: string
+    href: string
+    scenarioId?: string
+    pageUrl?: string
+  }
+): Record<string, unknown> {
+  const label = options.label
+  const href = options.href
+
+  switch (interactionType) {
+    case "Click":
+      if (isGtm) {
+        return {
+          event: "cta_click",
+          link_text: label,
+          link_url: href,
+        }
+      }
+      return {
+        event: "internalcampaignClick",
+        internalCampaign: {
+          category: "<Internal Campaign Category>",
+          title: label,
+          ctatext: label,
+          slot: "<Internal Campaign Slot>",
+        },
+      }
+    case "Form": {
+      const formEvent = detectFallbackFormEventName(options.scenarioId, isGtm)
+      if (isGtm) {
+        return {
+          event: formEvent,
+          form_id: "<Form Name>",
+          form_name: "<Form Name>",
+        }
+      }
+      return {
+        event: formEvent,
+        form: {
+          name: "<Form Name>",
+          category: "<Form Category>",
+        },
+      }
+    }
+    case "Scroll":
+      return {
+        event: "scrollDepth",
+        scroll: {
+          percent: "<Scroll Percent>",
+        },
+      }
+    case "Search":
+      if (isGtm) {
+        return {
+          event: "search",
+          search_term: "<Search Keyword>",
+        }
+      }
+      return {
+        event: "search",
+        search: {
+          keyword: "<Search Keyword>",
+        },
+      }
+    case "Video":
+      return {
+        event: isGtm ? "video_start" : "videoStart",
+        video: {
+          title: "<Video Title>",
+          percent: "<Video Percent>",
+        },
+      }
+    case "Hover":
+      if (isGtm) {
+        return {
+          event: "hover",
+          link_text: label,
+          link_url: href,
+        }
+      }
+      return {
+        event: "hover",
+        internalCampaign: {
+          title: label,
+          ctatext: label,
+        },
+      }
+    default: {
+      const sid = String(options.scenarioId || "").toLowerCase()
+      const isErrorPage =
+        sid.includes("404") || sid.includes("page404") || sid.includes("soft_404")
+      if (isGtm) {
+        if (isErrorPage) {
+          return {
+            event: "page_view",
+            page_location: options.pageUrl || "<Error Page URL>",
+            page_type: "error",
+          }
+        }
+        return {
+          event: "page_view",
+          page_location: options.pageUrl || "<Page URL>",
+          page_title: "<Page Title>",
+        }
+      }
+      if (isErrorPage) {
+        return {
+          event: "pageLoad",
+          page: {
+            pageName: "<Error Page Name>",
+            pageType: "errorPage",
+          },
+        }
+      }
+      return {
+        event: "pageLoad",
+        page: {
+          pageName: "<Page Name>",
+          pageType: "<Page Type>",
+        },
+      }
+    }
+  }
+}
+
+function buildFallbackTechnicalFixSnippet(options: {
+  isGtm: boolean
+  interactionType?: string
+  scenarioId?: string
+  interactionLabel: string
+  pageUrl?: string
+  details?: string
+  recommendation?: string
+  evidence?: string[]
+}): { snippet: string; available: boolean } {
+  const pushFn = options.isGtm ? "dataLayer.push" : "adobeDataLayer.push"
+  const href =
+    parseHrefFromText(
+      options.details || "",
+      options.recommendation || "",
+      ...(options.evidence || [])
+    ) || "<Click URL>"
+  const label =
+    options.interactionLabel !== "—" ? options.interactionLabel : "<Interaction Label>"
+  const dataLayerObj = buildDefaultTechnicalFixDataLayerObject(
+    options.interactionType || "Page Load",
+    options.isGtm,
+    {
+      label,
+      href,
+      scenarioId: options.scenarioId,
+      pageUrl: options.pageUrl,
+    }
+  )
+  const jsonString = JSON.stringify(dataLayerObj, null, 2)
+  const code = `${pushFn}(${jsonString});`
+  return {
+    snippet: formatTechnicalFixWithDeploymentGuidance(code, options.isGtm),
+    available: true,
+  }
+}
+
 /** Format Technical Fix as numbered deployment steps with the data layer code in Step 1. */
 export function formatTechnicalFixWithDeploymentGuidance(
   codeSnippet: string,
@@ -539,7 +714,7 @@ export function buildTechnicalFixSnippet(
   const pushFn = options.isGtm ? "dataLayer.push" : "adobeDataLayer.push"
 
   if (!metric) {
-    return { snippet: "", available: false }
+    return buildFallbackTechnicalFixSnippet(options)
   }
 
   const href =
@@ -634,7 +809,9 @@ export function enrichAuditRow(
   let technicalFix = ""
   let technicalFixAvailable = false
   if (shouldShowTechnicalFix(row.status)) {
-    const metric = findMatchingGoalMetricForHeal(goalMetrics, row)
+    const metric =
+      findMatchingGoalMetricForHeal(goalMetrics, row) ??
+      findGoalMetricByInteractionType(goalMetrics, interactionType)
     const built = buildTechnicalFixSnippet(metric, {
       isGtm,
       interactionType,

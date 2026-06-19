@@ -305,5 +305,55 @@ describe("audit-interaction-utils", () => {
     expect(enriched.issueType).toBe("Dark Data")
     expect(enriched.metadata).toContain("Get Started")
     expect(enriched.metadata).toContain('Section: "Grow with Confidence"')
+    expect(enriched.technicalFixAvailable).toBe(true)
+    expect(enriched.technicalFix).toContain("Step 1:")
+    expect(enriched.technicalFix).toContain("dataLayer.push")
+    expect(enriched.technicalFix).toContain("Get Started")
+    expect(enriched.technicalFix).toContain("Step 2: Publish the GTM container.")
+  })
+
+  it("builds fallback GTM technical fix for Dark Data without Define Goals", () => {
+    const { snippet, available } = buildTechnicalFixSnippet(null, {
+      isGtm: true,
+      interactionType: "Click",
+      interactionLabel: "Contact Us",
+      details: 'CTA "Contact Us" was clicked but no GA4 collect hit was detected',
+    })
+    expect(available).toBe(true)
+    expect(snippet).toContain('event": "cta_click"')
+    expect(snippet).toContain("Contact Us")
+    expect(snippet).toContain("Step 3: Validate the implementation in Tag Assistant")
+  })
+
+  it("builds fallback Adobe technical fix for Mistracked without Define Goals", () => {
+    const { snippet, available } = buildTechnicalFixSnippet(null, {
+      isGtm: false,
+      interactionType: "Click",
+      interactionLabel: "Adobe Analytics Beacons Detection",
+    })
+    expect(available).toBe(true)
+    expect(snippet).toContain("adobeDataLayer.push")
+    expect(snippet).toContain('event": "internalcampaignClick"')
+    expect(snippet).toContain("Adobe Analytics Beacons Detection")
+    expect(snippet).toContain("Step 2: Publish the Launch library")
+  })
+
+  it("builds fallback page-load technical fix for gtm error detection", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "gtm_error_detection",
+        scenario_title: "GTM / GA4 Error Detection",
+        category: "Error Detection",
+        status: "FAIL",
+        details: "[seha.ae/] One or more GTM/GA4-related console errors were detected",
+      },
+      "https://seha.ae/",
+      [],
+      "gtm",
+      "Dark Data"
+    )
+    expect(enriched.technicalFixAvailable).toBe(true)
+    expect(enriched.technicalFix).toContain("page_view")
+    expect(enriched.technicalFix).toContain("https://seha.ae/")
   })
 })
