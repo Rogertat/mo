@@ -180,6 +180,19 @@ export function findMatchingGoalMetricForHeal(
   return matches[0] ?? null
 }
 
+/** Fallback metric when scenario matching fails but interaction type aligns with a goal. */
+export function findGoalMetricByInteractionType(
+  metrics: GoalMetricSpec[],
+  interactionType: string
+): GoalMetricSpec | null {
+  const matches = metrics.filter(
+    (metric) =>
+      deriveMetricInteractionType(metric) === interactionType &&
+      String(metric.eventName || "").trim()
+  )
+  return matches[0] ?? null
+}
+
 export function isFormTrackingScenarioId(scenarioId: string): boolean {
   const sid = String(scenarioId || "").trim().toLowerCase()
   return sid.startsWith("form_tracking_")
