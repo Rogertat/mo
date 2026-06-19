@@ -386,10 +386,29 @@ class AepWebSdkAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
 
-            # Run interaction analyses (reuse existing engines with AEP support)
-            cta_results = await self._run_cta_tracking_analysis(url)
-            form_results = await self._run_form_tracking_analysis(url)
-            scroll_results = await self._run_scroll_depth_analysis(url)
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            from services.audit_interaction_scope import (
+                GATE_CTA_TRACKING,
+                GATE_FORM_TRACKING,
+                GATE_SCROLL_DEPTH,
+                gate_enabled,
+            )
+
+            cta_results = (
+                await self._run_cta_tracking_analysis(url)
+                if gate_enabled(scope_runner, GATE_CTA_TRACKING, audit_logger)
+                else None
+            )
+            form_results = (
+                await self._run_form_tracking_analysis(url)
+                if gate_enabled(scope_runner, GATE_FORM_TRACKING, audit_logger)
+                else None
+            )
+            scroll_results = (
+                await self._run_scroll_depth_analysis(url)
+                if gate_enabled(scope_runner, GATE_SCROLL_DEPTH, audit_logger)
+                else None
+            )
 
             page404_results = None
             if base_url:
@@ -1019,7 +1038,13 @@ class AepWebSdkAuditEngine:
             except Exception:
                 pass
             try:
-                internal_search_attempted = await _try_internal_search(self.page)  # type: ignore[misc]
+                from services.audit_interaction_scope import GATE_INTERNAL_SEARCH, gate_enabled
+
+                scope_runner = getattr(self, "interaction_scope_runner", None)
+                if gate_enabled(scope_runner, GATE_INTERNAL_SEARCH, self.audit_logger):
+                    internal_search_attempted = await _try_internal_search(self.page)  # type: ignore[misc]
+                else:
+                    internal_search_attempted = False
             except Exception:
                 internal_search_attempted = False
 

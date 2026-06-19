@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useRef } from "react"
 import { useSearchParams } from "react-router-dom"
+import { readActiveAuditSession } from "@/lib/active-audit-session"
 import { Card } from "@/components/ui/card"
 import { CheckCircle, Loader2, Square, Gauge } from "lucide-react"
 import { ScrollArea } from "@/components/ui/scroll-area"
@@ -276,6 +277,13 @@ function progressFromPageCounters(completed: number, total: number): number {
 
 export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLiveResults }: AuditLoadingProps) {
   const [searchParams] = useSearchParams()
+  const interactionScopeParam = searchParams.get("interactionScope")
+  const scopedInteractionKeys = useMemo(() => {
+    if (interactionScopeParam) {
+      return interactionScopeParam.split(",").map((v) => v.trim()).filter(Boolean)
+    }
+    return readActiveAuditSession()?.interactionScope || []
+  }, [interactionScopeParam])
   // Format a date/time in UTC consistently across browsers
   const fmtUtc = (d?: string | number | Date) =>
     new Date(d ?? Date.now()).toLocaleTimeString(undefined, { hour12: true})
@@ -1148,6 +1156,20 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
         <div className="mb-8 text-center">
           <TrueMeasureBrandLockup variant="hero" className="mb-5" />
           <h1 className="mb-6 text-3xl font-bold text-gray-900">Diagnosis in Progress</h1>
+
+          {scopedInteractionKeys.length > 0 ? (
+            <div className="mb-4 flex flex-wrap justify-center gap-2">
+              <span className="text-xs font-medium text-gray-600 self-center">Selected interactions:</span>
+              {scopedInteractionKeys.map((key) => (
+                <span
+                  key={key}
+                  className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800"
+                >
+                  {key}
+                </span>
+              ))}
+            </div>
+          ) : null}
 
           <AuditPageProgressGrid
             totalPlannedPages={Math.max(1, totalUrls)}

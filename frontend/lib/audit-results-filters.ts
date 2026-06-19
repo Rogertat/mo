@@ -4,6 +4,7 @@ import {
   getMistrackedDetailDisplay,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
+import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
   formatActorLabel,
   healRecordStorageKey,
@@ -20,7 +21,7 @@ export type JohariFilter =
   | "orphan"
 
 export type AuditResultsRowFilters = {
-  interactionType: string
+  interactionTypes: string[]
   healStatus: string
   healUser: string
   issueType: string
@@ -41,6 +42,7 @@ export type AuditTableRow = {
   evidence: unknown[]
   recommendation: string
   interactionType: string
+  interactionFilterKey: string | null
   issueTypeLabel: string
   interaction: string
   metadata: string
@@ -50,7 +52,7 @@ export type RowHealState = "none" | "active" | "rolled_back"
 
 export function defaultAuditResultsRowFilters(): AuditResultsRowFilters {
   return {
-    interactionType: "all",
+    interactionTypes: [],
     healStatus: "all",
     healUser: "all",
     issueType: "all",
@@ -62,7 +64,7 @@ export function defaultAuditResultsRowFilters(): AuditResultsRowFilters {
 
 export function isRowFiltersActive(filters: AuditResultsRowFilters): boolean {
   return (
-    filters.interactionType !== "all" ||
+    filters.interactionTypes.length > 0 ||
     filters.healStatus !== "all" ||
     filters.healUser !== "all" ||
     filters.issueType !== "all" ||
@@ -147,6 +149,10 @@ export function buildUrlGroupTableRows(
         const scenarioTitle = it.scenario_title as string | undefined
         const key = buildIssueRowKey(catName, scenarioId, scenarioTitle, idx)
         const issueTypeLabel = scenarioStatusDisplayLabel(status)
+        const interactionFilterKey =
+          it.interaction_filter_key === null || it.interaction_filter_key === undefined
+            ? null
+            : String(it.interaction_filter_key).trim() || null
         const enriched = enrichAuditRow(
           {
             scenario_id: scenarioId,
@@ -158,6 +164,7 @@ export function buildUrlGroupTableRows(
             evidence: Array.isArray(it.evidence) ? it.evidence : [],
             recommendation: String(it.recommendation || ""),
             source_url: url,
+            interaction_filter_key: interactionFilterKey ?? undefined,
           },
           url,
           goalMetrics,
@@ -183,6 +190,7 @@ export function buildUrlGroupTableRows(
           evidence: Array.isArray(it.evidence) ? it.evidence : [],
           recommendation: String(it.recommendation || ""),
           interactionType: enriched.interactionType,
+          interactionFilterKey: interactionFilterKey,
           issueTypeLabel: enriched.issueType,
           interaction: enriched.interaction,
           metadata: enriched.metadata,
@@ -254,11 +262,11 @@ export function rowMatchesAuditResultsFilters(
   healRecords: Record<string, AuditHealRecord>,
   url: string
 ): boolean {
-  if (
-    filters.interactionType !== "all" &&
-    row.interactionType !== filters.interactionType
-  ) {
-    return false
+  if (filters.interactionTypes.length > 0) {
+    const rowKey = row.interactionFilterKey
+    if (!rowKey || !filters.interactionTypes.includes(rowKey)) {
+      return false
+    }
   }
 
   if (filters.issueType !== "all" && row.issueTypeLabel !== filters.issueType) {
@@ -319,7 +327,7 @@ export function filterAuditTableRows(
 }
 
 export function collectInteractionTypes(rows: AuditTableRow[]): string[] {
-  return [...new Set(rows.map((row) => row.interactionType).filter(Boolean))].sort()
+  return [...new Set(rows.map((row) => row.interactionFilterKey || row.interactionType).filter(Boolean))].sort()
 }
 
 export function collectIssueTypes(rows: AuditTableRow[]): string[] {
@@ -335,6 +343,85 @@ export function collectHealUsers(healRecords: Record<string, AuditHealRecord>): 
     })
   })
   return [...users].sort()
+}
+
+export function isHealableAuditStatus(rawStatus: string): boolean {
+  const u = String(rawStatus || "").toUpperCase()
+  return u === "FAIL" || u === "WARN"
+}
+
+export type HealableIssueEntry = {
+  url: string
+  key: string
+  row: {
+    key: string
+    category: string
+    scenario_id?: string
+    scenario_title?: string
+    details?: string
+    status?: string
+  }
+}
+
+/** Healable rows (FAIL/WARN) after Johari gate, infrastructure toggle, and active row filters. */
+export function healableRowsInFilterScope(
+  ug: { url?: string; allCategories?: unknown[] },
+  johariFilter: JohariFilter,
+  rowFilters: AuditResultsRowFilters,
+  healRecords: Record<string, AuditHealRecord>,
+  goalMetrics: GoalMetricSpec[],
+  auditType: string,
+  showInfrastructureIssues = true
+): AuditTableRow[] {
+  const url = String(ug?.url || "")
+  const allRows = applyInfrastructureVisibility(
+    buildUrlGroupTableRows(ug, johariFilter, goalMetrics, auditType),
+    showInfrastructureIssues
+  )
+  const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
+  return filteredRows.filter((row) => isHealableAuditStatus(row.status))
+}
+
+/** Rows selectable for heal across all URL groups, respecting Johari + row filters. */
+export function collectHealableIssueEntries(
+  urlGroups: ReadonlyArray<{ url?: string; allCategories?: unknown[] }>,
+  johariFilter: JohariFilter,
+  rowFilters: AuditResultsRowFilters,
+  healRecords: Record<string, AuditHealRecord>,
+  goalMetrics: GoalMetricSpec[],
+  auditType: string,
+  showInfrastructureIssues = true
+): ReadonlyArray<HealableIssueEntry> {
+  const entries: HealableIssueEntry[] = []
+
+  urlGroups.forEach((ug) => {
+    const url = String(ug?.url || "")
+    if (!url) return
+    healableRowsInFilterScope(
+      ug,
+      johariFilter,
+      rowFilters,
+      healRecords,
+      goalMetrics,
+      auditType,
+      showInfrastructureIssues
+    ).forEach((row) => {
+      entries.push({
+        url,
+        key: row.key,
+        row: {
+          key: row.key,
+          category: row.category,
+          scenario_id: row.scenario_id,
+          scenario_title: row.scenario_title,
+          details: row.details,
+          status: row.status,
+        },
+      })
+    })
+  })
+
+  return entries
 }
 
 export function summarizeHealStates(

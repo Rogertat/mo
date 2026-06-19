@@ -28,7 +28,11 @@ import { Calendar, Filter, Search, X } from "lucide-react"
 type AuditResultsFiltersPanelProps = {
   filters: AuditResultsRowFilters
   onChange: (next: AuditResultsRowFilters) => void
-  interactionTypes: string[]
+  interactionFilterOptions: Array<{
+    key: string
+    label: string
+    detection_status?: string
+  }>
   issueTypes: string[]
   healUsers: string[]
   summary: {
@@ -114,7 +118,7 @@ function getDateRangeLabel(healFrom: string, healTo: string): string {
 export function AuditResultsFiltersPanel({
   filters,
   onChange,
-  interactionTypes,
+  interactionFilterOptions,
   issueTypes,
   healUsers,
   summary,
@@ -183,6 +187,16 @@ export function AuditResultsFiltersPanel({
       })
     }
   }, [filters.healFrom, filters.healTo])
+
+  const toggleInteractionType = (key: string) => {
+    const selected = new Set(filters.interactionTypes)
+    if (selected.has(key)) {
+      selected.delete(key)
+    } else {
+      selected.add(key)
+    }
+    update({ interactionTypes: [...selected] })
+  }
 
   return (
     <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4 min-w-0">
@@ -339,27 +353,46 @@ export function AuditResultsFiltersPanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <div className="space-y-1">
-          <label className="text-xs font-medium text-gray-900">Interaction type</label>
-          <Select
-            value={filters.interactionType}
-            onValueChange={(value) => update({ interactionType: value })}
-          >
-            <SelectTrigger className="h-9 bg-white text-sm">
-              <SelectValue placeholder="All interaction types" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All interaction types</SelectItem>
-              {interactionTypes.map((type) => (
-                <SelectItem key={type} value={type}>
-                  {type}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+      <div className="space-y-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <label className="text-xs font-medium text-gray-900">Interaction scope</label>
+          {filters.interactionTypes.length > 0 ? (
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2 text-xs"
+              onClick={() => update({ interactionTypes: [] })}
+            >
+              Show all interactions
+            </Button>
+          ) : null}
         </div>
+        <div className="flex flex-wrap gap-2">
+          {interactionFilterOptions.map((option) => {
+            const selected = filters.interactionTypes.includes(option.key)
+            return (
+              <Button
+                key={option.key}
+                type="button"
+                size="sm"
+                variant={selected ? "default" : "outline"}
+                className={
+                  selected
+                    ? "h-8 bg-primary text-white hover:bg-primary/90"
+                    : "h-8 border-gray-300 bg-white text-gray-800 hover:bg-gray-50"
+                }
+                onClick={() => toggleInteractionType(option.key)}
+                title={option.detection_status}
+              >
+                {option.label}
+              </Button>
+            )
+          })}
+        </div>
+      </div>
 
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="space-y-1">
           <label className="text-xs font-medium text-gray-900">Heal status</label>
           <Select

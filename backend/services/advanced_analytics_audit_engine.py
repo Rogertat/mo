@@ -17,6 +17,12 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
+from services.audit_interaction_scope import (
+    GATE_CTA_TRACKING,
+    GATE_FORM_TRACKING,
+    GATE_SCROLL_DEPTH,
+    gate_enabled,
+)
 from services.playwright_audit_browser import (
     get_chromium_launch_args,
     get_cta_audit_timing,
@@ -820,13 +826,24 @@ class AdvancedAnalyticsAuditEngine:
                 library_validation_scenarios = await self._run_gtm_library_validation(url)
 
                 # GTM interaction scenarios: forms first on the loaded URL, then CTAs (may navigate away).
-                # Ensures form_start beacons are captured before CTA noise or page changes.
-                form_scenarios = await self._run_gtm_form_checks(url)
+                scope_runner = getattr(self, "interaction_scope_runner", None)
+                form_scenarios = (
+                    await self._run_gtm_form_checks(url)
+                    if gate_enabled(scope_runner, GATE_FORM_TRACKING, audit_logger)
+                    else []
+                )
                 await self._merge_data_layer_pushes_from_page()
-                cta_scenarios = await self._run_gtm_cta_checks(url)
+                cta_scenarios = (
+                    await self._run_gtm_cta_checks(url)
+                    if gate_enabled(scope_runner, GATE_CTA_TRACKING, audit_logger)
+                    else []
+                )
                 await self._merge_data_layer_pushes_from_page()
-                # Scroll depth analysis (shared analyzer)
-                scroll_results = await self._run_scroll_depth_analysis(url)
+                scroll_results = (
+                    await self._run_scroll_depth_analysis(url)
+                    if gate_enabled(scope_runner, GATE_SCROLL_DEPTH, audit_logger)
+                    else None
+                )
                 await self._merge_data_layer_pushes_from_page()
                 # Error detection based on console output
                 error_scenarios = self._generate_gtm_error_detection_scenarios(url)
@@ -843,12 +860,17 @@ class AdvancedAnalyticsAuditEngine:
                     + error_scenarios
                 )
                 session_scroll_evidence = self._gtm_session_scroll_evidence_for_audit_url(url)
-                scenario_results.append(
-                    self._build_scroll_depth_scenario(
-                        scroll_results,
-                        session_ga4_scroll_evidence=session_scroll_evidence,
+                if scroll_results is not None:
+                    scenario_results.append(
+                        self._build_scroll_depth_scenario(
+                            scroll_results,
+                            session_ga4_scroll_evidence=session_scroll_evidence,
+                        )
                     )
-                )
+
+                probe_scenarios = await self._run_interaction_probes(url)
+                if probe_scenarios:
+                    scenario_results.extend(probe_scenarios)
 
                 # Check for cancellation after scroll depth analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1013,18 +1035,21 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Run CTA tracking analysis
-            try:
-                cta_results = await asyncio.wait_for(
-                    self._run_cta_tracking_analysis(url),
-                    timeout=self.CTA_ANALYSIS_TIMEOUT_SECONDS,
-                )
-            except asyncio.TimeoutError:
-                self.audit_logger.error(
-                    f"CTA tracking analysis timed out after {self.CTA_ANALYSIS_TIMEOUT_SECONDS} seconds for {url}"
-                )
-                cta_results = None
-            else:
-                await self._merge_data_layer_pushes_from_page()
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            cta_results = None
+            if gate_enabled(scope_runner, GATE_CTA_TRACKING, audit_logger):
+                try:
+                    cta_results = await asyncio.wait_for(
+                        self._run_cta_tracking_analysis(url),
+                        timeout=self.CTA_ANALYSIS_TIMEOUT_SECONDS,
+                    )
+                except asyncio.TimeoutError:
+                    self.audit_logger.error(
+                        f"CTA tracking analysis timed out after {self.CTA_ANALYSIS_TIMEOUT_SECONDS} seconds for {url}"
+                    )
+                    cta_results = None
+                else:
+                    await self._merge_data_layer_pushes_from_page()
             
             # Check for cancellation after CTA analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1033,8 +1058,13 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Run form tracking analysis
-            form_results = await self._run_form_tracking_analysis(url)
-            await self._merge_data_layer_pushes_from_page()
+            form_results = (
+                await self._run_form_tracking_analysis(url)
+                if gate_enabled(scope_runner, GATE_FORM_TRACKING, audit_logger)
+                else None
+            )
+            if form_results:
+                await self._merge_data_layer_pushes_from_page()
             
             # Check for cancellation after form analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1043,8 +1073,15 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Run scroll depth analysis
-            scroll_results = await self._run_scroll_depth_analysis(url)
-            await self._merge_data_layer_pushes_from_page()
+            scroll_results = (
+                await self._run_scroll_depth_analysis(url)
+                if gate_enabled(scope_runner, GATE_SCROLL_DEPTH, audit_logger)
+                else None
+            )
+            if scroll_results:
+                await self._merge_data_layer_pushes_from_page()
+            
+            probe_scenarios = await self._run_interaction_probes(url)
             
             # Check for cancellation after scroll depth analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1077,6 +1114,8 @@ class AdvancedAnalyticsAuditEngine:
             
             # Generate scenario results based on detection and CTA results
             scenario_results = self._generate_scenario_results(detection_results, cta_results, scroll_results)
+            if probe_scenarios:
+                scenario_results.extend(probe_scenarios)
 
             # ------------------------------------------------------------------
             # GA4 / GTM scenarios (based on captured GA4 hits)
@@ -5098,6 +5137,24 @@ class AdvancedAnalyticsAuditEngine:
             "recommendations": self._generate_recommendations(detection_results, 0)
         }
     
+    async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
+        """Run P3 interaction probes (phone, WhatsApp, dropdown, location, click-to-top)."""
+        try:
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_probes.runner import run_interaction_probes
+
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            scenarios = await run_interaction_probes(
+                self.page,
+                audit_logger=self.audit_logger,
+                scope_runner=scope_runner,
+            )
+            return apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"Interaction probes failed: {exc}")
+            logger.warning("Interaction probes failed for %s: %s", url, exc)
+            return []
+
     async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict[str, Any]]:
         """Run CTA tracking analysis using the CTA tracking engine"""
         try:

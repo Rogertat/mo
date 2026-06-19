@@ -421,6 +421,8 @@ class ComprehensiveAuditService:
         audit_session_id: str = None,
         audit_id: int = None,
         audit_type: str = "launch",
+        interaction_scope: Optional[List[str]] = None,
+        show_infrastructure_issues: bool = True,
     ) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring.
@@ -439,6 +441,16 @@ class ComprehensiveAuditService:
         try:
             audit_type_normalized = str(audit_type or "launch").strip().lower()
             audit_logger.info(f"Audit type: {audit_type_normalized}")
+
+            from services.audit_interaction_scope import InteractionScopeRunner
+
+            scope_runner = (
+                InteractionScopeRunner(interaction_scope)
+                if interaction_scope
+                else None
+            )
+            if interaction_scope:
+                audit_logger.info(f"Interaction scope: {interaction_scope}")
 
             # Normalize audit_depth to ensure consistent string comparison
             audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
@@ -759,6 +771,7 @@ class ComprehensiveAuditService:
                             base_url=normalized_base_url,
                             audit_type=audit_type_normalized,
                             audit_id=audit_id,
+                            interaction_scope_runner=scope_runner,
                             )
                         )
                         for i, target_url in enumerate(batch_urls)
@@ -982,6 +995,9 @@ class ComprehensiveAuditService:
                     # Persist audit_type so exports can filter by platform (launch / aep_websdk / gtm)
                     "audit_type": audit_type_normalized,
                 }
+                if scope_runner is not None:
+                    technical_details_calc.update(scope_runner.to_metadata())
+                technical_details_calc["show_infrastructure_issues"] = show_infrastructure_issues
                 if failed_urls:
                     technical_details_calc["failed_url_details"] = failed_urls
 
@@ -1668,6 +1684,7 @@ class ComprehensiveAuditService:
         base_url: str = None,
         audit_type: str = "launch",
         audit_id: Optional[int] = None,
+        interaction_scope_runner=None,
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing
@@ -1712,12 +1729,14 @@ class ComprehensiveAuditService:
                 if audit_type_val == "aep_websdk":
                     from .aep_websdk_audit_engine import AepWebSdkAuditEngine
                     engine = AepWebSdkAuditEngine(None, shared_browser, shared_context)
+                    engine.interaction_scope_runner = interaction_scope_runner
                     audit_logger.info("Using AEP Web SDK audit engine")
                 else:
                     from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
                     engine = AdvancedAnalyticsAuditEngine(
                         None, shared_browser, shared_context, audit_type=audit_type_val
                     )
+                    engine.interaction_scope_runner = interaction_scope_runner
                     audit_logger.info(
                         "Using GTM audit engine (GA4-only mode)"
                         if audit_type_val == "gtm"

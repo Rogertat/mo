@@ -13,6 +13,8 @@ export interface ActiveAuditSessionPayload {
   auditDepth: string
   /** Matches URL auditType: adobe_launch | gtm | aep_websdk | launch */
   auditType: string
+  interactionScope?: string[]
+  showInfrastructureIssues?: boolean
 }
 
 export function saveActiveAuditSession(payload: ActiveAuditSessionPayload): void {
@@ -39,6 +41,11 @@ export function readActiveAuditSession(): ActiveAuditSessionPayload | null {
       projectId: data.projectId ?? null,
       auditDepth: data.auditDepth ?? "single",
       auditType: data.auditType ?? "adobe_launch",
+      interactionScope: Array.isArray(data.interactionScope)
+        ? data.interactionScope.map((v) => String(v || "").trim()).filter(Boolean)
+        : undefined,
+      showInfrastructureIssues:
+        data.showInfrastructureIssues === undefined ? true : Boolean(data.showInfrastructureIssues),
     }
   } catch {
     return null
@@ -62,5 +69,11 @@ export function buildAuditPageSearchParams(p: ActiveAuditSessionPayload): string
   params.set("auditSessionId", p.auditSessionId)
   params.set("auditDepth", p.auditDepth)
   params.set("auditType", p.auditType)
+  if (p.interactionScope?.length) {
+    params.set("interactionScope", p.interactionScope.join(","))
+  }
+  if (p.showInfrastructureIssues === false) {
+    params.set("showInfrastructureIssues", "false")
+  }
   return params.toString()
 }

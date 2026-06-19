@@ -1,0 +1,142 @@
+"""Interaction scope runner — maps filter keys to engine gates for pre-audit gating."""
+
+from __future__ import annotations
+
+from typing import List, Optional, Set
+
+from services.audit_interaction_filter_service import get_audit_interaction_filters
+
+# Known engine gate ids (see Module 4 in filter_implementation.md)
+GATE_FORM_TRACKING = "form_tracking"
+GATE_SCROLL_DEPTH = "scroll_depth"
+GATE_INTERNAL_SEARCH = "internal_search"
+GATE_CTA_TRACKING = "cta_tracking"
+GATE_HOVER_PROBE = "hover_probe"
+GATE_DROPDOWN_PROBE = "dropdown_probe"
+GATE_LOCATION_PROBE = "location_probe"
+GATE_CLICK_TO_TOP_PROBE = "click_to_top_probe"
+
+ALL_INTERACTION_GATES = {
+    GATE_FORM_TRACKING,
+    GATE_SCROLL_DEPTH,
+    GATE_INTERNAL_SEARCH,
+    GATE_CTA_TRACKING,
+    GATE_HOVER_PROBE,
+    GATE_DROPDOWN_PROBE,
+    GATE_LOCATION_PROBE,
+    GATE_CLICK_TO_TOP_PROBE,
+}
+
+
+def validate_interaction_scope_keys(
+    interaction_scope: Optional[List[str]],
+    session=None,
+) -> List[str]:
+    """Return normalized scope keys; raise ValueError when unknown keys are present."""
+    if not interaction_scope:
+        return []
+    filters = get_audit_interaction_filters(session)
+    active = {item.key for item in filters.filter_keys if item.is_active}
+    normalized: List[str] = []
+    unknown: List[str] = []
+    for raw in interaction_scope:
+        key = str(raw or "").strip()
+        if not key:
+            continue
+        if key not in active:
+            unknown.append(key)
+        elif key not in normalized:
+            normalized.append(key)
+    if unknown:
+        raise ValueError(
+            f"Unknown or inactive interaction_scope keys: {', '.join(sorted(unknown))}"
+        )
+    return normalized
+
+
+def engine_gates_for_scope(
+    interaction_scope: Optional[List[str]],
+    session=None,
+) -> Optional[Set[str]]:
+    """Return engine gates to run, or None when all gates should run."""
+    if interaction_scope is None:
+        return None
+    if len(interaction_scope) == 0:
+        return set()
+
+    filters = get_audit_interaction_filters(session)
+    key_to_gate = {
+        item.key: str(item.engine_gate or "").strip()
+        for item in filters.filter_keys
+        if item.is_active
+    }
+    gates: Set[str] = set()
+    for key in interaction_scope:
+        gate = key_to_gate.get(key)
+        if gate:
+            gates.add(gate)
+    return gates
+
+
+class InteractionScopeRunner:
+    """Tracks which engine gates run or skip for an audit session."""
+
+    def __init__(
+        self,
+        interaction_scope: Optional[List[str]] = None,
+        session=None,
+    ) -> None:
+        self.interaction_scope = list(interaction_scope or [])
+        self._gates_to_run = engine_gates_for_scope(
+            self.interaction_scope if self.interaction_scope else None,
+            session=session,
+        )
+        self.ran_engines: List[str] = []
+        self.skipped_engines: List[str] = []
+
+    @property
+    def is_scoped(self) -> bool:
+        return self._gates_to_run is not None
+
+    def should_run(self, engine_gate: str) -> bool:
+        gate = str(engine_gate or "").strip()
+        if not gate:
+            return True
+        if self._gates_to_run is None:
+            return True
+        return gate in self._gates_to_run
+
+    def record_run(self, engine_gate: str) -> None:
+        gate = str(engine_gate or "").strip()
+        if gate and gate not in self.ran_engines:
+            self.ran_engines.append(gate)
+
+    def record_skip(self, engine_gate: str) -> None:
+        gate = str(engine_gate or "").strip()
+        if gate and gate not in self.skipped_engines:
+            self.skipped_engines.append(gate)
+
+    def to_metadata(self) -> dict:
+        return {
+            "interaction_scope": self.interaction_scope or None,
+            "ran_engines": list(self.ran_engines),
+            "skipped_engines": list(self.skipped_engines),
+        }
+
+
+def gate_enabled(
+    runner: Optional[InteractionScopeRunner],
+    engine_gate: str,
+    audit_logger=None,
+) -> bool:
+    """Return True when the engine gate should run for the current scope."""
+    gate = str(engine_gate or "").strip()
+    if not runner or not gate:
+        return True
+    if runner.should_run(gate):
+        runner.record_run(gate)
+        return True
+    runner.record_skip(gate)
+    if audit_logger is not None:
+        audit_logger.info(f"Skipping engine gate '{gate}' (not in interaction_scope)")
+    return False

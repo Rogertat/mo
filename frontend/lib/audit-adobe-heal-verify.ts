@@ -465,7 +465,7 @@ export function applyAdobeHealVerificationToAuditView(input: {
           ),
         },
         ...(healImpact ? { heal_impact: healImpact } : {}),
-      } as AnalyticsPresenceAudit["technical_details"],
+      },
     }
   }
 

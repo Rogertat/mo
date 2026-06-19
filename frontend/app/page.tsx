@@ -834,7 +834,12 @@ export default function Dashboard() {
 
   /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */
   const runDashboardPresenceAudit = useCallback(
-    async (depth: string, auditType?: string): Promise<boolean> => {
+    async (
+      depth: string,
+      auditType?: string,
+      interactionScope?: string[],
+      showInfrastructureIssues = true
+    ): Promise<boolean> => {
       if (!createdProject) {
         toast({
           title: "Error",
@@ -874,6 +879,12 @@ export default function Dashboard() {
           max_concurrent: 3,
           audit_depth: cleanDepth,
           audit_type: cleanAuditType,
+          ...(interactionScope && interactionScope.length > 0
+            ? {
+                interaction_scope: interactionScope,
+                show_infrastructure_issues: showInfrastructureIssues,
+              }
+            : {}),
         });
 
         toast({
@@ -888,6 +899,8 @@ export default function Dashboard() {
             projectId: createdProject.id,
             auditDepth: cleanDepth,
             auditType: String(cleanAuditType),
+            interactionScope,
+            showInfrastructureIssues,
           });
         }
 
@@ -1037,8 +1050,18 @@ export default function Dashboard() {
   };
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
-  const handleAuditDepthConfirm = async (depth: string, auditType?: string) => {
-    const ok = await runDashboardPresenceAudit(depth, auditType);
+  const handleAuditDepthConfirm = async (payload: {
+    depth: string
+    auditType: string
+    interactionScope: string[]
+    showInfrastructureIssues: boolean
+  }) => {
+    const ok = await runDashboardPresenceAudit(
+      payload.depth,
+      payload.auditType,
+      payload.interactionScope,
+      payload.showInfrastructureIssues
+    );
     if (ok) {
       setShowAuditDepthDialog(false);
     }
@@ -1660,6 +1683,7 @@ export default function Dashboard() {
         onClose={() => setShowAuditDepthDialog(false)}
         onConfirm={handleAuditDepthConfirm}
         projectName={createdProject?.name}
+        projectId={createdProject?.id}
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
       />
