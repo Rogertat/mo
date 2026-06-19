@@ -7,6 +7,7 @@ import { History, X } from "lucide-react"
 import {
   formatActorLabel,
   formatHealEventTime,
+  healScoreDeltaDetail,
   healStatusLabel,
   type HealStatusEvent,
 } from "@/lib/audit-heal-records"
@@ -32,15 +33,39 @@ function eventActorLabel(event: HealStatusEvent): string {
 }
 
 function HealHistoryEntry({ event }: { event: HealStatusEvent }) {
+  const verified = event.verificationStatus === "verified"
+  const failed = event.verificationStatus === "failed"
+  const partial = event.verificationStatus === "partial"
   return (
     <li className="border-b border-gray-200 pb-2 last:border-0 last:pb-0">
       <p
         className={
-          event.action === "rolled_back" ? "text-amber-700" : "text-emerald-700"
+          event.action === "rolled_back"
+            ? "text-amber-700"
+            : failed
+              ? "text-red-700"
+              : partial
+                ? "text-amber-700"
+                : verified
+                  ? "text-emerald-700"
+                  : "text-emerald-700"
         }
       >
         {healStatusLabel(event)}
       </p>
+      {event.beforeStatus && event.afterStatus ? (
+        <p className="text-gray-500">
+          {event.beforeStatus} → {event.afterStatus}
+        </p>
+      ) : null}
+      {(() => {
+        const detail = healScoreDeltaDetail(event)
+        return detail.overall || detail.category ? (
+          <p className="text-gray-500">
+            {[detail.overall, detail.category].filter(Boolean).join(" · ")}
+          </p>
+        ) : null
+      })()}
       <p className="text-gray-700">{eventActorLabel(event)}</p>
       <p className="text-gray-500">{formatHealEventTime(event.at)}</p>
       {event.implementationId ? (
@@ -172,6 +197,10 @@ export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
   )
   const latest = sorted[0]
   const olderCount = sorted.length - 1
+  const latestVerified = latest.verificationStatus === "verified"
+  const latestFailed = latest.verificationStatus === "failed"
+  const latestPartial = latest.verificationStatus === "partial"
+  const latestScoreDetail = healScoreDeltaDetail(latest)
 
   return (
     <button
@@ -182,11 +211,34 @@ export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
     >
       <div
         className={`text-[0.65rem] font-medium leading-tight ${
-          latest.action === "rolled_back" ? "text-amber-700" : "text-emerald-700"
+          latest.action === "rolled_back"
+            ? "text-amber-700"
+            : latestFailed
+              ? "text-red-700"
+              : latestPartial
+                ? "text-amber-700"
+                : latestVerified
+                  ? "text-emerald-700"
+                  : "text-emerald-700"
         }`}
       >
         {healStatusLabel(latest)}
       </div>
+      {latest.beforeStatus && latest.afterStatus ? (
+        <div className="text-[0.6rem] leading-tight text-gray-500">
+          {latest.beforeStatus} → {latest.afterStatus}
+        </div>
+      ) : null}
+      {latestScoreDetail.overall ? (
+        <div className="text-[0.6rem] font-medium leading-tight text-emerald-700">
+          {latestScoreDetail.overall}
+        </div>
+      ) : null}
+      {latestScoreDetail.category ? (
+        <div className="text-[0.6rem] leading-tight text-gray-500">
+          {latestScoreDetail.category}
+        </div>
+      ) : null}
       <div className="truncate text-[0.6rem] leading-tight text-gray-600">
         {eventActorLabel(latest)}
       </div>

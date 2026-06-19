@@ -114,11 +114,12 @@ export async function fetchActiveImplementations(): Promise<
 
 export interface ImplementationStatus {
   implementation_id: string;
-  status: "pending" | "running" | "completed" | "error";
+  status: "pending" | "running" | "completed" | "error" | "failed";
   progress: number;
   current_step: number;
   total_steps: number;
   steps: ImplementationStep[];
+  implementation_finalized?: boolean;
   started_at: string | null;
   completed_at: string | null;
   error?: string | null;

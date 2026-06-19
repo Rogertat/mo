@@ -190,20 +190,28 @@ def _has_running_event_loop() -> bool:
         return False
 
 async def _safe_cleanup_browser_resources(context=None, browser=None, playwright=None):
-    """Safely clean up browser resources with event loop check"""
+    """Safely clean up browser resources with event loop check."""
     if not _has_running_event_loop():
         logger.warning("No running event loop - skipping async browser cleanup")
         return
-    
+
     try:
         if context:
             await context.close()
+    except Exception as e:
+        logger.debug(f"Error closing browser context during cleanup: {e}")
+
+    try:
         if browser:
             await browser.close()
+    except Exception as e:
+        logger.debug(f"Error closing browser during cleanup: {e}")
+
+    try:
         if playwright:
             await playwright.stop()
     except Exception as e:
-        logger.error(f"Error during browser cleanup: {e}")
+        logger.error(f"Error stopping Playwright during cleanup: {e}")
 
 class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
@@ -216,7 +224,7 @@ class ComprehensiveAuditService:
     # Class-level dictionary to track cancellation flags
     _cancellation_flags = {}
     
-    def __init__(self, db: Session):
+    def __init__(self, db: Optional[Session] = None):
         self.db = db
     
     @classmethod
@@ -1089,30 +1097,17 @@ class ComprehensiveAuditService:
             
             except Exception as engine_error:
                 logger.error(f"Advanced analytics engine failed: {engine_error}")
-                # Ensure browser cleanup even on error
-                if shared_browser and shared_context:
-                    try:
-                        # Use safe cleanup that checks for running event loop
-                        await _safe_cleanup_browser_resources(
-                            context=shared_context,
-                            browser=shared_browser,
-                            playwright=shared_playwright
-                        )
-                    except Exception as e:
-                        # Log error but continue with cleanup
-                        logger.debug(f"Error during audit cleanup: {e}")
-                        pass
                 raise
             finally:
-                # OPTIMIZATION: Clean up shared browser after all URLs processed
-                if shared_browser and shared_context:
+                # Per-URL audit runs create isolated contexts; only the shared browser
+                # and Playwright driver need teardown here (shared_context stays None).
+                if shared_browser or shared_playwright:
                     audit_logger.info("Cleaning up shared browser...")
                     try:
-                        # Use safe cleanup that checks for running event loop
                         await _safe_cleanup_browser_resources(
                             context=shared_context,
                             browser=shared_browser,
-                            playwright=shared_playwright
+                            playwright=shared_playwright,
                         )
                         audit_logger.info("Shared browser cleaned up successfully")
                     except Exception as cleanup_error:
@@ -1551,9 +1546,9 @@ class ComprehensiveAuditService:
             f"(audit_type={audit_type}, GTM audits disabled)"
         )
         
-        # Initialize real-time monitoring
-        from .real_time_audit_monitor import get_audit_monitor
-        monitor = get_audit_monitor(self.db)
+        # In-memory monitor only; avoid holding a DB session during Playwright.
+        from .real_time_audit_monitor import RealTimeAuditMonitor
+        monitor = RealTimeAuditMonitor(None)
         monitor.start_monitoring(audit_session_id, project_id, url)
         
         # Update monitor with initial status
@@ -1582,7 +1577,7 @@ class ComprehensiveAuditService:
         # Always use Adobe analytics audit engine (GTM path disabled)
         try:
             from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-            engine = AdvancedAnalyticsAuditEngine(self.db)
+            engine = AdvancedAnalyticsAuditEngine(None)
             audit_logger.info("Advanced analytics audit engine initialized for single URL (GTM audits disabled)")
             audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
             
@@ -1692,22 +1687,26 @@ class ComprehensiveAuditService:
                 
                 audit_logger.info(f"Processing URL {url_index}/{total_urls}: {normalized_url} (audit_type={audit_type})")
 
-                # Create a fresh database session for this parallel task
-                with DatabaseSessionManager() as audit_db:
-                    audit_type_val = str(audit_type or "launch").strip().lower()
-                    if audit_type_val == "aep_websdk":
-                        from .aep_websdk_audit_engine import AepWebSdkAuditEngine
-                        engine = AepWebSdkAuditEngine(audit_db, shared_browser, shared_context)
-                        audit_logger.info("Using AEP Web SDK audit engine")
-                    else:
-                        from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
-                        engine = AdvancedAnalyticsAuditEngine(audit_db, shared_browser, shared_context, audit_type=audit_type_val)
-                        audit_logger.info("Using GTM audit engine (GA4-only mode)" if audit_type_val == "gtm" else "Using Adobe Launch audit engine")
-
-                    # Run comprehensive audit for this URL
-                    audit_data = await engine.run_comprehensive_audit(
-                        normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url
+                # Playwright runs for minutes — do not checkout a DB connection for that duration.
+                audit_type_val = str(audit_type or "launch").strip().lower()
+                if audit_type_val == "aep_websdk":
+                    from .aep_websdk_audit_engine import AepWebSdkAuditEngine
+                    engine = AepWebSdkAuditEngine(None, shared_browser, shared_context)
+                    audit_logger.info("Using AEP Web SDK audit engine")
+                else:
+                    from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
+                    engine = AdvancedAnalyticsAuditEngine(
+                        None, shared_browser, shared_context, audit_type=audit_type_val
                     )
+                    audit_logger.info(
+                        "Using GTM audit engine (GA4-only mode)"
+                        if audit_type_val == "gtm"
+                        else "Using Adobe Launch audit engine"
+                    )
+
+                audit_data = await engine.run_comprehensive_audit(
+                    normalized_url, audit_logger, audit_session_id=audit_session_id, base_url=base_url
+                )
 
                 audit_logger.info(f"Successfully completed URL {url_index}/{total_urls}")
 
@@ -2569,6 +2568,8 @@ class ComprehensiveAuditService:
         """
         Get comprehensive audit summary
         """
+        if self.db is None:
+            raise RuntimeError("Database session required for get_audit_summary")
         try:
             # Get all audits using SQLModel select
             from sqlmodel import select

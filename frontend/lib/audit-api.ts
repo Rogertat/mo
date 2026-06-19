@@ -2,6 +2,8 @@ import { ApiClient, API_CONFIG } from './api-config'
 
 /** Large audit payloads (e.g. GTM with many scenarios) need a longer read timeout than default API calls. */
 const AUDIT_READ_TIMEOUT_MS = 120_000
+/** Dashboard aggregates all projects; allow more time than the default 10s API timeout. */
+const AUDIT_DASHBOARD_TIMEOUT_MS = 60_000
 
 // Types for audit data
 export type AuditType = 'adobe_launch' | 'aep_websdk' | 'gtm'
@@ -217,6 +219,17 @@ export interface ProjectAudits {
   audits: AnalyticsPresenceAudit[]
 }
 
+export interface AuditDashboardProject extends Record<string, unknown> {
+  id: number
+  audits?: AnalyticsPresenceAudit[]
+  audit_count?: number
+}
+
+export interface AuditDashboardResponse {
+  count: number
+  projects: AuditDashboardProject[]
+}
+
 export interface DetectLaunchersResponse {
   adobe?: boolean
   gtm?: boolean
@@ -268,6 +281,17 @@ export class AuditApiService {
     params?: { limit?: number; offset?: number }
   ): Promise<ProjectAudits> {
     return ApiClient.get<ProjectAudits>(`/projects/${projectId}/analytics-presence-audits`, params)
+  }
+
+  /** Single request for audit dashboard rows (all projects + recent audits). */
+  static async getAuditDashboard(params?: {
+    per_project_limit?: number
+  }): Promise<AuditDashboardResponse> {
+    return ApiClient.get<AuditDashboardResponse>(
+      "/analytics-presence-audit/dashboard",
+      params,
+      { timeoutMs: AUDIT_DASHBOARD_TIMEOUT_MS },
+    )
   }
 
   // Get scenarios for a specific audit

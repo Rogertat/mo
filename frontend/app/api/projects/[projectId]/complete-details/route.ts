@@ -46,10 +46,12 @@ export async function GET(
 
     if (!response.ok) {
       if (response.status === 404) {
-        return NextResponse.json(
-          { error: 'Project complete details not found' },
-          { status: 404 }
-        );
+        return NextResponse.json({
+          project_title: '',
+          project_platform: null,
+          project_domain: null,
+          goals: [],
+        });
       }
       
       const errorData = await response.json();

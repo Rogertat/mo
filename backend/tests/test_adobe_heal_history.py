@@ -1,0 +1,154 @@
+import json
+
+from services.adobe_heal_history import (
+    append_adobe_heal_history,
+    build_heal_manifest_from_completion,
+    is_adobe_heal_rollback_eligible,
+    load_adobe_manifest_from_config,
+    mark_adobe_manifest_rolled_back,
+    materialize_adobe_heal_manifest_from_completion,
+    preserve_heal_histories_in_schema_update,
+    register_adobe_heal_deploy_started,
+    update_adobe_heal_verification,
+)
+
+
+class _FakeConfig:
+    id = 1
+    project_id = 10
+
+    def __init__(self):
+        self.auto_tag_schema_details = json.dumps({"adobe_heal_history": []})
+
+
+def test_update_adobe_heal_verification_stores_score_delta():
+    config = _FakeConfig()
+    append_adobe_heal_history(
+        config,
+        "adobe_impl_1",
+        {"heal_context": {"row_keys": ["https://example.com::Form::form_start::0"]}},
+    )
+    update_adobe_heal_verification(
+        config,
+        "adobe_impl_1",
+        {
+            "verified_at": "2026-06-12T12:00:00Z",
+            "before_health_score": 52,
+            "after_health_score": 71,
+            "score_delta": 19,
+            "row_results": [],
+        },
+    )
+    schema = json.loads(config.auto_tag_schema_details)
+    verification = schema["adobe_heal_history"][0]["heal_manifest"]["verification"]
+    assert verification["score_delta"] == 19
+    assert verification["after_health_score"] == 71
+
+
+def test_mark_adobe_manifest_rolled_back():
+    config = _FakeConfig()
+    append_adobe_heal_history(
+        config,
+        "adobe_impl_2",
+        {
+            "heal_context": {"row_keys": ["key1"]},
+            "created": {"rules": [{"id": "RL1", "name": "Form Rule"}], "data_elements": []},
+        },
+    )
+    mark_adobe_manifest_rolled_back(
+        config,
+        "adobe_impl_2",
+        rollback_result={"deleted": {"rules": [{"id": "RL1", "name": "Form Rule"}]}},
+        rolled_back_by_email="healer@example.com",
+    )
+    manifest = load_adobe_manifest_from_config(config, "adobe_impl_2")
+    assert manifest is not None
+    assert manifest["rolled_back"] is True
+    assert manifest["rolled_back_by_email"] == "healer@example.com"
+    assert manifest["rollback"]["deleted"]["rules"][0]["id"] == "RL1"
+
+
+def test_build_heal_manifest_from_completion_uses_deploy_manifest_entities():
+    manifest = build_heal_manifest_from_completion(
+        heal_context={"row_keys": ["https://example.com::Tag presence::beacons::0"]},
+        completion_details={
+            "property_id": "PR123",
+            "deploy_manifest": {
+                "created": {
+                    "rules": [{"id": "RL9", "name": "Beacon Rule"}],
+                    "data_elements": [{"id": "DE1", "name": "Page Name"}],
+                }
+            },
+        },
+        property_id="PR123",
+        healed_by_email="healer@example.com",
+    )
+    assert manifest["property_id"] == "PR123"
+    assert manifest["created"]["rules"][0]["id"] == "RL9"
+    assert manifest["healed_by_email"] == "healer@example.com"
+
+
+def test_preserve_heal_histories_in_schema_update_keeps_existing_entries():
+    existing = {
+        "client_id": "old",
+        "adobe_heal_history": [{"implementation_id": "adobe_impl_1"}],
+        "gtm_heal_history": [{"implementation_id": "gtm_impl_1"}],
+    }
+    incoming = {"client_id": "new", "organization_id": "org"}
+    merged = preserve_heal_histories_in_schema_update(existing, incoming)
+    assert merged["client_id"] == "new"
+    assert merged["adobe_heal_history"][0]["implementation_id"] == "adobe_impl_1"
+    assert merged["gtm_heal_history"][0]["implementation_id"] == "gtm_impl_1"
+
+
+def test_materialize_adobe_heal_manifest_from_completion():
+    config = _FakeConfig()
+    config.implementation_id = "adobe_impl_3"
+    config.completion_details = {
+        "property_id": "PR55",
+        "heal_context": {"row_keys": ["key1"], "scenario_ids": ["adobe_analytics_beacons"]},
+        "deploy_manifest": {
+            "created": {
+                "rules": [{"id": "RL3", "name": "Global Rule", "is_global": True}],
+                "data_elements": [],
+            }
+        },
+    }
+    manifest = materialize_adobe_heal_manifest_from_completion(config, "adobe_impl_3")
+    assert manifest is not None
+    assert manifest["property_id"] == "PR55"
+    assert manifest["created"]["rules"][0]["id"] == "RL3"
+    assert manifest["deploy_status"] == "completed"
+
+
+def test_register_adobe_heal_deploy_started_marks_running_without_completed_at():
+    config = _FakeConfig()
+    register_adobe_heal_deploy_started(
+        config,
+        "adobe_impl_4",
+        {"row_keys": ["key1"], "scenario_ids": ["rsid_detection"]},
+        actor_email="healer@example.com",
+    )
+    schema = json.loads(config.auto_tag_schema_details)
+    entry = schema["adobe_heal_history"][0]
+    assert entry["implementation_id"] == "adobe_impl_4"
+    assert entry["completed_at"] is None
+    assert entry["heal_manifest"]["deploy_status"] == "running"
+    assert is_adobe_heal_rollback_eligible(entry["heal_manifest"], history_item=entry) is False
+
+
+def test_completed_heal_history_entry_is_rollback_eligible():
+    config = _FakeConfig()
+    append_adobe_heal_history(
+        config,
+        "adobe_impl_5",
+        {
+            "heal_context": {"row_keys": ["key1"]},
+            "deploy_status": "completed",
+            "created": {"rules": [], "data_elements": []},
+        },
+    )
+    schema = json.loads(config.auto_tag_schema_details)
+    entry = schema["adobe_heal_history"][0]
+    assert entry["completed_at"]
+    assert is_adobe_heal_rollback_eligible(entry["heal_manifest"], history_item=entry) is True

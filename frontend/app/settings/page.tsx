@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound } from "lucide-react"
+import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect } from "react"
@@ -28,10 +28,11 @@ import {
 import { toast } from "@/components/ui/use-toast"
 import { Badge } from "@/components/ui/badge"
 import { SettingsActivityLog } from "@/components/settings-activity-log"
+import { HealInteractionMappingsSettings } from "@/components/heal-interaction-mappings-settings"
 import { ProjectPagination } from "@/components/project-pagination"
 
 export default function SettingsPage() {
-  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity" | "password">("integrations")
+  const [settingsTab, setSettingsTab] = useState<"users" | "integrations" | "activity" | "password" | "heal_mappings">("integrations")
   const [currentUserRole, setCurrentUserRole] = useState<string>("")
   const [currentUserId, setCurrentUserId] = useState<string | number | null>(null)
   const [users, setUsers] = useState<User[]>([])
@@ -103,7 +104,7 @@ export default function SettingsPage() {
   const isAdmin = currentUserRole === "admin"
 
   useEffect(() => {
-    if (!isAdmin && settingsTab === "users") {
+    if (!isAdmin && (settingsTab === "users" || settingsTab === "heal_mappings")) {
       setSettingsTab("integrations")
     }
   }, [isAdmin, settingsTab])
@@ -407,6 +408,22 @@ export default function SettingsPage() {
               <Settings className="h-4 w-4" />
               Integrations
             </button>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => setSettingsTab("heal_mappings")}
+                className={[
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  settingsTab === "heal_mappings"
+                    ? "bg-green-600 text-white shadow"
+                    : "text-muted-foreground hover:text-foreground",
+                ].join(" ")}
+              >
+                <GitBranch className="h-4 w-4" />
+                Heal Mappings
+              </button>
+            )}
 
             <button
               type="button"
@@ -1059,6 +1076,10 @@ export default function SettingsPage() {
         </div>
       )}
 
+      {isAdmin && settingsTab === "heal_mappings" && (
+        <HealInteractionMappingsSettings />
+      )}
+
       {settingsTab === "integrations" && (
         <div className="space-y-6">
           {activeIntegration === null ? (
@@ -1110,6 +1131,26 @@ export default function SettingsPage() {
                     </div>
                   </div>
                 </button>
+
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => setSettingsTab("heal_mappings")}
+                    className="text-left rounded-2xl border bg-white/60 hover:bg-white transition-colors shadow-sm p-10 min-h-[220px] md:col-span-2 xl:col-span-1 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <div className="flex flex-col items-center text-center gap-5 h-full justify-center">
+                      <div className="h-14 w-14 rounded-full bg-green-600/10 border border-green-600/20 flex items-center justify-center">
+                        <GitBranch className="h-7 w-7 text-green-700" />
+                      </div>
+                      <div className="space-y-1">
+                        <div className="text-xl font-semibold tracking-tight">Heal Mappings</div>
+                        <div className="text-base text-muted-foreground max-w-[44ch]">
+                          Configure Auto-Heal interaction triggers, scenario mappings, and path roots in the database.
+                        </div>
+                      </div>
+                    </div>
+                  </button>
+                ) : null}
               </div>
             </>
           ) : (

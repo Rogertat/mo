@@ -419,7 +419,7 @@ export function ScanResultStep({
                         </Button>
                       </div>
                     </Card>
-                    <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
+                    {/* <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
                       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                         <p className="text-sm text-gray-700 leading-relaxed flex-1">
                           If you prefer to manually capture business goals and KPIs and have the analytics implementation done through the system, choose this option.
@@ -432,7 +432,7 @@ export function ScanResultStep({
                           Start with KPI
                         </Button>
                       </div>
-                    </Card>
+                    </Card> */}
                   </>
                 ) : (
                   <Card className="p-4 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors">
@@ -460,8 +460,8 @@ export function ScanResultStep({
               <h3 className="text-base font-semibold mb-4">How would you like to proceed?</h3>
               <div
                 className={
-                  !isAdminUser && hideUrlListAudit
-                    ? "grid w-full max-w-2xl grid-cols-1 gap-4 md:mx-auto"
+                  hideUrlListAudit
+                    ? "mx-auto grid w-full max-w-2xl grid-cols-1 gap-4"
                     : "mx-auto grid w-full max-w-5xl grid-cols-1 gap-4 md:grid-cols-2"
                 }
               >
@@ -490,7 +490,7 @@ export function ScanResultStep({
                         </Button>
                       </div>
                     </Card>
-                    <Card
+                    {/* <Card
                       className="p-5 border-2 border-green-200 bg-green-50/50 hover:bg-green-50 transition-colors flex flex-col"
                       onClick={(e) => {
                         e.stopPropagation()
@@ -512,7 +512,7 @@ export function ScanResultStep({
                           Start with KPI
                         </Button>
                       </div>
-                    </Card>
+                    </Card> */}
                   </>
                 ) : (
                   <Card 

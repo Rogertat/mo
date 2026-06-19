@@ -1,10 +1,17 @@
-import { parseAutotagSchema } from "@/lib/audit-deploy-connection"
+import { collectHealHistoryEntries } from "@/lib/audit-deploy-connection"
+import {
+  computeHealthScoreDelta,
+  formatCategoryScoreDeltaLine,
+  formatHealthScoreDeltaLine,
+} from "@/lib/audit-heal-score-delta"
 
 export function healRecordStorageKey(url: string, rowKey: string): string {
   return `${url}::${rowKey}`
 }
 
 export const ADMIN_DISPLAY_NAME = "Admin User"
+
+export type HealVerificationStatus = "pending" | "verified" | "partial" | "failed"
 
 export type HealStatusEvent = {
   action: "healed" | "rolled_back"
@@ -13,6 +20,39 @@ export type HealStatusEvent = {
   userName?: string
   userRole?: string
   implementationId?: string
+  verificationStatus?: HealVerificationStatus
+  beforeStatus?: string
+  afterStatus?: string
+  scenarioId?: string
+  category?: string
+  beforeHealthScore?: number
+  afterHealthScore?: number
+  scoreDelta?: number
+  beforeCategoryScore?: number
+  afterCategoryScore?: number
+  categoryScoreDelta?: number
+  verificationAuditId?: number
+}
+
+export type HealVerificationResult = {
+  scenarioId: string
+  url: string
+  category?: string
+  beforeStatus: string
+  afterStatus: string
+  verificationStatus: HealVerificationStatus
+  beforeHealthScore?: number
+  afterHealthScore?: number
+  scoreDelta?: number
+  beforeCategoryScore?: number
+  afterCategoryScore?: number
+  categoryScoreDelta?: number
+  analyticsProof?: {
+    data_layer_runtime?: boolean
+    network_beacon?: boolean
+    payload_mapping?: boolean
+  }
+  proofErrors?: string[]
 }
 
 export type AuditHealRecord = {
@@ -23,8 +63,19 @@ export type AuditHealRecord = {
   healedAt?: string
   issueTypes: string[]
   categories: string[]
+  scenarioIds?: string[]
+  platform?: "gtm" | "adobe_launch"
   rolledBack?: boolean
   rolledBackAt?: string
+  verificationStatus?: HealVerificationStatus
+  category?: string
+  beforeHealthScore?: number
+  afterHealthScore?: number
+  scoreDelta?: number
+  beforeCategoryScore?: number
+  afterCategoryScore?: number
+  categoryScoreDelta?: number
+  verificationAuditId?: number
   history?: HealStatusEvent[]
 }
 
@@ -157,7 +208,58 @@ export function formatHealEventTime(iso: string): string {
 }
 
 export function healStatusLabel(event: HealStatusEvent): string {
-  return event.action === "rolled_back" ? "Rolled back" : "Auto Healed"
+  if (event.action === "rolled_back") return "Rolled back"
+  if (event.verificationStatus === "verified") return "Healed ✓ Verified"
+  if (event.verificationStatus === "partial") return "Healed · Partial"
+  if (event.verificationStatus === "failed") return "Heal verify failed"
+  if (event.verificationStatus === "pending") return "Healed · Verifying…"
+  return "Auto Healed"
+}
+
+export function healVerificationSummary(record?: AuditHealRecord | null): string | null {
+  if (!record?.implementationId || record.rolledBack) return null
+  const latestHeal = [...(record.history || [])]
+    .filter((event) => event.action === "healed")
+    .sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime())[0]
+  if (!latestHeal) return null
+  return healStatusLabel(latestHeal)
+}
+
+export function healScoreDeltaSummary(record?: AuditHealRecord | null): string | null {
+  if (!record?.implementationId || record.rolledBack) return null
+  const overall = formatHealthScoreDeltaLine(
+    record.beforeHealthScore,
+    record.afterHealthScore
+  )
+  const category = formatCategoryScoreDeltaLine({
+    category: record.category || record.categories?.[0] || "Category",
+    before: record.beforeCategoryScore,
+    after: record.afterCategoryScore,
+    delta: record.categoryScoreDelta,
+  })
+  return overall || category
+}
+
+export function healScoreDeltaDetail(
+  record?: Partial<AuditHealRecord> | null
+): {
+  overall: string | null
+  category: string | null
+} {
+  return {
+    overall: formatHealthScoreDeltaLine(
+      record?.beforeHealthScore,
+      record?.afterHealthScore
+    ),
+    category: record
+      ? formatCategoryScoreDeltaLine({
+          category: record.category || record.categories?.[0] || "Category",
+          before: record.beforeCategoryScore,
+          after: record.afterCategoryScore,
+          delta: record.categoryScoreDelta,
+        })
+      : null,
+  }
 }
 
 export function readHealRecords(projectId: number): Record<string, AuditHealRecord> {
@@ -196,6 +298,10 @@ function parseStorageKey(storageKeyValue: string, fallbackUrl: string): { url: s
   return { url: fallbackUrl, rowKey: storageKeyValue }
 }
 
+export function parseHealStorageKey(storageKeyValue: string): { url: string; rowKey: string } {
+  return parseStorageKey(storageKeyValue, "")
+}
+
 export function saveHealRecordsForBatch(
   projectId: number,
   batch: {
@@ -205,6 +311,13 @@ export function saveHealRecordsForBatch(
     configId: number
     issueTypes: string[]
     categories: string[]
+    scenarioIds?: string[]
+    platform?: "gtm" | "adobe_launch"
+    beforeSnapshots?: Record<
+      string,
+      { scenarioId: string; status: string; url: string; category?: string }
+    >
+    beforeHealthScore?: number
   }
 ): void {
   if (!projectId || !batch.implementationId || batch.rowKeys.length === 0) return
@@ -214,6 +327,7 @@ export function saveHealRecordsForBatch(
   batch.rowKeys.forEach((key) => {
     const { url, rowKey } = parseStorageKey(key, batch.url)
     const prior = existing[key]
+    const snapshot = batch.beforeSnapshots?.[key]
     const history = consolidateHealHistory([
       ...(prior?.history || []),
       {
@@ -221,6 +335,11 @@ export function saveHealRecordsForBatch(
         at: healedAt,
         ...actorFields,
         implementationId: batch.implementationId,
+        verificationStatus: batch.platform === "adobe_launch" ? "pending" : undefined,
+        beforeStatus: snapshot?.status,
+        afterStatus: undefined,
+        scenarioId: snapshot?.scenarioId,
+        beforeHealthScore: batch.beforeHealthScore,
       },
     ])
     existing[key] = {
@@ -231,7 +350,77 @@ export function saveHealRecordsForBatch(
       healedAt,
       issueTypes: batch.issueTypes,
       categories: batch.categories,
+      scenarioIds: batch.scenarioIds,
+      platform: batch.platform,
       rolledBack: false,
+      verificationStatus: batch.platform === "adobe_launch" ? "pending" : undefined,
+      beforeHealthScore: batch.beforeHealthScore,
+      history,
+    }
+  })
+  writeHealRecords(projectId, existing)
+}
+
+export function updateHealRecordVerification(
+  projectId: number,
+  results: Record<string, HealVerificationResult>,
+  options?: {
+    beforeHealthScore?: number
+    verificationAuditId?: number
+  }
+): void {
+  if (!projectId || !Object.keys(results).length) return
+  const existing = readHealRecords(projectId)
+  const overallDelta = computeHealthScoreDelta(
+    options?.beforeHealthScore,
+    Object.values(results).find((result) => result.afterHealthScore != null)
+      ?.afterHealthScore
+  )
+
+  Object.entries(results).forEach(([storageKey, result]) => {
+    const record = existing[storageKey]
+    if (!record) return
+    const rowDelta = computeHealthScoreDelta(
+      options?.beforeHealthScore ?? record.beforeHealthScore,
+      result.afterHealthScore
+    )
+    const history = consolidateHealHistory(
+      (record.history || []).map((event) => {
+        if (
+          event.action !== "healed" ||
+          String(event.implementationId || "") !== String(record.implementationId || "")
+        ) {
+          return event
+        }
+        return {
+          ...event,
+          verificationStatus: result.verificationStatus,
+          beforeStatus: result.beforeStatus,
+          afterStatus: result.afterStatus,
+          scenarioId: result.scenarioId,
+          category: result.category ?? event.category ?? record.category,
+          beforeHealthScore:
+            options?.beforeHealthScore ?? event.beforeHealthScore ?? record.beforeHealthScore,
+          afterHealthScore: result.afterHealthScore,
+          scoreDelta: rowDelta.delta ?? overallDelta.delta,
+          beforeCategoryScore: result.beforeCategoryScore,
+          afterCategoryScore: result.afterCategoryScore,
+          categoryScoreDelta: result.categoryScoreDelta,
+          verificationAuditId: options?.verificationAuditId,
+        }
+      })
+    )
+    existing[storageKey] = {
+      ...record,
+      category: result.category ?? record.category,
+      verificationStatus: result.verificationStatus,
+      beforeHealthScore: options?.beforeHealthScore ?? record.beforeHealthScore,
+      afterHealthScore: result.afterHealthScore,
+      scoreDelta: rowDelta.delta ?? overallDelta.delta,
+      beforeCategoryScore: result.beforeCategoryScore,
+      afterCategoryScore: result.afterCategoryScore,
+      categoryScoreDelta: result.categoryScoreDelta,
+      verificationAuditId: options?.verificationAuditId,
       history,
     }
   })
@@ -283,25 +472,81 @@ export function isAlreadyRolledBackMessage(message: string): boolean {
   return /already rolled back/i.test(message)
 }
 
+export function isImplementationNotFoundMessage(message: string): boolean {
+  return /implementation not found/i.test(message)
+}
+
+function isBackendHealDeployRollbackReady(item: Record<string, unknown>): boolean {
+  const manifest =
+    (item.deploy_manifest as Record<string, unknown> | undefined) ||
+    (item.heal_manifest as Record<string, unknown> | undefined) ||
+    {}
+  const deployStatus = String(manifest.deploy_status || "").trim().toLowerCase()
+  const completedAt = String(item.completed_at || "").trim()
+  if (deployStatus === "running" || deployStatus === "failed") return false
+  if (deployStatus === "completed") return true
+  return Boolean(completedAt)
+}
+
+export function collectBackendRollbackReadyImplementationIds(
+  autotagRes: unknown,
+  historyKey: "gtm_heal_history" | "adobe_heal_history"
+): Set<string> {
+  const ids = new Set<string>()
+  for (const item of collectHealHistoryEntries(autotagRes, historyKey)) {
+    if (!item || typeof item !== "object") continue
+    const record = item as Record<string, unknown>
+    if (!isBackendHealDeployRollbackReady(record)) continue
+    const implementationId = String(record.implementation_id || "").trim()
+    if (implementationId) ids.add(implementationId)
+  }
+  return ids
+}
+
+function pruneOrphanLocalHealRecords(
+  records: Record<string, AuditHealRecord>,
+  backendImplementationIds: Set<string>
+): Record<string, AuditHealRecord> {
+  const next = { ...records }
+  for (const key of Object.keys(next)) {
+    const record = next[key]
+    const implId = String(record?.implementationId || "").trim()
+    if (!implId || record.rolledBack) continue
+    if (!backendImplementationIds.has(implId)) {
+      delete next[key]
+    }
+  }
+  return next
+}
+
 export function mergeHealRecordsFromBackend(
   projectId: number,
-  autotagRes: unknown
+  autotagRes: unknown,
+  options?: { historyKey?: "gtm_heal_history" | "adobe_heal_history"; platform?: "gtm" | "adobe_launch" }
 ): Record<string, AuditHealRecord> {
+  const historyKey = options?.historyKey || "gtm_heal_history"
+  const platform = options?.platform || (historyKey === "adobe_heal_history" ? "adobe_launch" : "gtm")
   const merged = { ...readHealRecords(projectId) }
-  const schema = parseAutotagSchema(autotagRes)
-  const backendHistory = Array.isArray(schema?.gtm_heal_history)
-    ? schema.gtm_heal_history
-    : []
+  const backendHistory = collectHealHistoryEntries(autotagRes, historyKey)
+  const backendRollbackReadyIds = collectBackendRollbackReadyImplementationIds(
+    autotagRes,
+    historyKey
+  )
 
   for (const item of backendHistory) {
     if (!item || typeof item !== "object") continue
-    const implId = String((item as { implementation_id?: string }).implementation_id || "").trim()
+    const historyItem = item as Record<string, unknown>
+    if (!isBackendHealDeployRollbackReady(historyItem)) continue
+    const implId = String(historyItem.implementation_id || "").trim()
     if (!implId) continue
 
-    const manifest = (item as { deploy_manifest?: Record<string, unknown> }).deploy_manifest || {}
+    const manifest =
+      (historyItem.deploy_manifest as Record<string, unknown> | undefined) ||
+      (historyItem.heal_manifest as Record<string, unknown> | undefined) ||
+      {}
     const healCtx = (manifest.heal_context || {}) as Record<string, unknown>
     const rowKeys = [
-      ...((item as { row_keys?: unknown[] }).row_keys || []),
+      ...((historyItem.row_keys as unknown[] | undefined) || []),
       ...(Array.isArray(healCtx.row_keys) ? healCtx.row_keys : []),
     ]
       .map((key) => String(key || "").trim())
@@ -311,16 +556,15 @@ export function mergeHealRecordsFromBackend(
 
     const actorEmail =
       String(
-        (item as { actor_email?: string }).actor_email ||
+        historyItem.actor_email ||
           manifest.healed_by_email ||
           ""
       ).trim() || undefined
-    const actorRole = String((item as { actor_role?: string }).actor_role || "").trim() || undefined
+    const actorRole = String(historyItem.actor_role || "").trim() || undefined
     const healedAt =
-      String(
-        (item as { completed_at?: string }).completed_at || manifest.healed_at || ""
-      ).trim() || new Date().toISOString()
-    const configId = Number((item as { config_id?: number }).config_id || 0) || undefined
+      String(historyItem.completed_at || manifest.healed_at || "").trim() ||
+      new Date().toISOString()
+    const configId = Number(historyItem.config_id || 0) || undefined
     const rolledBack = Boolean(manifest.rolled_back)
     const rolledBackAt = manifest.rolled_back_at
       ? String(manifest.rolled_back_at)
@@ -333,10 +577,25 @@ export function mergeHealRecordsFromBackend(
     const categories = Array.isArray(healCtx.categories)
       ? healCtx.categories.map((value) => String(value))
       : []
+    const scenarioIds = Array.isArray(healCtx.scenario_ids)
+      ? healCtx.scenario_ids.map((value) => String(value))
+      : Array.isArray(historyItem.scenario_ids)
+        ? (historyItem.scenario_ids as unknown[]).map((value) => String(value))
+        : []
+    const verification = (manifest.verification || {}) as Record<string, unknown>
+    const rowResults = Array.isArray(verification.row_results)
+      ? (verification.row_results as Array<Record<string, unknown>>)
+      : []
+    const rowResultByKey = new Map<string, Record<string, unknown>>()
+    rowResults.forEach((row) => {
+      const storageKey = String(row.storage_key || row.row_key || "").trim()
+      if (storageKey) rowResultByKey.set(storageKey, row)
+    })
 
     for (const key of [...new Set(rowKeys)]) {
       const prior = merged[key]
       const { url, rowKey } = parseStorageKey(key, prior?.url || "")
+      const rowResult = rowResultByKey.get(key)
       const healedActor = isAdminActor({ email: actorEmail, role: actorRole })
         ? { userName: ADMIN_DISPLAY_NAME, userRole: "admin" }
         : { userEmail: actorEmail, userRole: actorRole }
@@ -347,6 +606,43 @@ export function mergeHealRecordsFromBackend(
           at: healedAt,
           ...healedActor,
           implementationId: implId,
+          verificationStatus: rowResult?.verification_status as HealVerificationStatus | undefined,
+          beforeStatus: rowResult?.before_status ? String(rowResult.before_status) : undefined,
+          afterStatus: rowResult?.after_status ? String(rowResult.after_status) : undefined,
+          scenarioId: rowResult?.scenario_id ? String(rowResult.scenario_id) : undefined,
+          category: rowResult?.category ? String(rowResult.category) : undefined,
+          beforeHealthScore:
+            typeof verification.before_health_score === "number"
+              ? verification.before_health_score
+              : undefined,
+          afterHealthScore:
+            typeof verification.after_health_score === "number"
+              ? verification.after_health_score
+              : typeof rowResult?.after_health_score === "number"
+                ? (rowResult.after_health_score as number)
+                : undefined,
+          scoreDelta:
+            typeof verification.score_delta === "number"
+              ? verification.score_delta
+              : typeof rowResult?.score_delta === "number"
+                ? (rowResult.score_delta as number)
+                : undefined,
+          beforeCategoryScore:
+            typeof rowResult?.before_category_score === "number"
+              ? (rowResult.before_category_score as number)
+              : undefined,
+          afterCategoryScore:
+            typeof rowResult?.after_category_score === "number"
+              ? (rowResult.after_category_score as number)
+              : undefined,
+          categoryScoreDelta:
+            typeof rowResult?.category_score_delta === "number"
+              ? (rowResult.category_score_delta as number)
+              : undefined,
+          verificationAuditId:
+            typeof verification.verification_audit_id === "number"
+              ? verification.verification_audit_id
+              : undefined,
         },
       ]
       if (rolledBack) {
@@ -362,23 +658,65 @@ export function mergeHealRecordsFromBackend(
       }
       const history = consolidateHealHistory(events)
 
-      const hasActiveLocalHeal =
-        !!prior?.implementationId && prior.rolledBack !== true
+      const localImplId = String(prior?.implementationId || "").trim()
+      const backendImplMatchesLocal = !localImplId || localImplId === implId
+      const preserveLocalActiveHeal =
+        !!localImplId &&
+        prior?.rolledBack !== true &&
+        !rolledBack &&
+        backendImplMatchesLocal &&
+        backendRollbackReadyIds.has(localImplId)
 
       merged[key] = {
         rowKey: prior?.rowKey || rowKey,
         url: prior?.url || url,
         issueTypes: prior?.issueTypes?.length ? prior.issueTypes : issueTypes,
         categories: prior?.categories?.length ? prior.categories : categories,
-        configId: prior?.configId || configId,
+        scenarioIds: prior?.scenarioIds?.length ? prior.scenarioIds : scenarioIds,
+        platform: prior?.platform || platform,
+        configId: configId || prior?.configId,
         healedAt: prior?.healedAt || healedAt,
         history,
-        implementationId: hasActiveLocalHeal
+        category: rowResult?.category
+          ? String(rowResult.category)
+          : prior?.category,
+        verificationStatus: rowResult?.verification_status
+          ? (String(rowResult.verification_status) as HealVerificationStatus)
+          : prior?.verificationStatus,
+        beforeHealthScore:
+          typeof verification.before_health_score === "number"
+            ? verification.before_health_score
+            : prior?.beforeHealthScore,
+        afterHealthScore:
+          typeof verification.after_health_score === "number"
+            ? verification.after_health_score
+            : prior?.afterHealthScore,
+        scoreDelta:
+          typeof verification.score_delta === "number"
+            ? verification.score_delta
+            : prior?.scoreDelta,
+        beforeCategoryScore:
+          typeof rowResult?.before_category_score === "number"
+            ? (rowResult.before_category_score as number)
+            : prior?.beforeCategoryScore,
+        afterCategoryScore:
+          typeof rowResult?.after_category_score === "number"
+            ? (rowResult.after_category_score as number)
+            : prior?.afterCategoryScore,
+        categoryScoreDelta:
+          typeof rowResult?.category_score_delta === "number"
+            ? (rowResult.category_score_delta as number)
+            : prior?.categoryScoreDelta,
+        verificationAuditId:
+          typeof verification.verification_audit_id === "number"
+            ? verification.verification_audit_id
+            : prior?.verificationAuditId,
+        implementationId: preserveLocalActiveHeal
           ? prior?.implementationId
           : rolledBack
             ? undefined
-            : implId,
-        rolledBack: hasActiveLocalHeal ? prior?.rolledBack : rolledBack ? true : prior?.rolledBack,
+            : implId || prior?.implementationId,
+        rolledBack: rolledBack ? true : preserveLocalActiveHeal ? prior?.rolledBack : prior?.rolledBack,
         rolledBackAt: rolledBack ? rolledBackAt : prior?.rolledBackAt,
       }
     }
@@ -388,8 +726,20 @@ export function mergeHealRecordsFromBackend(
     merged[key] = normalizeHealRecord(merged[key])
   })
 
+  const pruned = pruneOrphanLocalHealRecords(merged, backendRollbackReadyIds)
+
   if (projectId) {
-    writeHealRecords(projectId, merged)
+    writeHealRecords(projectId, pruned)
   }
-  return merged
+  return pruned
+}
+
+export function mergeAdobeHealRecordsFromBackend(
+  projectId: number,
+  autotagRes: unknown
+): Record<string, AuditHealRecord> {
+  return mergeHealRecordsFromBackend(projectId, autotagRes, {
+    historyKey: "adobe_heal_history",
+    platform: "adobe_launch",
+  })
 }

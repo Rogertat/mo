@@ -66,6 +66,76 @@ class ResponseLogFilter(logging.Filter):
         # Only allow response-related logs
         return hasattr(record, 'response_data') or 'response' in record.getMessage().lower()
 
+def _configure_root_logging(
+    *,
+    system_dir: Path,
+    system_log_name: str = "adobe_aep_integration.log",
+    json_log_name: str = "adobe_aep_integration.jsonl",
+) -> None:
+    """Configure shared console, file, JSON, and error log handlers."""
+    root_logger = logging.getLogger()
+    for handler in root_logger.handlers[:]:
+        root_logger.removeHandler(handler)
+
+    root_logger.setLevel(logging.INFO)
+
+    console_handler = logging.StreamHandler()
+    console_handler.setLevel(logging.INFO)
+    console_formatter = ColoredFormatter(
+        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S'
+    )
+    console_handler.setFormatter(console_formatter)
+    root_logger.addHandler(console_handler)
+
+    system_file_handler = logging.handlers.RotatingFileHandler(
+        system_dir / system_log_name,
+        maxBytes=50 * 1024 * 1024,
+        backupCount=5,
+        encoding='utf-8'
+    )
+    system_file_handler.setLevel(logging.INFO)
+    system_file_formatter = logging.Formatter(
+        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        datefmt='%Y-%m-%d %H:%M:%S'
+    )
+    system_file_handler.setFormatter(system_file_formatter)
+    root_logger.addHandler(system_file_handler)
+
+    json_file_handler = logging.handlers.RotatingFileHandler(
+        system_dir / json_log_name,
+        maxBytes=50 * 1024 * 1024,
+        backupCount=5,
+        encoding='utf-8'
+    )
+    json_file_handler.setLevel(logging.INFO)
+    json_file_handler.setFormatter(JSONFormatter())
+    root_logger.addHandler(json_file_handler)
+
+    error_file_handler = logging.handlers.RotatingFileHandler(
+        system_dir / 'errors.log',
+        maxBytes=10 * 1024 * 1024,
+        backupCount=3,
+        encoding='utf-8'
+    )
+    error_file_handler.setLevel(logging.ERROR)
+    error_file_handler.setFormatter(system_file_formatter)
+    root_logger.addHandler(error_file_handler)
+
+
+def setup_application_logging() -> None:
+    """Setup structured application logging for the primary API service."""
+    logs_dir = Path("logs")
+    logs_dir.mkdir(exist_ok=True)
+    system_dir = logs_dir / "system"
+    system_dir.mkdir(exist_ok=True)
+    _configure_root_logging(
+        system_dir=system_dir,
+        system_log_name="application.log",
+        json_log_name="application.jsonl",
+    )
+
+
 def setup_response_logging():
     """Setup enhanced logging configuration with response logging"""
     
@@ -84,60 +154,7 @@ def setup_response_logging():
     today_dir = responses_dir / today
     today_dir.mkdir(exist_ok=True)
     
-    # Remove existing handlers to avoid duplicates
-    root_logger = logging.getLogger()
-    for handler in root_logger.handlers[:]:
-        root_logger.removeHandler(handler)
-    
-    # Configure root logger
-    root_logger.setLevel(logging.INFO)
-    
-    # Console Handler with colors
-    console_handler = logging.StreamHandler()
-    console_handler.setLevel(logging.INFO)
-    console_formatter = ColoredFormatter(
-        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
-    )
-    console_handler.setFormatter(console_formatter)
-    root_logger.addHandler(console_handler)
-    
-    # Main System Log File Handler
-    system_file_handler = logging.handlers.RotatingFileHandler(
-        system_dir / 'adobe_aep_integration.log',
-        maxBytes=50*1024*1024,  # 50MB
-        backupCount=5,
-        encoding='utf-8'
-    )
-    system_file_handler.setLevel(logging.INFO)
-    system_file_formatter = logging.Formatter(
-        '%(asctime)s - %(name)s - %(levelname)s - %(message)s',
-        datefmt='%Y-%m-%d %H:%M:%S'
-    )
-    system_file_handler.setFormatter(system_file_formatter)
-    root_logger.addHandler(system_file_handler)
-    
-    # JSON System Log Handler
-    json_file_handler = logging.handlers.RotatingFileHandler(
-        system_dir / 'adobe_aep_integration.jsonl',
-        maxBytes=50*1024*1024,  # 50MB
-        backupCount=5,
-        encoding='utf-8'
-    )
-    json_file_handler.setLevel(logging.INFO)
-    json_file_handler.setFormatter(JSONFormatter())
-    root_logger.addHandler(json_file_handler)
-    
-    # Error Log Handler
-    error_file_handler = logging.handlers.RotatingFileHandler(
-        system_dir / 'errors.log',
-        maxBytes=10*1024*1024,  # 10MB
-        backupCount=3,
-        encoding='utf-8'
-    )
-    error_file_handler.setLevel(logging.ERROR)
-    error_file_handler.setFormatter(system_file_formatter)
-    root_logger.addHandler(error_file_handler)
+    _configure_root_logging(system_dir=system_dir)
     
     # Performance Log Handler
     perf_logger = logging.getLogger('performance')

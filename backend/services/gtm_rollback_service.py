@@ -31,14 +31,7 @@ DB_PERSIST_MAX_RETRIES = 3
 DB_PERSIST_RETRY_DELAY_SEC = 1.5
 
 
-class GtmRollbackDbSaveError(Exception):
-    """GTM rollback succeeded but persisting app state to the database failed."""
-
-    def __init__(self, message: str, gtm_result: Dict[str, Any]):
-        super().__init__(message)
-        self.gtm_result = gtm_result
-
-
+from core.exceptions import GtmRollbackDbSaveError
 def _is_transient_db_error(exc: BaseException) -> bool:
     message = str(exc).lower()
     if isinstance(exc, OperationalError):

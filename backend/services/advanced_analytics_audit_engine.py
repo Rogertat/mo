@@ -38,6 +38,69 @@ GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = {"/collect", "/g/collect", "/mp/collect"}
 BUSINESS_EVENTS = {"purchase", "add_to_cart", "form_submit"}
 
+# GA4 event names used for link/button CTA tracking on some GTM sites (e.g. UOB uses custom_link).
+GA4_CTA_LINK_PROOF_EVENT_NAMES = frozenset({
+    "custom_link",
+    "internal_link",
+    "internal_campaign_click",
+    "outbound_link",
+    "nav_click",
+    "navigation_click",
+})
+
+GA4_CTA_BASELINE_EVENT_NAMES = frozenset({
+    "scroll",
+    "page_view",
+    "page_scroll",
+    "user_engagement",
+    "scroll_depth",
+    "scrolldepth",
+    "scroll depth",
+    "percent_scrolled",
+    "percentage_scrolled",
+})
+
+
+def _normalize_ga4_cta_event_name(raw: str) -> str:
+    try:
+        return re.sub(r"[\s\-_]+", "_", (raw or "").strip().lower())
+    except Exception:
+        return (raw or "").strip().lower()
+
+
+def _is_non_cta_baseline_ga4_event_name(norm_name: str) -> bool:
+    """True if this normalized GA4 event is ambient page noise, not a CTA click."""
+    if not norm_name:
+        return False
+    baseline = {_normalize_ga4_cta_event_name(n) for n in GA4_CTA_BASELINE_EVENT_NAMES}
+    if norm_name in baseline:
+        return True
+    if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
+        return True
+    if "scroll" in norm_name:
+        return True
+    if norm_name.startswith("user_engagement"):
+        return True
+    return False
+
+
+def is_ga4_cta_click_proof_event_name(norm_name: str) -> bool:
+    """
+    True when a normalized GA4 event name counts as button/link click proof.
+    Accepts click-style names (cta_click) and link-style aliases (custom_link).
+    """
+    if not norm_name or _is_non_cta_baseline_ga4_event_name(norm_name):
+        return False
+    if norm_name in ("file_download", "form_submit", "generate_lead"):
+        return True
+    if norm_name in GA4_CTA_LINK_PROOF_EVENT_NAMES:
+        return True
+    if norm_name.endswith("_link"):
+        return True
+    if "click" in norm_name or norm_name.endswith("_click"):
+        return True
+    return False
+
 # Card/listing context for CTAs that share the same label (e.g. many "Book Appointment" buttons).
 _CTA_CARD_CONTEXT_JS = """(el) => {
   const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
@@ -257,15 +320,18 @@ class AdvancedAnalyticsAuditEngine:
     """Advanced analytics audit engine for Adobe Analytics detection."""
     CTA_ANALYSIS_TIMEOUT_SECONDS = 300  # Capped at 300s (5min) to allow robust CTA clicks with safe timeouts
     
-    def __init__(self, db: Session, shared_browser=None, shared_context=None, audit_type: str = "launch"):
+    def __init__(self, db: Optional[Session] = None, shared_browser=None, shared_context=None, audit_type: str = "launch"):
         self.db = db
         self.audit_logger = None
         self.browser = shared_browser  # Use shared browser if provided
         self.context = shared_context  # Use shared context if provided
         self.page = None
+        self.playwright = None
         self.owns_browser = shared_browser is None  # Flag to track if we need to close browser
         # GA4 hit storage per page
         self.ga4_hits: List[Dict[str, Any]] = []
+        self._page_load_ga4_hits: List[Dict[str, Any]] = []
+        self._ga4_collect_request_seq: int = 0
         # GTM network evidence per page
         self.gtm_script_requests: List[str] = []
         self.gtm_script_loaded: bool = False
@@ -328,11 +394,40 @@ class AdvancedAnalyticsAuditEngine:
         h = (host or "").lower()
         # Normalize path a bit (some stacks may include trailing slashes)
         p = (path or "").rstrip("/") or "/"
+        # Google Ads / Floodlight CCM beacons use /ccm/collect (also en=page_view) — not GA4.
+        if p == "/ccm/collect" or p.startswith("/ccm/"):
+            return False
         if p not in GA4_PATHS:
             return False
         if h in GA4_HOSTS_EXACT:
             return True
         return any(h.endswith(suf) for suf in GA4_HOST_SUFFIXES)
+
+    @staticmethod
+    def _merge_ga4_post_body_into_query(qs: Dict[str, Any], qs_body: Dict[str, Any]) -> None:
+        """
+        Merge a GA4 POST body into query params.
+
+        GA4 POST /g/collect often puts metadata (tid, dl, v) in the query string and
+        event fields (en, ep.*) in the body. Extending both `en` lists duplicates events.
+        """
+        body_en = qs_body.get("en")
+
+        for k, v in qs_body.items():
+            if k == "en":
+                continue
+            if k.startswith("ep."):
+                qs[k] = v if isinstance(v, list) else [v]
+                continue
+            if k not in qs:
+                qs[k] = v if isinstance(v, list) else [v]
+            elif isinstance(v, list):
+                qs.setdefault(k, []).extend(v)
+            else:
+                qs.setdefault(k, []).append(v)  # type: ignore[arg-type]
+
+        if body_en is not None:
+            qs["en"] = body_en if isinstance(body_en, list) else [body_en]
 
     def _parse_ga4_collect_events(
         self,
@@ -435,11 +530,7 @@ class AdvancedAnalyticsAuditEngine:
 
                 try:
                     qs_body = parse_qs(body)
-                    for k, v in qs_body.items():
-                        if isinstance(v, list):
-                            qs.setdefault(k, []).extend(v)
-                        else:
-                            qs.setdefault(k, []).append(v)  # type: ignore[arg-type]
+                    self._merge_ga4_post_body_into_query(qs, qs_body)
                 except Exception:
                     pass
 
@@ -499,6 +590,57 @@ class AdvancedAnalyticsAuditEngine:
             return out
         except Exception:
             return []
+
+    def _append_ga4_collect_events(
+        self,
+        *,
+        request_url: str,
+        query: str,
+        post_data: str,
+        fallback_url: str,
+    ) -> None:
+        """Parse one GA4 /g/collect network request and append events with a shared request id."""
+        events = self._parse_ga4_collect_events(
+            query=query,
+            post_data=post_data,
+            fallback_url=fallback_url,
+        )
+        if not events:
+            return
+        self._ga4_collect_request_seq += 1
+        request_id = self._ga4_collect_request_seq
+        for event in events:
+            event["collectRequestId"] = request_id
+            event["collectUrl"] = request_url
+        self.ga4_hits.extend(events)
+
+    @staticmethod
+    def _duplicate_ga4_collect_evidence(
+        events_for_page: List[Dict[str, Any]],
+        current_url: str,
+    ) -> List[str]:
+        """
+        Flag duplicates only when the same event fires from more than one distinct
+        GA4 /g/collect HTTP request (not batched events in one request, not Ads /ccm/collect).
+        """
+        request_ids_by_key: Dict[Tuple[str, str], set] = {}
+        for event in events_for_page:
+            key = (event.get("eventName", ""), event.get("measurementId", ""))
+            request_id = event.get("collectRequestId")
+            bucket = request_ids_by_key.setdefault(key, set())
+            if request_id is not None:
+                bucket.add(request_id)
+            else:
+                bucket.add(f"legacy:{id(event)}")
+
+        dup_evidence: List[str] = []
+        for (name, mid), request_ids in request_ids_by_key.items():
+            if len(request_ids) > 1:
+                dup_evidence.append(
+                    f'Duplicate GA4 event "{name}" ({mid}) on {current_url} - '
+                    f"g/collect requests={len(request_ids)}"
+                )
+        return dup_evidence
 
     def _normalize_url_for_cta_dr_match(self, u: str) -> str:
         """Normalize URL for comparing dl/dr/origin (scheme, www, trailing slash, no query)."""
@@ -659,10 +801,15 @@ class AdvancedAnalyticsAuditEngine:
             if self.audit_type == "gtm":
                 # Reset GA4 and console state for this run
                 self.ga4_hits = []
+                self._page_load_ga4_hits = []
+                self._ga4_collect_request_seq = 0
                 self.gtm_script_requests = []
                 self.gtm_script_loaded = False
                 self.gtm_console_issues = []
                 await self._collect_ga4_hits_only(url)
+                # Snapshot initial navigation hits only — scroll analysis reloads the page
+                # and would otherwise produce a second page_view on the same URL.
+                self._page_load_ga4_hits = list(self.ga4_hits)
                 # Validate GTM presence/runtime immediately after initial page load.
                 # Later interaction phases may alter page context and cause false negatives.
                 tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
@@ -1136,8 +1283,8 @@ class AdvancedAnalyticsAuditEngine:
             # Launch our own browser
             self.audit_logger.info("Initializing browser with stealth and audit-tuned Chromium args...")
             
-            playwright = await async_playwright().start()
-            self.browser = await playwright.chromium.launch(
+            self.playwright = await async_playwright().start()
+            self.browser = await self.playwright.chromium.launch(
                 headless=True,  # Headless mode enabled for production
                 args=get_chromium_launch_args(),
             )
@@ -1170,13 +1317,12 @@ class AdvancedAnalyticsAuditEngine:
                     except Exception:
                         post_data = ""
 
-                    events = self._parse_ga4_collect_events(
+                    self._append_ga4_collect_events(
+                        request_url=url_str,
                         query=parsed.query,
                         post_data=post_data,
                         fallback_url=url,
                     )
-                    if events:
-                        self.ga4_hits.extend(events)
             except Exception:
                 pass
 
@@ -1220,15 +1366,8 @@ class AdvancedAnalyticsAuditEngine:
                 self.page.on("request", handle_request)
                 self._ga4_request_listener_attached = True
             except Exception:
-                # Best-effort capture: continue if listener attach fails
                 self.page.on("request", handle_request)
                 self._ga4_request_listener_attached = True
-        else:
-            # Ensure at least page is also listening in case context listener isn't supported
-            try:
-                self.page.on("request", handle_request)
-            except Exception:
-                pass
         self.page.on("console", handle_console)
 
         # Record GTM/GA4 "queued" events even when GA/GTM loads late.
@@ -2099,54 +2238,20 @@ class AdvancedAnalyticsAuditEngine:
                 (ev.get("eventName") or ev.get("en") or ev.get("event_name") or "")
                 .strip()
             )
-            try:
-                return re.sub(r"[\s\-_]+", "_", (raw or "").lower())
-            except Exception:
-                return (raw or "").lower()
+            return _normalize_ga4_cta_event_name(raw)
 
-        false_positive_names = {
-            "scroll",
-            "page_view",
-            "page_scroll",
-            "user_engagement",
-            "scroll_depth",
-            "scrolldepth",
-            "scroll depth",
-            "percent_scrolled",
-            "percentage_scrolled",
-        }
+        false_positive_names = set(GA4_CTA_BASELINE_EVENT_NAMES)
 
         def _baseline_norm_token(n: str) -> str:
-            try:
-                return re.sub(r"[\s\-_]+", "_", (n or "").strip().lower())
-            except Exception:
-                return (n or "").strip().lower()
+            return _normalize_ga4_cta_event_name(n)
 
         false_positive_norm = {_baseline_norm_token(n) for n in false_positive_names}
 
         def _is_non_cta_baseline_ga4_norm(norm_name: str) -> bool:
-            """True if this event name is ambient / non-CTA (scroll, page_view, engagement, etc.)."""
-            if not norm_name:
-                return False
-            if norm_name in false_positive_norm:
-                return True
-            if norm_name.startswith("page_view") or norm_name.startswith("page_scroll"):
-                return True
-            if "scroll" in norm_name:
-                return True
-            if norm_name.startswith("user_engagement"):
-                return True
-            return False
+            return _is_non_cta_baseline_ga4_event_name(norm_name)
 
         def _is_valid_cta_click_proof_norm(norm_name: str) -> bool:
-            """Strict CTA success: click-like or a small set of conversion/download events (not baseline noise)."""
-            if not norm_name or _is_non_cta_baseline_ga4_norm(norm_name):
-                return False
-            if norm_name in ("file_download", "form_submit", "generate_lead"):
-                return True
-            if "click" in norm_name or norm_name.endswith("_click"):
-                return True
-            return False
+            return is_ga4_cta_click_proof_event_name(norm_name)
 
         def filter_false_positive_events(events: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             """Drop scroll/page_view/engagement-style hits so they cannot count as CTA proof."""
@@ -2717,7 +2822,7 @@ class AdvancedAnalyticsAuditEngine:
                     params = ev.get("parameters", {}) or {}
                 except Exception:
                     params = {}
-                is_click = 1 if ("click" in nn or nn.endswith("_click")) else 0
+                is_click = 1 if is_ga4_cta_click_proof_event_name(nn) else 0
                 # Many sites store CTA text in custom params like ep.event_details / ep.link_text / ep.event_label
                 has_cta_details = 1 if any(k in params for k in ("ep.event_details", "ep.link_text", "ep.event_label", "ep.label")) else 0
                 has_any_params = 1 if bool(params) else 0
@@ -3712,13 +3817,12 @@ class AdvancedAnalyticsAuditEngine:
                     except Exception:
                         post_data = ""
 
-                    events = self._parse_ga4_collect_events(
+                    self._append_ga4_collect_events(
+                        request_url=url_str,
                         query=parsed.query,
                         post_data=post_data,
                         fallback_url=url,
                     )
-                    if events:
-                        self.ga4_hits.extend(events)
             except Exception:
                 # GA4 parsing is best-effort; ignore failures
                 pass
@@ -4283,15 +4387,18 @@ class AdvancedAnalyticsAuditEngine:
             ),
         })
 
-        # duplicate events
-        dup_evidence: List[str] = []
-        counts: Dict[Tuple[str, str], int] = {}
-        for e in events_for_page:
-            key = (e.get("eventName", ""), e.get("measurementId", ""))
-            counts[key] = counts.get(key, 0) + e.get("count", 1)
-        for (name, mid), c in counts.items():
-            if c > 1:
-                dup_evidence.append(f'Duplicate GA4 event "{name}" ({mid}) on {current_url} - count={c}')
+        # duplicate events — use initial page-load /g/collect requests only (scroll reload excluded)
+        dup_source = getattr(self, "_page_load_ga4_hits", None) or ga4_events
+        page_load_events_for_page: List[Dict[str, Any]] = []
+        for e in dup_source:
+            page_url = e.get("pageUrl") or current_url
+            if _normalize(page_url) == normalized_current:
+                page_load_events_for_page.append(e)
+
+        dup_evidence = self._duplicate_ga4_collect_evidence(
+            page_load_events_for_page,
+            current_url,
+        )
         if dup_evidence:
             scenarios.append({
                 "scenario_id": "ga4_duplicate_events",
@@ -5157,25 +5264,16 @@ class AdvancedAnalyticsAuditEngine:
             return None
 
     async def _cleanup(self):
-        """Cleanup browser resources with event loop check"""
-        # Check if there's a running event loop before attempting cleanup
-        if not _has_running_event_loop():
-            logger.warning("No running event loop - skipping async browser cleanup")
+        """Cleanup browser resources with event loop check."""
+        await self._cleanup_browser()
+        if not self.owns_browser:
             return
-        
         try:
-            # Always close the page (even if using shared browser)
-            if self.page:
-                await self.page.close()
-            
-            # Only close context and browser if we own them
-            if self.owns_browser:
-                if self.context:
-                    await self.context.close()
-                if self.browser:
-                    await self.browser.close()
+            if self.playwright:
+                await self.playwright.stop()
+                self.playwright = None
         except Exception as e:
-            logger.error(f"Error during cleanup: {e}")
+            logger.error(f"Error stopping Playwright during cleanup: {e}")
     
     def _is_audit_cancelled(self, audit_session_id: str) -> bool:
         """Check if the audit has been cancelled"""
@@ -5206,17 +5304,31 @@ class AdvancedAnalyticsAuditEngine:
         }
     
     async def _cleanup_browser(self):
-        """Clean up browser resources"""
+        """Clean up browser resources."""
+        if not _has_running_event_loop():
+            logger.warning("No running event loop - skipping async browser cleanup")
+            return
+
         try:
-            # Always close the page (even if using shared browser)
             if self.page:
                 await self.page.close()
-            
-            # Only close context and browser if we own them
-            if self.owns_browser:
-                if self.context:
-                    await self.context.close()
-                if self.browser:
-                    await self.browser.close()
+                self.page = None
         except Exception as e:
-            logger.error(f"Error during browser cleanup: {e}")
+            logger.error(f"Error closing audit page during cleanup: {e}")
+
+        try:
+            if self.context:
+                await self.context.close()
+                self.context = None
+        except Exception as e:
+            logger.error(f"Error closing audit context during cleanup: {e}")
+
+        if not self.owns_browser:
+            return
+
+        try:
+            if self.browser:
+                await self.browser.close()
+                self.browser = None
+        except Exception as e:
+            logger.error(f"Error closing audit browser during cleanup: {e}")

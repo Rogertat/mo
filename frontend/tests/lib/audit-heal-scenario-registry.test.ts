@@ -1,0 +1,154 @@
+import {
+  collectIssueTypesFromHealContext,
+  findMatchingGoalMetricForHeal,
+  healRowMatchesMetricSpec,
+  healSelectionRequiresDataLayerContract,
+  healSelectionRequiresSiteDataLayerPush,
+  scenarioToIssueTypes,
+} from "../../lib/audit-heal-scenario-registry"
+import { setHealInteractionMappings } from "../../lib/heal-interaction-config"
+import { defaultHealInteractionMappingsForTests } from "../fixtures/heal-interaction-config.fixture"
+import type { GoalMetricSpec } from "../../lib/audit-interaction-utils"
+
+beforeAll(() => {
+  setHealInteractionMappings(defaultHealInteractionMappingsForTests())
+})
+
+describe("audit-heal-scenario-registry", () => {
+  it("maps structured scenario ids to issue types", () => {
+    expect(scenarioToIssueTypes("adobe_analytics_beacons")).toEqual(["Tag presence"])
+    expect(scenarioToIssueTypes("form_tracking_1_formstart")).toEqual(["Form"])
+  })
+
+  it("merges explicit and scenario-derived issue types", () => {
+    expect(
+      collectIssueTypesFromHealContext(["Button / CTA"], ["adobe_analytics_beacons"])
+    ).toEqual(expect.arrayContaining(["Button / CTA", "Tag presence"]))
+  })
+
+  it("does not require data layer for launch infrastructure scenarios", () => {
+    expect(
+      healSelectionRequiresDataLayerContract(
+        [{ scenario_id: "adobe_analytics_beacons", category: "Tag Presence Audit" }],
+        ["adobe_analytics_beacons"]
+      )
+    ).toBe(false)
+  })
+
+  it("requires data layer for form tracking scenarios", () => {
+    expect(
+      healSelectionRequiresDataLayerContract(
+        [{ scenario_id: "form_tracking_1_formstart" }],
+        ["form_tracking_1_formstart"]
+      )
+    ).toBe(true)
+    expect(
+      healSelectionRequiresSiteDataLayerPush(
+        [{ scenario_id: "form_tracking_1_formstart" }],
+        ["form_tracking_1_formstart"]
+      )
+    ).toBe(true)
+  })
+
+  it("requires Define Goals metrics but not site datalayer push for error page scenarios", () => {
+    expect(
+      healSelectionRequiresDataLayerContract(
+        [{ scenario_id: "page404_error_tagging", category: "Error Detection" }],
+        ["page404_error_tagging"]
+      )
+    ).toBe(true)
+    expect(
+      healSelectionRequiresSiteDataLayerPush(
+        [{ scenario_id: "page404_error_tagging", category: "Error Detection" }],
+        ["page404_error_tagging"]
+      )
+    ).toBe(false)
+  })
+
+  it("matches error page heal rows to pageload metrics by trigger type (not metric name)", () => {
+    const pageloadMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Site health",
+      kpiName: "404 KPI",
+      metricId: 99,
+      metricName: "Any Instance Pageload Metric",
+      eventName: "errorPageView",
+      dimensions: [{ name: "Requested URL", datalayerPaths: ["page.requestedUrl"] }],
+      eventPaths: ["page.pageType"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const row = { scenario_id: "page404_error_tagging", category: "Error Detection" }
+    expect(healRowMatchesMetricSpec(pageloadMetric, row)).toBe(true)
+    expect(findMatchingGoalMetricForHeal([pageloadMetric], row)?.metricId).toBe(99)
+  })
+
+  it("matches form start rows to focus-trigger metrics", () => {
+    const formStartMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Form",
+      kpiName: "Form KPI",
+      metricId: 1,
+      metricName: "Form Start",
+      eventName: "formStart",
+      dimensions: [{ name: "Form name", datalayerPaths: ["form.name"] }],
+      eventPaths: ["form.name"],
+      triggerTypes: new Set(["focus"]),
+    }
+
+    expect(
+      healRowMatchesMetricSpec(formStartMetric, {
+        scenario_id: "form_tracking_1_formStart",
+        category: "Form & Engagement Tracking Audit",
+      })
+    ).toBe(true)
+  })
+
+  it("matches button/CTA rows to internalCampaign metrics with pageload triggers", () => {
+    const ctaMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Click-Through Rate (CTR)",
+      metricId: 27,
+      metricName: "Internal Campaign Click",
+      eventName: "internalcampaignClick",
+      dimensions: [
+        { name: "Internal Campaign CTA Text", datalayerPaths: ["internalCampaign.ctatext"] },
+      ],
+      eventPaths: [],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const row = {
+      scenario_id: "button_tracking_summary",
+      category: "Button Click Tracking",
+    }
+    expect(healRowMatchesMetricSpec(ctaMetric, row)).toBe(true)
+    expect(findMatchingGoalMetricForHeal([ctaMetric], row)?.metricId).toBe(27)
+    expect(scenarioToIssueTypes("button_tracking_summary")).toEqual(["Button / CTA"])
+  })
+
+  it("does not match button/CTA rows to internal search metrics", () => {
+    const searchMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Internal Search",
+      metricId: 33,
+      metricName: "Search Result Click",
+      eventName: "searchresultClick",
+      dimensions: [{ name: "Search Keyword", datalayerPaths: ["searches.withResult"] }],
+      eventPaths: [],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    expect(
+      healRowMatchesMetricSpec(searchMetric, {
+        scenario_id: "button_tracking_summary",
+        category: "Button Click Tracking",
+      })
+    ).toBe(false)
+  })
+})

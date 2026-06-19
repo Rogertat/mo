@@ -3,7 +3,6 @@ import warnings
 from sqlmodel import SQLModel, create_engine, Session
 from sqlalchemy import text, inspect
 from sqlalchemy.exc import OperationalError, DisconnectionError
-from fastapi import HTTPException
 import time
 import traceback
 import urllib.parse
@@ -68,7 +67,7 @@ try:
         pool_size = int(os.getenv('DB_POOL_SIZE', '20'))           # Increased from 5
         max_overflow = int(os.getenv('DB_MAX_OVERFLOW', '40'))     # Increased from 10
         pool_timeout = int(os.getenv('DB_POOL_TIMEOUT', '30'))
-        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '300'))    # 5 min (below wait_timeout)
+        pool_recycle = int(os.getenv('DB_POOL_RECYCLE', '1800'))   # 30 min (below wait_timeout)
         pool_pre_ping = True
         pool_reset_on_return = 'rollback'
     
@@ -108,7 +107,14 @@ try:
     
     @event.listens_for(engine, "invalidate")
     def receive_invalidate(dbapi_connection, connection_record, exception):
-        logger.warning("⚠️ Database connection invalidated", exc_info=exception)
+        # Stale pooled connections are discarded and replaced automatically (pool_pre_ping).
+        if exception:
+            logger.debug(
+                "Database connection invalidated (pool will reconnect): %s",
+                exception,
+            )
+        else:
+            logger.debug("Database connection invalidated (pool will reconnect)")
     
     logger.info(" Database engine created successfully")
     logger.info(f"📊 Pool Configuration: size={pool_size}, overflow={max_overflow}, timeout={pool_timeout}s")
@@ -172,9 +178,12 @@ class DatabaseSessionManager:
                 # Force rollback if commit fails
                 try:
                     self.session.rollback()
-                except Exception as e:
-                    logger.error(f"❌ Error during rollback: {str(e)}")
-                    pass
+                except Exception as rollback_error:
+                    logger.error(
+                        "Forced rollback failed during session cleanup: %s",
+                        rollback_error,
+                        exc_info=True,
+                    )
             finally:
                 # Always close the session
                 try:
@@ -209,62 +218,92 @@ def get_db_with_retry(max_retries=3, retry_delay=1):
             logger.error(traceback.format_exc())
             raise
 
+def _session_has_pending_changes(session: Session) -> bool:
+    """True when the session still has uncommitted ORM writes."""
+    return bool(session.new or session.dirty or session.deleted)
+
+
+def _invalidate_session_connection(session: Session) -> None:
+    """Drop a dead pooled connection so the next checkout reconnects."""
+    try:
+        conn = session.connection()
+        conn.invalidate()
+    except Exception as invalidate_error:
+        logger.warning(
+            "Could not invalidate database connection after commit failure: %s",
+            invalidate_error,
+            exc_info=True,
+        )
+
+
 def get_db() -> Generator[Session, None, None]:
     """
     FastAPI dependency for database sessions.
     Ensures proper cleanup even on exceptions.
-    Handles connection loss gracefully during commit operations.
+
+    Routes that call close_read_session() before long external work rely on this
+    cleanup path being safe when the session is already closed.
     """
     session = None
     try:
         session = Session(engine)
         logger.debug("🔗 Database session created")
         yield session
-        # Only commit if no exception occurred
+        if session is None or not session.is_active:
+            return
+        if not _session_has_pending_changes(session):
+            try:
+                session.rollback()
+                logger.debug("Database session rolled back (no pending changes)")
+            except Exception as rollback_error:
+                logger.warning(
+                    "Could not rollback idle request session: %s",
+                    rollback_error,
+                )
+            return
         try:
             session.commit()
             logger.debug("✅ Database session committed")
         except (OperationalError, DisconnectionError) as commit_error:
-            # Connection lost during commit (e.g. MySQL 2013) - handle gracefully
+            # Connection lost during teardown commit (e.g. MySQL 2013). Log and
+            # invalidate only — do not raise HTTPException here because the route
+            # may have already returned a response body to the client.
             logger.warning(f"⚠️ Connection lost during commit: {commit_error}")
             try:
                 session.rollback()
                 logger.debug("🔄 Rollback attempted after connection loss")
             except Exception as rollback_error:
-                # Connection is completely lost, can't rollback
                 logger.warning(f"⚠️ Could not rollback - connection already lost: {rollback_error}")
-            # Invalidate the connection so the pool does not reuse a dead connection
-            try:
-                conn = session.connection()
-                conn.invalidate()
-            except Exception:
-                pass
-            # Convert to HTTPException for proper API error response
-            raise HTTPException(
-                status_code=503,
-                detail="Database connection lost during operation. Please retry your request."
-            )
-    except HTTPException:
-        # Re-raise HTTP exceptions (like the one we just created)
-        raise
+            _invalidate_session_connection(session)
     except Exception as e:
-        # Handle other exceptions during session usage
-        if session:
+        if session and session.is_active:
             try:
                 session.rollback()
                 logger.error(f"🔄 Database session rolled back due to error: {str(e)}")
             except Exception as rollback_error:
-                # Connection lost, can't rollback
                 logger.warning(f"⚠️ Could not rollback - connection lost: {rollback_error}")
         raise
     finally:
         if session:
             try:
-                session.close()
-                logger.debug("🔒 Database session closed")
+                if session.is_active:
+                    session.close()
+                    logger.debug("🔒 Database session closed")
             except Exception as close_error:
-                # Even if close fails, log and continue
                 logger.warning(f"⚠️ Error closing session: {close_error}")
+
+def get_db_readonly() -> Generator[Session, None, None]:
+    """FastAPI dependency for read-only endpoints (no commit on exit)."""
+    session = None
+    try:
+        session = Session(engine)
+        yield session
+    finally:
+        if session:
+            try:
+                session.close()
+            except Exception as close_error:
+                logger.warning(f"⚠️ Error closing read-only session: {close_error}")
 
 def get_db_session():
     """Get a new database session context manager for background tasks."""

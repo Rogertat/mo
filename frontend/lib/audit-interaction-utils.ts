@@ -3,6 +3,13 @@
  * Technical Fix is built from Define Goals metrics/dimensions when a project is linked.
  */
 
+import {
+  findGoalMetricByInteractionType,
+  findMatchingGoalMetricForHeal,
+  healRowMatchesMetricSpec,
+  type HealScenarioRow,
+} from "@/lib/audit-heal-scenario-registry"
+
 export type GoalMetricSpec = {
   goalName: string
   kpiCategoryName: string
@@ -12,6 +19,10 @@ export type GoalMetricSpec = {
   eventName: string
   dimensions: Array<{ name: string; datalayerPaths: string[] }>
   eventPaths: string[]
+  /** True when the metric template includes at least one Pageload-trigger event. */
+  hasPageloadTrigger?: boolean
+  /** Normalized event_trigger_type values from metric events. */
+  triggerTypes?: Set<string>
 }
 
 export type AuditRowContext = {
@@ -359,133 +370,22 @@ function toCamelCase(str: string): string {
     .join("")
 }
 
-/** Flatten project goals API payload into metric specs for snippet generation. */
-export function extractGoalMetricsFromProject(projectData: unknown): GoalMetricSpec[] {
-  const out: GoalMetricSpec[] = []
-  const data = projectData as { goals?: unknown[] }
-  const goals = Array.isArray(data?.goals) ? data.goals : []
+export { extractGoalMetricsFromProject } from "@/lib/define-goals-contract"
 
-  goals.forEach((g: any) => {
-    const goalName = String(g?.goal_name || g?.name || "")
-    const cats = Array.isArray(g?.kpi_categories) ? g.kpi_categories : []
-    cats.forEach((c: any) => {
-      const kpiCategoryName = String(c?.kpi_category_name || c?.name || "")
-      const kpis = Array.isArray(c?.kpis) ? c.kpis : []
-      kpis.forEach((k: any) => {
-        const kpiName = String(k?.kpi_name || k?.name || "")
-        const metrics = Array.isArray(k?.metrics) ? k.metrics : []
-        const kpiDimensions = Array.isArray(k?.dimensions) ? k.dimensions : []
-        const dimSpecs = kpiDimensions.map((d: any) => {
-          const paths: string[] = []
-          const evars = Array.isArray(d?.evars) ? d.evars : []
-          evars.forEach((ev: any) => {
-            const p = ev?.data_layer_path || ev?.datalayer_path
-            if (Array.isArray(p)) paths.push(...p.filter((x) => typeof x === "string"))
-          })
-          return {
-            name: String(d?.dimension_name || d?.name || "").trim(),
-            datalayerPaths: paths,
-          }
-        })
-
-        metrics.forEach((m: any) => {
-          const events = Array.isArray(m?.events) ? m.events : []
-          const eventPaths = events.flatMap((ev: any) => {
-            const p = ev?.datalayer_path || ev?.data_layer_path
-            return Array.isArray(p) ? p.filter((x): x is string => typeof x === "string") : []
-          }) as string[]
-          const firstEv = events[0]
-          const eventName =
-            String(
-              firstEv?.datalayer_event_name ||
-                firstEv?.event_datalayer_event_name ||
-                m?.datalayer_event_name ||
-                ""
-            ).trim() || toCamelCase(String(m?.metric_name || ""))
-
-          if (!eventName) return
-
-          out.push({
-            goalName,
-            kpiCategoryName,
-            kpiName,
-            metricId: Number(m?.metric_id || 0),
-            metricName: String(m?.metric_name || "").trim(),
-            eventName,
-            dimensions: dimSpecs.filter((d: { name: string }) => d.name),
-            eventPaths,
-          })
-        })
-      })
-    })
-  })
-
-  return out
-}
-
-function scoreMetricMatch(
-  metric: GoalMetricSpec,
-  scenarioId: string,
-  category: string,
-  interactionType: string
-): number {
-  const name = metric.metricName.toLowerCase()
-  const event = metric.eventName.toLowerCase()
-  const id = scenarioId.toLowerCase()
-  const cat = category.toLowerCase()
-  let score = 0
-
-  if (CTA_SCENARIO_RE.test(id) || CTA_SCENARIO_RE.test(cat)) {
-    if (/cta|button|link click/i.test(name)) score += 10
-    if (/cta|click/i.test(event)) score += 8
-    if (name.includes("internal campaign")) score -= 5
-  }
-  if (INTERNAL_CAMPAIGN_RE.test(id) || INTERNAL_CAMPAIGN_RE.test(cat)) {
-    if (/internal campaign/i.test(name)) score += 12
-    if (event.includes("internalcampaign")) score += 10
-  }
-  if (FORM_SCENARIO_RE.test(id) || interactionType === "Form") {
-    if (/form/i.test(name)) score += 10
-    if (/form/i.test(event)) score += 8
-    if (id.includes("form_start") && /start/i.test(name)) score += 6
-    if (id.includes("submit") && /submit|complete/i.test(name)) score += 6
-  }
-  if (SCROLL_SCENARIO_RE.test(id) || interactionType === "Scroll") {
-    if (/scroll/i.test(name)) score += 10
-  }
-  if (VIDEO_SCENARIO_RE.test(id) || interactionType === "Video") {
-    if (/video/i.test(name)) score += 10
-  }
-  if (SEARCH_SCENARIO_RE.test(id) || interactionType === "Search") {
-    if (/search/i.test(name)) score += 10
-  }
-
-  return score
-}
-
+/** @deprecated Use findMatchingGoalMetricForHeal from audit-heal-scenario-registry. */
 export function findMatchingGoalMetric(
   metrics: GoalMetricSpec[],
   row: AuditRowContext
 ): GoalMetricSpec | null {
-  if (!metrics.length) return null
-  const interactionType = deriveInteractionType(
-    row.scenario_id,
-    row.category,
-    row.scenario_title
-  )
-  const id = String(row.scenario_id || "")
-  const cat = String(row.category || "")
+  return findMatchingGoalMetricForHeal(metrics, row)
+}
 
-  let best: GoalMetricSpec | null = null
-  let bestScore = 0
-  for (const m of metrics) {
-    const s = scoreMetricMatch(m, id, cat, interactionType)
-    if (s > bestScore) {
-      bestScore = s
-      best = m
-    }
-  }
-  return bestScore >= 6 ? best : null
+/** Scenario-row to metric pairing for heal scoping (no free-text pattern tables). */
+export function healRowMatchesMetric(
+  metric: GoalMetricSpec,
+  row: HealScenarioRow & AuditRowContext
+): boolean {
+  return healRowMatchesMetricSpec(metric, row)
 }
 
 function detectContextWrapper(
@@ -589,6 +489,180 @@ function buildPropertiesFromMetric(
   return properties
 }
 
+function detectFallbackFormEventName(scenarioId: string | undefined, isGtm: boolean): string {
+  const id = String(scenarioId || "").toLowerCase()
+  if (id.includes("submit")) {
+    return isGtm ? "form_submit" : "formSubmit"
+  }
+  return isGtm ? "form_start" : "formStart"
+}
+
+function buildDefaultTechnicalFixDataLayerObject(
+  interactionType: string,
+  isGtm: boolean,
+  options: {
+    label: string
+    href: string
+    scenarioId?: string
+    pageUrl?: string
+  }
+): Record<string, unknown> {
+  const label = options.label
+  const href = options.href
+
+  switch (interactionType) {
+    case "Click":
+      if (isGtm) {
+        return {
+          event: "cta_click",
+          link_text: label,
+          link_url: href,
+        }
+      }
+      return {
+        event: "internalcampaignClick",
+        internalCampaign: {
+          category: "<Internal Campaign Category>",
+          title: label,
+          ctatext: label,
+          slot: "<Internal Campaign Slot>",
+        },
+      }
+    case "Form": {
+      const formEvent = detectFallbackFormEventName(options.scenarioId, isGtm)
+      if (isGtm) {
+        return {
+          event: formEvent,
+          form_id: "<Form Name>",
+          form_name: "<Form Name>",
+        }
+      }
+      return {
+        event: formEvent,
+        form: {
+          name: "<Form Name>",
+          category: "<Form Category>",
+        },
+      }
+    }
+    case "Scroll":
+      return {
+        event: "scrollDepth",
+        scroll: {
+          percent: "<Scroll Percent>",
+        },
+      }
+    case "Search":
+      if (isGtm) {
+        return {
+          event: "search",
+          search_term: "<Search Keyword>",
+        }
+      }
+      return {
+        event: "search",
+        search: {
+          keyword: "<Search Keyword>",
+        },
+      }
+    case "Video":
+      return {
+        event: isGtm ? "video_start" : "videoStart",
+        video: {
+          title: "<Video Title>",
+          percent: "<Video Percent>",
+        },
+      }
+    case "Hover":
+      if (isGtm) {
+        return {
+          event: "hover",
+          link_text: label,
+          link_url: href,
+        }
+      }
+      return {
+        event: "hover",
+        internalCampaign: {
+          title: label,
+          ctatext: label,
+        },
+      }
+    default: {
+      const sid = String(options.scenarioId || "").toLowerCase()
+      const isErrorPage =
+        sid.includes("404") || sid.includes("page404") || sid.includes("soft_404")
+      if (isGtm) {
+        if (isErrorPage) {
+          return {
+            event: "page_view",
+            page_location: options.pageUrl || "<Error Page URL>",
+            page_type: "error",
+          }
+        }
+        return {
+          event: "page_view",
+          page_location: options.pageUrl || "<Page URL>",
+          page_title: "<Page Title>",
+        }
+      }
+      if (isErrorPage) {
+        return {
+          event: "pageLoad",
+          page: {
+            pageName: "<Error Page Name>",
+            pageType: "errorPage",
+          },
+        }
+      }
+      return {
+        event: "pageLoad",
+        page: {
+          pageName: "<Page Name>",
+          pageType: "<Page Type>",
+        },
+      }
+    }
+  }
+}
+
+function buildFallbackTechnicalFixSnippet(options: {
+  isGtm: boolean
+  interactionType?: string
+  scenarioId?: string
+  interactionLabel: string
+  pageUrl?: string
+  details?: string
+  recommendation?: string
+  evidence?: string[]
+}): { snippet: string; available: boolean } {
+  const pushFn = options.isGtm ? "dataLayer.push" : "adobeDataLayer.push"
+  const href =
+    parseHrefFromText(
+      options.details || "",
+      options.recommendation || "",
+      ...(options.evidence || [])
+    ) || "<Click URL>"
+  const label =
+    options.interactionLabel !== "—" ? options.interactionLabel : "<Interaction Label>"
+  const dataLayerObj = buildDefaultTechnicalFixDataLayerObject(
+    options.interactionType || "Page Load",
+    options.isGtm,
+    {
+      label,
+      href,
+      scenarioId: options.scenarioId,
+      pageUrl: options.pageUrl,
+    }
+  )
+  const jsonString = JSON.stringify(dataLayerObj, null, 2)
+  const code = `${pushFn}(${jsonString});`
+  return {
+    snippet: formatTechnicalFixWithDeploymentGuidance(code, options.isGtm),
+    available: true,
+  }
+}
+
 /** Format Technical Fix as numbered deployment steps with the data layer code in Step 1. */
 export function formatTechnicalFixWithDeploymentGuidance(
   codeSnippet: string,
@@ -637,78 +711,8 @@ export function buildTechnicalFixSnippet(
 ): { snippet: string; available: boolean } {
   const pushFn = options.isGtm ? "dataLayer.push" : "adobeDataLayer.push"
 
-  const buildFallbackDataLayerSnippet = (): { snippet: string; available: boolean } => {
-    const id = String(options.scenarioId || "").toLowerCase()
-    const title = String(options.scenarioTitle || "").toLowerCase()
-    const cat = String(options.category || "").toLowerCase()
-    const it = String(options.interactionType || "").toLowerCase()
-    const blob = `${id} ${title} ${cat} ${it}`
-
-    // Prefer a deterministic event name similar to what Define Goals doc generates.
-    const eventName = (() => {
-      if (blob.includes("form load") || id.includes("form_load") || id.includes("formload")) return "formLoad"
-      if (blob.includes("form start") || id.includes("form_start") || id.includes("formstart")) return "formStart"
-      if (blob.includes("form complete") || id.includes("form_complete") || id.includes("formcomplete")) return "formComplete"
-      if (blob.includes("abandon") || id.includes("abandon")) return "formAbandonment"
-      if (blob.includes("validation") || id.includes("validation")) return "formValidationError"
-      if (blob.includes("internal campaign") || id.includes("internalcampaign")) return "internalcampaignClick"
-      if (blob.includes("search") && blob.includes("with result")) return "searchWithResult"
-      if (blob.includes("search") && blob.includes("without result")) return "searchWithoutResult"
-      if (blob.includes("search") && blob.includes("result") && blob.includes("click")) return "searchResultClick"
-      if (blob.includes("scroll")) return "scrollDepth"
-      if (blob.includes("video") && blob.includes("start")) return "videoStart"
-      if (blob.includes("video") && (blob.includes("complete") || blob.includes("end"))) return "videoComplete"
-      if (blob.includes("hover")) return "hover"
-      if (blob.includes("click") || blob.includes("cta") || blob.includes("button") || blob.includes("link")) return "ctaClick"
-      return "eventName"
-    })()
-
-    // Mirror the Define Goals doc style: nested wrapper objects for common domains.
-    const obj: Record<string, any> = { event: eventName }
-
-    const formPayload = {
-      name: "<Form Name>",
-      category: "<Form Category>",
-      applicationStatus: "<Application Status>",
-      fieldAbandonment: "<Field Abandonment>",
-      validationError: "<Validation Error Name with Field Name>",
-    }
-    const internalCampaignPayload = {
-      category: "<Internal Campaign Category>",
-      title: "<Internal Campaign Title>",
-      ctatext: "<Internal Campaign CTA Text>",
-      slot: "<Internal Campaign Slot>",
-    }
-
-    if (eventName.toLowerCase().startsWith("form")) {
-      obj.form = formPayload
-    } else if (eventName === "internalcampaignClick") {
-      obj.internalCampaign = internalCampaignPayload
-    } else if (eventName.toLowerCase().startsWith("search")) {
-      obj.search = { keyword: "<Search Keyword>" }
-    } else if (eventName === "scrollDepth") {
-      obj.scroll = { percent: "<Scroll Percent>" }
-    } else if (eventName.toLowerCase().startsWith("video")) {
-      obj.video = { name: "<Video Name>", action: "<start|complete>", percent: "<Watch Percent>" }
-    } else if (eventName === "ctaClick") {
-      obj.link_text = options.interactionLabel !== "—" ? options.interactionLabel : "<Interaction Label>"
-      obj.link_url = parseHrefFromText(
-        options.details || "",
-        options.recommendation || "",
-        ...(options.evidence || [])
-      ) || "<Click URL>"
-    }
-
-    const jsonString = JSON.stringify(obj, null, 2)
-    const code = `${pushFn}(${jsonString});`
-    return {
-      snippet: formatTechnicalFixWithDeploymentGuidance(code, options.isGtm),
-      available: true,
-    }
-  }
-
   if (!metric) {
-    return buildFallbackDataLayerSnippet()
+    return buildFallbackTechnicalFixSnippet(options)
   }
 
   const href =
@@ -799,7 +803,9 @@ export function enrichAuditRow(
   let technicalFix = ""
   let technicalFixAvailable = false
   if (shouldShowTechnicalFix(row.status)) {
-    const metric = findMatchingGoalMetric(goalMetrics, row)
+    const metric =
+      findMatchingGoalMetricForHeal(goalMetrics, row) ??
+      findGoalMetricByInteractionType(goalMetrics, interactionType)
     const built = buildTechnicalFixSnippet(metric, {
       isGtm,
       interactionType,

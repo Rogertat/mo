@@ -1,6 +1,6 @@
 "use client"
 
-import { useState, useEffect, useCallback, useRef } from "react"
+import { useState, useEffect, useCallback, useRef, useMemo } from "react"
 import { useSearchParams, useNavigate } from "react-router-dom"
 import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
@@ -17,7 +17,11 @@ import {
   clearActiveAuditSession,
   buildAuditPageSearchParams,
 } from "@/lib/active-audit-session"
-import { enrichProjectFromAudits } from "@/lib/audit-project-status"
+import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
+import {
+  collectInProgressAuditSessionIds,
+  isAuditRunFinished,
+} from "@/lib/audit-in-progress-polling"
 import {
   collectAuditTypesFromAuditHistory,
   normalizeAuditTypeValue,
@@ -135,9 +139,6 @@ export default function AuditPage() {
       setIsProjectsLoading(true)
     }
     try {
-      const projectData = await AuditApiService.getProjects()
-      console.log("Loaded projects:", projectData)
-      const list = Array.isArray(projectData) ? projectData : []
       let persistedAuditTypeBySession: Record<string, string> = {}
       try {
         const raw = localStorage.getItem(AUDIT_TYPE_BY_SESSION_STORAGE_KEY)
@@ -147,93 +148,13 @@ export default function AuditPage() {
         persistedAuditTypeBySession = {}
       }
 
-      const getProjectAuditsSafely = async (projectId: number) => {
-        try {
-          return await AuditApiService.getProjectAudits(projectId, { limit: 30, offset: 0 })
-        } catch (firstError) {
-          console.warn(`Project audits fetch failed (project ${projectId}), retrying once...`, firstError)
-          return await AuditApiService.getProjectAudits(projectId, { limit: 10, offset: 0 })
-        }
-      }
-
-      // Build dashboard rows:
-      // - one row per audit run (latest first)
-      // - fallback single row for projects that have never been audited
-      const projectRows = await Promise.all(list.map(async (p) => {
-        try {
-          if (!p?.id) return p
-          const projAudits = await getProjectAuditsSafely(p.id)
-          const audits = Array.isArray(projAudits?.audits) ? projAudits.audits : []
-
-          if (audits.length === 0) {
-            return [{
-              ...p,
-              latest_status: "Yet to start",
-              latest_health_score: undefined,
-              latest_audit_session_id: undefined,
-              audit_row_id: `project-${p.id}-no-audit`,
-              audit_run_created_at: p.created_date || null,
-            }]
-          }
-
-          return audits.map((audit: any, index: number) => {
-            const { cleanStatus, healthScore, auditSessionId } = enrichProjectFromAudits(
-              audit,
-              audits,
-              p.xdr_status,
-              p.id
-            )
-
-            const runCreatedAt =
-              audit?.created_date ||
-              audit?.created_at ||
-              audit?.updated_at ||
-              audit?.finished_at ||
-              audit?.started_at ||
-              p.created_date ||
-              null
-
-            const resolvedAuditType =
-              normalizeAuditType(
-                audit?.technical_details?.audit_type ||
-                audit?.audit_type ||
-                audit?.analytics_tool ||
-                audit?.selected_tool ||
-                audit?.tool
-              ) ||
-              normalizeAuditType(persistedAuditTypeBySession[String(audit?.audit_session_id || "")]) ||
-              ""
-
-            return {
-              ...p,
-              latest_health_score: healthScore,
-              latest_status: cleanStatus,
-              latest_audit_session_id: auditSessionId || audit?.audit_session_id,
-              latest_audit_type: resolvedAuditType,
-              created_date: runCreatedAt || p.created_date,
-              audit_run_created_at: runCreatedAt,
-              audit_id: audit?.id,
-              audit_row_id: `project-${p.id}-audit-${audit?.audit_session_id || audit?.id || index}`,
-            }
-          })
-        } catch (projectAuditError) {
-          console.error(`Failed to enrich project ${p?.id ?? "unknown"} with audit status`, projectAuditError)
-          return [{
-            ...p,
-            latest_status: "Yet to start",
-            latest_health_score: undefined,
-            latest_audit_session_id: undefined,
-            audit_row_id: `project-${p?.id ?? "unknown"}-fallback`,
-            audit_run_created_at: p?.created_date || null,
-          }]
-        }
-      }))
-      const flattenedRows = projectRows.flat()
-      const sortedRows = flattenedRows.sort((a: any, b: any) => {
-        const aTime = a?.audit_run_created_at ? new Date(a.audit_run_created_at).getTime() : 0
-        const bTime = b?.audit_run_created_at ? new Date(b.audit_run_created_at).getTime() : 0
-        return bTime - aTime
-      })
+      const dashboard = await AuditApiService.getAuditDashboard({ per_project_limit: 30 })
+      const list = Array.isArray(dashboard?.projects) ? dashboard.projects : []
+      const sortedRows = buildAuditDashboardRows(
+        list,
+        normalizeAuditType,
+        persistedAuditTypeBySession
+      )
       setProjects(sortedRows)
     } catch (err) {
       console.error("Error loading projects:", err)
@@ -488,20 +409,48 @@ export default function AuditPage() {
     peekGtmOAuthResumeProjectId() ??
     undefined
   
-  // Set up polling when projects have in-progress audits
+  const inProgressSessionIds = useMemo(
+    () => collectInProgressAuditSessionIds(projects),
+    [projects]
+  )
+
+  // Poll only active audit sessions; reload the dashboard once a run finishes.
   useEffect(() => {
-    const hasInProgressAudits = projects.some(p => 
-      p.latest_status === 'In Progress'
-    )
-    
-    if (hasInProgressAudits) {
-      const interval = setInterval(() => {
-        loadProjects()
-      }, 5000)
-      
-      return () => clearInterval(interval)
+    if (inProgressSessionIds.length === 0) {
+      return
     }
-  }, [projects, loadProjects])
+
+    let cancelled = false
+
+    const pollInProgressSessions = async () => {
+      for (const sessionId of inProgressSessionIds) {
+        if (cancelled) {
+          return
+        }
+        try {
+          const audit = await AuditApiService.getAuditBySessionId(sessionId)
+          const status = audit.overall_status || audit.status
+          if (isAuditRunFinished(status)) {
+            await loadProjects()
+            return
+          }
+        } catch (pollError) {
+          console.warn(`Audit session poll failed for ${sessionId}`, pollError)
+        }
+      }
+    }
+
+    const interval = setInterval(() => {
+      void pollInProgressSessions()
+    }, 5000)
+
+    void pollInProgressSessions()
+
+    return () => {
+      cancelled = true
+      clearInterval(interval)
+    }
+  }, [inProgressSessionIds, loadProjects])
 
   const handleStartAudit = async (
     projectName?: string,
@@ -669,8 +618,7 @@ export default function AuditPage() {
       
       // Refresh projects list to show "In Progress" status.
       // The backend creates the audit record immediately with "RUNNING" status.
-      loadProjects()
-      setTimeout(() => loadProjects(), 1000)
+      void loadProjects()
       setChosenAuditType(auditType)
       hasSwitchedToResultsRef.current = false
       setView("loading")
@@ -721,8 +669,7 @@ export default function AuditPage() {
         })
       }
 
-      loadProjects()
-      setTimeout(() => loadProjects(), 1000)
+      void loadProjects()
       setChosenAuditType(auditType)
       hasSwitchedToResultsRef.current = false
       setView("loading")

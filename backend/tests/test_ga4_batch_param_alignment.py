@@ -35,6 +35,74 @@ def test_ga4_collect_detection_rejects_google_ccm_collect_path():
     assert engine._is_ga4_collect("www.google.com", "/ccm/collect") is False
 
 
+def test_ga4_collect_post_body_en_does_not_duplicate_query_en():
+    """
+    GA4 POST /g/collect often repeats en=page_view in both the query string and body.
+    DevTools shows one request; we must not count two
+    that as two page_view events.
+    """
+    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    query = "v=2&tid=G-46FG1JQQ8K&dl=https%3A%2F%2Fwww.uob.com.sg%2F&en=page_view"
+    body = "en=page_view&_et=1"
+    events = engine._parse_ga4_collect_events(query=query, post_data=body, fallback_url="https://www.uob.com.sg/")
+    page_views = [e for e in events if e.get("eventName") == "page_view"]
+    assert len(page_views) == 1
+
+
+def test_ga4_collect_ignores_ccm_collect_url_even_with_page_view_en():
+    """Google Ads /ccm/collect sends en=page_view but must never be treated as GA4."""
+    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    assert engine._is_ga4_collect("www.google.com", "/ccm/collect") is False
+
+
+def test_duplicate_page_view_not_flagged_for_single_g_collect_request():
+    """One /g/collect with page_view in query+body must not produce duplicate evidence."""
+    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    query = "v=2&tid=G-TEST&dl=https%3A%2F%2Fwww.uob.com.sg%2F&en=page_view"
+    body = "en=page_view&_et=1"
+    engine._append_ga4_collect_events(
+        request_url="https://analytics.google.com/g/collect?v=2",
+        query=query,
+        post_data=body,
+        fallback_url="https://www.uob.com.sg/",
+    )
+    events = list(engine.ga4_hits)
+    assert len(events) == 1
+    assert engine._duplicate_ga4_collect_evidence(events, "https://www.uob.com.sg/") == []
+
+
+def test_duplicate_page_view_flagged_for_two_g_collect_requests():
+    """Two distinct /g/collect page_view calls on the same page should be flagged."""
+    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    for _ in range(2):
+        engine._append_ga4_collect_events(
+            request_url="https://analytics.google.com/g/collect?v=2",
+            query="v=2&tid=G-TEST&dl=https%3A%2F%2Fwww.uob.com.sg%2F&en=page_view",
+            post_data="",
+            fallback_url="https://www.uob.com.sg/",
+        )
+    events = list(engine.ga4_hits)
+    assert len(events) == 2
+    dup = engine._duplicate_ga4_collect_evidence(events, "https://www.uob.com.sg/")
+    assert len(dup) == 1
+    assert "page_view" in dup[0]
+    assert "g/collect requests=2" in dup[0]
+
+
+def test_batched_events_in_one_g_collect_request_are_not_duplicates():
+    """page_view + user_engagement in one batched /g/collect is not a duplicate page_view."""
+    engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")
+    engine._append_ga4_collect_events(
+        request_url="https://analytics.google.com/g/collect?v=2",
+        query="v=2&tid=G-TEST&dl=https%3A%2F%2Fwww.example.com%2F",
+        post_data="en=page_view&en=user_engagement",
+        fallback_url="https://www.example.com/",
+    )
+    page_views = [e for e in engine.ga4_hits if e.get("eventName") == "page_view"]
+    assert len(page_views) == 1
+    assert engine._duplicate_ga4_collect_evidence(engine.ga4_hits, "https://www.example.com/") == []
+
+
 def test_ga4_collect_normalizes_cr_lf_separated_event_batches():
     """GA4 sometimes joins batched events with \\r + space instead of '&' in the POST body."""
     engine = AdvancedAnalyticsAuditEngine(db=None, shared_browser=None, shared_context=None, audit_type="gtm")

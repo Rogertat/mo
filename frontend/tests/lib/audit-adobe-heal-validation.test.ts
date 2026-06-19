@@ -1,0 +1,287 @@
+import {
+  validateAdobeHealPrerequisites,
+  type AdobeHealValidationRow,
+} from "../../lib/audit-adobe-heal-validation"
+import type { GoalMetricSpec } from "../../lib/audit-interaction-utils"
+import { setHealInteractionMappings } from "../../lib/heal-interaction-config"
+import { defaultHealInteractionMappingsForTests } from "../fixtures/heal-interaction-config.fixture"
+
+const baseMetric: GoalMetricSpec = {
+  goalName: "Goal",
+  kpiCategoryName: "Form",
+  kpiName: "Form KPI",
+  metricId: 1,
+  metricName: "Form Start",
+  eventName: "formStart",
+  dimensions: [{ name: "Form name", datalayerPaths: ["form.name"] }],
+  eventPaths: ["form.name"],
+  triggerTypes: new Set(["focus"]),
+}
+
+describe("audit-adobe-heal-validation", () => {
+  beforeEach(() => {
+    setHealInteractionMappings(defaultHealInteractionMappingsForTests())
+  })
+
+  const urlGroups = [
+    {
+      url: "https://example.com/contact",
+      allCategories: [
+        {
+          iterations: [
+            {
+              scenario_id: "adobe_launch",
+              status: "FAIL",
+              details: "Launch script not detected",
+            },
+          ],
+        },
+      ],
+    },
+  ]
+
+  it("flags missing Launch script on audited URL", () => {
+    const rows: AdobeHealValidationRow[] = [
+      { scenario_id: "form_tracking_1_formStart", category: "Form & Engagement Tracking Audit", status: "FAIL" },
+    ]
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows,
+      scenarioIds: ["form_tracking_1_formStart"],
+      urlGroups,
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const launch = result.checks.find((c) => c.id === "launch_script_missing")
+    expect(launch?.passed).toBe(false)
+    expect(result.hasBlockers).toBe(true)
+  })
+
+  it("flags missing data layer paths in Define Goals for interaction heals", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [{ scenario_id: "form_tracking_1_formStart", status: "FAIL" }],
+      scenarioIds: ["form_tracking_1_formStart"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [
+        {
+          ...baseMetric,
+          eventName: "",
+          eventPaths: [],
+          dimensions: [],
+        },
+      ],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(false)
+    expect(dataLayer?.message).toContain("no metrics include both")
+  })
+
+  it("passes data layer check for Launch infrastructure scenarios when goals are saved", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [{ scenario_id: "adobe_analytics_beacons", category: "Tag Presence Audit", status: "FAIL" }],
+      scenarioIds: ["adobe_analytics_beacons"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
+  it("flags when Define Goals were never saved and cannot be auto-selected", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [{ scenario_id: "form_tracking_1_formStart", status: "FAIL" }],
+      scenarioIds: ["form_tracking_1_formStart"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [],
+      goalsLoaded: true,
+      goalsConfigured: false,
+      goalsAutoSelectable: false,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(false)
+    expect(dataLayer?.message).toContain("No Define Goals are available")
+  })
+
+  it("passes data layer check when goals can be auto-selected for Launch infrastructure", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [{ scenario_id: "adobe_launch", category: "Tag Presence Audit", status: "FAIL" }],
+      scenarioIds: ["adobe_launch"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [],
+      goalsLoaded: true,
+      goalsConfigured: false,
+      goalsAutoSelectable: true,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+    expect(dataLayer?.message).toContain("auto-select industry KPI")
+  })
+
+  it("flags when no form/button elements were found on page", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [
+        {
+          scenario_id: "button_tracking_summary",
+          category: "Interaction Tracking Audit",
+          status: "FAIL",
+          details: "no button click interactions could be executed (0 attempts)",
+        },
+      ],
+      scenarioIds: ["button_tracking_summary"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const formButton = result.checks.find((c) => c.id === "form_button_data_missing")
+    expect(formButton?.passed).toBe(false)
+
+    const cms = result.checks.find((c) => c.id === "cms_code_changes_required")
+    expect(cms?.passed).toBe(false)
+  })
+
+  it("passes data layer check for error page when pageload metrics are configured", () => {
+    const errorPageMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Site health",
+      kpiName: "404 KPI",
+      metricId: 42,
+      metricName: "404 Page View",
+      eventName: "errorPageView",
+      dimensions: [{ name: "Requested URL", datalayerPaths: ["page.requestedUrl"] }],
+      eventPaths: ["page.pageType"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/",
+      rows: [{ scenario_id: "page404_error_tagging", category: "Error Detection", status: "FAIL" }],
+      scenarioIds: ["page404_error_tagging"],
+      urlGroups: [
+        {
+          url: "https://example.com/",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [errorPageMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
+  it("passes data layer check for button/CTA when internalCampaign metrics are configured", () => {
+    const ctaMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Click-Through Rate (CTR)",
+      metricId: 27,
+      metricName: "Internal Campaign Click",
+      eventName: "internalcampaignClick",
+      dimensions: [
+        { name: "Internal Campaign CTA Text", datalayerPaths: ["internalCampaign.ctatext"] },
+      ],
+      eventPaths: ["internalCampaign.category"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [
+        {
+          scenario_id: "button_tracking_summary",
+          category: "Button Click Tracking",
+          status: "FAIL",
+        },
+      ],
+      scenarioIds: ["button_tracking_summary"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [ctaMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
+  it("passes all checks when Launch, goals, and elements are present", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [
+        {
+          scenario_id: "form_tracking_1_formStart",
+          category: "Form & Engagement Tracking Audit",
+          status: "FAIL",
+          details: "Form start not tracked",
+        },
+      ],
+      scenarioIds: ["form_tracking_1_formStart"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    expect(result.hasBlockers).toBe(false)
+    expect(result.blockers).toHaveLength(0)
+  })
+})
