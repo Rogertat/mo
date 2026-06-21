@@ -2870,7 +2870,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const openBulkRollbackConfirm = React.useCallback(
     (storageKeys: string[]) => {
       const uniqueKeys = [...new Set(storageKeys.filter(Boolean))]
-      if (uniqueKeys.length === 0 || deployPlatform !== "gtm") return
+      if (
+        uniqueKeys.length === 0 ||
+        (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch")
+      ) {
+        return
+      }
       setRollbackError(null)
       setPendingRollbackKey(null)
       setPendingRollback(null)
@@ -2878,19 +2883,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setRollbackConfirmOpen(true)
     },
     [deployPlatform]
-  )
-
-  const finalizeRollbackUi = React.useCallback(
-    (pid: number, storageKey: string, implementationId?: string) => {
-      recordHealRollback(pid, storageKey, implementationId)
-      setHealRecords(readHealRecords(pid))
-      setRollbackConfirmOpen(false)
-      setPendingRollbackKey(null)
-      setPendingBulkRollbackKeys(null)
-      setPendingRollback(null)
-      setRollbackError(null)
-    },
-    []
   )
 
   const finalizeRollbackBatchUi = React.useCallback(
@@ -2932,60 +2924,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           : []
     if (storageKeys.length === 0) return
 
-    if (deployPlatform === "adobe_launch") {
-      const storageKey = storageKeys[0]
-      const record = healRecords[storageKey]
-      if (!record || record.rolledBack || !record.implementationId || !record.configId) {
-        return
-      }
-
-      setRollingBackRowKey(storageKey)
-      setRollbackError(null)
-      const implementationId = record.implementationId
-      try {
-        const result = await rollbackAdobeAutoHealDeploy(pid, record.configId, implementationId, {
-          includeBase: record.issueTypes.length === 0,
-        })
-        const rollbackOk =
-          (result as { adobe_rollback_status?: string; status?: string }).adobe_rollback_status ===
-            "completed" || result.status === "completed"
-        if (rollbackOk) {
-          finalizeRollbackUi(pid, storageKey, implementationId)
-          if (result.db_save_status === "failed") {
-            setRollbackError(
-              result.warning ||
-                "Adobe Launch rollback completed, but saving status to the app failed. Auto Heal is available again on this row."
-            )
-          }
-          return
-        }
-        setRollbackError(result.message || "Failed to roll back Auto Heal.")
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "Failed to roll back Auto Heal."
-        if (isAlreadyRolledBackMessage(message)) {
-          finalizeRollbackUi(pid, storageKey, implementationId)
-          return
-        }
-        if (isImplementationNotFoundMessage(message)) {
-          try {
-            const res = await getAutotagByProject(pid)
-            setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res))
-          } catch {
-            // keep existing local records if refresh fails
-          }
-          setRollbackError(
-            "This heal deploy could not be found on the server. The audit view was refreshed from backend heal history. If Roll Back is still shown, run Auto Heal again, then roll back using the new deploy."
-          )
-          return
-        }
-        setRollbackError(message)
-      } finally {
-        setRollingBackRowKey(null)
-      }
-      return
-    }
-
     const implGroups = new Map<
       string,
       { configId: number; includeBase: boolean; storageKeys: string[] }
@@ -3014,6 +2952,77 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     setRollingBackRowKey(storageKeys[0])
     setRollbackError(null)
+
+    if (deployPlatform === "adobe_launch") {
+      const warnings: string[] = []
+      let hadError = false
+
+      try {
+        for (const [implementationId, group] of implGroups) {
+          try {
+            const result = await rollbackAdobeAutoHealDeploy(
+              pid,
+              group.configId,
+              implementationId,
+              { includeBase: group.includeBase }
+            )
+            const rollbackOk =
+              result.adobe_rollback_status === "completed" ||
+              result.status === "completed"
+            if (rollbackOk) {
+              finalizeRollbackBatchUi(pid, implementationId)
+              if (result.db_save_status === "failed") {
+                warnings.push(
+                  result.warning ||
+                    "Adobe Launch rollback completed, but saving status to the app failed for one or more issues."
+                )
+              }
+              continue
+            }
+            hadError = true
+            setRollbackError(result.message || "Failed to roll back Auto Heal.")
+            break
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : "Failed to roll back Auto Heal."
+            if (isAlreadyRolledBackMessage(message)) {
+              finalizeRollbackBatchUi(pid, implementationId)
+              continue
+            }
+            if (isImplementationNotFoundMessage(message)) {
+              try {
+                const res = await getAutotagByProject(pid)
+                setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res))
+              } catch {
+                // keep existing local records if refresh fails
+              }
+              hadError = true
+              setRollbackError(
+                "This heal deploy could not be found on the server. The audit view was refreshed from backend heal history. If Roll Back is still shown, run Auto Heal again, then roll back using the new deploy."
+              )
+              break
+            }
+            hadError = true
+            setRollbackError(message)
+            break
+          }
+        }
+
+        if (!hadError) {
+          setRollbackConfirmOpen(false)
+          setPendingBulkRollbackKeys(null)
+          setPendingRollbackKey(null)
+          setPendingRollback(null)
+          if (warnings.length > 0) {
+            setRollbackError(warnings[0])
+          }
+        }
+      } finally {
+        setRollingBackRowKey(null)
+      }
+      return
+    }
+
     setRollbackProgressError(null)
     setRollbackProgressWarning(null)
     setRollbackConfirmOpen(false)
@@ -3078,7 +3087,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     deployPlatform,
     effectiveProjectId,
     finalizeRollbackBatchUi,
-    finalizeRollbackUi,
     healRecords,
     pendingBulkRollbackKeys,
     pendingRollbackKey,

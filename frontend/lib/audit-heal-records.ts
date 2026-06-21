@@ -473,7 +473,8 @@ export function isAlreadyRolledBackMessage(message: string): boolean {
 }
 
 export function isImplementationNotFoundMessage(message: string): boolean {
-  return /implementation not found/i.test(message)
+  return /implementation[\s'"]+[^'"]*[\s'"]+was not found/i.test(message) ||
+    /implementation not found/i.test(message)
 }
 
 function isBackendHealDeployRollbackReady(item: Record<string, unknown>): boolean {
