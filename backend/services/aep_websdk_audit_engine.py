@@ -388,11 +388,10 @@ class AepWebSdkAuditEngine:
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             from services.audit_interaction_scope import (
-                GATE_CTA_TRACKING,
-                GATE_FORM_TRACKING,
-                GATE_SCROLL_DEPTH,
-                gate_enabled,
+                form_tracking_enabled,
+                full_cta_tracking_enabled,
                 infrastructure_enabled,
+                scroll_depth_enabled,
             )
             from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
 
@@ -400,17 +399,17 @@ class AepWebSdkAuditEngine:
 
             cta_results = (
                 await self._run_cta_tracking_analysis(url)
-                if gate_enabled(scope_runner, GATE_CTA_TRACKING, audit_logger)
+                if full_cta_tracking_enabled(scope_runner, audit_logger)
                 else None
             )
             form_results = (
                 await self._run_form_tracking_analysis(url)
-                if gate_enabled(scope_runner, GATE_FORM_TRACKING, audit_logger)
+                if form_tracking_enabled(scope_runner, audit_logger)
                 else None
             )
             scroll_results = (
                 await self._run_scroll_depth_analysis(url)
-                if gate_enabled(scope_runner, GATE_SCROLL_DEPTH, audit_logger)
+                if scroll_depth_enabled(scope_runner, audit_logger)
                 else None
             )
 
@@ -1044,10 +1043,10 @@ class AepWebSdkAuditEngine:
             except Exception:
                 pass
             try:
-                from services.audit_interaction_scope import GATE_INTERNAL_SEARCH, gate_enabled
+                from services.audit_interaction_scope import internal_search_enabled
 
                 scope_runner = getattr(self, "interaction_scope_runner", None)
-                if gate_enabled(scope_runner, GATE_INTERNAL_SEARCH, self.audit_logger):
+                if internal_search_enabled(scope_runner, self.audit_logger):
                     internal_search_attempted = await _try_internal_search(self.page)  # type: ignore[misc]
                 else:
                     internal_search_attempted = False

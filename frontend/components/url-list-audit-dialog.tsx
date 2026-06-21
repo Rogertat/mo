@@ -473,7 +473,7 @@ export function UrlListAuditDialog({
               value={interactionScope}
               onChange={setInteractionScope}
               projectId={projectId}
-              label="Interactions to diagnose"
+              label="Interaction types to diagnose"
             />
           ) : null}
         </div>

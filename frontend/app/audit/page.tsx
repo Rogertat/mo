@@ -538,14 +538,8 @@ export default function AuditPage() {
           setReAuditAllowedTypes(resolvedAllowedTypes)
         }
 
-        const startUrl = normalizeProjectProductionUrl(project)
-        if (startUrl) {
-          setReAuditUrls([startUrl])
-          setUrlListDialogContext("initial")
-          setShowUrlListDialog(true)
-        } else {
-          setShowDepthDialog(true)
-        }
+        // Same Configure diagnosis wizard as the diagnostic flow (platform → interactions → depth).
+        setShowDepthDialog(true)
         return
       }
     }
@@ -569,14 +563,7 @@ export default function AuditPage() {
     })
     setReAuditType(alignedReAuditType)
     setReAuditAllowedTypes(resolvedAllowedTypes)
-    const startUrl = normalizeProjectProductionUrl(project)
-    if (startUrl) {
-      setReAuditUrls([startUrl])
-      setUrlListDialogContext("initial")
-      setShowUrlListDialog(true)
-    } else {
-      setShowDepthDialog(true)
-    }
+    setShowDepthDialog(true)
   }
 
   const getAuditTypeLabel = (auditType: AuditType): string => {
@@ -738,9 +725,10 @@ export default function AuditPage() {
   }
 
   const handleLauncherConfirm = (auditType: AuditType) => {
-    if (pendingDepth) {
-      doRunAudit(pendingDepth, auditType)
-    }
+    setReAuditType(auditType)
+    setChosenAuditType(auditType)
+    setShowLauncherDialog(false)
+    setShowDepthDialog(true)
   }
 
   const handleBackToDashboard = () => {
@@ -939,7 +927,7 @@ export default function AuditPage() {
         defaultAuditType={reAuditType}
         allowedAuditTypes={reAuditAllowedTypes}
         initialInteractionScope={diagnosisInteractionScope}
-        startStep={diagnosisInteractionScope.length > 0 ? 3 : 2}
+        startStep={1}
       />
 
       <UrlListAuditDialog
@@ -975,7 +963,6 @@ export default function AuditPage() {
         projectId={selectedProject?.id}
         interactionScope={diagnosisInteractionScope}
         onInteractionScopeChange={setDiagnosisInteractionScope}
-        hideInteractionPicker={diagnosisInteractionScope.length > 0}
       />
 
       <LauncherChoiceDialog

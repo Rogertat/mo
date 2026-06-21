@@ -7,6 +7,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
+from services.adobe_analytics_beacon import parse_ss_beacon as _parse_ss_beacon_full
 from services.adobe_heal_metrics import find_matching_metric_for_row, list_metric_specs_from_goals
 from services.adobe_heal_scenario_registry import (
     derive_interaction_type,
@@ -16,7 +17,6 @@ from services.adobe_heal_scenario_registry import (
 logger = logging.getLogger(__name__)
 
 SS_BEACON_PATH_RE = re.compile(r"/b/ss/", re.I)
-EVAR_PARAM_RE = re.compile(r"^v\d+$", re.I)
 
 DATA_LAYER_HOOK_SCRIPT = """
 () => {
@@ -59,26 +59,14 @@ def _normalize_event_id(event_id: Any) -> str:
     return text
 
 
-def parse_ss_beacon_url(url: str) -> Dict[str, Any]:
+def parse_ss_beacon_url(url: str, post_data: Optional[str] = None) -> Dict[str, Any]:
     """Parse Adobe Analytics /b/ss/ beacon query parameters."""
-    parsed = urlparse(str(url or ""))
-    raw_params = parse_qs(parsed.query, keep_blank_values=True)
-    params: Dict[str, Any] = {}
-    for key, values in raw_params.items():
-        if not values:
-            continue
-        params[key] = values[0] if len(values) == 1 else values
-
-    evars: Dict[str, str] = {}
-    for key, value in params.items():
-        if EVAR_PARAM_RE.match(str(key)):
-            evars[str(key).lower()] = str(value or "")
-
+    parsed = _parse_ss_beacon_full(url, post_data)
     return {
-        "events": str(params.get("events") or ""),
-        "pe": str(params.get("pe") or ""),
-        "evars": evars,
-        "raw_params": params,
+        "events": str(parsed.get("events") or ""),
+        "pe": str(parsed.get("pe") or ""),
+        "evars": dict(parsed.get("evars") or {}),
+        "raw_params": dict(parsed.get("raw_params") or {}),
     }
 
 

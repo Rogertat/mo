@@ -18,13 +18,20 @@ from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
 from services.audit_interaction_scope import (
-    GATE_CTA_TRACKING,
-    GATE_FORM_TRACKING,
-    GATE_SCROLL_DEPTH,
-    gate_enabled,
+    KEY_FORM,
+    form_tracking_enabled,
+    full_cta_tracking_enabled,
     infrastructure_enabled,
+    interaction_probes_enabled,
+    scope_includes_key,
+    scroll_depth_enabled,
 )
 from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
+from services.adobe_analytics_beacon import (
+    BEACON_KIND_INTERACTION,
+    BEACON_KIND_PAGE_VIEW,
+    classify_ss_beacon,
+)
 from services.playwright_audit_browser import (
     get_chromium_launch_args,
     get_cta_audit_timing,
@@ -836,19 +843,19 @@ class AdvancedAnalyticsAuditEngine:
                 # GTM interaction scenarios: forms first on the loaded URL, then CTAs (may navigate away).
                 form_scenarios = (
                     await self._run_gtm_form_checks(url)
-                    if gate_enabled(scope_runner, GATE_FORM_TRACKING, audit_logger)
+                    if form_tracking_enabled(scope_runner, audit_logger)
                     else []
                 )
                 await self._merge_data_layer_pushes_from_page()
                 cta_scenarios = (
                     await self._run_gtm_cta_checks(url)
-                    if gate_enabled(scope_runner, GATE_CTA_TRACKING, audit_logger)
+                    if full_cta_tracking_enabled(scope_runner, audit_logger)
                     else []
                 )
                 await self._merge_data_layer_pushes_from_page()
                 scroll_results = (
                     await self._run_scroll_depth_analysis(url)
-                    if gate_enabled(scope_runner, GATE_SCROLL_DEPTH, audit_logger)
+                    if scroll_depth_enabled(scope_runner, audit_logger)
                     else None
                 )
                 await self._merge_data_layer_pushes_from_page()
@@ -879,7 +886,11 @@ class AdvancedAnalyticsAuditEngine:
                         )
                     )
 
-                probe_scenarios = await self._run_interaction_probes(url)
+                probe_scenarios = (
+                    await self._run_interaction_probes(url)
+                    if interaction_probes_enabled(scope_runner, audit_logger)
+                    else []
+                )
                 if probe_scenarios:
                     scenario_results.extend(probe_scenarios)
 
@@ -1048,7 +1059,7 @@ class AdvancedAnalyticsAuditEngine:
             # Run CTA tracking analysis
             scope_runner = getattr(self, "interaction_scope_runner", None)
             cta_results = None
-            if gate_enabled(scope_runner, GATE_CTA_TRACKING, audit_logger):
+            if full_cta_tracking_enabled(scope_runner, audit_logger):
                 try:
                     cta_results = await asyncio.wait_for(
                         self._run_cta_tracking_analysis(url),
@@ -1071,7 +1082,7 @@ class AdvancedAnalyticsAuditEngine:
             # Run form tracking analysis
             form_results = (
                 await self._run_form_tracking_analysis(url)
-                if gate_enabled(scope_runner, GATE_FORM_TRACKING, audit_logger)
+                if form_tracking_enabled(scope_runner, audit_logger)
                 else None
             )
             if form_results:
@@ -1086,13 +1097,17 @@ class AdvancedAnalyticsAuditEngine:
             # Run scroll depth analysis
             scroll_results = (
                 await self._run_scroll_depth_analysis(url)
-                if gate_enabled(scope_runner, GATE_SCROLL_DEPTH, audit_logger)
+                if scroll_depth_enabled(scope_runner, audit_logger)
                 else None
             )
             if scroll_results:
                 await self._merge_data_layer_pushes_from_page()
             
-            probe_scenarios = await self._run_interaction_probes(url)
+            probe_scenarios = (
+                await self._run_interaction_probes(url)
+                if interaction_probes_enabled(scope_runner, audit_logger)
+                else []
+            )
             
             # Check for cancellation after scroll depth analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1156,7 +1171,7 @@ class AdvancedAnalyticsAuditEngine:
                 form_in_scope = (
                     not scope_runner
                     or not scope_runner.is_scoped
-                    or scope_runner.should_run(GATE_FORM_TRACKING)
+                    or scope_includes_key(scope_runner, KEY_FORM)
                 )
                 if form_in_scope:
                     # Do not mark as FAIL when the analysis couldn't be performed (timeouts/selectors/CMP/bot protections)
@@ -3848,8 +3863,14 @@ class AdvancedAnalyticsAuditEngine:
             # Check for /b/ss/ API calls (Adobe Analytics beacon ONLY)
             if '/b/ss/' in url_str:
                 timestamp = datetime.now()
+                post_data = ""
+                try:
+                    if request.method and request.method.upper() == "POST":
+                        post_data = request.post_data or ""
+                except Exception:
+                    post_data = ""
                 ss_calls.append(url_str)
-                ss_call_timestamps.append((url_str, timestamp))
+                ss_call_timestamps.append((url_str, timestamp, post_data))
                 beacon_seen_event.set()
                 
                 # Extract RSID from URL path
@@ -4233,71 +4254,100 @@ class AdvancedAnalyticsAuditEngine:
                 },
             }
     
-    def _analyze_multiple_server_calls(self, ss_call_timestamps: List[Tuple[str, datetime]], page_load_start: datetime) -> Dict[str, Any]:
-        """Analyze multiple server call patterns to detect misconfiguration"""
-        if len(ss_call_timestamps) <= 1:
+    def _analyze_multiple_server_calls(
+        self,
+        ss_call_timestamps: List[Tuple[str, datetime, str]],
+        page_load_start: datetime,
+    ) -> Dict[str, Any]:
+        """Analyze page-view beacon patterns; ignore s.tl() link hits."""
+        if not ss_call_timestamps:
             return {
                 'has_issue': False,
                 'severity': 'NONE',
-                'message': 'Single beacon detected - optimal configuration'
+                'message': 'No Adobe Analytics beacons detected',
             }
-        
-        analysis = {
-            'has_issue': True,
-            'total_beacons': len(ss_call_timestamps),
-            'beacon_details': [],
-            'severity': 'WARNING',
-            'recommendations': []
-        }
-        
-        # Calculate time differences
-        for i, (url, timestamp) in enumerate(ss_call_timestamps):
+
+        beacon_details: List[Dict[str, Any]] = []
+        page_view_beacons: List[Dict[str, Any]] = []
+        link_beacons: List[Dict[str, Any]] = []
+
+        for i, (url, timestamp, post_data) in enumerate(ss_call_timestamps):
             time_since_load = (timestamp - page_load_start).total_seconds()
-            
             if i > 0:
-                prev_timestamp = ss_call_timestamps[i-1][1]
+                prev_timestamp = ss_call_timestamps[i - 1][1]
                 time_since_prev = (timestamp - prev_timestamp).total_seconds()
             else:
                 time_since_prev = 0
-            
-            analysis['beacon_details'].append({
+
+            classification = classify_ss_beacon(url, post_data)
+            detail = {
                 'beacon_number': i + 1,
                 'time_since_load': round(time_since_load, 2),
                 'time_since_previous': round(time_since_prev, 2) if i > 0 else 0,
-                'url_snippet': url[:100] + '...' if len(url) > 100 else url
-            })
-        
-        # Determine severity and root cause
-        early_beacons = [b for b in analysis['beacon_details'] if b['time_since_load'] <= 3.0]
-        
-        if len(early_beacons) > 1:
+                'tracking_method': classification.get('method'),
+                'beacon_kind': classification.get('kind'),
+                'link_type': classification.get('link_type'),
+                'interaction': classification.get('interaction') or '',
+                'pageName': classification.get('pageName') or '',
+                'url_snippet': url[:100] + '...' if len(url) > 100 else url,
+            }
+            beacon_details.append(detail)
+            if classification.get('kind') == BEACON_KIND_PAGE_VIEW:
+                page_view_beacons.append(detail)
+            elif classification.get('kind') == BEACON_KIND_INTERACTION:
+                link_beacons.append(detail)
+
+        if len(page_view_beacons) <= 1:
+            return {
+                'has_issue': False,
+                'severity': 'NONE',
+                'message': (
+                    'Single page-view beacon detected - optimal configuration'
+                    if len(page_view_beacons) == 1
+                    else 'No duplicate page-view beacons detected'
+                ),
+                'total_beacons': len(ss_call_timestamps),
+                'page_view_beacons': len(page_view_beacons),
+                'link_beacons': len(link_beacons),
+                'beacon_details': beacon_details,
+            }
+
+        early_page_views = [
+            beacon for beacon in page_view_beacons if beacon['time_since_load'] <= 3.0
+        ]
+
+        analysis: Dict[str, Any] = {
+            'has_issue': True,
+            'total_beacons': len(ss_call_timestamps),
+            'page_view_beacons': len(page_view_beacons),
+            'link_beacons': len(link_beacons),
+            'beacon_details': beacon_details,
+            'severity': 'WARNING',
+            'recommendations': [],
+        }
+
+        if len(early_page_views) > 1:
             analysis['severity'] = 'CRITICAL'
-            analysis['root_cause'] = 'Multiple s.t() calls on page load'
+            analysis['root_cause'] = 'Multiple s.t() page-view beacons on initial load'
             analysis['recommendations'] = [
-                'CRITICAL ISSUE: Multiple page view beacons firing on initial load',
+                'CRITICAL ISSUE: Multiple page-view beacons (s.t) firing on initial load',
                 'Root Cause: s.t() is being called multiple times in your implementation',
                 'Check for:',
                 '  1. Duplicate Adobe Launch rules (multiple "Page Load" rules)',
                 '  2. s.t() called in both custom code AND Launch rule',
                 '  3. Multiple script tags loading AppMeasurement',
                 '  4. SPA (Single Page App) not properly handling route changes',
-                'Action: Review Adobe Launch rules and remove duplicate s.t() calls'
+                'Action: Review Adobe Launch rules and remove duplicate s.t() calls',
             ]
         else:
-            # Some beacons are from interactions
-            interaction_beacons = len(analysis['beacon_details']) - len(early_beacons)
-            analysis['severity'] = 'WARNING'
-            analysis['root_cause'] = 'Mix of page load and interaction tracking'
+            analysis['root_cause'] = 'Multiple page-view beacons detected after initial load'
             analysis['recommendations'] = [
-                f'Found {len(early_beacons)} page load beacon(s) and {interaction_beacons} interaction beacon(s)',
-                'This may be normal if tracking user interactions (clicks, scrolls, etc.)',
-                'Verify that additional beacons are intentional:',
-                '  1. Link tracking (s.tl()) should be used for clicks, not s.t()',
-                '  2. Event tracking should use s.tl() with link type',
-                '  3. Confirm each beacon serves a specific tracking purpose',
-                'If unexpected, review event handlers and interaction tracking rules'
+                f'Found {len(page_view_beacons)} page-view beacon(s) (s.t) and {len(link_beacons)} link beacon(s) (s.tl)',
+                'Verify duplicate page-view beacons are intentional virtual page views',
+                'Link tracking (s.tl) beacons are expected for clicks, scrolls, and other interactions',
+                'If unexpected duplicate page views occur, review SPA route-change rules and manual s.t() calls',
             ]
-        
+
         return analysis
     
     def _map_scenario_to_prd_category(self, scenario_id: str, scenario_title: str) -> str:
@@ -4715,22 +4765,36 @@ class AdvancedAnalyticsAuditEngine:
         
         # Multiple Server Call Analysis
         if detection_results['multiple_server_call_analysis'] and detection_results['multiple_server_call_analysis']['has_issue']:
+            msc = detection_results['multiple_server_call_analysis']
             scenarios.append({
                 "scenario_id": "multiple_server_calls",
                 "scenario_title": "Multiple Server Call Analysis",
-                "status": "FAIL" if detection_results['multiple_server_call_analysis']['severity'] == 'CRITICAL' else "WARN",
-                "evidence": [f"Total beacons: {detection_results['multiple_server_call_analysis']['total_beacons']}"],
-                "details": f"Root cause: {detection_results['multiple_server_call_analysis']['root_cause']}",
-                "recommendation": "; ".join(detection_results['multiple_server_call_analysis']['recommendations'][:2])
+                "status": "FAIL" if msc['severity'] == 'CRITICAL' else "WARN",
+                "evidence": [
+                    f"Total beacons: {msc['total_beacons']}",
+                    f"Page-view beacons (s.t): {msc.get('page_view_beacons', 0)}",
+                    f"Link beacons (s.tl): {msc.get('link_beacons', 0)}",
+                ],
+                "details": f"Root cause: {msc['root_cause']}",
+                "recommendation": "; ".join(msc['recommendations'][:2])
             })
         else:
+            msc = detection_results.get('multiple_server_call_analysis') or {}
+            page_view_count = msc.get('page_view_beacons', 0)
+            link_count = msc.get('link_beacons', 0)
             scenarios.append({
                 "scenario_id": "multiple_server_calls",
                 "scenario_title": "Multiple Server Call Analysis",
                 "status": "PASS",
-                "evidence": ["Single beacon detected - optimal configuration"],
-                "details": "No multiple server call issues detected",
-                "recommendation": "Adobe Analytics beacon configuration is optimal"
+                "evidence": [
+                    f"Page-view beacons (s.t): {page_view_count}",
+                    f"Link beacons (s.tl): {link_count}",
+                ],
+                "details": msc.get(
+                    'message',
+                    'No duplicate page-view beacons detected',
+                ),
+                "recommendation": "Adobe Analytics page-view beacon configuration is optimal"
             })
         
         # RSID Detection

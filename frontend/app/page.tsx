@@ -1739,7 +1739,7 @@ export default function Dashboard() {
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
         initialInteractionScope={diagnosisInteractionScope}
-        startStep={diagnosisInteractionScope.length > 0 ? 3 : 2}
+        startStep={1}
       />
 
       <UrlListAuditDialog
@@ -1756,7 +1756,6 @@ export default function Dashboard() {
         projectId={createdProject?.id}
         interactionScope={diagnosisInteractionScope}
         onInteractionScopeChange={setDiagnosisInteractionScope}
-        hideInteractionPicker
       />
 
     </div>

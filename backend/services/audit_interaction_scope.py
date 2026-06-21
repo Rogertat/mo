@@ -29,6 +29,45 @@ ALL_INTERACTION_GATES = {
     GATE_CLICK_TO_TOP_PROBE,
 }
 
+# Filter keys that trigger the heavy full-page CTA click engine (not phone/WhatsApp probes).
+FULL_CTA_TRACKING_KEYS = frozenset(
+    {"cta", "text_link", "hero_banner", "popup", "logo_home", "hover"}
+)
+
+# Filter keys handled by interaction_probes (lightweight targeted checks).
+INTERACTION_PROBE_KEYS = frozenset(
+    {"click_phone", "click_whatsapp", "dropdown", "location", "click_to_top"}
+)
+
+KEY_PAGE_LOAD = "page_load"
+KEY_FORM = "form"
+KEY_SCROLL = "scroll"
+KEY_SEARCH = "search"
+
+
+def scope_includes_key(
+    runner: Optional["InteractionScopeRunner"],
+    key: str,
+) -> bool:
+    """Return True when the scope includes a specific filter key (or scope is unrestricted)."""
+    if not runner or not runner.is_scoped:
+        return True
+    target = str(key or "").strip()
+    if not target:
+        return False
+    return target in set(runner.interaction_scope or [])
+
+
+def scope_includes_any_key(
+    runner: Optional["InteractionScopeRunner"],
+    keys: Set[str] | frozenset,
+) -> bool:
+    """Return True when scope includes at least one of the given filter keys."""
+    if not runner or not runner.is_scoped:
+        return True
+    scope_keys = set(runner.interaction_scope or [])
+    return bool(scope_keys.intersection(keys))
+
 
 def validate_interaction_scope_keys(
     interaction_scope: Optional[List[str]],
@@ -131,7 +170,115 @@ def infrastructure_enabled(
     audit_logger=None,
 ) -> bool:
     """Return True when page-load / infrastructure scenarios should run and be emitted."""
-    return gate_enabled(runner, GATE_INFRASTRUCTURE, audit_logger)
+    if not runner or not runner.is_scoped:
+        return gate_enabled(runner, GATE_INFRASTRUCTURE, audit_logger)
+    if scope_includes_key(runner, KEY_PAGE_LOAD):
+        runner.record_run(GATE_INFRASTRUCTURE)
+        return True
+    runner.record_skip(GATE_INFRASTRUCTURE)
+    if audit_logger is not None:
+        audit_logger.info(
+            f"Skipping infrastructure audit ('{KEY_PAGE_LOAD}' not in interaction_scope)"
+        )
+    return False
+
+
+def full_cta_tracking_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    """Return True when the full CTA click engine should run (not phone/WhatsApp probes alone)."""
+    if not runner or not runner.is_scoped:
+        return gate_enabled(runner, GATE_CTA_TRACKING, audit_logger)
+    if scope_includes_any_key(runner, FULL_CTA_TRACKING_KEYS):
+        runner.record_run(GATE_CTA_TRACKING)
+        return True
+    runner.record_skip(GATE_CTA_TRACKING)
+    if audit_logger is not None:
+        audit_logger.info(
+            "Skipping full CTA tracking engine "
+            f"(none of {sorted(FULL_CTA_TRACKING_KEYS)} in interaction_scope)"
+        )
+    return False
+
+
+def form_tracking_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    if not runner or not runner.is_scoped:
+        return gate_enabled(runner, GATE_FORM_TRACKING, audit_logger)
+    if scope_includes_key(runner, KEY_FORM):
+        runner.record_run(GATE_FORM_TRACKING)
+        return True
+    runner.record_skip(GATE_FORM_TRACKING)
+    if audit_logger is not None:
+        audit_logger.info(
+            f"Skipping form tracking ('{KEY_FORM}' not in interaction_scope)"
+        )
+    return False
+
+
+def scroll_depth_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    if not runner or not runner.is_scoped:
+        return gate_enabled(runner, GATE_SCROLL_DEPTH, audit_logger)
+    if scope_includes_key(runner, KEY_SCROLL):
+        runner.record_run(GATE_SCROLL_DEPTH)
+        return True
+    runner.record_skip(GATE_SCROLL_DEPTH)
+    if audit_logger is not None:
+        audit_logger.info(
+            f"Skipping scroll depth ('{KEY_SCROLL}' not in interaction_scope)"
+        )
+    return False
+
+
+def internal_search_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    if not runner or not runner.is_scoped:
+        return gate_enabled(runner, GATE_INTERNAL_SEARCH, audit_logger)
+    if scope_includes_key(runner, KEY_SEARCH):
+        runner.record_run(GATE_INTERNAL_SEARCH)
+        return True
+    runner.record_skip(GATE_INTERNAL_SEARCH)
+    if audit_logger is not None:
+        audit_logger.info(
+            f"Skipping internal search ('{KEY_SEARCH}' not in interaction_scope)"
+        )
+    return False
+
+
+def interaction_probes_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    """Return True when any targeted interaction probe should run."""
+    if not runner or not runner.is_scoped:
+        return True
+    matched = set(runner.interaction_scope or []).intersection(INTERACTION_PROBE_KEYS)
+    if matched:
+        for probe_key in sorted(matched):
+            gate = {
+                "click_phone": GATE_CTA_TRACKING,
+                "click_whatsapp": GATE_CTA_TRACKING,
+                "dropdown": GATE_DROPDOWN_PROBE,
+                "location": GATE_LOCATION_PROBE,
+                "click_to_top": GATE_CLICK_TO_TOP_PROBE,
+            }.get(probe_key)
+            if gate:
+                runner.record_run(gate)
+        return True
+    if audit_logger is not None:
+        audit_logger.info(
+            "Skipping interaction probes "
+            f"(none of {sorted(INTERACTION_PROBE_KEYS)} in interaction_scope)"
+        )
+    return False
 
 
 def gate_enabled(
