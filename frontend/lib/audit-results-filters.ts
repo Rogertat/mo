@@ -21,7 +21,6 @@ export type JohariFilter =
   | "orphan"
 
 export type AuditResultsRowFilters = {
-  interactionTypes: string[]
   healStatus: string
   healUser: string
   issueType: string
@@ -52,7 +51,6 @@ export type RowHealState = "none" | "active" | "rolled_back"
 
 export function defaultAuditResultsRowFilters(): AuditResultsRowFilters {
   return {
-    interactionTypes: [],
     healStatus: "all",
     healUser: "all",
     issueType: "all",
@@ -64,7 +62,6 @@ export function defaultAuditResultsRowFilters(): AuditResultsRowFilters {
 
 export function isRowFiltersActive(filters: AuditResultsRowFilters): boolean {
   return (
-    filters.interactionTypes.length > 0 ||
     filters.healStatus !== "all" ||
     filters.healUser !== "all" ||
     filters.issueType !== "all" ||
@@ -262,13 +259,6 @@ export function rowMatchesAuditResultsFilters(
   healRecords: Record<string, AuditHealRecord>,
   url: string
 ): boolean {
-  if (filters.interactionTypes.length > 0) {
-    const rowKey = row.interactionFilterKey
-    if (!rowKey || !filters.interactionTypes.includes(rowKey)) {
-      return false
-    }
-  }
-
   if (filters.issueType !== "all" && row.issueTypeLabel !== filters.issueType) {
     return false
   }

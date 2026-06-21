@@ -1374,15 +1374,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           ...audit,
           recommendations: Array.isArray(audit.recommendations) ? audit.recommendations : []
         })
-        const scopeFromAudit =
-          audit.interaction_scope ||
-          (audit.technical_details?.interaction_scope as string[] | undefined)
-        if (Array.isArray(scopeFromAudit) && scopeFromAudit.length > 0) {
-          setRowFilters((prev) => ({
-            ...prev,
-            interactionTypes: scopeFromAudit.map((key) => String(key || "").trim()).filter(Boolean),
-          }))
-        }
       }
       
       setError(null)
@@ -3149,43 +3140,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
   }, [urlGroups, johariFilter, goalMetrics, resolvedAuditType, rowFilters, healRecords, showInfrastructureIssues])
 
-  useEffect(() => {
-    const pid = resolveEffectiveProjectId(projectId)
-    if (!pid || auditData?.interaction_scope?.length) return
-    try {
-      const raw = sessionStorage.getItem(`audit_interaction_scope_${pid}`)
-      if (!raw) return
-      const parsed = JSON.parse(raw) as unknown
-      if (!Array.isArray(parsed)) return
-      setRowFilters((prev) => ({
-        ...prev,
-        interactionTypes: parsed.map((value) => String(value || "").trim()).filter(Boolean),
-      }))
-    } catch {
-      // ignore invalid session payload
-    }
-  }, [projectId, resolveEffectiveProjectId, auditData?.interaction_scope])
-
-  useEffect(() => {
-    const pid = resolveEffectiveProjectId(projectId)
-    if (!pid) return
-    sessionStorage.setItem(
-      `audit_interaction_scope_${pid}`,
-      JSON.stringify(rowFilters.interactionTypes)
-    )
-  }, [rowFilters.interactionTypes, projectId, resolveEffectiveProjectId])
-
   const diagnosisScopeBanner = React.useMemo(() => {
-    const keys =
-      rowFilters.interactionTypes.length > 0
-        ? rowFilters.interactionTypes
-        : (auditData?.interaction_scope || []).filter(Boolean)
+    const scopeFromAudit =
+      auditData?.interaction_scope ||
+      (auditData?.technical_details?.interaction_scope as string[] | undefined)
+    const keys = (Array.isArray(scopeFromAudit) ? scopeFromAudit : [])
+      .map((key) => String(key || "").trim())
+      .filter(Boolean)
     if (keys.length === 0) return null
     if (areAuditInteractionFiltersReady()) {
       return summarizeInteractionScopeLabels(keys, getActiveFilterKeysSync())
     }
     return keys.map((key) => getFilterKeyLabelSync(key)).join(", ")
-  }, [rowFilters.interactionTypes, auditData?.interaction_scope])
+  }, [auditData?.interaction_scope, auditData?.technical_details])
 
   // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
@@ -4218,7 +4185,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
           {diagnosisScopeBanner ? (
             <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm text-blue-900">
-              Showing results for: <span className="font-medium">{diagnosisScopeBanner}</span>
+              Diagnosis scope: <span className="font-medium">{diagnosisScopeBanner}</span>
             </div>
           ) : null}
 
