@@ -211,18 +211,50 @@ def _collect_path_roots_from_spec(spec: Dict[str, Any]) -> Set[str]:
     return roots
 
 
+def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optional[int]:
+    """Rank heal metric candidates; higher score wins. None means not a candidate."""
+    if not heal_row_matches_metric(spec, row):
+        return None
+
+    score = 0
+    row_interaction = derive_interaction_type(row)
+    metric_interaction = derive_metric_interaction_type(spec)
+
+    if str(spec.get("event_name") or "").strip():
+        score += 10
+
+    if row_interaction == metric_interaction:
+        score += 100
+
+    roots = _collect_path_roots_from_spec(spec)
+    if roots and _path_roots_match_interaction(roots, row_interaction):
+        score += 50
+
+    scenario_id = str(row.get("scenario_id") or "").strip().lower()
+    if scenario_id in launch_infrastructure_scenario_ids():
+        if row_interaction == metric_interaction:
+            score += 200
+
+    return score
+
+
 def find_matching_metric_for_row(
     specs: List[Dict[str, Any]],
     row: Dict[str, Any],
 ) -> Optional[Dict[str, Any]]:
-    matches = [spec for spec in specs if heal_row_matches_metric(spec, row)]
-    if not matches:
+    ranked: List[tuple[int, int, Dict[str, Any]]] = []
+    for spec in specs:
+        score = _heal_metric_match_score(spec, row)
+        if score is None:
+            continue
+        metric_id = int(spec.get("metric_id") or 0)
+        ranked.append((score, metric_id, spec))
+
+    if not ranked:
         return None
 
-    with_event_name = [spec for spec in matches if str(spec.get("event_name") or "").strip()]
-    if with_event_name:
-        return with_event_name[0]
-    return matches[0]
+    ranked.sort(key=lambda item: (-item[0], item[1]))
+    return ranked[0][2]
 
 
 def collect_allowed_metric_keys(

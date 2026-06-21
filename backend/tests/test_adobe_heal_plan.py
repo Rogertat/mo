@@ -79,6 +79,103 @@ def test_scope_project_data_for_heal_filters_form_phase():
     assert metrics[0]["metric_name"] == "Form Start"
 
 
+def _pageload_form_metrics_project_data():
+    return {
+        "goals": [
+            {
+                "goal_name": "Conversion",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Form",
+                        "kpis": [
+                            {
+                                "kpi_name": "Conversion Rate",
+                                "metrics": [
+                                    {
+                                        "metric_id": 1,
+                                        "metric_name": "Form Load",
+                                        "events": [
+                                            {
+                                                "event_name": "Form Load Event",
+                                                "datalayer_event_name": "formLoad",
+                                                "datalayer_path": ["form.name"],
+                                                "event_trigger_type": "Pageload",
+                                            }
+                                        ],
+                                    },
+                                    {
+                                        "metric_id": 2,
+                                        "metric_name": "Form Complete",
+                                        "events": [
+                                            {
+                                                "event_name": "Form Complete Event",
+                                                "datalayer_event_name": "formComplete",
+                                                "datalayer_path": ["form.name"],
+                                                "event_trigger_type": "Pageload",
+                                            }
+                                        ],
+                                    },
+                                    {
+                                        "metric_id": 99,
+                                        "metric_name": "Page View",
+                                        "events": [
+                                            {
+                                                "event_name": "Page View Event",
+                                                "datalayer_event_name": "pageLoad",
+                                                "datalayer_path": ["page.pageType"],
+                                                "event_trigger_type": "Pageload",
+                                            }
+                                        ],
+                                    },
+                                ],
+                                "dimensions": [
+                                    {
+                                        "dimension_name": "Form Name",
+                                        "evars": [
+                                            {"evar_name": "eVar1", "data_layer_path": ["form.name"]}
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+
+
+def test_scope_project_data_for_heal_selects_one_metric_for_beacon_infrastructure():
+    scoped = scope_project_data_for_heal(
+        _pageload_form_metrics_project_data(),
+        {"scenario_ids": ["adobe_analytics_beacons"], "issue_types": ["Tag presence"]},
+    )
+    metrics = scoped["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"]
+    assert len(metrics) == 1
+    assert metrics[0]["metric_name"] == "Page View"
+
+
+def test_resolve_scoped_project_data_reapplies_server_scope_over_client_payload():
+    from services.adobe_heal_plan import resolve_scoped_project_data_for_heal
+
+    project_data = _pageload_form_metrics_project_data()
+    client_scoped = {
+        **project_data,
+        "goals": project_data["goals"],
+    }
+
+    resolved = resolve_scoped_project_data_for_heal(
+        project_data,
+        {
+            "scenario_ids": ["adobe_analytics_beacons"],
+            "scoped_project_data": client_scoped,
+        },
+    )
+    metrics = resolved["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"]
+    assert len(metrics) == 1
+    assert metrics[0]["metric_name"] == "Page View"
+
+
 def test_build_adobe_deploy_plan_includes_form_context():
     plan = build_adobe_deploy_plan(
         _sample_project_data(),

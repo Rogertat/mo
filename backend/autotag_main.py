@@ -3714,6 +3714,29 @@ class AutotagService:
         )
         return library_revision_id
 
+    async def collect_required_property_extension_head_ids(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        *,
+        include_adobe_analytics: bool = True,
+    ) -> List[str]:
+        """Return installed required Launch extension head ids for library co-publish."""
+        extension_rows = await self.list_property_extensions(
+            access_token, credentials, property_id
+        )
+        extension_map = build_extension_ids_from_property(extension_rows)
+        required_keys = ["core", "client-data-layer", "common-analytics-plugins"]
+        if include_adobe_analytics:
+            required_keys.insert(0, "adobe-analytics")
+        head_ids: List[str] = []
+        for key in required_keys:
+            extension_id = str(extension_map.get(key) or "").strip()
+            if extension_id and extension_id not in head_ids:
+                head_ids.append(extension_id)
+        return head_ids
+
     async def collect_launch_resource_extension_dependency_ids(
         self,
         access_token: str,
@@ -4667,7 +4690,20 @@ class AutotagService:
                     list(prepared["data_elements"]),
                 )
             )
+        if co_publish and extension_candidate_ids:
+            for extension_id in sorted(extension_candidate_ids):
+                head_data = await self._launch_resource_working_copy(
+                    access_token,
+                    credentials,
+                    "extensions",
+                    extension_id,
+                )
+                head_id = launch_resource_origin_id(head_data)
+                if head_id:
+                    extension_refs.add(head_id)
         for extension_id in sorted(extension_candidate_ids):
+            if co_publish:
+                continue
             head_data = await self._launch_resource_working_copy(
                 access_token,
                 credentials,
@@ -5625,6 +5661,16 @@ class AutotagService:
             access_token,
             credentials,
             resources,
+        )
+        required_property_extensions = await self.collect_required_property_extension_head_ids(
+            access_token,
+            credentials,
+            property_id,
+            include_adobe_analytics=bool(resources.get("rules")),
+        )
+        resources = merge_launch_library_resource_ids(
+            resources,
+            {"extensions": required_property_extensions},
         )
         logger.info(
             "Resolved Launch extension dependencies for library publish: %s",

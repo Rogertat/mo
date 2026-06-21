@@ -4,12 +4,13 @@
  * only explicit datalayer fields (no inferred event names).
  */
 
-import { healRowMatchesMetric, type GoalMetricSpec } from "@/lib/audit-interaction-utils"
 import {
+  collectAllowedHealMetricIds,
   healRowsFromScenarioIds,
   normalizeTriggerType,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
+import { type GoalMetricSpec } from "@/lib/audit-interaction-utils"
 import { PAGELOAD_CANONICAL } from "@/lib/adobe-trigger-types"
 
 const GOALS_CONTAINER_KEYS = ["details", "project_data", "projectData"] as const
@@ -425,15 +426,11 @@ export function scopeProjectGoalsForHeal(
   }
 
   const metricSpecs = listMetricSpecsFromGoals(goals)
-  const allowedMetricIds = new Set<number>()
-
-  for (const row of healRows) {
-    for (const spec of metricSpecs) {
-      if (healRowMatchesMetric(spec, row)) {
-        allowedMetricIds.add(spec.metricId)
-      }
-    }
-  }
+  const allowedMetricIds = collectAllowedHealMetricIds(
+    metricSpecs,
+    healRows,
+    context.deployAllGoals === true
+  )
 
   if (allowedMetricIds.size === 0) {
     return { ...projectData, goals: [] }

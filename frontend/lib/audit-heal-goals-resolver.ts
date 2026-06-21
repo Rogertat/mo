@@ -14,13 +14,13 @@ import {
   scopeProjectGoalsForHeal,
 } from "@/lib/define-goals-contract"
 import {
+  collectAllowedHealMetricIds,
   healRowsFromScenarioIds,
   ensureHealInteractionMappingsLoaded,
   normalizeTriggerType,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
 import {
-  healRowMatchesMetric,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
@@ -82,22 +82,6 @@ function relationshipMetricToSpec(
   }
 }
 
-function metricMatchesHealRows(
-  spec: GoalMetricSpec,
-  healRows: HealScenarioRow[],
-  deployAllGoals: boolean
-): boolean {
-  if (deployAllGoals) return true
-  if (healRows.length === 0) return false
-
-  for (const row of healRows) {
-    if (healRowMatchesMetric(spec, row)) {
-      return true
-    }
-  }
-  return false
-}
-
 function buildKpiDetailsForHeal(
   kpiId: number,
   kpis: Kpi[],
@@ -107,7 +91,7 @@ function buildKpiDetailsForHeal(
     goalName: string
     kpiCategoryName: string
   },
-  healRows: HealScenarioRow[],
+  allowedMetricIds: Set<number>,
   deployAllGoals: boolean
 ) {
   const kpi = kpis.find((entry) => entry.kpi_id === kpiId)
@@ -123,18 +107,7 @@ function buildKpiDetailsForHeal(
 
   const selectedMetrics = metrics
     .filter((metric) => metric.kpi_id === kpiId)
-    .filter((metric) =>
-      metricMatchesHealRows(
-        relationshipMetricToSpec(metric, {
-          goalName: context.goalName,
-          kpiCategoryName: context.kpiCategoryName,
-          kpiName,
-          dimensions: kpiDimensions,
-        }),
-        healRows,
-        deployAllGoals
-      )
-    )
+    .filter((metric) => deployAllGoals || allowedMetricIds.has(Number(metric.metric_id || 0)))
     .map((metric) => ({
       metric_id: metric.metric_id,
       metric_name: metric.metric_name,
@@ -217,6 +190,33 @@ async function buildIndustryGoalDetails(input: {
   const metrics = (relationships.metrics || []) as RelationshipMetric[]
   const dimensions = (relationships.dimensions || []) as RelationshipDimension[]
 
+  const allMetricSpecs: GoalMetricSpec[] = metrics.map((metric) => {
+    const kpi = visibleKpis.find((entry) => entry.kpi_id === metric.kpi_id)
+    const category = visibleCategories.find(
+      (entry) =>
+        entry.kpi_category_id === kpi?.kpi_category_id &&
+        entry.associated_goal_id === kpi?.kpi_goal_id
+    )
+    const goal = matchingGoals.find((entry) => entry.id === category?.associated_goal_id)
+    const kpiDimensions = dimensions
+      .filter((dimension) => dimension.kpi_id === metric.kpi_id)
+      .map((dimension) => ({
+        name: String(dimension.dimension_name || "").trim(),
+        datalayerPaths: (dimension.evars || []).flatMap((evar) => readDataLayerPaths(evar)),
+      }))
+    return relationshipMetricToSpec(metric, {
+      goalName: String(goal?.name || goal?.goal_name || ""),
+      kpiCategoryName: String(category?.kpi_category_name || ""),
+      kpiName: String(kpi?.kpi_name || ""),
+      dimensions: kpiDimensions,
+    })
+  })
+  const allowedMetricIds = collectAllowedHealMetricIds(
+    allMetricSpecs,
+    input.healRows,
+    input.deployAllGoals === true
+  )
+
   const groupedByGoal: Record<number, Record<number, number[]>> = {}
   visibleKpis.forEach((kpi) => {
     const category = visibleCategories.find(
@@ -258,8 +258,8 @@ async function buildIndustryGoalDetails(input: {
                   goalName: goal.name || goal.goal_name,
                   kpiCategoryName: category.kpi_category_name,
                 },
-                input.healRows,
-                input.deployAllGoals
+                allowedMetricIds,
+                input.deployAllGoals === true
               )
             )
             .filter(Boolean)

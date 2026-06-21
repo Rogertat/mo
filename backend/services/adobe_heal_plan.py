@@ -56,11 +56,16 @@ def resolve_scoped_project_data_for_heal(
         return {}
 
     heal_context = heal_context or {}
+    goals_source = project_data
     client_scoped = heal_context.get("scoped_project_data")
-    if isinstance(client_scoped, dict) and client_scoped.get("goals"):
-        return copy.deepcopy(client_scoped)
+    if (
+        isinstance(client_scoped, dict)
+        and client_scoped.get("goals")
+        and not (isinstance(project_data, dict) and project_data.get("goals"))
+    ):
+        goals_source = client_scoped
 
-    return scope_project_data_for_heal(project_data, heal_context)
+    return scope_project_data_for_heal(goals_source, heal_context)
 
 
 def scope_project_data_for_heal(

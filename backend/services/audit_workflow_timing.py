@@ -304,7 +304,7 @@ def start_auto_heal_stage(
         db.add(audit)
         db.commit()
 
-    log.info(
+    logger.info(
         "PERF Auto-Heal stage started audit_id=%s implementation_id=%s at %s",
         audit_id,
         implementation_id,
