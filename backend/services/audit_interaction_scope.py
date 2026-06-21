@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import List, Optional, Set
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from services.audit_interaction_filter_service import get_audit_interaction_filters
 
@@ -297,3 +297,61 @@ def gate_enabled(
     if audit_logger is not None:
         audit_logger.info(f"Skipping engine gate '{gate}' (not in interaction_scope)")
     return False
+
+
+CLICK_TRACKING_SCENARIO_IDS = frozenset(
+    {
+        "button_click_tracking",
+        "aep_button_click_tracking",
+    }
+)
+
+SCROLL_TRACKING_SCENARIO_IDS = frozenset(
+    {
+        "scroll_depth_tracking",
+        "aep_scroll_depth",
+        "aep_scroll_depth_tracking",
+    }
+)
+
+
+def should_emit_click_tracking_scenario(
+    runner: Optional[InteractionScopeRunner],
+) -> bool:
+    """Return True when click/CTA summary scenarios should appear in audit output."""
+    if not runner or not runner.is_scoped:
+        return True
+    return scope_includes_any_key(runner, FULL_CTA_TRACKING_KEYS)
+
+
+def should_emit_scroll_tracking_scenario(
+    runner: Optional[InteractionScopeRunner],
+) -> bool:
+    """Return True when scroll depth scenarios should appear in audit output."""
+    if not runner or not runner.is_scoped:
+        return True
+    return scope_includes_key(runner, KEY_SCROLL)
+
+
+def filter_out_of_scope_interaction_scenarios(
+    scenarios: Sequence[Dict[str, Any]],
+    runner: Optional[InteractionScopeRunner],
+) -> List[Dict[str, Any]]:
+    """Drop click/scroll scenario rows when those interactions are not in scope."""
+    if not runner or not runner.is_scoped:
+        return list(scenarios)
+
+    emit_click = should_emit_click_tracking_scenario(runner)
+    emit_scroll = should_emit_scroll_tracking_scenario(runner)
+    if emit_click and emit_scroll:
+        return list(scenarios)
+
+    filtered: List[Dict[str, Any]] = []
+    for scenario in scenarios:
+        scenario_id = str(scenario.get("scenario_id") or "").strip().lower()
+        if not emit_click and scenario_id in CLICK_TRACKING_SCENARIO_IDS:
+            continue
+        if not emit_scroll and scenario_id in SCROLL_TRACKING_SCENARIO_IDS:
+            continue
+        filtered.append(scenario)
+    return filtered

@@ -19,6 +19,7 @@ from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
 from services.audit_interaction_scope import (
     KEY_FORM,
+    filter_out_of_scope_interaction_scenarios,
     form_tracking_enabled,
     full_cta_tracking_enabled,
     infrastructure_enabled,
@@ -939,6 +940,10 @@ class AdvancedAnalyticsAuditEngine:
                             "source_url": effective_base_url,
                         }
                     )
+                scenario_results = filter_out_of_scope_interaction_scenarios(
+                    scenario_results,
+                    scope_runner,
+                )
                 total_scenarios = len(scenario_results)
                 passed_scenarios = len([s for s in scenario_results if s['status'] == 'PASS'])
                 failed_scenarios = len([s for s in scenario_results if s['status'] in ('FAIL', 'ORPHAN')])
@@ -1203,6 +1208,11 @@ class AdvancedAnalyticsAuditEngine:
                         "source_url": base_url,
                     }
                 )
+
+            scenario_results = filter_out_of_scope_interaction_scenarios(
+                scenario_results,
+                scope_runner,
+            )
             
             # Calculate overall results (for backward compatibility)
             total_scenarios = len(scenario_results)
