@@ -77,9 +77,6 @@ import {
   collectIssueTypesFromHealContext,
   ensureHealInteractionMappingsLoaded,
 } from "@/lib/audit-heal-scenario-registry"
-import {
-  areHealInteractionMappingsLoaded,
-} from "@/lib/heal-interaction-config"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
 import {
@@ -458,7 +455,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     scenario_id?: string
     scenario_title?: string
     details?: string
+    raw_details?: string
     status?: string
+    evidence?: string[]
+    recommendation?: string
   }
   const [selectedIssuesByUrl, setSelectedIssuesByUrl] = useState<Record<string, Record<string, SelectedIssueRow>>>({})
   const [healConfirmOpen, setHealConfirmOpen] = useState(false)
@@ -588,7 +588,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     expectedEventNames: new Set(),
   })
   const [goalMetrics, setGoalMetrics] = useState<GoalMetricSpec[]>([])
-  const [healMappingsReady, setHealMappingsReady] = useState(areHealInteractionMappingsLoaded)
+  const [healMappingsReady, setHealMappingsReady] = useState(true)
   const [healMappingsError, setHealMappingsError] = useState<string | null>(null)
 
   // Real API state
@@ -640,12 +640,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
 
   useEffect(() => {
-    if (areHealInteractionMappingsLoaded()) {
-      setHealMappingsReady(true)
-      setHealMappingsError(null)
-      return
-    }
-
+    setHealMappingsReady(true)
     let cancelled = false
     void ensureHealInteractionMappingsLoaded()
       .then(() => {
@@ -656,11 +651,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       })
       .catch((error) => {
         if (!cancelled) {
-          setHealMappingsReady(false)
+          // Built-in defaults remain active when the API refresh fails.
+          setHealMappingsReady(true)
           setHealMappingsError(
             error instanceof Error
               ? error.message
-              : "Failed to load heal interaction mappings for this instance."
+              : "Failed to refresh heal interaction mappings from the server."
           )
         }
       })
@@ -2067,7 +2063,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     it.recommendation,
                     it.status
                   ),
+                  raw_details: String(it.details || ""),
                   status: it.status,
+                  evidence: Array.isArray(it.evidence) ? it.evidence : [],
+                  recommendation: String(it.recommendation || ""),
                 }
               }
             })
@@ -2436,6 +2435,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         setHealFlowError("Select at least one issue to auto heal.")
         return
       }
+      const validationRows = rowsForTypes.map((row) => ({
+        ...row,
+        details: String((row as { raw_details?: string }).raw_details || row.details || ""),
+      }))
       if (!effectiveProjectId) {
         setHealFlowError(
           "Link this audit to a project before using Auto Heal. Open the audit from a project or add ?projectId= to the URL."
@@ -2462,7 +2465,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             const resolvedGoals = await resolveGoalMetricsForHealValidation({
               projectId: effectiveProjectId,
               savedMetrics: goalMetrics,
-              rows: rowsForTypes,
+              rows: validationRows,
               scenarioIds,
               deployAllGoals: options?.deployAllGoals === true,
             })
@@ -2480,13 +2483,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               projectId: effectiveProjectId,
               auditCategories: categories,
               scenarioIds,
-              rows: rowsForTypes,
+              rows: validationRows,
               deployAllGoals: options?.deployAllGoals === true,
             })
           }
           const validation = validateAdobeHealPrerequisites({
             healUrl: url,
-            rows: rowsForTypes,
+            rows: validationRows,
             scenarioIds,
             urlGroups,
             goalMetrics: validationGoalMetrics,
@@ -3444,14 +3447,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     )
   }
 
-  if (displayError || healMappingsError) {
+  if (displayError) {
     return (
       <div className="p-8">
         <div className="flex items-center justify-center py-12">
           <div className="text-center">
             <XCircle className="mx-auto h-12 w-12 text-red-600" />
             <p className="mt-4 text-sm font-semibold text-gray-900">Error Loading Results</p>
-            <p className="mt-2 text-sm text-gray-600">{displayError || healMappingsError}</p>
+            <p className="mt-2 text-sm text-gray-600">{displayError}</p>
             <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
           </div>
         </div>
@@ -4706,7 +4709,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 scenario_id: row.scenario_id,
                                                 scenario_title: row.scenario_title,
                                                 details: row.details,
+                                                raw_details: row.raw_details,
                                                 status: row.status,
+                                                evidence: row.evidence,
+                                                recommendation: row.recommendation,
                                               }
                                             }
                                             return { ...prev, [url]: perUrl }

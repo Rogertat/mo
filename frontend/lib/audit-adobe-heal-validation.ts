@@ -308,13 +308,36 @@ function checkDataLayerValuesDefined(
   }
 }
 
+function detailsIndicateZeroInteractionAttempts(row: AdobeHealValidationRow): boolean {
+  const blob = [row.details, row.recommendation, ...(row.evidence || [])]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+
+  if (!blob) return false
+
+  // CTA engine: clicks were attempted but no tracking fired — Launch heal can still help.
+  if (/\b([1-9]\d*)\s+attempts?\b/.test(blob)) return false
+
+  if (/\b0\s+attempts?\b/.test(blob)) return true
+  if (/no button click interactions could be executed/.test(blob)) return true
+  if (/produced zero iterations/.test(blob)) return true
+
+  return false
+}
+
 function rowIndicatesMissingOnPageElements(row: AdobeHealValidationRow): boolean {
   const scenarioId = String(row.scenario_id || "").trim()
   if (!MISSING_ON_PAGE_INTERACTION_SCENARIO_IDS.has(scenarioId)) {
     return false
   }
   const status = normalizeStatus(row.status)
-  return status === "FAIL" || status === "WARN" || status === "ORPHAN"
+  if (status !== "FAIL" && status !== "WARN" && status !== "ORPHAN") {
+    return false
+  }
+  // Only block when audit confirms no clickable elements were found (0 attempts),
+  // not when buttons were clicked but tracking did not fire.
+  return detailsIndicateZeroInteractionAttempts(row)
 }
 
 function checkFormButtonDataOnPage(rows: AdobeHealValidationRow[]): AdobeHealValidationCheck {

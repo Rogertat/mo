@@ -152,6 +152,35 @@ describe("audit-adobe-heal-validation", () => {
     expect(dataLayer?.message).toContain("auto-select industry KPI")
   })
 
+  it("passes form/button check when clicks were attempted but tracking did not fire", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [
+        {
+          scenario_id: "button_tracking_summary",
+          category: "Button Click Tracking",
+          status: "FAIL",
+          details:
+            "Button tracking analysis failed: no tracking calls fired for the attempted button/CTA interactions (12 attempts).",
+        },
+      ],
+      scenarioIds: ["button_tracking_summary"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const formButton = result.checks.find((c) => c.id === "form_button_data_missing")
+    expect(formButton?.passed).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
   it("flags when no form/button elements were found on page", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",
