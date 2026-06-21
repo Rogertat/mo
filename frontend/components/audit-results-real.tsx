@@ -128,7 +128,6 @@ import {
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
-import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { summarizeInteractionScopeLabels } from "@/lib/audit-cost-estimate"
 import { getActiveFilterKeysSync, getFilterKeyLabelSync, areAuditInteractionFiltersReady } from "@/lib/audit-interaction-filter-taxonomy"
 import {
@@ -453,9 +452,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [rowFilters, setRowFilters] = useState<AuditResultsRowFilters>(
     defaultAuditResultsRowFilters()
   )
-  const [interactionFilterOptions, setInteractionFilterOptions] = useState<
-    Array<{ key: string; label: string }>
-  >([])
   type SelectedIssueRow = {
     key: string
     category: string
@@ -3154,38 +3150,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [urlGroups, johariFilter, goalMetrics, resolvedAuditType, rowFilters, healRecords, showInfrastructureIssues])
 
   useEffect(() => {
-    let cancelled = false
-    ;(async () => {
-      try {
-        await ensureAuditInteractionFiltersLoaded()
-        if (cancelled) return
-        const allOptions = getActiveFilterKeysSync().map((item) => ({
-          key: item.key,
-          label: item.label,
-        }))
-        const scopeFromAudit =
-          auditData?.interaction_scope ||
-          (auditData?.technical_details?.interaction_scope as string[] | undefined)
-        const scopeKeys = new Set(
-          (Array.isArray(scopeFromAudit) ? scopeFromAudit : [])
-            .map((key) => String(key || "").trim())
-            .filter(Boolean)
-        )
-        setInteractionFilterOptions(
-          scopeKeys.size > 0
-            ? allOptions.filter((option) => scopeKeys.has(option.key))
-            : allOptions
-        )
-      } catch (error) {
-        console.warn("Failed to load interaction filter config", error)
-      }
-    })()
-    return () => {
-      cancelled = true
-    }
-  }, [auditData?.interaction_scope, auditData?.technical_details])
-
-  useEffect(() => {
     const pid = resolveEffectiveProjectId(projectId)
     if (!pid || auditData?.interaction_scope?.length) return
     try {
@@ -4262,7 +4226,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             <AuditResultsFiltersPanel
               filters={rowFilters}
               onChange={setRowFilters}
-              interactionFilterOptions={interactionFilterOptions}
               issueTypes={rowFilterMeta.issueTypes}
               healUsers={rowFilterMeta.healUsers}
               summary={{
