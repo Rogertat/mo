@@ -388,6 +388,7 @@ class AepWebSdkAuditEngine:
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             from services.audit_interaction_scope import (
+                filter_out_of_scope_interaction_scenarios,
                 form_tracking_enabled,
                 full_cta_tracking_enabled,
                 infrastructure_enabled,
@@ -442,6 +443,11 @@ class AepWebSdkAuditEngine:
 
             if page404_results:
                 scenario_results.append(page404_results)
+
+            scenario_results = filter_out_of_scope_interaction_scenarios(
+                scenario_results,
+                scope_runner,
+            )
 
             total_scenarios = len(scenario_results)
             passed_scenarios = len([s for s in scenario_results if s.get("status") == "PASS"])

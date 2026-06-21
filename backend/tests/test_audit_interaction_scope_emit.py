@@ -5,6 +5,8 @@ from __future__ import annotations
 from services.audit_interaction_scope import (
     InteractionScopeRunner,
     filter_out_of_scope_interaction_scenarios,
+    is_click_tracking_scenario_id,
+    is_scroll_tracking_scenario_id,
     should_emit_click_tracking_scenario,
     should_emit_scroll_tracking_scenario,
 )
@@ -57,3 +59,26 @@ def test_unscoped_audit_keeps_all_rows():
 def test_no_runner_keeps_all_rows():
     filtered = filter_out_of_scope_interaction_scenarios(_sample_scenarios(), None)
     assert len(filtered) == 4
+
+
+def test_gtm_and_aep_scenario_ids_are_classified():
+    assert is_click_tracking_scenario_id("gtm_cta_tracking")
+    assert is_click_tracking_scenario_id("aep_click_tracking_classified")
+    assert is_click_tracking_scenario_id("aep_cta_1")
+    assert is_scroll_tracking_scenario_id("aep_scroll_depth")
+    assert not is_click_tracking_scenario_id("adobe_analytics_beacons")
+    assert not is_scroll_tracking_scenario_id("page404_error_tagging")
+
+
+def test_page_load_only_drops_gtm_and_aep_interaction_rows():
+    runner = InteractionScopeRunner(interaction_scope=["page_load"])
+    scenarios = [
+        {"scenario_id": "adobe_analytics_beacons", "status": "PASS"},
+        {"scenario_id": "gtm_cta_tracking", "status": "FAIL"},
+        {"scenario_id": "aep_click_tracking_classified", "status": "FAIL"},
+        {"scenario_id": "aep_scroll_depth", "status": "WARN"},
+        {"scenario_id": "page404_error_tagging", "status": "FAIL"},
+    ]
+    filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
+    ids = {s["scenario_id"] for s in filtered}
+    assert ids == {"adobe_analytics_beacons", "page404_error_tagging"}

@@ -303,7 +303,14 @@ CLICK_TRACKING_SCENARIO_IDS = frozenset(
     {
         "button_click_tracking",
         "aep_button_click_tracking",
+        "aep_click_tracking_classified",
+        "button_tracking_summary",
     }
+)
+
+CLICK_TRACKING_SCENARIO_PREFIXES = (
+    "gtm_cta_",
+    "aep_cta_",
 )
 
 SCROLL_TRACKING_SCENARIO_IDS = frozenset(
@@ -313,6 +320,28 @@ SCROLL_TRACKING_SCENARIO_IDS = frozenset(
         "aep_scroll_depth_tracking",
     }
 )
+
+SCROLL_TRACKING_SCENARIO_PREFIXES: tuple[str, ...] = ()
+
+
+def is_click_tracking_scenario_id(scenario_id: str) -> bool:
+    """True for Adobe, GTM, and AEP click/CTA audit scenario rows."""
+    sid = str(scenario_id or "").strip().lower()
+    if not sid:
+        return False
+    if sid in CLICK_TRACKING_SCENARIO_IDS:
+        return True
+    return any(sid.startswith(prefix) for prefix in CLICK_TRACKING_SCENARIO_PREFIXES)
+
+
+def is_scroll_tracking_scenario_id(scenario_id: str) -> bool:
+    """True for Adobe, GTM, and AEP scroll-depth audit scenario rows."""
+    sid = str(scenario_id or "").strip().lower()
+    if not sid:
+        return False
+    if sid in SCROLL_TRACKING_SCENARIO_IDS:
+        return True
+    return any(sid.startswith(prefix) for prefix in SCROLL_TRACKING_SCENARIO_PREFIXES)
 
 
 def should_emit_click_tracking_scenario(
@@ -348,10 +377,10 @@ def filter_out_of_scope_interaction_scenarios(
 
     filtered: List[Dict[str, Any]] = []
     for scenario in scenarios:
-        scenario_id = str(scenario.get("scenario_id") or "").strip().lower()
-        if not emit_click and scenario_id in CLICK_TRACKING_SCENARIO_IDS:
+        scenario_id = str(scenario.get("scenario_id") or "")
+        if not emit_click and is_click_tracking_scenario_id(scenario_id):
             continue
-        if not emit_scroll and scenario_id in SCROLL_TRACKING_SCENARIO_IDS:
+        if not emit_scroll and is_scroll_tracking_scenario_id(scenario_id):
             continue
         filtered.append(scenario)
     return filtered
