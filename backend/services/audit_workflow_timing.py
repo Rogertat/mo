@@ -205,7 +205,7 @@ def log_performance_metrics(
         message = (
             f"PERF {label} Time: {stage.get('duration_ms')}ms "
             f"({stage.get('duration_seconds')}s) "
-            f"[{stage.get('started_at')} → {stage.get('ended_at')}] "
+            f"[{stage.get('started_at')} -> {stage.get('ended_at')}] "
             f"({prefix})"
         )
         log.info(message)
@@ -218,7 +218,7 @@ def log_performance_metrics(
             f"PERF Total Processing Time: {total.get('duration_ms')}ms "
             f"({total.get('duration_seconds')}s) "
             f"includes_auto_heal={total.get('includes_auto_heal')} "
-            f"[{total.get('started_at')} → {total.get('ended_at')}] "
+            f"[{total.get('started_at')} -> {total.get('ended_at')}] "
             f"({prefix})"
         )
         log.info(total_message)
