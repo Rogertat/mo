@@ -9,9 +9,17 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Optional
 
+from services.audit_scenario_status_consistency import effective_scenario_status
 from services.audit_weighted_scoring import (
     calculate_weighted_health_score,
     category_scores_to_percentage_map,
+)
+
+_SCENARIO_PATCH_FIELDS = (
+    ("after_details", "details"),
+    ("after_evidence", "evidence"),
+    ("after_recommendation", "recommendation"),
+    ("after_ui_details", "ui_details"),
 )
 
 
@@ -33,6 +41,34 @@ def scenario_matches_row(
     return scenario_url == target_url
 
 
+def _merge_verified_row_into_scenario(
+    scenario: Dict[str, Any],
+    row: Dict[str, Any],
+) -> Dict[str, Any]:
+    scenario_id = str(row.get("scenario_id") or scenario.get("scenario_id") or "")
+    details = row.get("after_details")
+    if details is None:
+        details = scenario.get("details")
+    evidence = row.get("after_evidence")
+    if evidence is None:
+        evidence = scenario.get("evidence")
+
+    after_status = effective_scenario_status(
+        scenario_id,
+        str(row.get("after_status") or "").strip(),
+        details=details,
+        evidence=evidence,
+    )
+    if not after_status:
+        return scenario
+
+    merged = {**scenario, "status": after_status}
+    for src_key, dest_key in _SCENARIO_PATCH_FIELDS:
+        if src_key in row and row.get(src_key) is not None:
+            merged[dest_key] = row.get(src_key)
+    return merged
+
+
 def patch_scenarios_for_heal(
     original_scenarios: List[Dict[str, Any]],
     row_results: List[Dict[str, Any]],
@@ -48,7 +84,7 @@ def patch_scenarios_for_heal(
         source_url = str(row.get("source_url") or row.get("url") or "")
         for index, scenario in enumerate(patched):
             if scenario_matches_row(scenario, scenario_id, source_url):
-                patched[index] = {**scenario, "status": after_status}
+                patched[index] = _merge_verified_row_into_scenario(scenario, row)
     return patched
 
 
@@ -123,9 +159,21 @@ def apply_heal_impact_to_audit(
 
     patched = patch_scenarios_for_heal(original_scenarios, row_results)
     for db_row, patched_scenario in zip(scenario_rows, patched):
+        changed = False
         next_status = str(patched_scenario.get("status") or "").strip()
         if next_status and db_row.status != next_status:
             db_row.status = next_status
+            changed = True
+        for field in ("details", "recommendation", "ui_details"):
+            next_value = patched_scenario.get(field)
+            if next_value is not None and getattr(db_row, field) != next_value:
+                setattr(db_row, field, next_value)
+                changed = True
+        next_evidence = patched_scenario.get("evidence")
+        if next_evidence is not None and db_row.evidence != next_evidence:
+            db_row.evidence = next_evidence
+            changed = True
+        if changed:
             db.add(db_row)
 
     counts = count_scenario_statuses(patched)

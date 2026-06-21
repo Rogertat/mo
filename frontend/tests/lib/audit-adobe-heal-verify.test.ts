@@ -236,4 +236,80 @@ describe("audit-adobe-heal-verify", () => {
       ]
     ).toBe(58)
   })
+
+  it("rejects contradictory PASS beacon verification", () => {
+    const results = buildHealVerificationResults({
+      beforeSnapshots: {
+        key: {
+          scenarioId: "adobe_analytics_beacons",
+          status: "FAIL",
+          url: "https://xerabank.xerago.com/",
+        },
+      },
+      scenarios: [
+        {
+          id: 1,
+          scenario_id: "adobe_analytics_beacons",
+          scenario_title: "Adobe Analytics Beacons Detection",
+          status: "PASS",
+          source_url: "https://xerabank.xerago.com/",
+          evidence: [],
+          details: "No Adobe Analytics beacons found",
+          recommendation: "Implement Adobe Analytics beacon tracking",
+        },
+      ],
+    })
+    expect(results.key?.afterStatus).toBe("FAIL")
+    expect(results.key?.verificationStatus).toBe("failed")
+    expect(results.key?.afterDetails).toBe("No Adobe Analytics beacons found")
+  })
+
+  it("patches audit view with verification details", () => {
+    const patched = applyAdobeHealVerificationToAuditView({
+      audit: {
+        id: 1,
+        audit_session_id: "s1",
+        url: "https://example.com",
+        overall_status: "COMPLETED",
+        health_score: 52,
+        total_scenarios: 1,
+        passed_scenarios: 0,
+        failed_scenarios: 1,
+        warning_scenarios: 0,
+        created_date: "2026-06-12",
+        recommendations: [],
+      },
+      scenarios: [
+        {
+          id: 1,
+          scenario_id: "adobe_launch",
+          scenario_title: "Adobe Launch",
+          status: "FAIL",
+          source_url: "https://example.com/",
+          evidence: [],
+          details: "No Adobe Launch container found",
+          recommendation: "Implement Adobe Launch container",
+        },
+      ],
+      rowResults: {
+        key: {
+          scenarioId: "adobe_launch",
+          url: "https://example.com/",
+          beforeStatus: "FAIL",
+          afterStatus: "PASS",
+          verificationStatus: "verified",
+          afterDetails: "Adobe Launch container detected via _satellite",
+          afterRecommendation: "Adobe Launch container is properly configured",
+        },
+      },
+    })
+
+    expect(patched.scenarios[0]?.status).toBe("PASS")
+    expect(patched.scenarios[0]?.details).toBe(
+      "Adobe Launch container detected via _satellite"
+    )
+    expect(patched.scenarios[0]?.recommendation).toBe(
+      "Adobe Launch container is properly configured"
+    )
+  })
 })

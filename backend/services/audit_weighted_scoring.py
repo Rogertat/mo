@@ -24,6 +24,10 @@ def scenario_dict_from_db_row(row: Any) -> Dict[str, Any]:
         "scenario_title": row.scenario_title,
         "status": row.status,
         "source_url": row.source_url or "",
+        "details": getattr(row, "details", None),
+        "evidence": getattr(row, "evidence", None),
+        "recommendation": getattr(row, "recommendation", None),
+        "ui_details": getattr(row, "ui_details", None),
     }
 
 

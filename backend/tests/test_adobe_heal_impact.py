@@ -22,6 +22,7 @@ def test_patch_only_verified_rows():
             "source_url": "https://example.com",
             "verification_status": "verified",
             "after_status": "PASS",
+            "after_details": "Adobe Launch container detected",
         },
         {
             "scenario_id": "form_tracking_1_formStart",
@@ -32,7 +33,32 @@ def test_patch_only_verified_rows():
     ]
     patched = patch_scenarios_for_heal(original, row_results)
     assert patched[0]["status"] == "PASS"
+    assert patched[0]["details"] == "Adobe Launch container detected"
     assert patched[1]["status"] == "PASS"
+
+
+def test_patch_downgrades_contradictory_pass_status():
+    original = [
+        {
+            "scenario_id": "adobe_analytics_beacons",
+            "scenario_title": "Adobe Analytics Beacons Detection",
+            "status": "FAIL",
+            "source_url": "https://example.com",
+            "details": "No Adobe Analytics beacons found",
+        }
+    ]
+    row_results = [
+        {
+            "scenario_id": "adobe_analytics_beacons",
+            "source_url": "https://example.com",
+            "verification_status": "verified",
+            "after_status": "PASS",
+            "after_details": "No Adobe Analytics beacons found",
+        }
+    ]
+    patched = patch_scenarios_for_heal(original, row_results)
+    assert patched[0]["status"] == "FAIL"
+    assert patched[0]["details"] == "No Adobe Analytics beacons found"
 
 
 def test_compute_heal_impact_increases_when_critical_scenario_healed():

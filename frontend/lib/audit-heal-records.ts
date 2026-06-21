@@ -53,6 +53,9 @@ export type HealVerificationResult = {
     payload_mapping?: boolean
   }
   proofErrors?: string[]
+  afterDetails?: string
+  afterEvidence?: string[]
+  afterRecommendation?: string
 }
 
 export type AuditHealRecord = {

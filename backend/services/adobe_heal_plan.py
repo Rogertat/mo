@@ -22,7 +22,10 @@ from services.adobe_heal_scenario_registry import (
     scenario_to_issue_types,
 )
 from services.adobe_launch_integrity import normalize_launch_publish_environment
-from services.adobe_trigger_types import validate_goals_event_trigger_types
+from services.adobe_trigger_types import (
+    normalize_goals_missing_event_trigger_types,
+    validate_goals_event_trigger_types,
+)
 
 # Re-export registry helpers used by tests and routes.
 __all__ = [
@@ -78,28 +81,31 @@ def scope_project_data_for_heal(
 
     heal_context = heal_context or {}
     if heal_context.get("deploy_all_goals"):
-        return copy.deepcopy(project_data)
-
-    goals = project_data.get("goals") or []
-    if not isinstance(goals, list) or not goals:
-        return copy.deepcopy(project_data)
-
-    heal_rows = heal_rows_from_context(heal_context)
-    if not heal_rows and not (heal_context.get("scenario_ids") or heal_context.get("issue_types")):
-        return copy.deepcopy(project_data)
-
-    allowed_keys = collect_allowed_metric_keys(
-        goals,
-        heal_rows,
-        deploy_all_goals=bool(heal_context.get("deploy_all_goals")),
-    )
-    if not allowed_keys:
         scoped = copy.deepcopy(project_data)
-        scoped["goals"] = []
-        return scoped
+    else:
+        goals = project_data.get("goals") or []
+        if not isinstance(goals, list) or not goals:
+            scoped = copy.deepcopy(project_data)
+        else:
+            heal_rows = heal_rows_from_context(heal_context)
+            if not heal_rows and not (heal_context.get("scenario_ids") or heal_context.get("issue_types")):
+                scoped = copy.deepcopy(project_data)
+            else:
+                allowed_keys = collect_allowed_metric_keys(
+                    goals,
+                    heal_rows,
+                    deploy_all_goals=bool(heal_context.get("deploy_all_goals")),
+                )
+                if not allowed_keys:
+                    scoped = copy.deepcopy(project_data)
+                    scoped["goals"] = []
+                else:
+                    scoped = copy.deepcopy(project_data)
+                    scoped["goals"] = prune_goals_to_selection_keys(goals, allowed_keys)
 
-    scoped = copy.deepcopy(project_data)
-    scoped["goals"] = prune_goals_to_selection_keys(goals, allowed_keys)
+    goals = scoped.get("goals")
+    if isinstance(goals, list):
+        normalize_goals_missing_event_trigger_types(goals)
     return scoped
 
 
@@ -158,6 +164,9 @@ def validate_heal_deploy_project_data(
             "Selected metrics are missing datalayer_event_name on their events. "
             "Open Define Goals and save explicit event names before Auto Heal."
         )
+
+    if isinstance(goals, list):
+        normalize_goals_missing_event_trigger_types(goals)
 
     trigger_error = validate_goals_event_trigger_types(goals)
     if trigger_error:

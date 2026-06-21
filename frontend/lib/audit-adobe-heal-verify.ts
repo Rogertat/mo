@@ -21,6 +21,10 @@ import {
   type CategoryScoreMap,
 } from "@/lib/audit-heal-score-delta"
 import {
+  effectiveScenarioStatus,
+  passStatusContradictsDetails,
+} from "@/lib/audit-scenario-status-consistency"
+import {
   healRecordStorageKey,
   parseHealStorageKey,
   updateHealRecordVerification,
@@ -102,11 +106,11 @@ export function deriveVerificationStatus(
   return "partial"
 }
 
-export function findScenarioStatusOnUrl(
+export function findScenarioOnUrl(
   scenarios: ReadonlyArray<AnalyticsPresenceScenario>,
   url: string,
   scenarioId: string
-): string | undefined {
+): AnalyticsPresenceScenario | undefined {
   const targetUrl = String(url || "").trim().toLowerCase()
   const targetScenario = String(scenarioId || "").trim().toLowerCase()
   if (!targetScenario) return undefined
@@ -121,7 +125,16 @@ export function findScenarioStatusOnUrl(
 
   if (matches.length === 0) return undefined
   const pass = matches.find((m) => String(m.status || "").toUpperCase() === "PASS")
-  return String((pass || matches[0]).status || "")
+  return pass || matches[0]
+}
+
+export function findScenarioStatusOnUrl(
+  scenarios: ReadonlyArray<AnalyticsPresenceScenario>,
+  url: string,
+  scenarioId: string
+): string | undefined {
+  const match = findScenarioOnUrl(scenarios, url, scenarioId)
+  return match ? String(match.status || "") : undefined
 }
 
 export function buildHealVerificationResults(input: {
@@ -131,16 +144,33 @@ export function buildHealVerificationResults(input: {
   const results: Record<string, HealVerificationResult> = {}
 
   Object.entries(input.beforeSnapshots).forEach(([storageKey, snapshot]) => {
-    const afterStatus =
-      findScenarioStatusOnUrl(
-        input.scenarios,
-        snapshot.url,
-        snapshot.scenarioId
-      ) || "UNKNOWN"
-    const verificationStatus = deriveVerificationStatus(
-      snapshot.status,
-      afterStatus
+    const afterScenario = findScenarioOnUrl(
+      input.scenarios,
+      snapshot.url,
+      snapshot.scenarioId
     )
+    const rawAfterStatus = afterScenario ? String(afterScenario.status || "") : "UNKNOWN"
+    const afterDetails = afterScenario?.details ?? undefined
+    const afterEvidence = afterScenario?.evidence ?? undefined
+    const afterRecommendation = afterScenario?.recommendation ?? undefined
+    const afterStatus = effectiveScenarioStatus(
+      snapshot.scenarioId,
+      rawAfterStatus,
+      afterDetails,
+      afterEvidence
+    )
+    let verificationStatus = deriveVerificationStatus(snapshot.status, afterStatus)
+    if (
+      verificationStatus === "verified" &&
+      passStatusContradictsDetails(
+        snapshot.scenarioId,
+        rawAfterStatus,
+        afterDetails,
+        afterEvidence
+      )
+    ) {
+      verificationStatus = "failed"
+    }
     const category = String(snapshot.category || "").trim()
 
     results[storageKey] = {
@@ -150,6 +180,9 @@ export function buildHealVerificationResults(input: {
       beforeStatus: snapshot.status,
       afterStatus,
       verificationStatus,
+      afterDetails,
+      afterEvidence,
+      afterRecommendation,
     }
   })
 
@@ -337,6 +370,9 @@ export async function runAdobePostHealVerification(input: {
       category: result.category,
       verification_status: result.verificationStatus,
       after_status: result.afterStatus,
+      after_details: result.afterDetails,
+      after_evidence: result.afterEvidence,
+      after_recommendation: result.afterRecommendation,
     })),
   })
 
@@ -390,7 +426,15 @@ export function applyAdobeHealVerificationToAuditView(input: {
       if (sid !== scenarioId) return
       const source = String(scenario.source_url || "").trim().toLowerCase()
       if (url && source && source !== url) return
-      updatedScenarios[index] = { ...scenario, status: afterStatus }
+      updatedScenarios[index] = {
+        ...scenario,
+        status: afterStatus,
+        ...(result.afterDetails != null ? { details: result.afterDetails } : {}),
+        ...(result.afterEvidence != null ? { evidence: [...result.afterEvidence] } : {}),
+        ...(result.afterRecommendation != null
+          ? { recommendation: result.afterRecommendation }
+          : {}),
+      }
     })
   })
 
