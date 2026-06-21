@@ -120,13 +120,22 @@ export function deriveMetricInteractionType(metric: GoalMetricSpec): string {
   return "Page Load"
 }
 
+export const CLICK_PROBE_SCENARIO_IDS = new Set([
+  "click_to_phone_tracking",
+  "click_to_whatsapp_tracking",
+  "dropdown_menu_tracking",
+  "location_interaction_tracking",
+  "click_to_top_tracking",
+])
+
 export function isCtaInteractionScenarioId(scenarioId: string): boolean {
   const sid = String(scenarioId || "").trim().toLowerCase()
   if (!sid) return false
   if (
     sid === "button_click_tracking" ||
     sid === "button_tracking_summary" ||
-    sid === "aep_button_click_tracking"
+    sid === "aep_button_click_tracking" ||
+    CLICK_PROBE_SCENARIO_IDS.has(sid)
   ) {
     return true
   }
@@ -192,6 +201,17 @@ function healMetricMatchScore(metric: GoalMetricSpec, row: HealScenarioRow): num
   }
 
   return score
+}
+
+/** True when every heal row has a matching heal-ready metric spec. */
+export function healRowsCoveredByMetrics(
+  healReadyMetrics: GoalMetricSpec[],
+  rows: HealScenarioRow[],
+  scenarioIds: string[]
+): boolean {
+  const healRows = rows.length > 0 ? rows : healRowsFromScenarioIds(scenarioIds)
+  if (healRows.length === 0) return false
+  return healRows.every((row) => findMatchingGoalMetricForHeal(healReadyMetrics, row) !== null)
 }
 
 /** Pick the best Define Goals metric for a heal row using interaction + path-root ranking. */

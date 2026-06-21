@@ -250,6 +250,15 @@ function checkDataLayerValuesDefined(
 
   const metricsToCheck = scopeMetricsForHealSelection(healReadyMetrics, rows, scenarioIds)
   if (metricsToCheck.length === 0) {
+    if (goalsAutoSelectable) {
+      return {
+        id: "data_layer_values_missing",
+        label: "Required data layer values (Define Goals)",
+        passed: true,
+        message:
+          "Saved Define Goals do not include metrics for the selected scenarios. Auto Heal will use industry KPI templates (for example Internal Campaign Click) when you proceed.",
+      }
+    }
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",

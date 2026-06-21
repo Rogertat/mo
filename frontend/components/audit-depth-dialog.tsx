@@ -45,6 +45,8 @@ interface AuditDepthDialogProps {
 
 const STEP_LABELS = ["Platform", "Interactions", "Depth", "Review"]
 
+type AuditWizardStep = 1 | 2 | 3 | 4
+
 export function AuditDepthDialog({
   open,
   onClose,
@@ -56,7 +58,7 @@ export function AuditDepthDialog({
   initialInteractionScope,
   startStep = 1,
 }: AuditDepthDialogProps) {
-  const [step, setStep] = useState(startStep)
+  const [step, setStep] = useState<AuditWizardStep>(startStep)
   const [selectedDepth, setSelectedDepth] = useState("single")
   const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "adobe_launch")
   const [interactionScope, setInteractionScope] = useState<string[]>([])
@@ -263,7 +265,11 @@ export function AuditDepthDialog({
           </Button>
           <div className="flex gap-2">
             {step > 1 ? (
-              <Button variant="outline" size="sm" onClick={() => setStep((s) => s - 1)}>
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setStep((s) => (s - 1) as AuditWizardStep)}
+              >
                 Back
               </Button>
             ) : null}
@@ -272,7 +278,7 @@ export function AuditDepthDialog({
                 size="sm"
                 className="bg-green-600 hover:bg-green-700"
                 disabled={!canAdvanceFromStep(step)}
-                onClick={() => setStep((s) => s + 1)}
+                onClick={() => setStep((s) => (s + 1) as AuditWizardStep)}
               >
                 Next
               </Button>

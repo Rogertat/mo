@@ -407,7 +407,8 @@ export function scopeProjectGoalsForHeal(
   projectData: Record<string, unknown>,
   context: HealGoalsScopeContext
 ): Record<string, unknown> {
-  if (context.deployAllGoals) {
+  const deployAllGoals = context.deployAllGoals === true
+  if (deployAllGoals) {
     return { ...projectData }
   }
 
@@ -429,7 +430,7 @@ export function scopeProjectGoalsForHeal(
   const allowedMetricIds = collectAllowedHealMetricIds(
     metricSpecs,
     healRows,
-    context.deployAllGoals === true
+    deployAllGoals
   )
 
   if (allowedMetricIds.size === 0) {

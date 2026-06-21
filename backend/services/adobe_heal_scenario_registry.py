@@ -44,6 +44,17 @@ def is_form_tracking_scenario_id(scenario_id: str) -> bool:
     return str(scenario_id or "").strip().lower().startswith("form_tracking_")
 
 
+CLICK_PROBE_SCENARIO_IDS = frozenset(
+    {
+        "click_to_phone_tracking",
+        "click_to_whatsapp_tracking",
+        "dropdown_menu_tracking",
+        "location_interaction_tracking",
+        "click_to_top_tracking",
+    }
+)
+
+
 def is_cta_interaction_scenario_id(scenario_id: str) -> bool:
     sid = str(scenario_id or "").strip().lower()
     if not sid:
@@ -52,6 +63,7 @@ def is_cta_interaction_scenario_id(scenario_id: str) -> bool:
         "button_click_tracking",
         "button_tracking_summary",
         "aep_button_click_tracking",
+        *CLICK_PROBE_SCENARIO_IDS,
     }:
         return True
     return sid.startswith("cta_interaction_")

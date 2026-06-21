@@ -72,7 +72,7 @@ import {
   launchPublishEnvironmentLabel,
   type AdobeLaunchEmbedEnvironment,
 } from "@/lib/adobe-launch-setup"
-import { canAutoSelectGoalsForHeal } from "@/lib/audit-heal-goals-resolver"
+import { canAutoSelectGoalsForHeal, resolveGoalMetricsForHealValidation } from "@/lib/audit-heal-goals-resolver"
 import {
   collectIssueTypesFromHealContext,
   ensureHealInteractionMappingsLoaded,
@@ -2457,6 +2457,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           )
           const issueTypes = collectIssueTypesFromHealContext([], scenarioIds)
           let goalsAutoSelectable = definedSignals.goalsAutoSelectable
+          let validationGoalMetrics = goalMetrics
+          if (effectiveProjectId) {
+            const resolvedGoals = await resolveGoalMetricsForHealValidation({
+              projectId: effectiveProjectId,
+              savedMetrics: goalMetrics,
+              rows: rowsForTypes,
+              scenarioIds,
+              deployAllGoals: options?.deployAllGoals === true,
+            })
+            validationGoalMetrics = resolvedGoals.metrics
+            if (resolvedGoals.industryAutoSelectable) {
+              goalsAutoSelectable = true
+            }
+          }
           if (
             definedSignals.loaded &&
             !definedSignals.goalsConfigured &&
@@ -2475,7 +2489,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             rows: rowsForTypes,
             scenarioIds,
             urlGroups,
-            goalMetrics,
+            goalMetrics: validationGoalMetrics,
             goalsLoaded: definedSignals.loaded,
             goalsConfigured: definedSignals.goalsConfigured,
             goalsAutoSelectable,
@@ -4858,6 +4872,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 status: row.status,
                                                 evidence: row.evidence,
                                                 recommendation: row.recommendation,
+                                                interaction_filter_key: row.interaction_filter_key,
                                               }
                                               void openHealConfirm(
                                                 ug.url,

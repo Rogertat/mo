@@ -24,12 +24,37 @@ def count_heal_interaction_mappings(session: Session) -> int:
 
 
 def seed_default_heal_interaction_mappings(session: Session) -> int:
-    """Insert default mapping rows when table is empty. Returns rows inserted."""
-    if count_heal_interaction_mappings(session) > 0:
-        return 0
-
+    """Insert default mapping rows when table is empty, or upsert missing defaults."""
     inserted = 0
+    if count_heal_interaction_mappings(session) == 0:
+        for row in default_heal_interaction_mapping_rows():
+            session.add(
+                HealInteractionMappingDB(
+                    mapping_kind=row["mapping_kind"],
+                    source_key=row["source_key"],
+                    target_key=row.get("target_key"),
+                    canonical_trigger=row.get("canonical_trigger"),
+                    is_active=bool(row.get("is_active", True)),
+                    sort_order=int(row.get("sort_order") or 0),
+                )
+            )
+            inserted += 1
+        session.commit()
+        return inserted
+
+    existing = {
+        (row.mapping_kind, row.source_key, row.target_key, row.canonical_trigger)
+        for row in session.exec(select(HealInteractionMappingDB)).all()
+    }
     for row in default_heal_interaction_mapping_rows():
+        key = (
+            row["mapping_kind"],
+            row["source_key"],
+            row.get("target_key"),
+            row.get("canonical_trigger"),
+        )
+        if key in existing:
+            continue
         session.add(
             HealInteractionMappingDB(
                 mapping_kind=row["mapping_kind"],
@@ -41,7 +66,8 @@ def seed_default_heal_interaction_mappings(session: Session) -> int:
             )
         )
         inserted += 1
-    session.commit()
+    if inserted:
+        session.commit()
     return inserted
 
 

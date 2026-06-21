@@ -15,6 +15,8 @@ import {
 } from "@/lib/define-goals-contract"
 import {
   collectAllowedHealMetricIds,
+  findMatchingGoalMetricForHeal,
+  healRowsCoveredByMetrics,
   healRowsFromScenarioIds,
   ensureHealInteractionMappingsLoaded,
   normalizeTriggerType,
@@ -23,6 +25,7 @@ import {
 import {
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
+import { listHealReadyGoalMetrics } from "@/lib/define-goals-contract"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
 
@@ -143,6 +146,161 @@ function buildKpiDetailsForHeal(
           property_name: property.name,
         })),
       })),
+  }
+}
+
+async function loadIndustryGoalMetricSpecs(input: {
+  projectId: number
+  healRows: HealScenarioRow[]
+  deployAllGoals: boolean
+}): Promise<GoalMetricSpec[]> {
+  await ensureHealInteractionMappingsLoaded()
+  const project = await ProjectsApi.getProjectById(input.projectId)
+  const industryId = project.project_industry_id
+  if (!industryId) {
+    return []
+  }
+
+  const matchingGoals = await KpiApi.getGoals(industryId)
+  if (matchingGoals.length === 0) {
+    return []
+  }
+
+  const matchingGoalIds = matchingGoals.map((goal) => goal.id)
+  const { categories: kpiCategories } = await KpiApi.getKpiCategoriesByGoal(matchingGoalIds)
+  const visibleCategories = kpiCategories.filter((category) =>
+    matchingGoalIds.includes(category.associated_goal_id)
+  )
+  if (visibleCategories.length === 0) {
+    return []
+  }
+
+  const categoryIds = visibleCategories.map((category) => category.kpi_category_id)
+  const kpis = await KpiApi.getKpisByCategory(categoryIds, matchingGoalIds)
+  const visibleKpis = kpis.filter((kpi) =>
+    visibleCategories.some(
+      (category) =>
+        category.kpi_category_id === kpi.kpi_category_id &&
+        category.associated_goal_id === kpi.kpi_goal_id
+    )
+  )
+  if (visibleKpis.length === 0) {
+    return []
+  }
+
+  const kpiIds = visibleKpis.map((kpi) => kpi.kpi_id)
+  const relationships = await getKpiRelationships(kpiIds)
+  const metrics = (relationships.metrics || []) as RelationshipMetric[]
+  const dimensions = (relationships.dimensions || []) as RelationshipDimension[]
+
+  const allMetricSpecs: GoalMetricSpec[] = metrics.map((metric) => {
+    const kpi = visibleKpis.find((entry) => entry.kpi_id === metric.kpi_id)
+    const category = visibleCategories.find(
+      (entry) =>
+        entry.kpi_category_id === kpi?.kpi_category_id &&
+        entry.associated_goal_id === kpi?.kpi_goal_id
+    )
+    const goal = matchingGoals.find((entry) => entry.id === category?.associated_goal_id)
+    const kpiDimensions = dimensions
+      .filter((dimension) => dimension.kpi_id === metric.kpi_id)
+      .map((dimension) => ({
+        name: String(dimension.dimension_name || "").trim(),
+        datalayerPaths: (dimension.evars || []).flatMap((evar) => readDataLayerPaths(evar)),
+      }))
+    return relationshipMetricToSpec(metric, {
+      goalName: String(goal?.name || goal?.goal_name || ""),
+      kpiCategoryName: String(category?.kpi_category_name || ""),
+      kpiName: String(kpi?.kpi_name || ""),
+      dimensions: kpiDimensions,
+    })
+  })
+
+  if (input.deployAllGoals) {
+    return allMetricSpecs.filter((metric) => String(metric.eventName || "").trim())
+  }
+
+  const allowedMetricIds = collectAllowedHealMetricIds(
+    allMetricSpecs,
+    input.healRows,
+    false
+  )
+  return allMetricSpecs.filter((metric) => allowedMetricIds.has(Number(metric.metricId || 0)))
+}
+
+/** Merge saved Define Goals metrics with industry KPI templates when saved goals miss heal rows. */
+export async function resolveGoalMetricsForHealValidation(input: {
+  projectId: number
+  savedMetrics: GoalMetricSpec[]
+  rows: HealScenarioRow[]
+  scenarioIds: string[]
+  deployAllGoals?: boolean
+}): Promise<{
+  metrics: GoalMetricSpec[]
+  supplementedFromIndustry: boolean
+  industryAutoSelectable: boolean
+}> {
+  await ensureHealInteractionMappingsLoaded()
+  const healRows =
+    input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
+  const deployAllGoals = input.deployAllGoals === true
+  const savedReady = listHealReadyGoalMetrics(input.savedMetrics)
+
+  if (healRowsCoveredByMetrics(savedReady, healRows, input.scenarioIds)) {
+    return {
+      metrics: input.savedMetrics,
+      supplementedFromIndustry: false,
+      industryAutoSelectable: false,
+    }
+  }
+
+  try {
+    const industrySpecs = await loadIndustryGoalMetricSpecs({
+      projectId: input.projectId,
+      healRows,
+      deployAllGoals,
+    })
+    const industryReady = listHealReadyGoalMetrics(industrySpecs)
+    const mergedById = new Map<number, GoalMetricSpec>()
+    for (const metric of input.savedMetrics) {
+      if (metric.metricId > 0) mergedById.set(metric.metricId, metric)
+    }
+    for (const metric of industrySpecs) {
+      if (metric.metricId > 0 && !mergedById.has(metric.metricId)) {
+        mergedById.set(metric.metricId, metric)
+      }
+    }
+    const merged = Array.from(mergedById.values())
+    const mergedReady = listHealReadyGoalMetrics(merged)
+    const covered = healRowsCoveredByMetrics(mergedReady, healRows, input.scenarioIds)
+    const industryAutoSelectable =
+      covered ||
+      industryReady.length > 0 ||
+      (await canAutoSelectGoalsForHeal({
+        projectId: input.projectId,
+        auditCategories: [],
+        scenarioIds: input.scenarioIds,
+        rows: healRows,
+        deployAllGoals,
+      }))
+
+    return {
+      metrics: merged,
+      supplementedFromIndustry: industrySpecs.length > 0,
+      industryAutoSelectable,
+    }
+  } catch {
+    const industryAutoSelectable = await canAutoSelectGoalsForHeal({
+      projectId: input.projectId,
+      auditCategories: [],
+      scenarioIds: input.scenarioIds,
+      rows: healRows,
+      deployAllGoals,
+    })
+    return {
+      metrics: input.savedMetrics,
+      supplementedFromIndustry: false,
+      industryAutoSelectable,
+    }
   }
 }
 

@@ -106,6 +106,31 @@ describe("audit-heal-scenario-registry", () => {
     ).toBe(true)
   })
 
+  it("matches click-to-phone rows to internalCampaign metrics", () => {
+    const ctaMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Click-Through Rate (CTR)",
+      metricId: 27,
+      metricName: "Internal Campaign Click",
+      eventName: "internalcampaignClick",
+      dimensions: [
+        { name: "Internal Campaign CTA Text", datalayerPaths: ["internalCampaign.ctatext"] },
+      ],
+      eventPaths: [],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const row = {
+      scenario_id: "click_to_phone_tracking",
+      category: "Tag Presence Audit",
+    }
+    expect(scenarioToIssueTypes("click_to_phone_tracking")).toEqual(["Button / CTA"])
+    expect(healRowMatchesMetricSpec(ctaMetric, row)).toBe(true)
+    expect(findMatchingGoalMetricForHeal([ctaMetric], row)?.metricId).toBe(27)
+  })
+
   it("matches button/CTA rows to internalCampaign metrics with pageload triggers", () => {
     const ctaMetric: GoalMetricSpec = {
       goalName: "Goal",

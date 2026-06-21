@@ -88,9 +88,13 @@ async def run_phone_whatsapp_probes(
             'a[href*="api.whatsapp.com"]'
         )
         wa_links = await _visible_link_candidates(page, whatsapp_selector, MAX_LINK_PROBES_PER_KIND)
+        seen_whatsapp_hrefs: set[str] = set()
         for link in wa_links:
             try:
                 href = str(await link.get_attribute("href") or "").strip()
+                if href in seen_whatsapp_hrefs:
+                    continue
+                seen_whatsapp_hrefs.add(href)
                 label = (await link.inner_text() or "").strip() or href
                 if resolve_link_kind(href, whatsapp_hosts=whatsapp_hosts, whatsapp_schemes=whatsapp_schemes) != "whatsapp":
                     continue

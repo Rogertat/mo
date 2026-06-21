@@ -77,6 +77,26 @@ GA4_CTA_BASELINE_EVENT_NAMES = frozenset({
 })
 
 
+def _extract_rsids_from_ss_beacon_url(url: str) -> List[str]:
+    """Parse report suite id(s) from an Adobe Analytics /b/ss/ beacon URL."""
+    match = re.search(r"/b/ss/([^/]+)/", url or "")
+    if not match:
+        return []
+    return [part.strip() for part in match.group(1).split(",") if part.strip()]
+
+
+def _extract_pagenames_from_ss_beacon_url(url: str) -> List[str]:
+    """Best-effort PageName extraction from beacon query parameters."""
+    names: List[str] = []
+    for key in ("pageName", "gn"):
+        match = re.search(rf"{key}=([^&]+)", url or "")
+        if match:
+            value = unquote(match.group(1)).strip()
+            if value:
+                names.append(value)
+    return names
+
+
 def _normalize_ga4_cta_event_name(raw: str) -> str:
     try:
         return re.sub(r"[\s\-_]+", "_", (raw or "").strip().lower())
@@ -358,6 +378,39 @@ class AdvancedAnalyticsAuditEngine:
         self.base_url: Optional[str] = None
         self._audit_data_layer_pushes: List[Dict[str, Any]] = []
         self._data_layer_hook_installed = False
+        # Live /b/ss/ capture for the full audit page session (includes interaction probes).
+        self._live_ss_beacon_urls: List[str] = []
+        self._live_rsids: set = set()
+        self._live_pagenames: List[str] = []
+        self._live_ss_call_timestamps: List[Tuple[str, datetime, str]] = []
+        self._page_load_start: Optional[datetime] = None
+
+    def _reset_live_beacon_state(self) -> None:
+        self._live_ss_beacon_urls = []
+        self._live_rsids = set()
+        self._live_pagenames = []
+        self._live_ss_call_timestamps = []
+        self._page_load_start = None
+
+    def _record_live_ss_beacon(self, url_str: str, post_data: str = "") -> None:
+        """Track /b/ss/ beacons for the entire page lifetime (not only detection phase)."""
+        if "/b/ss/" not in (url_str or ""):
+            return
+        if url_str not in self._live_ss_beacon_urls:
+            self._live_ss_beacon_urls.append(url_str)
+        self._live_rsids.update(_extract_rsids_from_ss_beacon_url(url_str))
+        for pagename in _extract_pagenames_from_ss_beacon_url(url_str):
+            self._live_pagenames.append(pagename)
+        if post_data:
+            try:
+                parsed = parse_qs(post_data, keep_blank_values=False)
+                for key in ("pageName", "gn"):
+                    for value in parsed.get(key, []):
+                        if isinstance(value, str) and value.strip():
+                            self._live_pagenames.append(value.strip())
+            except Exception:
+                pass
+        self._live_ss_call_timestamps.append((url_str, datetime.now(), post_data or ""))
 
     def _page_label(self, url: str) -> str:
         """Return a compact, human-readable page label for details text."""
@@ -3682,6 +3735,8 @@ class AdvancedAnalyticsAuditEngine:
         
         # Track page load start time
         page_load_start = datetime.now()
+        self._reset_live_beacon_state()
+        self._page_load_start = page_load_start
         
         # Lists to store detection results
         ss_calls = []
@@ -3881,6 +3936,7 @@ class AdvancedAnalyticsAuditEngine:
                     post_data = ""
                 ss_calls.append(url_str)
                 ss_call_timestamps.append((url_str, timestamp, post_data))
+                self._record_live_ss_beacon(url_str, post_data)
                 beacon_seen_event.set()
                 
                 # Extract RSID from URL path
@@ -4403,7 +4459,15 @@ class AdvancedAnalyticsAuditEngine:
             return 'Library Validation'
         
         # Interaction Tracking Audit (1.2×)
-        if id_lower == 'button_click_tracking':
+        if id_lower in {'button_click_tracking', 'button_tracking_summary'}:
+            return 'Interaction Tracking Audit'
+        if id_lower in {
+            'click_to_phone_tracking',
+            'click_to_whatsapp_tracking',
+            'dropdown_menu_tracking',
+            'location_interaction_tracking',
+            'click_to_top_tracking',
+        } or id_lower.startswith('cta_interaction_'):
             return 'Interaction Tracking Audit'
         
         # Form & Engagement Tracking Audit (1.2×)
@@ -4729,6 +4793,9 @@ class AdvancedAnalyticsAuditEngine:
             )
         })
         
+        launch_script_count = len(detection_results.get("launch_scripts") or [])
+        js_objects = detection_results.get("js_objects") or {}
+        launch_via_satellite = bool(js_objects.get("hasSatellite"))
         # Adobe Launch Container
         scenarios.append({
             "scenario_id": "adobe_launch",
@@ -4744,7 +4811,13 @@ class AdvancedAnalyticsAuditEngine:
                 else (detection_results.get("challenge_signals", []) if challenge_detected else [])
             ),
             "details": (
-                f"Found {len(detection_results['launch_scripts'])} Launch scripts"
+                (
+                    f"Found {launch_script_count} Launch script(s)"
+                    if launch_script_count > 0
+                    else "Adobe Launch container detected via _satellite (Launch script loaded at runtime)"
+                    if launch_via_satellite
+                    else "Adobe Launch container detected"
+                )
                 if detection_results['adobe_launch']
                 else (
                     f"Launch container detection inconclusive due to challenge/interstitial response. {challenge_reason}"
@@ -5383,10 +5456,18 @@ class AdvancedAnalyticsAuditEngine:
         if not self.page:
             return detection_results
 
-        ss_beacons = detection_results.get("ss_beacon_urls") or []
-        launch_scripts = detection_results.get("launch_scripts") or []
+        ss_beacons = list(detection_results.get("ss_beacon_urls") or [])
+        launch_scripts = list(detection_results.get("launch_scripts") or [])
         rsids_found = set(detection_results.get("rsids_found") or [])
+        pagenames_found = list(detection_results.get("pagenames_found") or [])
         js_objects = detection_results.get("js_objects") or {}
+
+        # Merge beacons captured after the initial detection snapshot (interaction probes, etc.).
+        for req_url in self._live_ss_beacon_urls or []:
+            if req_url not in ss_beacons:
+                ss_beacons.append(req_url)
+        rsids_found.update(self._live_rsids or [])
+        pagenames_found.extend(self._live_pagenames or [])
 
         try:
             late_runtime = await self.page.evaluate("""
@@ -5408,7 +5489,13 @@ class AdvancedAnalyticsAuditEngine:
             """)
         except Exception as reconcile_error:
             logger.debug("Late signal reconciliation skipped: %s", reconcile_error)
-            return detection_results
+            late_runtime = {
+                "resources": [],
+                "scripts": [],
+                "hasS": bool(js_objects.get("hasS")),
+                "hasSatellite": bool(js_objects.get("hasSatellite")),
+                "hasAppMeasurement": bool(js_objects.get("hasAppMeasurement")),
+            }
 
         candidate_urls = []
         candidate_urls.extend(late_runtime.get("resources") or [])
@@ -5430,11 +5517,21 @@ class AdvancedAnalyticsAuditEngine:
             if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', req_url) and req_url not in launch_scripts:
                 launch_scripts.append(req_url)
 
+        for req_url in ss_beacons:
+            rsids_found.update(_extract_rsids_from_ss_beacon_url(req_url))
+            pagenames_found.extend(_extract_pagenames_from_ss_beacon_url(req_url))
+
         detection_results["ss_beacon_urls"] = ss_beacons
         detection_results["beacon_urls"] = ss_beacons + (detection_results.get("websdk_urls") or [])
         detection_results["launch_scripts"] = launch_scripts
         detection_results["rsids_found"] = list(rsids_found)
+        detection_results["pagenames_found"] = pagenames_found
         detection_results["adobe_analytics_beacons"] = bool(ss_beacons) or bool(detection_results.get("websdk_urls"))
+        if self._live_ss_call_timestamps and self._page_load_start:
+            detection_results["multiple_server_call_analysis"] = self._analyze_multiple_server_calls(
+                self._live_ss_call_timestamps,
+                self._page_load_start,
+            )
         detection_results["adobe_launch"] = bool(launch_scripts) or bool(late_runtime.get("hasSatellite")) or bool(js_objects.get("hasSatellite"))
         detection_results["adobe_analytics_js"] = (
             bool(late_runtime.get("hasS"))
