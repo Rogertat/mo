@@ -5,7 +5,6 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { QuickScanResponse } from "@/lib/audit-api"
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
-import { InteractionScopePicker } from "@/components/interaction-scope-picker"
 
 interface ScanResultStepProps {
   readonly scanResults: QuickScanResponse | null
@@ -18,8 +17,6 @@ interface ScanResultStepProps {
   readonly analyticsImplementationType?: "adobe_analytics" | "aep_websdk"
   readonly projectId?: number
   readonly onToolSelected?: (tool: string) => Promise<void>
-  readonly interactionScope?: string[]
-  readonly onInteractionScopeChange?: (scope: string[]) => void
 }
 
 /**
@@ -229,8 +226,6 @@ export function ScanResultStep({
   analyticsImplementationType,
   projectId,
   onToolSelected,
-  interactionScope = [],
-  onInteractionScopeChange,
 }: ScanResultStepProps) {
   const [selectedTool, setSelectedTool] = useState<string | null>(null)
   const [isUpdating, setIsUpdating] = useState(false)
@@ -307,7 +302,7 @@ export function ScanResultStep({
   const implLabel = getImplementationLabel(scanResults)
   const detectedTools = getDetectedTools(scanResults)
   const needsSelection = detectedTools.count > 1 && !selectedTool
-  const canRunAudit = !needsSelection && interactionScope.length > 0
+  const canRunAudit = !needsSelection
 
   const handleToolSelect = async (toolValue: string) => {
     setSelectedTool(toolValue)
@@ -400,18 +395,6 @@ export function ScanResultStep({
             )}
           </div>
         )}
-
-        {/* Interaction scope — shown after platform (GTM / Adobe) is resolved */}
-        {!needsSelection && onInteractionScopeChange ? (
-          <div className="p-4 border border-gray-200 rounded-lg bg-gray-50/80">
-            <InteractionScopePicker
-              value={interactionScope}
-              onChange={onInteractionScopeChange}
-              projectId={projectId}
-              label="Select interactions to diagnose"
-            />
-          </div>
-        ) : null}
 
         {/* Conditional: How would you like to proceed / We recommend - Only show if tool selected or single tool */}
         {!needsSelection && (

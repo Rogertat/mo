@@ -111,7 +111,11 @@ export function UrlListAuditDialog({
         : resolvedAllowedAuditTypes[0] || "adobe_launch"
     )
     setSelectedAuditDepth(manualEntryOnly ? "manual_entry" : "single")
-  }, [open, maxUrls, initialUrls?.length, Array.isArray(initialUrls) ? initialUrls.join("|") : "", defaultAuditType, resolvedAllowedAuditTypes, manualEntryOnly])
+    setInteractionScope([])
+    if (onInteractionScopeChange) {
+      onInteractionScopeChange([])
+    }
+  }, [open, maxUrls, initialUrls?.length, Array.isArray(initialUrls) ? initialUrls.join("|") : "", defaultAuditType, resolvedAllowedAuditTypes, manualEntryOnly, onInteractionScopeChange])
 
   const totalPages = Math.max(1, Math.ceil(urls.length / urlsPerPage))
   const startIndex = (currentPage - 1) * urlsPerPage
@@ -472,7 +476,6 @@ export function UrlListAuditDialog({
             <InteractionScopePicker
               value={interactionScope}
               onChange={setInteractionScope}
-              projectId={projectId}
               label="Interaction types to diagnose"
             />
           ) : null}

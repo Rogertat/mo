@@ -59,7 +59,7 @@ export function AuditDepthDialog({
   const [step, setStep] = useState(startStep)
   const [selectedDepth, setSelectedDepth] = useState("single")
   const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "adobe_launch")
-  const [interactionScope, setInteractionScope] = useState<string[]>(initialInteractionScope || [])
+  const [interactionScope, setInteractionScope] = useState<string[]>([])
   const [showInfrastructureIssues, setShowInfrastructureIssues] = useState(true)
   const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
 
@@ -78,15 +78,13 @@ export function AuditDepthDialog({
       return
     }
     setStep(startStep)
+    setInteractionScope([])
     if (defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)) {
       setAuditType(defaultAuditType)
     } else {
       setAuditType(resolvedAllowedAuditTypes[0] || "adobe_launch")
     }
-    if (initialInteractionScope && initialInteractionScope.length > 0) {
-      setInteractionScope(initialInteractionScope)
-    }
-  }, [open, defaultAuditType, resolvedAllowedAuditTypes, startStep, initialInteractionScope])
+  }, [open, defaultAuditType, resolvedAllowedAuditTypes, startStep])
 
   useEffect(() => {
     try {
@@ -110,12 +108,6 @@ export function AuditDepthDialog({
   }
 
   const handleConfirm = () => {
-    if (projectId) {
-      sessionStorage.setItem(
-        `audit_interaction_scope_${projectId}`,
-        JSON.stringify(interactionScope)
-      )
-    }
     onConfirm({
       depth: selectedDepth,
       auditType,
@@ -200,7 +192,6 @@ export function AuditDepthDialog({
             <InteractionScopePicker
               value={interactionScope}
               onChange={setInteractionScope}
-              projectId={projectId}
             />
           )}
 

@@ -940,15 +940,6 @@ export default function Dashboard() {
       return;
     }
 
-    if (diagnosisInteractionScope.length === 0) {
-      toast({
-        title: "Select interactions",
-        description: "Choose at least one interaction type to diagnose before starting the audit.",
-        variant: "destructive",
-      });
-      return;
-    }
-
     const resolvedType =
       inferAuditTypeFromProjectTool({ project_analytics_tool: createdProject.analyticsTool }) ||
       dashboardAuditDialogResolution.alignedReAuditType;
@@ -966,14 +957,6 @@ export default function Dashboard() {
       toast({
         title: "Error",
         description: "Project information is missing. Please try again.",
-        variant: "destructive",
-      });
-      return;
-    }
-    if (diagnosisInteractionScope.length === 0) {
-      toast({
-        title: "Select interactions",
-        description: "Choose at least one interaction type to diagnose before starting the audit.",
         variant: "destructive",
       });
       return;
@@ -1528,8 +1511,6 @@ export default function Dashboard() {
                         }
                         projectId={createdProject?.id}
                         onToolSelected={handleToolSelected}
-                        interactionScope={diagnosisInteractionScope}
-                        onInteractionScopeChange={setDiagnosisInteractionScope}
                       />
                     </div>
                   )}

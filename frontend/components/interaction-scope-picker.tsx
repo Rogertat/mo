@@ -9,30 +9,14 @@ import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filt
 interface InteractionScopePickerProps {
   readonly value: string[]
   readonly onChange: (scope: string[]) => void
-  readonly projectId?: number
   readonly className?: string
   readonly label?: string
   readonly showActions?: boolean
 }
 
-function readStoredScope(projectId?: number): string[] {
-  if (!projectId) return []
-  try {
-    const raw = sessionStorage.getItem(`audit_interaction_scope_${projectId}`)
-    if (!raw) return []
-    const parsed = JSON.parse(raw) as unknown
-    return Array.isArray(parsed)
-      ? parsed.map((v) => String(v || "").trim()).filter(Boolean)
-      : []
-  } catch {
-    return []
-  }
-}
-
 export function InteractionScopePicker({
   value,
   onChange,
-  projectId,
   className,
   label = "Interaction types to diagnose",
   showActions = true,
@@ -50,10 +34,6 @@ export function InteractionScopePicker({
         const keys = getActiveFilterKeysSync()
         if (cancelled) return
         setFilterOptions(keys)
-        if (value.length === 0) {
-          const stored = readStoredScope(projectId)
-          onChange(stored.length > 0 ? stored : keys.map((item) => item.key))
-        }
       } catch (error) {
         console.warn("Failed to load interaction filter options", error)
       } finally {
@@ -63,9 +43,7 @@ export function InteractionScopePicker({
     return () => {
       cancelled = true
     }
-    // Only seed defaults when value is empty on mount / project change
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId])
+  }, [])
 
   const toggleInteraction = (key: string) => {
     onChange(value.includes(key) ? value.filter((item) => item !== key) : [...value, key])
