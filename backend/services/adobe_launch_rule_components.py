@@ -37,6 +37,9 @@ __all__ = [
     "build_send_beacon_settings",
     "build_set_variables_tracker_properties",
     "components_for_deploy_manifest",
+    "components_from_rule_payloads",
+    "build_desired_rule_component_manifest",
+    "rule_component_manifests_match",
     "inspect_rule_send_beacon_structure",
     "interaction_rule_requires_send_beacon",
     "canonicalize_trigger_type",
@@ -531,6 +534,99 @@ def validate_rule_components_have_send_beacon(
                     f"expected '{expected.get(key)}', got '{settings.get(key)}'."
                 )
     return None
+
+
+def _normalize_manifest_json_value(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            str(key): _normalize_manifest_json_value(item)
+            for key, item in sorted(value.items(), key=lambda pair: str(pair[0]))
+        }
+    if isinstance(value, list):
+        return [_normalize_manifest_json_value(item) for item in value]
+    if value is None:
+        return None
+    if isinstance(value, (bool, int, float)):
+        return value
+    return str(value)
+
+
+def components_from_rule_payloads(
+    component_payloads: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Convert planned rule component POST payloads into manifest-comparable rows."""
+    rows: List[Dict[str, Any]] = []
+    for payload in component_payloads:
+        attrs = (payload.get("data") or {}).get("attributes") or {}
+        delegate_id = str(attrs.get("delegate_descriptor_id") or "").strip()
+        row: Dict[str, Any] = {
+            "delegate_descriptor_id": delegate_id,
+            "name": str(attrs.get("name") or ""),
+            "order": attrs.get("order"),
+        }
+        settings = _component_settings({"attributes": attrs})
+        if settings:
+            row["settings"] = settings
+        rows.append(row)
+    return rows
+
+
+def build_desired_rule_component_manifest(
+    rule: Dict[str, Any],
+    rule_id: str,
+    extension_ids: Dict[str, str],
+    data_elements_map: Dict[str, str],
+    *,
+    client_data_layer_key: str = "client-data-layer",
+    skip_global_rule: bool = False,
+) -> List[Dict[str, Any]]:
+    """Build the component manifest rows a heal deploy would create for a rule."""
+    payloads = build_rule_component_payloads(
+        rule,
+        rule_id,
+        extension_ids,
+        data_elements_map,
+        client_data_layer_key=client_data_layer_key,
+        skip_global_rule=skip_global_rule,
+    )
+    return components_from_rule_payloads(payloads)
+
+
+def canonicalize_component_manifest_rows(
+    rows: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Normalize component manifest rows for stable equality checks."""
+    normalized: List[Dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        entry: Dict[str, Any] = {
+            "delegate_descriptor_id": str(row.get("delegate_descriptor_id") or "").strip(),
+            "name": str(row.get("name") or "").strip(),
+            "order": row.get("order"),
+        }
+        settings = row.get("settings")
+        if settings:
+            entry["settings"] = _normalize_manifest_json_value(settings)
+        normalized.append(entry)
+    normalized.sort(
+        key=lambda item: (
+            item.get("order") if item.get("order") is not None else -1,
+            item["delegate_descriptor_id"],
+            item["name"],
+        )
+    )
+    return normalized
+
+
+def rule_component_manifests_match(
+    existing_rows: List[Dict[str, Any]],
+    desired_rows: List[Dict[str, Any]],
+) -> bool:
+    """True when existing Reactor components already match the heal deploy intent."""
+    return canonicalize_component_manifest_rows(existing_rows) == canonicalize_component_manifest_rows(
+        desired_rows
+    )
 
 
 def components_for_deploy_manifest(

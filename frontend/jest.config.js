@@ -7,9 +7,14 @@ module.exports = {
     '**/__tests__/**/*.{js,jsx,ts,tsx}',
   ],
   transform: {
-    '^.+\\.(ts|tsx)$': ['ts-jest', { tsconfig: '<rootDir>/tsconfig.json' }],
+    '^.+\\.(ts|tsx)$': ['ts-jest', {
+      tsconfig: '<rootDir>/tsconfig.jest.json',
+      isolatedModules: true,
+      diagnostics: false,
+    }],
   },
   moduleNameMapper: {
+    '^@/lib/api-config$': '<rootDir>/tests/__mocks__/api-config.ts',
     '^@/(.*)$': '<rootDir>/$1',
     '\\.(css|less|sass|scss)$': '<rootDir>/tests/__mocks__/styleMock.js',
   },

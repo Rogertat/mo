@@ -88,7 +88,7 @@ export default function EnvironmentDetailsPage() {
           env.latest_status === 'In Progress'
         )
         
-        if (hasInProgressAudits || environmentRows.length === 0) {
+        if (hasInProgressAudits) {
           loadEnvironmentsData()
         }
       }, 5000)

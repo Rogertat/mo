@@ -252,3 +252,48 @@ def test_summarize_heal_send_beacon_plan():
         "pageload_rules": 1,
         "send_beacon_actions_planned": 2,
     }
+
+
+def test_rule_component_manifests_match_ignores_order():
+    from services.adobe_launch_rule_components import (
+        components_from_rule_payloads,
+        rule_component_manifests_match,
+    )
+
+    rule = _interaction_rule()
+    payloads = build_rule_component_payloads(
+        rule,
+        "RL1",
+        {
+            "client-data-layer": "EX_CDL",
+            "adobe-analytics": "EX_AA",
+            "common-analytics-plugins": "EX_CAP",
+        },
+        {"eVar10": "03|Global|ButtonLabel"},
+    )
+    desired = components_from_rule_payloads(payloads)
+    reordered = list(reversed(desired))
+    assert rule_component_manifests_match(desired, reordered)
+
+
+def test_rule_component_manifests_match_detects_settings_change():
+    from services.adobe_launch_rule_components import rule_component_manifests_match
+
+    existing = [
+        {
+            "delegate_descriptor_id": DELEGATE_SEND_BEACON,
+            "name": "Send Beacon",
+            "order": 3,
+            "settings": {"type": "link", "linkName": "CTA Click"},
+        }
+    ]
+    changed = [
+        {
+            "delegate_descriptor_id": DELEGATE_SEND_BEACON,
+            "name": "Send Beacon",
+            "order": 3,
+            "settings": {"type": "link", "linkName": "Different"},
+        }
+    ]
+    assert rule_component_manifests_match(existing, existing)
+    assert not rule_component_manifests_match(existing, changed)

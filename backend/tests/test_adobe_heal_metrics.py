@@ -215,6 +215,128 @@ def test_find_matching_metric_for_beacon_infrastructure_prefers_page_pageload():
     assert matched["metric_name"] == "Page View"
 
 
+def test_find_matching_metric_for_pagename_detection_prefers_page_over_form():
+    goals = [
+        {
+            "goal_name": "Conversion",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Form",
+                    "kpis": [
+                        {
+                            "kpi_name": "Conversion Rate",
+                            "metrics": [
+                                {
+                                    "metric_id": 1,
+                                    "metric_name": "Form Load",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "formLoad",
+                                            "datalayer_path": ["form.name"],
+                                            "event_trigger_type": "Pageload",
+                                        }
+                                    ],
+                                },
+                                {
+                                    "metric_id": 99,
+                                    "metric_name": "Page View",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "pageLoad",
+                                            "datalayer_path": ["page.pageName"],
+                                            "event_trigger_type": "Pageload",
+                                        }
+                                    ],
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    specs = list_metric_specs_from_goals(goals)
+    row = {"scenario_id": "pagename_detection", "category": "Library validation"}
+    matched = find_matching_metric_for_row(specs, row)
+    assert matched is not None
+    assert matched["metric_name"] == "Page View"
+
+
+def test_prune_goals_keeps_only_dimensions_referenced_by_selected_metric():
+    from services.adobe_heal_plan import scope_project_data_for_heal
+
+    project_data = {
+        "goals": [
+            {
+                "goal_name": "Conversion",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Form",
+                        "kpis": [
+                            {
+                                "kpi_name": "Conversion Rate",
+                                "metrics": [
+                                    {
+                                        "metric_id": 1,
+                                        "metric_name": "Form Load",
+                                        "events": [
+                                            {
+                                                "datalayer_event_name": "formLoad",
+                                                "datalayer_path": ["form.name"],
+                                                "event_trigger_type": "Pageload",
+                                            }
+                                        ],
+                                    },
+                                    {
+                                        "metric_id": 99,
+                                        "metric_name": "Page View",
+                                        "events": [
+                                            {
+                                                "datalayer_event_name": "pageLoad",
+                                                "datalayer_path": ["page.pageName"],
+                                                "event_trigger_type": "Pageload",
+                                            }
+                                        ],
+                                    },
+                                ],
+                                "dimensions": [
+                                    {
+                                        "dimension_name": "Form Name",
+                                        "evars": [
+                                            {"evar_name": "eVar40", "data_layer_path": ["form.name"]}
+                                        ],
+                                    },
+                                    {
+                                        "dimension_name": "Form Category",
+                                        "evars": [
+                                            {"evar_name": "eVar41", "data_layer_path": ["form.category"]}
+                                        ],
+                                    },
+                                    {
+                                        "dimension_name": "Page Name",
+                                        "evars": [
+                                            {"evar_name": "eVar1", "data_layer_path": ["page.pageName"]}
+                                        ],
+                                    },
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    scoped = scope_project_data_for_heal(
+        project_data,
+        {"scenario_ids": ["pagename_detection"], "issue_types": ["Library validation"]},
+    )
+    kpi = scoped["goals"][0]["kpi_categories"][0]["kpis"][0]
+    assert len(kpi["metrics"]) == 1
+    assert kpi["metrics"][0]["metric_name"] == "Page View"
+    assert len(kpi["dimensions"]) == 1
+    assert kpi["dimensions"][0]["dimension_name"] == "Page Name"
+
+
 def test_prune_goals_to_selection_keys_by_metric_name():
     goals = _sample_project_data()["goals"]
     pruned = prune_goals_to_selection_keys(goals, {"name:Form KPI::Form Start"})
