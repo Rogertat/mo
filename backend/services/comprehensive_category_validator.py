@@ -10,6 +10,7 @@ from typing import Dict, List, Any, Optional
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import OperationalError, DisconnectionError
 from sqlalchemy import text
+from services.audit_interaction_taxonomy import apply_interaction_filter_key
 from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, ProjectDB
 import uuid
 import time
@@ -304,16 +305,20 @@ class ComprehensiveAuditService:
                     logger.info(f"Available keys: {list(audit_data.keys())}")
                 
                 for scenario_data in scenario_results:
+                    apply_interaction_filter_key(scenario_data, audit_db)
                     # Truncate fields to fit database constraints
                     details = scenario_data.get("details", "")
                     recommendation = scenario_data.get("recommendation", "")
                     evidence = scenario_data.get("evidence", [])
+                    ui_details = scenario_data.get("ui_details")
                     
                     # Truncate details and recommendation to 1000 characters
                     if len(details) > 1000:
                         details = details[:997] + "..."
                     if len(recommendation) > 1000:
                         recommendation = recommendation[:997] + "..."
+                    if isinstance(ui_details, str) and len(ui_details) > 4000:
+                        ui_details = ui_details[:3997] + "..."
                     
                     # Truncate evidence items if they're too long
                     truncated_evidence = []
@@ -323,6 +328,10 @@ class ComprehensiveAuditService:
                         else:
                             truncated_evidence.append(item)
                     
+                    element_metadata = scenario_data.get("element_metadata")
+                    if element_metadata is not None and not isinstance(element_metadata, dict):
+                        element_metadata = None
+                    
                     scenario = AnalyticsPresenceScenarioDB(
                         audit_id=audit.id,
                         scenario_id=scenario_data["scenario_id"],
@@ -330,7 +339,12 @@ class ComprehensiveAuditService:
                         status=scenario_data["status"],
                         evidence=truncated_evidence,
                         details=details,
-                        recommendation=recommendation
+                        recommendation=recommendation,
+                        source_url=scenario_data.get("source_url"),
+                        interaction_filter_key=scenario_data.get("interaction_filter_key"),
+                        category=scenario_data.get("category"),
+                        ui_details=ui_details if isinstance(ui_details, str) else None,
+                        element_metadata=element_metadata,
                     )
                     audit_db.add(scenario)
                 

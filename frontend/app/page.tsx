@@ -47,7 +47,7 @@ import { AuditDepthDialog } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
 import { AuditApiService } from "@/lib/audit-api";
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
-import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types";
+import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
 import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
 import {
@@ -201,6 +201,7 @@ export default function Dashboard() {
   const [currentActivity, setCurrentActivity] = useState("");
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
+  const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([]);
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [userRole, setUserRole] = useState("");
   const canAuditAnySiteUser = canAuditAnySite(userRole);
@@ -834,7 +835,12 @@ export default function Dashboard() {
 
   /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */
   const runDashboardPresenceAudit = useCallback(
-    async (depth: string, auditType?: string): Promise<boolean> => {
+    async (
+      depth: string,
+      auditType?: string,
+      interactionScope?: string[],
+      showInfrastructureIssues = true
+    ): Promise<boolean> => {
       if (!createdProject) {
         toast({
           title: "Error",
@@ -874,6 +880,12 @@ export default function Dashboard() {
           max_concurrent: 3,
           audit_depth: cleanDepth,
           audit_type: cleanAuditType,
+          ...(interactionScope && interactionScope.length > 0
+            ? {
+                interaction_scope: interactionScope,
+                show_infrastructure_issues: showInfrastructureIssues,
+              }
+            : {}),
         });
 
         toast({
@@ -888,11 +900,17 @@ export default function Dashboard() {
             projectId: createdProject.id,
             auditDepth: cleanDepth,
             auditType: String(cleanAuditType),
+            interactionScope,
+            showInfrastructureIssues,
           });
         }
 
         setTimeout(() => {
-          const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;
+          const scopeParam =
+            interactionScope && interactionScope.length > 0
+              ? `&interactionScope=${encodeURIComponent(interactionScope.join(","))}`
+              : "";
+          const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}${scopeParam}`;
           navigate(auditPageUrl);
         }, 500);
         return true;
@@ -922,10 +940,13 @@ export default function Dashboard() {
       return;
     }
 
-    const resolvedType = dashboardAuditDialogResolution.alignedReAuditType;
+    const resolvedType =
+      inferAuditTypeFromProjectTool({ project_analytics_tool: createdProject.analyticsTool }) ||
+      dashboardAuditDialogResolution.alignedReAuditType;
     setDetectedAuditType(resolvedType);
+
     if (!canAuditAnySiteUser) {
-      void runDashboardPresenceAudit("25", resolvedType);
+      void runDashboardPresenceAudit("25", resolvedType, diagnosisInteractionScope);
       return;
     }
     setShowAuditDepthDialog(true);
@@ -940,7 +961,10 @@ export default function Dashboard() {
       });
       return;
     }
-    setDetectedAuditType(dashboardAuditDialogResolution.alignedReAuditType);
+    setDetectedAuditType(
+      inferAuditTypeFromProjectTool({ project_analytics_tool: createdProject.analyticsTool }) ||
+        dashboardAuditDialogResolution.alignedReAuditType
+    );
     setShowUrlListAuditDialog(true);
   };
 
@@ -959,7 +983,8 @@ export default function Dashboard() {
   const handleUrlListAuditConfirm = async (
     urls: string[],
     selectedAuditType?: "adobe_launch" | "aep_websdk" | "gtm",
-    selectedAuditDepth?: "single" | "10" | "25" | "50" | "100" | "all" | "entire"
+    selectedAuditDepth?: "single" | "10" | "25" | "50" | "100" | "all" | "entire",
+    interactionScope?: string[]
   ) => {
     if (!createdProject) {
       toast({
@@ -979,8 +1004,19 @@ export default function Dashboard() {
       return;
     }
 
-    // Honor the dialog's selection when present; fall back to the auto-detected
-    // platform only when the dialog did not surface a choice.
+    const scope = (interactionScope && interactionScope.length > 0
+      ? interactionScope
+      : diagnosisInteractionScope
+    ).filter(Boolean)
+    if (scope.length === 0) {
+      toast({
+        title: "Select interactions",
+        description: "Choose at least one interaction type to diagnose before starting the audit.",
+        variant: "destructive",
+      });
+      return;
+    }
+
     const resolvedAuditType = selectedAuditType ?? detectedAuditType;
     const cleanAuditType =
       resolvedAuditType === "aep_websdk"
@@ -1005,6 +1041,8 @@ export default function Dashboard() {
         max_concurrent: 3,
         audit_depth: resolvedAuditDepth,
         audit_type: cleanAuditType,
+        interaction_scope: scope,
+        show_infrastructure_issues: true,
       });
 
       toast({
@@ -1019,11 +1057,14 @@ export default function Dashboard() {
           projectId: createdProject.id,
           auditDepth: resolvedAuditDepth,
           auditType: String(cleanAuditType),
+          interactionScope: scope,
         });
       }
 
       setTimeout(() => {
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(resolvedAuditDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`;
+        const scopeParam =
+          scope.length > 0 ? `&interactionScope=${encodeURIComponent(scope.join(","))}` : "";
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(resolvedAuditDepth)}&auditType=${encodeURIComponent(cleanAuditType)}${scopeParam}`;
         navigate(auditPageUrl);
       }, 500);
     } catch (error: any) {
@@ -1037,8 +1078,18 @@ export default function Dashboard() {
   };
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
-  const handleAuditDepthConfirm = async (depth: string, auditType?: string) => {
-    const ok = await runDashboardPresenceAudit(depth, auditType);
+  const handleAuditDepthConfirm = async (payload: {
+    depth: string
+    auditType: string
+    interactionScope: string[]
+    showInfrastructureIssues: boolean
+  }) => {
+    const ok = await runDashboardPresenceAudit(
+      payload.depth,
+      payload.auditType,
+      payload.interactionScope,
+      payload.showInfrastructureIssues
+    );
     if (ok) {
       setShowAuditDepthDialog(false);
     }
@@ -1139,6 +1190,11 @@ export default function Dashboard() {
         ...createdProject,
         analyticsTool: toolValue
       });
+
+      const alignedAuditType = inferAuditTypeFromProjectTool({ project_analytics_tool: toolValue });
+      if (alignedAuditType) {
+        setDetectedAuditType(alignedAuditType);
+      }
 
       setProjects(prevProjects =>
         prevProjects.map(p =>
@@ -1660,8 +1716,11 @@ export default function Dashboard() {
         onClose={() => setShowAuditDepthDialog(false)}
         onConfirm={handleAuditDepthConfirm}
         projectName={createdProject?.name}
+        projectId={createdProject?.id}
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
+        initialInteractionScope={diagnosisInteractionScope}
+        startStep={1}
       />
 
       <UrlListAuditDialog
@@ -1675,6 +1734,9 @@ export default function Dashboard() {
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
         manualEntryOnly={!canAuditAnySiteUser}
         allowAnyDomain={canAuditAnySiteUser}
+        projectId={createdProject?.id}
+        interactionScope={diagnosisInteractionScope}
+        onInteractionScopeChange={setDiagnosisInteractionScope}
       />
 
     </div>

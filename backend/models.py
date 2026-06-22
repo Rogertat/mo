@@ -768,6 +768,7 @@ class AuditScheduleDB(SQLModel, table=True):
     next_run_at: Optional[datetime] = Field(default=None, index=True)
     last_run_at: Optional[datetime] = Field(default=None)
     last_status: Optional[str] = Field(default=None, max_length=50)
+    interaction_scope: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
     is_active: bool = Field(default=True, index=True)
     created_date: datetime = Field(default_factory=utc_now, index=True)
     updated_date: Optional[datetime] = Field(default=None)
@@ -837,6 +838,9 @@ class AnalyticsPresenceAuditDB(SQLModel, table=True):
     evidence_summary: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     recommendations: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
     technical_details: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
+    interaction_scope: Optional[List[str]] = Field(default=None, sa_column=Column(JSON))
+    show_infrastructure_issues: bool = Field(default=True)
+    performance_metrics: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
@@ -865,6 +869,10 @@ class AnalyticsPresenceScenarioDB(SQLModel, table=True):
     details: Optional[str] = Field(default=None, max_length=1000)
     recommendation: Optional[str] = Field(default=None, max_length=1000)
     source_url: Optional[str] = Field(default=None, max_length=500)
+    interaction_filter_key: Optional[str] = Field(default=None, max_length=32, index=True)
+    category: Optional[str] = Field(default=None, max_length=128)
+    ui_details: Optional[str] = Field(default=None, sa_column=Column(Text))
+    element_metadata: Optional[Dict] = Field(default=None, sa_column=Column(JSON))
     created_date: datetime = Field(default_factory=utc_now)
     
     # Relationships
@@ -910,6 +918,52 @@ class HealInteractionMappingDB(SQLModel, table=True):
     mapping_kind: str = Field(max_length=64, index=True)
     source_key: str = Field(max_length=128, index=True)
     target_key: Optional[str] = Field(default=None, max_length=128)
+    canonical_trigger: Optional[str] = Field(default=None, max_length=64)
+    is_active: bool = Field(default=True, index=True)
+    sort_order: int = Field(default=0)
+    updated_at: datetime = Field(default_factory=utc_now, index=True)
+
+    class Config:
+        from_attributes = True
+
+
+class AuditInteractionFilterKeyDB(SQLModel, table=True):
+    """Master registry of interaction filter keys (14-type taxonomy)."""
+
+    __tablename__ = "audit_interaction_filter_keys"
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    key: str = Field(max_length=32, unique=True, index=True)
+    label: str = Field(max_length=128)
+    description: Optional[str] = Field(default=None, sa_column=Column(Text))
+    engine_gate: Optional[str] = Field(default=None, max_length=64)
+    is_active: bool = Field(default=True, index=True)
+    sort_order: int = Field(default=0)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+    class Config:
+        from_attributes = True
+
+
+class AuditInteractionFilterMappingDB(SQLModel, table=True):
+    """Resolver mappings from engine facts to interaction filter keys."""
+
+    __tablename__ = "audit_interaction_filter_mappings"
+    __table_args__ = (
+        UniqueConstraint(
+            "mapping_kind",
+            "source_key",
+            "target_key",
+            "canonical_trigger",
+            name="uq_audit_interaction_filter_mapping",
+        ),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    mapping_kind: str = Field(max_length=64, index=True)
+    source_key: str = Field(max_length=128, index=True)
+    target_key: Optional[str] = Field(default=None, max_length=32)
     canonical_trigger: Optional[str] = Field(default=None, max_length=64)
     is_active: bool = Field(default=True, index=True)
     sort_order: int = Field(default=0)

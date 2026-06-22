@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Upload, X, Plus, FileText } from "lucide-react"
+import { InteractionScopePicker } from "@/components/interaction-scope-picker"
 
 interface UrlListAuditDialogProps {
   readonly open: boolean
@@ -20,7 +21,8 @@ interface UrlListAuditDialogProps {
   readonly onConfirm: (
     urls: string[],
     auditType?: "adobe_launch" | "aep_websdk" | "gtm",
-    auditDepth?: "single" | "10" | "25" | "50" | "100" | "all"
+    auditDepth?: "single" | "10" | "25" | "50" | "100" | "all",
+    interactionScope?: string[]
   ) => void
   readonly baseUrl: string
   readonly maxUrls?: number
@@ -34,6 +36,11 @@ interface UrlListAuditDialogProps {
   readonly listContext?: "reaudit" | "initial"
   readonly manualEntryOnly?: boolean
   readonly allowAnyDomain?: boolean
+  readonly projectId?: number
+  readonly interactionScope?: string[]
+  readonly onInteractionScopeChange?: (scope: string[]) => void
+  /** When true, interaction scope is supplied by the parent (e.g. diagnostic dashboard). */
+  readonly hideInteractionPicker?: boolean
 }
 
 export function UrlListAuditDialog({
@@ -51,6 +58,10 @@ export function UrlListAuditDialog({
   listContext = "reaudit",
   manualEntryOnly = false,
   allowAnyDomain = false,
+  projectId,
+  interactionScope: interactionScopeProp,
+  onInteractionScopeChange,
+  hideInteractionPicker = false,
 }: UrlListAuditDialogProps) {
   const [urls, setUrls] = useState<string[]>([""])
   const [bulkMode, setBulkMode] = useState(false)
@@ -59,6 +70,9 @@ export function UrlListAuditDialog({
   const [currentPage, setCurrentPage] = useState(1)
   const [selectedAuditType, setSelectedAuditType] = useState<"adobe_launch" | "aep_websdk" | "gtm">(defaultAuditType)
   const [selectedAuditDepth, setSelectedAuditDepth] = useState<"single" | "10" | "25" | "50" | "100" | "all" | "manual_entry">("single")
+  const [localInteractionScope, setLocalInteractionScope] = useState<string[]>([])
+  const interactionScope = interactionScopeProp ?? localInteractionScope
+  const setInteractionScope = onInteractionScopeChange ?? setLocalInteractionScope
   const urlsPerPage = 8
   const resolvedAllowedAuditTypes = useMemo<Array<"adobe_launch" | "aep_websdk" | "gtm">>(() => {
     if (Array.isArray(allowedAuditTypes) && allowedAuditTypes.length > 0) {
@@ -97,7 +111,11 @@ export function UrlListAuditDialog({
         : resolvedAllowedAuditTypes[0] || "adobe_launch"
     )
     setSelectedAuditDepth(manualEntryOnly ? "manual_entry" : "single")
-  }, [open, maxUrls, initialUrls?.length, Array.isArray(initialUrls) ? initialUrls.join("|") : "", defaultAuditType, resolvedAllowedAuditTypes, manualEntryOnly])
+    setInteractionScope([])
+    if (onInteractionScopeChange) {
+      onInteractionScopeChange([])
+    }
+  }, [open, maxUrls, initialUrls?.length, Array.isArray(initialUrls) ? initialUrls.join("|") : "", defaultAuditType, resolvedAllowedAuditTypes, manualEntryOnly, onInteractionScopeChange])
 
   const totalPages = Math.max(1, Math.ceil(urls.length / urlsPerPage))
   const startIndex = (currentPage - 1) * urlsPerPage
@@ -212,6 +230,11 @@ export function UrlListAuditDialog({
     const validUrls = normalizeAndValidate(urls)
     if (!validUrls) return
 
+    if (interactionScope.length === 0) {
+      setErrorMessage("Select at least one interaction type to diagnose.")
+      return
+    }
+
     const auditDepthForApi: "single" | "10" | "25" | "50" | "100" | "all" =
       selectedAuditDepth === "manual_entry" ? "single" : selectedAuditDepth
 
@@ -227,9 +250,8 @@ export function UrlListAuditDialog({
     } else if (selectedAuditDepth === "100") {
       urlsToSubmit = validUrls.slice(0, 100)
     }
-    // all or manual_entry: keep full URL list; API still uses auditDepthForApi.
 
-    onConfirm(urlsToSubmit, selectedAuditType, auditDepthForApi)
+    onConfirm(urlsToSubmit, selectedAuditType, auditDepthForApi, interactionScope)
     handleClose()
   }
 
@@ -449,13 +471,25 @@ export function UrlListAuditDialog({
           {errorMessage && (
             <p className="text-sm text-red-600">{errorMessage}</p>
           )}
+
+          {!hideInteractionPicker ? (
+            <InteractionScopePicker
+              value={interactionScope}
+              onChange={setInteractionScope}
+              label="Interaction types to diagnose"
+            />
+          ) : null}
         </div>
 
         <DialogFooter>
           <Button variant="outline" onClick={handleClose}>
             Cancel
           </Button>
-          <Button onClick={handleConfirm} className="bg-green-600 hover:bg-green-700">
+          <Button
+            onClick={handleConfirm}
+            disabled={interactionScope.length === 0}
+            className="bg-green-600 hover:bg-green-700 disabled:opacity-50"
+          >
             {readOnlyList ? "Run Audit" : "Upload URLs & Audit"}
           </Button>
         </DialogFooter>

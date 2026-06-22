@@ -152,6 +152,7 @@ export async function runAuditAutoHealDeploy(
     scenarioIds?: string[]
     rows?: HealScenarioRow[]
     publishEnvironment?: AdobeLaunchEmbedEnvironment
+    originalAuditId?: number
   }
 ): Promise<{ implementationId: string; configId: number }> {
   await ensureHealInteractionMappingsLoaded()
@@ -204,6 +205,7 @@ export async function runAuditAutoHealDeploy(
           scoped_project_data: scopedProjectData,
           auto_verify: true,
           publish_environment: options?.publishEnvironment || "production",
+          original_audit_id: options?.originalAuditId,
         }),
       }
     )
@@ -361,6 +363,7 @@ export async function runAuditAutoHealDeploy(
           categories: auditCategories,
           deploy_all_goals: options?.deployAllGoals === true,
           row_keys: options?.rowKeys || [],
+          original_audit_id: options?.originalAuditId,
         }),
       }
     )
@@ -506,16 +509,90 @@ export async function rollbackAdobeAutoHealDeploy(
   return data
 }
 
+export async function computeAdobeHealImpact(input: {
+  originalAuditId: number
+  rowResults: Array<{
+    storage_key?: string
+    scenario_id: string
+    source_url?: string
+    url?: string
+    category?: string
+    verification_status?: string
+    after_status?: string
+  }>
+}): Promise<{
+  beforeHealthScore?: number
+  afterHealthScore?: number
+  scoreDelta?: number
+  beforeCategoryScores?: Record<string, number>
+  afterCategoryScores?: Record<string, number>
+  scenarioCount?: number
+} | null> {
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/adobe/heal-impact`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      original_audit_id: input.originalAuditId,
+      row_results: input.rowResults,
+    }),
+  })
+
+  const data = (await response.json().catch(() => ({}))) as {
+    detail?: string
+    before_health_score?: number
+    after_health_score?: number
+    score_delta?: number
+    before_category_scores?: Record<string, number>
+    after_category_scores?: Record<string, number>
+    scenario_count?: number
+  }
+
+  if (!response.ok) {
+    return null
+  }
+
+  if (
+    typeof data.before_health_score !== "number" ||
+    typeof data.after_health_score !== "number"
+  ) {
+    return null
+  }
+
+  return {
+    beforeHealthScore: data.before_health_score,
+    afterHealthScore: data.after_health_score,
+    scoreDelta:
+      typeof data.score_delta === "number"
+        ? data.score_delta
+        : data.after_health_score - data.before_health_score,
+    beforeCategoryScores: data.before_category_scores,
+    afterCategoryScores: data.after_category_scores,
+    scenarioCount: data.scenario_count,
+  }
+}
+
 export async function persistAdobeHealVerification(input: {
   projectId: number
   configId: number
   implementationId: string
+  originalAuditId?: number
   verificationAuditId?: number
   beforeHealthScore?: number
   afterHealthScore?: number
   scoreDelta?: number
+  beforeCategoryScores?: Record<string, number>
+  afterCategoryScores?: Record<string, number>
+  scenarioCount?: number
   rowResults: Array<Record<string, unknown>>
-}): Promise<void> {
+}): Promise<{
+  beforeHealthScore?: number
+  afterHealthScore?: number
+  scoreDelta?: number
+  beforeCategoryScores?: Record<string, number>
+  afterCategoryScores?: Record<string, number>
+  scenarioCount?: number
+  originalAuditUpdated?: boolean
+}> {
   const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/adobe/heal-verification`, {
     method: "POST",
     headers: getAuthRequestHeaders(),
@@ -523,16 +600,39 @@ export async function persistAdobeHealVerification(input: {
       project_id: input.projectId,
       config_id: input.configId,
       implementation_id: input.implementationId,
+      original_audit_id: input.originalAuditId,
       verification_audit_id: input.verificationAuditId,
       before_health_score: input.beforeHealthScore,
       after_health_score: input.afterHealthScore,
       score_delta: input.scoreDelta,
+      before_category_scores: input.beforeCategoryScores,
+      after_category_scores: input.afterCategoryScores,
+      scenario_count: input.scenarioCount,
       row_results: input.rowResults,
     }),
   })
 
-  const data = (await response.json().catch(() => ({}))) as { detail?: string }
+  const data = (await response.json().catch(() => ({}))) as {
+    detail?: string
+    before_health_score?: number
+    after_health_score?: number
+    score_delta?: number
+    before_category_scores?: Record<string, number>
+    after_category_scores?: Record<string, number>
+    scenario_count?: number
+    original_audit_updated?: boolean
+  }
   if (!response.ok) {
     throw new Error(data.detail || `Failed to persist Adobe heal verification: ${response.status}`)
+  }
+
+  return {
+    beforeHealthScore: data.before_health_score,
+    afterHealthScore: data.after_health_score,
+    scoreDelta: data.score_delta,
+    beforeCategoryScores: data.before_category_scores,
+    afterCategoryScores: data.after_category_scores,
+    scenarioCount: data.scenario_count,
+    originalAuditUpdated: data.original_audit_updated,
   }
 }

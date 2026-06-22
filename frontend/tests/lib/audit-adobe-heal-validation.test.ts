@@ -152,6 +152,35 @@ describe("audit-adobe-heal-validation", () => {
     expect(dataLayer?.message).toContain("auto-select industry KPI")
   })
 
+  it("passes form/button check when clicks were attempted but tracking did not fire", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [
+        {
+          scenario_id: "button_tracking_summary",
+          category: "Button Click Tracking",
+          status: "FAIL",
+          details:
+            "Button tracking analysis failed: no tracking calls fired for the attempted button/CTA interactions (12 attempts).",
+        },
+      ],
+      scenarioIds: ["button_tracking_summary"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const formButton = result.checks.find((c) => c.id === "form_button_data_missing")
+    expect(formButton?.passed).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
   it("flags when no form/button elements were found on page", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",
@@ -213,6 +242,77 @@ describe("audit-adobe-heal-validation", () => {
 
     const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
     expect(dataLayer?.passed).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
+  it("passes data layer check for click-to-phone when internalCampaign metrics are configured", () => {
+    const ctaMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Click-Through Rate (CTR)",
+      metricId: 27,
+      metricName: "Internal Campaign Click",
+      eventName: "internalcampaignClick",
+      dimensions: [
+        { name: "Internal Campaign CTA Text", datalayerPaths: ["internalCampaign.ctatext"] },
+      ],
+      eventPaths: ["internalCampaign.category"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [
+        {
+          scenario_id: "click_to_phone_tracking",
+          category: "Interaction Tracking Audit",
+          status: "FAIL",
+        },
+      ],
+      scenarioIds: ["click_to_phone_tracking"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [ctaMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
+  it("passes data layer check when industry goals can supplement saved Define Goals", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [
+        {
+          scenario_id: "button_tracking_summary",
+          category: "Button Click Tracking",
+          status: "FAIL",
+        },
+      ],
+      scenarioIds: ["button_tracking_summary"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [baseMetric],
+      goalsLoaded: true,
+      goalsConfigured: true,
+      goalsAutoSelectable: true,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+    expect(dataLayer?.message).toContain("industry KPI templates")
     expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
   })
 

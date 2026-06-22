@@ -2023,6 +2023,11 @@ def create_or_update_project_complete_details(
     try:
         # Prepare project data
         project_data = jsonable_encoder(project_details.dict())
+        from services.adobe_trigger_types import normalize_goals_missing_event_trigger_types
+
+        goals = project_data.get("goals")
+        if isinstance(goals, list):
+            normalize_goals_missing_event_trigger_types(goals)
         
         # Check for existing complete details
         statement = select(ProjectCompleteDetailsDB).where(
@@ -2034,6 +2039,9 @@ def create_or_update_project_complete_details(
             # Update existing record
             existing_details.project_title = project_details.project_title
             existing_details.project_data = project_data
+            from sqlalchemy.orm.attributes import flag_modified
+
+            flag_modified(existing_details, "project_data")
             existing_details.updated_date = datetime.now(timezone.utc)
             
             db.add(existing_details)

@@ -302,6 +302,7 @@ export function ScanResultStep({
   const implLabel = getImplementationLabel(scanResults)
   const detectedTools = getDetectedTools(scanResults)
   const needsSelection = detectedTools.count > 1 && !selectedTool
+  const canRunAudit = !needsSelection
 
   const handleToolSelect = async (toolValue: string) => {
     setSelectedTool(toolValue)
@@ -413,7 +414,8 @@ export function ScanResultStep({
                         <Button
                           type="button"
                           onClick={onRunAudit}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 sm:self-center"
+                          disabled={!canRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 sm:self-center disabled:opacity-50"
                         >
                           Run full audit
                         </Button>
@@ -445,7 +447,8 @@ export function ScanResultStep({
                       <Button
                         type="button"
                         onClick={onRunAudit}
-                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0"
+                        disabled={!canRunAudit}
+                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors flex-shrink-0 disabled:opacity-50"
                       >
                         Run Audit of any 25 url
                       </Button>
@@ -484,7 +487,8 @@ export function ScanResultStep({
                             e.stopPropagation()
                             onRunAudit()
                           }}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                          disabled={!canRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full disabled:opacity-50"
                         >
                           Run full audit
                         </Button>
@@ -530,7 +534,8 @@ export function ScanResultStep({
                           onRunAudit()
                         }}
                         type="button"
-                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                        disabled={!canRunAudit}
+                        className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full disabled:opacity-50"
                       >
                         Run Audit of any 25 url
                       </Button>
@@ -545,7 +550,8 @@ export function ScanResultStep({
                       <div className="flex flex-col flex-1 gap-4">
                         <Button
                           onClick={onUrlListAudit}
-                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full"
+                          disabled={!canRunAudit}
+                          className="bg-[#22c55e] hover:bg-[#16a34a] text-white font-medium px-4 py-1.5 h-9 text-[13px] rounded-lg shadow-sm transition-colors w-full disabled:opacity-50"
                         >
                           Choose and run Specific 25 URLs
                         </Button>

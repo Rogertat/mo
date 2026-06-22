@@ -28,7 +28,6 @@ import { Calendar, Filter, Search, X } from "lucide-react"
 type AuditResultsFiltersPanelProps = {
   filters: AuditResultsRowFilters
   onChange: (next: AuditResultsRowFilters) => void
-  interactionTypes: string[]
   issueTypes: string[]
   healUsers: string[]
   summary: {
@@ -114,7 +113,6 @@ function getDateRangeLabel(healFrom: string, healTo: string): string {
 export function AuditResultsFiltersPanel({
   filters,
   onChange,
-  interactionTypes,
   issueTypes,
   healUsers,
   summary,
@@ -339,27 +337,7 @@ export function AuditResultsFiltersPanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5">
-        <div className="space-y-1">
-          <label className="text-xs font-medium text-gray-900">Interaction type</label>
-          <Select
-            value={filters.interactionType}
-            onValueChange={(value) => update({ interactionType: value })}
-          >
-            <SelectTrigger className="h-9 bg-white text-sm">
-              <SelectValue placeholder="All interaction types" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All interaction types</SelectItem>
-              {interactionTypes.map((type) => (
-                <SelectItem key={type} value={type}>
-                  {type}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </div>
-
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <div className="space-y-1">
           <label className="text-xs font-medium text-gray-900">Heal status</label>
           <Select

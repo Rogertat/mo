@@ -1,6 +1,8 @@
 import {
   collectMetricDataLayerPaths,
+  listAdobeDeployReadyGoalMetrics,
   listHealReadyGoalMetrics,
+  metricHasAdobeDeployContract,
   metricHasHealableDataLayerContract,
 } from "@/lib/define-goals-contract"
 import {
@@ -144,6 +146,28 @@ function checkLaunchScriptInstalled(
   }
 }
 
+function listDeployReadyMetricsForHeal(
+  goalMetrics: GoalMetricSpec[],
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): GoalMetricSpec[] {
+  if (healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)) {
+    return listAdobeDeployReadyGoalMetrics(goalMetrics)
+  }
+  return listHealReadyGoalMetrics(goalMetrics)
+}
+
+function metricMeetsHealContract(
+  metric: GoalMetricSpec,
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): boolean {
+  if (healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)) {
+    return metricHasAdobeDeployContract(metric)
+  }
+  return metricHasHealableDataLayerContract(metric)
+}
+
 function scopeMetricsForHealSelection(
   goalMetrics: GoalMetricSpec[],
   rows: AdobeHealValidationRow[],
@@ -237,19 +261,30 @@ function checkDataLayerValuesDefined(
     }
   }
 
-  const healReadyMetrics = listHealReadyGoalMetrics(goalMetrics)
-  if (healReadyMetrics.length === 0) {
+  const deployReadyMetrics = listDeployReadyMetricsForHeal(goalMetrics, rows, scenarioIds)
+  if (deployReadyMetrics.length === 0) {
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
       passed: false,
       message:
-        "Define Goals are saved but no metrics include both a datalayer_event_name and at least one data layer path. Complete those fields for interaction KPIs you want to heal.",
+        requiresSiteDataLayerPush
+          ? "Define Goals are saved but no metrics include a datalayer_event_name for the selected Adobe Launch fixes. Complete Define Goals for the interaction KPIs you want to heal."
+          : "Define Goals are saved but no metrics include both a datalayer_event_name and at least one data layer path. Complete those fields for interaction KPIs you want to heal.",
     }
   }
 
-  const metricsToCheck = scopeMetricsForHealSelection(healReadyMetrics, rows, scenarioIds)
+  const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
   if (metricsToCheck.length === 0) {
+    if (goalsAutoSelectable) {
+      return {
+        id: "data_layer_values_missing",
+        label: "Required data layer values (Define Goals)",
+        passed: true,
+        message:
+          "Saved Define Goals do not include metrics for the selected scenarios. Auto Heal will use industry KPI templates (for example Internal Campaign Click) when you proceed.",
+      }
+    }
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
@@ -259,7 +294,9 @@ function checkDataLayerValuesDefined(
     }
   }
 
-  const missingContract = metricsToCheck.filter((metric) => !metricHasHealableDataLayerContract(metric))
+  const missingContract = metricsToCheck.filter(
+    (metric) => !metricMeetsHealContract(metric, rows, scenarioIds)
+  )
   if (missingContract.length > 0) {
     const sample = missingContract
       .slice(0, 3)
@@ -269,9 +306,23 @@ function checkDataLayerValuesDefined(
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
       passed: false,
-      message: `Required data layer values are incomplete in Define Goals for: ${sample}${
-        missingContract.length > 3 ? ", …" : ""
-      }. Each heal metric needs datalayer_event_name and at least one data layer path.`,
+      message: requiresSiteDataLayerPush
+        ? `Define Goals metrics are incomplete for Adobe Launch fixes: ${sample}${
+            missingContract.length > 3 ? ", …" : ""
+          }. Each selected metric needs a datalayer_event_name. Site data layer pushes are optional.`
+        : `Required data layer values are incomplete in Define Goals for: ${sample}${
+            missingContract.length > 3 ? ", …" : ""
+          }. Each heal metric needs datalayer_event_name and at least one data layer path.`,
+    }
+  }
+
+  if (requiresSiteDataLayerPush) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: true,
+      message:
+        "Adobe Launch metrics are configured. Auto Heal will deploy tracking rules on the Adobe side; site data layer pushes are optional for verification.",
     }
   }
 
@@ -299,13 +350,36 @@ function checkDataLayerValuesDefined(
   }
 }
 
+function detailsIndicateZeroInteractionAttempts(row: AdobeHealValidationRow): boolean {
+  const blob = [row.details, row.recommendation, ...(row.evidence || [])]
+    .filter(Boolean)
+    .join(" ")
+    .toLowerCase()
+
+  if (!blob) return false
+
+  // CTA engine: clicks were attempted but no tracking fired — Launch heal can still help.
+  if (/\b([1-9]\d*)\s+attempts?\b/.test(blob)) return false
+
+  if (/\b0\s+attempts?\b/.test(blob)) return true
+  if (/no button click interactions could be executed/.test(blob)) return true
+  if (/produced zero iterations/.test(blob)) return true
+
+  return false
+}
+
 function rowIndicatesMissingOnPageElements(row: AdobeHealValidationRow): boolean {
   const scenarioId = String(row.scenario_id || "").trim()
   if (!MISSING_ON_PAGE_INTERACTION_SCENARIO_IDS.has(scenarioId)) {
     return false
   }
   const status = normalizeStatus(row.status)
-  return status === "FAIL" || status === "WARN" || status === "ORPHAN"
+  if (status !== "FAIL" && status !== "WARN" && status !== "ORPHAN") {
+    return false
+  }
+  // Only block when audit confirms no clickable elements were found (0 attempts),
+  // not when buttons were clicked but tracking did not fire.
+  return detailsIndicateZeroInteractionAttempts(row)
 }
 
 function checkFormButtonDataOnPage(rows: AdobeHealValidationRow[]): AdobeHealValidationCheck {

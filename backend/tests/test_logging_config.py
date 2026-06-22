@@ -1,0 +1,105 @@
+import logging
+import os
+import shutil
+import tempfile
+from pathlib import Path
+from unittest.mock import patch
+
+import pytest
+
+import logging_config
+
+
+@pytest.fixture(autouse=True)
+def reset_logging_state():
+    """Reset logging between tests."""
+    root = logging.getLogger()
+    for handler in root.handlers[:]:
+        root.removeHandler(handler)
+        handler.close()
+    logging.disable(logging.NOTSET)
+    logging_config._current_run_log_path = None
+    yield
+    for handler in root.handlers[:]:
+        root.removeHandler(handler)
+        handler.close()
+    logging.disable(logging.NOTSET)
+    logging_config._current_run_log_path = None
+
+
+@pytest.fixture
+def temp_logs_dir(monkeypatch):
+    temp_dir = Path(tempfile.mkdtemp())
+    monkeypatch.chdir(temp_dir)
+    yield temp_dir
+    shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+def test_is_logs_enabled_defaults_to_false(monkeypatch):
+    monkeypatch.delenv("ENABLE_LOGS", raising=False)
+    assert logging_config.is_logs_enabled() is False
+
+
+@pytest.mark.parametrize("value", ["true", "True", "1", "yes", "YES"])
+def test_is_logs_enabled_truthy_values(monkeypatch, value):
+    monkeypatch.setenv("ENABLE_LOGS", value)
+    assert logging_config.is_logs_enabled() is True
+
+
+def test_logs_disabled_produces_no_output(temp_logs_dir, monkeypatch, capsys):
+    monkeypatch.setenv("ENABLE_LOGS", "false")
+    logging_config.setup_application_logging()
+
+    logger = logging.getLogger("autotag_main")
+    logger.info("Found 1 KPI categories in goal 1")
+
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err == ""
+    assert logging_config.get_current_run_log_path() is None
+    assert list((temp_logs_dir / "main").glob("application_*.log")) == []
+
+
+def test_logs_enabled_writes_console_and_file(temp_logs_dir, monkeypatch, capsys):
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+    logging_config.setup_application_logging()
+
+    logger = logging.getLogger("autotag_main")
+    message = "Found 1 KPI categories in goal 1"
+    logger.info(message)
+
+    captured = capsys.readouterr()
+    combined = captured.out + captured.err
+    assert "autotag_main" in combined
+    assert message in combined
+
+    log_path = logging_config.get_current_run_log_path()
+    assert log_path is not None
+    assert log_path.parent.name == "main"
+    assert log_path.exists()
+    content = log_path.read_text(encoding="utf-8")
+    assert "autotag_main" in content
+    assert message in content
+    assert " - INFO - " in content
+
+
+def test_each_startup_creates_new_log_file(temp_logs_dir, monkeypatch):
+    monkeypatch.setenv("ENABLE_LOGS", "true")
+
+    logging_config.setup_application_logging()
+    first_path = logging_config.get_current_run_log_path()
+    logging.getLogger("test").info("first run")
+
+    for handler in logging.getLogger().handlers[:]:
+        logging.getLogger().removeHandler(handler)
+        handler.close()
+
+    with patch("logging_config.datetime") as mock_dt:
+        mock_dt.now.return_value.strftime.return_value = "20260618_999999"
+        logging_config.setup_application_logging()
+        second_path = logging_config.get_current_run_log_path()
+
+    assert first_path != second_path
+    assert first_path.parent.name == "main"
+    assert first_path.name.startswith("application_")
+    assert second_path.name == "application_20260618_999999.log"

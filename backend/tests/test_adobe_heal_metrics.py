@@ -1,6 +1,7 @@
 from services.adobe_heal_metrics import (
     count_deployable_rules,
     count_heal_ready_rules,
+    find_matching_metric_for_row,
     heal_row_matches_metric,
     list_metric_specs_from_goals,
     prune_goals_to_selection_keys,
@@ -165,6 +166,53 @@ def test_validate_heal_deploy_rejects_dimensions_without_metric_events():
     message = validate_heal_deploy_project_data(only_dimensions, heal_context)
     assert message is not None
     assert "Data elements alone" in message
+
+
+def test_find_matching_metric_for_beacon_infrastructure_prefers_page_pageload():
+    goals = [
+        {
+            "goal_name": "Conversion",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Form",
+                    "kpis": [
+                        {
+                            "kpi_name": "Conversion Rate",
+                            "metrics": [
+                                {
+                                    "metric_id": 1,
+                                    "metric_name": "Form Load",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "formLoad",
+                                            "datalayer_path": ["form.name"],
+                                            "event_trigger_type": "Pageload",
+                                        }
+                                    ],
+                                },
+                                {
+                                    "metric_id": 99,
+                                    "metric_name": "Page View",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "pageLoad",
+                                            "datalayer_path": ["page.pageType"],
+                                            "event_trigger_type": "Pageload",
+                                        }
+                                    ],
+                                },
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    specs = list_metric_specs_from_goals(goals)
+    row = {"scenario_id": "adobe_analytics_beacons", "category": "Tag Presence Audit"}
+    matched = find_matching_metric_for_row(specs, row)
+    assert matched is not None
+    assert matched["metric_name"] == "Page View"
 
 
 def test_prune_goals_to_selection_keys_by_metric_name():

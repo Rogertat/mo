@@ -43,7 +43,8 @@ export function buildHealRowsForRuntimeProof(
 
 export function combineVerificationWithProofStatus(
   auditStatus: HealVerificationStatus,
-  proofStatus: HealVerificationStatus
+  proofStatus: HealVerificationStatus,
+  proofLayers?: AnalyticsProofLayers
 ): HealVerificationStatus {
   const rank: Record<HealVerificationStatus, number> = {
     pending: -1,
@@ -53,6 +54,17 @@ export function combineVerificationWithProofStatus(
   }
   const audit = auditStatus in rank ? auditStatus : "partial"
   const proof = proofStatus in rank ? proofStatus : "failed"
+
+  // Re-audit PASS is authoritative when Adobe beacons fired but the site has no data layer.
+  if (
+    audit === "verified" &&
+    proof === "partial" &&
+    proofLayers?.network_beacon &&
+    proofLayers?.data_layer_runtime !== true
+  ) {
+    return "verified"
+  }
+
   if (rank[proof] < rank[audit]) {
     return proof
   }
@@ -80,7 +92,8 @@ export function mergeAnalyticsProofIntoVerificationResults(
       ...result,
       verificationStatus: combineVerificationWithProofStatus(
         result.verificationStatus,
-        proofStatus
+        proofStatus,
+        proof.layers
       ),
       analyticsProof: proof.layers,
       proofErrors: proof.errors,

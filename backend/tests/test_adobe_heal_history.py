@@ -33,9 +33,13 @@ def test_update_adobe_heal_verification_stores_score_delta():
         "adobe_impl_1",
         {
             "verified_at": "2026-06-12T12:00:00Z",
+            "original_audit_id": 42,
             "before_health_score": 52,
             "after_health_score": 71,
             "score_delta": 19,
+            "before_category_scores": {"Form & Engagement Tracking Audit": 40},
+            "after_category_scores": {"Form & Engagement Tracking Audit": 58},
+            "scenario_count": 12,
             "row_results": [],
         },
     )
@@ -43,6 +47,9 @@ def test_update_adobe_heal_verification_stores_score_delta():
     verification = schema["adobe_heal_history"][0]["heal_manifest"]["verification"]
     assert verification["score_delta"] == 19
     assert verification["after_health_score"] == 71
+    assert verification["original_audit_id"] == 42
+    assert verification["before_category_scores"]["Form & Engagement Tracking Audit"] == 40
+    assert verification["scenario_count"] == 12
 
 
 def test_mark_adobe_manifest_rolled_back():

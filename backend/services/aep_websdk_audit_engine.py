@@ -386,13 +386,36 @@ class AepWebSdkAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
 
-            # Run interaction analyses (reuse existing engines with AEP support)
-            cta_results = await self._run_cta_tracking_analysis(url)
-            form_results = await self._run_form_tracking_analysis(url)
-            scroll_results = await self._run_scroll_depth_analysis(url)
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            from services.audit_interaction_scope import (
+                filter_out_of_scope_interaction_scenarios,
+                form_tracking_enabled,
+                full_cta_tracking_enabled,
+                infrastructure_enabled,
+                scroll_depth_enabled,
+            )
+            from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
+
+            run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
+
+            cta_results = (
+                await self._run_cta_tracking_analysis(url)
+                if full_cta_tracking_enabled(scope_runner, audit_logger)
+                else None
+            )
+            form_results = (
+                await self._run_form_tracking_analysis(url)
+                if form_tracking_enabled(scope_runner, audit_logger)
+                else None
+            )
+            scroll_results = (
+                await self._run_scroll_depth_analysis(url)
+                if scroll_depth_enabled(scope_runner, audit_logger)
+                else None
+            )
 
             page404_results = None
-            if base_url:
+            if run_infrastructure and base_url:
                 normalized_current = url.replace("https://", "").replace("http://", "").rstrip("/")
                 normalized_base = base_url.replace("https://", "").replace("http://", "").rstrip("/")
                 if normalized_current == normalized_base:
@@ -403,6 +426,8 @@ class AepWebSdkAuditEngine:
             scenario_results = self._generate_aep_scenario_results(
                 detection_results, cta_results, form_results, scroll_results
             )
+            if not run_infrastructure:
+                scenario_results = filter_out_infrastructure_scenarios(scenario_results)
 
             if cta_results:
                 ui_cta_scenarios = [
@@ -418,6 +443,11 @@ class AepWebSdkAuditEngine:
 
             if page404_results:
                 scenario_results.append(page404_results)
+
+            scenario_results = filter_out_of_scope_interaction_scenarios(
+                scenario_results,
+                scope_runner,
+            )
 
             total_scenarios = len(scenario_results)
             passed_scenarios = len([s for s in scenario_results if s.get("status") == "PASS"])
@@ -1019,7 +1049,13 @@ class AepWebSdkAuditEngine:
             except Exception:
                 pass
             try:
-                internal_search_attempted = await _try_internal_search(self.page)  # type: ignore[misc]
+                from services.audit_interaction_scope import internal_search_enabled
+
+                scope_runner = getattr(self, "interaction_scope_runner", None)
+                if internal_search_enabled(scope_runner, self.audit_logger):
+                    internal_search_attempted = await _try_internal_search(self.page)  # type: ignore[misc]
+                else:
+                    internal_search_attempted = False
             except Exception:
                 internal_search_attempted = False
 

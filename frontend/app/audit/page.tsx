@@ -78,6 +78,13 @@ export default function AuditPage() {
   const [reAuditType, setReAuditType] = useState<AuditType>("adobe_launch")
   const [reAuditAllowedTypes, setReAuditAllowedTypes] = useState<AuditType[]>(["adobe_launch"])
   const [urlListDialogContext, setUrlListDialogContext] = useState<"reaudit" | "initial">("reaudit")
+  const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>(() => {
+    const fromUrl = searchParams.get("interactionScope")
+    if (fromUrl) {
+      return fromUrl.split(",").map((v) => v.trim()).filter(Boolean)
+    }
+    return readActiveAuditSession()?.interactionScope || []
+  })
   const [showLauncherDialog, setShowLauncherDialog] = useState(false)
   const [launcherDetection, setLauncherDetection] = useState<{ adobe: boolean; gtm: boolean; error?: string } | null>(null)
   const [detectingLauncher, setDetectingLauncher] = useState(false)
@@ -531,14 +538,8 @@ export default function AuditPage() {
           setReAuditAllowedTypes(resolvedAllowedTypes)
         }
 
-        const startUrl = normalizeProjectProductionUrl(project)
-        if (startUrl) {
-          setReAuditUrls([startUrl])
-          setUrlListDialogContext("initial")
-          setShowUrlListDialog(true)
-        } else {
-          setShowDepthDialog(true)
-        }
+        // Same Configure diagnosis wizard as the diagnostic flow (platform → interactions → depth).
+        setShowDepthDialog(true)
         return
       }
     }
@@ -562,14 +563,7 @@ export default function AuditPage() {
     })
     setReAuditType(alignedReAuditType)
     setReAuditAllowedTypes(resolvedAllowedTypes)
-    const startUrl = normalizeProjectProductionUrl(project)
-    if (startUrl) {
-      setReAuditUrls([startUrl])
-      setUrlListDialogContext("initial")
-      setShowUrlListDialog(true)
-    } else {
-      setShowDepthDialog(true)
-    }
+    setShowDepthDialog(true)
   }
 
   const getAuditTypeLabel = (auditType: AuditType): string => {
@@ -578,7 +572,12 @@ export default function AuditPage() {
     return "Adobe Launch"
   }
 
-  const doRunAudit = async (depth: string, auditType: AuditType) => {
+  const doRunAudit = async (
+    depth: string,
+    auditType: AuditType,
+    interactionScope?: string[],
+    showInfrastructureIssues = true
+  ) => {
     if (!selectedProject) return
 
     try {
@@ -596,6 +595,8 @@ export default function AuditPage() {
         max_concurrent: 3,
         audit_depth: cleanDepth,
         audit_type: cleanAuditType,
+        interaction_scope: interactionScope && interactionScope.length > 0 ? interactionScope : undefined,
+        show_infrastructure_issues: showInfrastructureIssues,
       })
 
       if (result.audit_id) {
@@ -613,6 +614,8 @@ export default function AuditPage() {
           projectId: selectedProject.id,
           auditDepth: cleanDepth,
           auditType: String(auditType),
+          interactionScope,
+          showInfrastructureIssues,
         })
       }
       
@@ -627,7 +630,10 @@ export default function AuditPage() {
         `&auditId=${result.audit_id ?? ''}` +
         `&auditSessionId=${result.audit_session_id ?? ''}` +
         `&auditDepth=${encodeURIComponent(cleanDepth)}` +
-        `&auditType=${encodeURIComponent(auditType)}`
+        `&auditType=${encodeURIComponent(auditType)}` +
+        (interactionScope && interactionScope.length > 0
+          ? `&interactionScope=${encodeURIComponent(interactionScope.join(","))}`
+          : "")
       navigate(auditPageUrl)
     } catch (err) {
       console.error("Error running audit:", err)
@@ -638,7 +644,9 @@ export default function AuditPage() {
   const doRunUrlListAudit = async (
     urls: string[],
     auditType: AuditType,
-    auditDepth: "single" | "10" | "25" | "50" | "100" | "all" | "entire" = "single"
+    auditDepth: "single" | "10" | "25" | "50" | "100" | "all" | "entire" = "single",
+    interactionScope?: string[],
+    showInfrastructureIssues = true
   ) => {
     if (!selectedProject || urls.length === 0) return
     try {
@@ -653,6 +661,8 @@ export default function AuditPage() {
         max_concurrent: 3,
         audit_depth: cleanAuditDepth,
         audit_type: cleanAuditType,
+        interaction_scope: interactionScope && interactionScope.length > 0 ? interactionScope : undefined,
+        show_infrastructure_issues: showInfrastructureIssues,
       })
 
       if (result.audit_id) setCurrentAuditId(result.audit_id)
@@ -666,6 +676,8 @@ export default function AuditPage() {
           projectId: selectedProject.id,
           auditDepth: cleanAuditDepth,
           auditType: String(auditType),
+          interactionScope,
+          showInfrastructureIssues,
         })
       }
 
@@ -679,7 +691,10 @@ export default function AuditPage() {
         `&auditSessionId=${result.audit_session_id ?? ""}` +
         `&auditDepth=${encodeURIComponent(cleanAuditDepth)}` +
         `&auditType=${encodeURIComponent(auditType)}` +
-        `&manualUrlCount=${encodeURIComponent(String(urls.length))}`
+        `&manualUrlCount=${encodeURIComponent(String(urls.length))}` +
+        (interactionScope && interactionScope.length > 0
+          ? `&interactionScope=${encodeURIComponent(interactionScope.join(","))}`
+          : "")
       navigate(auditPageUrl)
     } catch (err) {
       console.error("Error running URL-list re-audit:", err)
@@ -687,53 +702,33 @@ export default function AuditPage() {
     }
   }
 
-  const handleDepthConfirm = async (depth: string, dialogAuditType?: string) => {
+  const handleDepthConfirm = async (payload: {
+    depth: string
+    auditType: string
+    interactionScope: string[]
+    showInfrastructureIssues: boolean
+  }) => {
     if (!selectedProject) return
-    setAuditDepth(depth)
+    setAuditDepth(payload.depth)
     setShowDepthDialog(false)
 
-    const cleanDepth = String(depth).trim()
+    const cleanDepth = String(payload.depth).trim()
+    const auditType = payload.auditType as AuditType
 
-    // If user explicitly chose an audit type in the depth dialog (re-audit path),
-    // honour that choice and skip launcher detection entirely.
-    if (dialogAuditType) {
-      const auditType = dialogAuditType as AuditType
-      await doRunAudit(cleanDepth, auditType)
-      return
-    }
-
-    const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
-    setPendingDepth(cleanDepth)
-    setShowLauncherDialog(true)
-    setDetectingLauncher(true)
-    setLauncherDetection(null)
-    try {
-      const detected = await AuditApiService.detectLaunchers(auditUrl)
-      setLauncherDetection({
-        adobe: !!detected.adobe,
-        gtm: !!detected.gtm,
-        error: detected.error ?? undefined,
-      })
-      const both = detected.adobe && detected.gtm
-      const oneOnly = detected.adobe !== detected.gtm
-      if (oneOnly) {
-        const auditType: AuditType = detected.adobe ? "adobe_launch" : "gtm"
-        await doRunAudit(cleanDepth, auditType)
-        setShowLauncherDialog(false)
-        setPendingDepth(null)
-      }
-    } catch (err) {
-      console.error("Launcher detection failed:", err)
-      setLauncherDetection({ adobe: false, gtm: false, error: "Detection failed. You can still choose an audit type." })
-    } finally {
-      setDetectingLauncher(false)
-    }
+    await doRunAudit(
+      cleanDepth,
+      auditType,
+      payload.interactionScope,
+      payload.showInfrastructureIssues
+    )
+    setDiagnosisInteractionScope(payload.interactionScope)
   }
 
   const handleLauncherConfirm = (auditType: AuditType) => {
-    if (pendingDepth) {
-      doRunAudit(pendingDepth, auditType)
-    }
+    setReAuditType(auditType)
+    setChosenAuditType(auditType)
+    setShowLauncherDialog(false)
+    setShowDepthDialog(true)
   }
 
   const handleBackToDashboard = () => {
@@ -926,10 +921,13 @@ export default function AuditPage() {
       <AuditDepthDialog
         open={showDepthDialog}
         onClose={() => setShowDepthDialog(false)}
-        onConfirm={(depth, auditType) => handleDepthConfirm(depth, auditType)}
+        onConfirm={handleDepthConfirm}
         projectName={selectedProject?.title || selectedProject?.project_name}
+        projectId={selectedProject?.id}
         defaultAuditType={reAuditType}
         allowedAuditTypes={reAuditAllowedTypes}
+        initialInteractionScope={diagnosisInteractionScope}
+        startStep={1}
       />
 
       <UrlListAuditDialog
@@ -939,10 +937,18 @@ export default function AuditPage() {
           setReAuditUrls([])
           setUrlListDialogContext("reaudit")
         }}
-        onConfirm={(urls, selectedType, selectedDepth) => {
+        onConfirm={(urls, selectedType, selectedDepth, interactionScope) => {
           setShowUrlListDialog(false)
           setUrlListDialogContext("reaudit")
-          doRunUrlListAudit(urls, selectedType || reAuditType, selectedDepth || "single")
+          if (interactionScope?.length) {
+            setDiagnosisInteractionScope(interactionScope)
+          }
+          doRunUrlListAudit(
+            urls,
+            selectedType || reAuditType,
+            selectedDepth || "single",
+            interactionScope
+          )
         }}
         baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || "https://example.com"}
         maxUrls={100}
@@ -954,6 +960,9 @@ export default function AuditPage() {
         allowedAuditTypes={reAuditAllowedTypes}
         listContext={urlListDialogContext}
         allowAnyDomain={canAuditAnySiteUser}
+        projectId={selectedProject?.id}
+        interactionScope={diagnosisInteractionScope}
+        onInteractionScopeChange={setDiagnosisInteractionScope}
       />
 
       <LauncherChoiceDialog

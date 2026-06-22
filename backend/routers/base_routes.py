@@ -3984,6 +3984,25 @@ async def run_analytics_presence_audit(
 
     normalized_url = ensure_https_www(request.url)
 
+    interaction_scope: Optional[List[str]] = None
+    raw_scope = getattr(request, "interaction_scope", None)
+    if raw_scope is not None:
+        if len(raw_scope) == 0:
+            raise HTTPException(
+                status_code=422,
+                detail="interaction_scope must include at least one interaction type",
+            )
+        try:
+            from services.audit_interaction_scope import validate_interaction_scope_keys
+
+            interaction_scope = validate_interaction_scope_keys(raw_scope, db)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    show_infrastructure_issues = bool(
+        getattr(request, "show_infrastructure_issues", True)
+    )
+
     try:
         logger.info("=" * 60)
         # Generate session ID immediately
@@ -4014,6 +4033,8 @@ async def run_analytics_presence_audit(
             "audit_type": audit_type_for_record,
             "multi_url_analysis": len(normalized_requested_urls) > 1,
             "audit_depth_requested": getattr(request, "audit_depth", "single") or "single",
+            "interaction_scope": interaction_scope,
+            "show_infrastructure_issues": show_infrastructure_issues,
         }
 
         # Create audit record immediately in database
@@ -4030,6 +4051,8 @@ async def run_analytics_presence_audit(
             warning_scenarios=0,
             recommendations=["Audit in progress..."],
             technical_details=initial_technical_details,
+            interaction_scope=interaction_scope,
+            show_infrastructure_issues=show_infrastructure_issues,
         )
         db.add(audit_record)
         db.commit()
@@ -4072,6 +4095,8 @@ async def run_analytics_presence_audit(
             audit_record.id,
             getattr(current_user, "id", None),
             getattr(current_user, "email", None),
+            interaction_scope,
+            show_infrastructure_issues,
         )
         
         return response
@@ -4085,6 +4110,8 @@ def _run_audit_in_thread(
     audit_id: int,
     actor_user_id: Optional[int] = None,
     actor_email: Optional[str] = None,
+    interaction_scope: Optional[List[str]] = None,
+    show_infrastructure_issues: bool = True,
 ):
     """
     Run the full audit in a dedicated thread with its own event loop.
@@ -4104,6 +4131,8 @@ def _run_audit_in_thread(
                 audit_id,
                 actor_user_id=actor_user_id,
                 actor_email=actor_email,
+                interaction_scope=interaction_scope,
+                show_infrastructure_issues=show_infrastructure_issues,
             )
         )
     finally:
@@ -4121,6 +4150,8 @@ async def run_audit_background(
     *,
     actor_user_id: Optional[int] = None,
     actor_email: Optional[str] = None,
+    interaction_scope: Optional[List[str]] = None,
+    show_infrastructure_issues: bool = True,
 ):
     """Run the actual audit in the background"""
     try:
@@ -4157,6 +4188,8 @@ async def run_audit_background(
             audit_session_id=audit_session_id,
             audit_id=audit_id,
             audit_type=audit_type_val,
+            interaction_scope=interaction_scope,
+            show_infrastructure_issues=show_infrastructure_issues,
         )
 
         logger.info(f"Background audit completed successfully for session: {audit_session_id}")
@@ -4553,22 +4586,40 @@ def get_analytics_presence_audit(audit_session_id: str, db: Session = Depends(ge
     if audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
     
-    # Convert to response model - normalize recommendations like the ID endpoint does
+    return _analytics_presence_audit_response(db, audit)
+
+def _analytics_presence_audit_response(
+    db: Session,
+    audit,
+) -> AnalyticsPresenceAudit:
+    """Build API audit payload with PRD weighted scores derived from scenario rows."""
+    from sqlmodel import select
+    from models import AnalyticsPresenceScenarioDB
+    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+
+    scenario_rows = list(
+        db.exec(
+            select(AnalyticsPresenceScenarioDB).where(
+                AnalyticsPresenceScenarioDB.audit_id == audit.id
+            )
+        ).all()
+    )
+    snapshot = build_weighted_audit_snapshot(audit, scenario_rows)
     return AnalyticsPresenceAudit(
         id=audit.id,
         project_id=audit.project_id,
         url=audit.url,
         audit_session_id=audit.audit_session_id,
-        overall_status=audit.overall_status,
-        health_score=audit.health_score,
-        total_scenarios=audit.total_scenarios,
-        passed_scenarios=audit.passed_scenarios,
-        failed_scenarios=audit.failed_scenarios,
-        warning_scenarios=audit.warning_scenarios,
-        evidence_summary=audit.evidence_summary or {},
-        recommendations=audit.recommendations or [],  # Normalize: ensure it's always an array
-        technical_details=audit.technical_details or {},
-        created_date=audit.created_date.isoformat()
+        overall_status=snapshot["overall_status"],
+        health_score=snapshot["health_score"],
+        total_scenarios=snapshot["total_scenarios"],
+        passed_scenarios=snapshot["passed_scenarios"],
+        failed_scenarios=snapshot["failed_scenarios"],
+        warning_scenarios=snapshot["warning_scenarios"],
+        evidence_summary=snapshot["evidence_summary"],
+        recommendations=audit.recommendations or [],
+        technical_details=snapshot["technical_details"],
+        created_date=audit.created_date.isoformat(),
     )
 
 @router.get("/api/analytics-presence-audit/by-id/{audit_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
@@ -4583,24 +4634,7 @@ def get_analytics_presence_audit_by_id(audit_id: int, db: Session = Depends(get_
     if audit is None:
         raise HTTPException(status_code=404, detail="Audit not found")
     
-    # Convert to response model - only use fields that exist in the database model
-    # Handle missing fields gracefully by providing defaults
-    return AnalyticsPresenceAudit(
-        id=audit.id,
-        project_id=audit.project_id,
-        url=audit.url,
-        audit_session_id=audit.audit_session_id,
-        overall_status=audit.overall_status,
-        health_score=audit.health_score,
-        total_scenarios=audit.total_scenarios,
-        passed_scenarios=audit.passed_scenarios,
-        failed_scenarios=audit.failed_scenarios,
-        warning_scenarios=audit.warning_scenarios,
-        evidence_summary=audit.evidence_summary or {},
-        recommendations=audit.recommendations or [],
-        technical_details=audit.technical_details or {},
-        created_date=audit.created_date.isoformat()
-    )
+    return _analytics_presence_audit_response(db, audit)
 
 @router.get("/api/analytics-presence-audit", response_model=List[AnalyticsPresenceAudit], tags=["AnalyticsPresenceAudit"])
 def get_analytics_presence_audits(

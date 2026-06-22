@@ -120,13 +120,22 @@ export function deriveMetricInteractionType(metric: GoalMetricSpec): string {
   return "Page Load"
 }
 
+export const CLICK_PROBE_SCENARIO_IDS = new Set([
+  "click_to_phone_tracking",
+  "click_to_whatsapp_tracking",
+  "dropdown_menu_tracking",
+  "location_interaction_tracking",
+  "click_to_top_tracking",
+])
+
 export function isCtaInteractionScenarioId(scenarioId: string): boolean {
   const sid = String(scenarioId || "").trim().toLowerCase()
   if (!sid) return false
   if (
     sid === "button_click_tracking" ||
     sid === "button_tracking_summary" ||
-    sid === "aep_button_click_tracking"
+    sid === "aep_button_click_tracking" ||
+    CLICK_PROBE_SCENARIO_IDS.has(sid)
   ) {
     return true
   }
@@ -167,17 +176,82 @@ export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenar
   return false
 }
 
-/** Pick the best Define Goals metric for a heal row (prefers explicit event names). */
+function healMetricMatchScore(metric: GoalMetricSpec, row: HealScenarioRow): number | null {
+  if (!healRowMatchesMetricSpec(metric, row)) return null
+
+  let score = 0
+  const rowInteraction = deriveHealInteractionType(row)
+  const metricInteraction = deriveMetricInteractionType(metric)
+
+  if (String(metric.eventName || "").trim()) {
+    score += 10
+  }
+  if (rowInteraction === metricInteraction) {
+    score += 100
+  }
+
+  const roots = collectMetricDataLayerPathRoots(metric)
+  if (roots.size > 0 && pathRootsMatchInteraction(roots, rowInteraction)) {
+    score += 50
+  }
+
+  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  if (getLaunchInfrastructureScenarioIds().has(scenarioId) && rowInteraction === metricInteraction) {
+    score += 200
+  }
+
+  return score
+}
+
+/** True when every heal row has a matching heal-ready metric spec. */
+export function healRowsCoveredByMetrics(
+  healReadyMetrics: GoalMetricSpec[],
+  rows: HealScenarioRow[],
+  scenarioIds: string[]
+): boolean {
+  const healRows = rows.length > 0 ? rows : healRowsFromScenarioIds(scenarioIds)
+  if (healRows.length === 0) return false
+  return healRows.every((row) => findMatchingGoalMetricForHeal(healReadyMetrics, row) !== null)
+}
+
+/** Pick the best Define Goals metric for a heal row using interaction + path-root ranking. */
 export function findMatchingGoalMetricForHeal(
   metrics: GoalMetricSpec[],
   row: HealScenarioRow
 ): GoalMetricSpec | null {
-  const matches = metrics.filter((metric) => healRowMatchesMetricSpec(metric, row))
-  if (matches.length === 0) return null
+  const ranked = metrics
+    .map((metric) => ({
+      metric,
+      score: healMetricMatchScore(metric, row),
+    }))
+    .filter((entry): entry is { metric: GoalMetricSpec; score: number } => entry.score !== null)
+    .sort((left, right) => {
+      if (right.score !== left.score) return right.score - left.score
+      return (left.metric.metricId || 0) - (right.metric.metricId || 0)
+    })
 
-  const withEventName = matches.filter((metric) => String(metric.eventName || "").trim())
-  if (withEventName.length > 0) return withEventName[0] ?? null
-  return matches[0] ?? null
+  return ranked[0]?.metric ?? null
+}
+
+/** Stable metric ids allowed for this heal selection (one best metric per row). */
+export function collectAllowedHealMetricIds(
+  metrics: GoalMetricSpec[],
+  healRows: HealScenarioRow[],
+  deployAllGoals = false
+): Set<number> {
+  const allowed = new Set<number>()
+  if (deployAllGoals) {
+    for (const metric of metrics) {
+      if (metric.metricId > 0) allowed.add(metric.metricId)
+    }
+    return allowed
+  }
+
+  for (const row of healRows) {
+    const matched = findMatchingGoalMetricForHeal(metrics, row)
+    if (matched?.metricId) allowed.add(matched.metricId)
+  }
+  return allowed
 }
 
 /** Fallback metric when scenario matching fails but interaction type aligns with a goal. */

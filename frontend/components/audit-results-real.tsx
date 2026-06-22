@@ -72,14 +72,11 @@ import {
   launchPublishEnvironmentLabel,
   type AdobeLaunchEmbedEnvironment,
 } from "@/lib/adobe-launch-setup"
-import { canAutoSelectGoalsForHeal } from "@/lib/audit-heal-goals-resolver"
+import { canAutoSelectGoalsForHeal, resolveGoalMetricsForHealValidation } from "@/lib/audit-heal-goals-resolver"
 import {
   collectIssueTypesFromHealContext,
   ensureHealInteractionMappingsLoaded,
 } from "@/lib/audit-heal-scenario-registry"
-import {
-  areHealInteractionMappingsLoaded,
-} from "@/lib/heal-interaction-config"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
 import {
@@ -118,14 +115,18 @@ import {
 } from "@/lib/audit-auto-heal-service"
 import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audit-heal-status-cell"
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
+import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
   buildUrlGroupTableRows,
   collectHealUsers,
+  collectHealableIssueEntries,
   defaultAuditResultsRowFilters,
   filterAuditTableRows,
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
+import { summarizeInteractionScopeLabels } from "@/lib/audit-cost-estimate"
+import { getActiveFilterKeysSync, getFilterKeyLabelSync, areAuditInteractionFiltersReady } from "@/lib/audit-interaction-filter-taxonomy"
 import {
   healRecordStorageKey,
   healScoreDeltaSummary,
@@ -142,9 +143,11 @@ import {
 import {
   buildBeforeSnapshotsFromHealRows,
   applyAdobeHealVerificationToAuditView,
+  buildHealVerificationResultsFromRecords,
+  isHealVerificationSuccessful,
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
-import { extractCategoryScoresFromAudit, formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
+import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
 import {
   autoHealConnectDisabledTitle,
   deployConnectBannerText,
@@ -414,11 +417,6 @@ function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFil
   return true
 }
 
-function isHealableAuditStatus(rawStatus: string): boolean {
-  const u = String(rawStatus || "").toUpperCase()
-  return u === "FAIL" || u === "WARN"
-}
-
 function isRowActiveHealReadyForRollback(
   healRecords: Record<string, AuditHealRecord>,
   url: string,
@@ -445,74 +443,6 @@ function buildIssueRowKey(
   return `${cat}::${scenarioPart}::${iterationIndex}`
 }
 
-/** Rows that can be selected for heal (FAIL/WARN), respecting the active Johari filter. */
-function collectHealableIssueEntries(
-  urlGroups: ReadonlyArray<{ url?: string; allCategories?: unknown[] }>,
-  johariFilter: JohariFilter,
-): ReadonlyArray<{
-  url: string
-  key: string
-  row: {
-    key: string
-    category: string
-    scenario_id?: string
-    scenario_title?: string
-    details?: string
-    status?: string
-  }
-}> {
-  const entries: Array<{
-    url: string
-    key: string
-    row: {
-      key: string
-      category: string
-      scenario_id?: string
-      scenario_title?: string
-      details?: string
-      status?: string
-    }
-  }> = []
-
-  urlGroups.forEach((ug) => {
-    const url = String(ug?.url || "")
-    if (!url) return
-    const cats = ug.allCategories as Array<{ category?: string; iterations?: unknown[] }> | undefined
-    ;(cats || []).forEach((cat) => {
-      const catName = String(cat?.category || "")
-      const iterations = (cat.iterations || []) as Array<Record<string, unknown>>
-      iterations.forEach((it, idx) => {
-        const status = String(it?.status ?? "")
-        if (!iterationMatchesJohariFilter(status, johariFilter)) return
-        if (!isHealableAuditStatus(status)) return
-        const scenarioId = it.scenario_id as string | undefined
-        const scenarioTitle = it.scenario_title as string | undefined
-        const key = buildIssueRowKey(catName, scenarioId, scenarioTitle, idx)
-        entries.push({
-          url,
-          key,
-          row: {
-            key,
-            category: catName,
-            scenario_id: scenarioId,
-            scenario_title: it.scenario_title as string | undefined,
-            details: getMistrackedDetailDisplay(
-              it.scenario_id as string | undefined,
-              it.ui_details as string | undefined,
-              it.details as string | undefined,
-              it.recommendation as string | undefined,
-              status
-            ),
-            status: status,
-          },
-        })
-      })
-    })
-  })
-
-  return entries
-}
-
 export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLive = false, onRunFinished }: AuditResultsProps) {
   const runFinishedNotifiedRef = useRef(false)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
@@ -527,7 +457,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     scenario_id?: string
     scenario_title?: string
     details?: string
+    raw_details?: string
     status?: string
+    evidence?: string[]
+    recommendation?: string
   }
   const [selectedIssuesByUrl, setSelectedIssuesByUrl] = useState<Record<string, Record<string, SelectedIssueRow>>>({})
   const [healConfirmOpen, setHealConfirmOpen] = useState(false)
@@ -657,7 +590,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     expectedEventNames: new Set(),
   })
   const [goalMetrics, setGoalMetrics] = useState<GoalMetricSpec[]>([])
-  const [healMappingsReady, setHealMappingsReady] = useState(areHealInteractionMappingsLoaded)
+  const [healMappingsReady, setHealMappingsReady] = useState(true)
   const [healMappingsError, setHealMappingsError] = useState<string | null>(null)
 
   // Real API state
@@ -686,6 +619,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     [auditData?.technical_details]
   )
 
+  const showInfrastructureIssues = React.useMemo(() => {
+    const toggleOn = auditData?.show_infrastructure_issues !== false
+    const scope = auditData?.interaction_scope
+    if (Array.isArray(scope) && scope.length > 0) {
+      return toggleOn && scope.includes("page_load")
+    }
+    return toggleOn
+  }, [auditData?.show_infrastructure_issues, auditData?.interaction_scope])
+
   const deployPlatform = React.useMemo(
     () => normalizeDeployAuditType(resolvedAuditType),
     [resolvedAuditType]
@@ -700,12 +642,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
 
   useEffect(() => {
-    if (areHealInteractionMappingsLoaded()) {
-      setHealMappingsReady(true)
-      setHealMappingsError(null)
-      return
-    }
-
+    setHealMappingsReady(true)
     let cancelled = false
     void ensureHealInteractionMappingsLoaded()
       .then(() => {
@@ -716,11 +653,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       })
       .catch((error) => {
         if (!cancelled) {
-          setHealMappingsReady(false)
+          // Built-in defaults remain active when the API refresh fails.
+          setHealMappingsReady(true)
           setHealMappingsError(
             error instanceof Error
               ? error.message
-              : "Failed to load heal interaction mappings for this instance."
+              : "Failed to refresh heal interaction mappings from the server."
           )
         }
       })
@@ -1420,6 +1358,53 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setScenariosLoading(false)
     }
   }
+
+  const healPatchesAppliedRef = React.useRef<string>("")
+
+  React.useEffect(() => {
+    if (deployPlatform !== "adobe_launch" || !auditData?.id || scenarios.length === 0) {
+      return
+    }
+    if (!Object.keys(healRecords).length) return
+
+    const rowResults = buildHealVerificationResultsFromRecords(healRecords)
+    const successfulEntries = Object.entries(rowResults).filter(([, result]) =>
+      isHealVerificationSuccessful(result)
+    )
+    if (!successfulEntries.length) return
+
+    const patchKey = `${auditData.id}:${successfulEntries
+      .map(([key, result]) => `${key}:${result.afterStatus}`)
+      .join("|")}`
+    if (healPatchesAppliedRef.current === patchKey) return
+    healPatchesAppliedRef.current = patchKey
+
+    const healImpact = (auditData.evidence_summary as { heal_impact?: Record<string, unknown> } | undefined)
+      ?.heal_impact
+    const patched = applyAdobeHealVerificationToAuditView({
+      audit: auditData,
+      scenarios,
+      rowResults: Object.fromEntries(successfulEntries),
+      beforeHealthScore:
+        typeof healImpact?.before_health_score === "number"
+          ? healImpact.before_health_score
+          : undefined,
+      afterHealthScore:
+        typeof healImpact?.after_health_score === "number"
+          ? healImpact.after_health_score
+          : typeof auditData.health_score === "number"
+            ? auditData.health_score
+            : undefined,
+      afterCategoryScores:
+        (healImpact?.after_category_scores as Record<string, number> | undefined) ||
+        (auditData.evidence_summary?.category_scores as Record<string, number> | undefined),
+      scoreDelta:
+        typeof healImpact?.score_delta === "number" ? healImpact.score_delta : undefined,
+    })
+
+    setAuditData(patched.audit)
+    setScenarios(patched.scenarios)
+  }, [auditData, deployPlatform, healRecords, scenarios])
 
   const fetchAuditData = async (id: number) => {
     try {
@@ -2127,7 +2112,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     it.recommendation,
                     it.status
                   ),
+                  raw_details: String(it.details || ""),
                   status: it.status,
+                  evidence: Array.isArray(it.evidence) ? it.evidence : [],
+                  recommendation: String(it.recommendation || ""),
                 }
               }
             })
@@ -2191,8 +2179,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [urlGroups, expandedUrls]);
 
   const healableIssueEntries = React.useMemo(
-    () => collectHealableIssueEntries(urlGroups, johariFilter),
-    [urlGroups, johariFilter],
+    () =>
+      collectHealableIssueEntries(
+        urlGroups,
+        johariFilter,
+        rowFilters,
+        healRecords,
+        goalMetrics,
+        resolvedAuditType,
+        showInfrastructureIssues
+      ),
+    [urlGroups, johariFilter, rowFilters, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues]
   )
 
   const selectableForAutoHealEntries = React.useMemo(
@@ -2223,8 +2220,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
 
   const allHealableIssueEntries = React.useMemo(
-    () => collectHealableIssueEntries(urlGroups, "all"),
-    [urlGroups],
+    () =>
+      collectHealableIssueEntries(
+        urlGroups,
+        "all",
+        defaultAuditResultsRowFilters(),
+        healRecords,
+        goalMetrics,
+        resolvedAuditType,
+        showInfrastructureIssues
+      ),
+    [urlGroups, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues]
   )
 
   const allHealableRowsSelected = React.useMemo(() => {
@@ -2478,6 +2484,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         setHealFlowError("Select at least one issue to auto heal.")
         return
       }
+      const validationRows = rowsForTypes.map((row) => ({
+        ...row,
+        details: String((row as { raw_details?: string }).raw_details || row.details || ""),
+      }))
       if (!effectiveProjectId) {
         setHealFlowError(
           "Link this audit to a project before using Auto Heal. Open the audit from a project or add ?projectId= to the URL."
@@ -2499,6 +2509,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           )
           const issueTypes = collectIssueTypesFromHealContext([], scenarioIds)
           let goalsAutoSelectable = definedSignals.goalsAutoSelectable
+          let validationGoalMetrics = goalMetrics
+          if (effectiveProjectId) {
+            const resolvedGoals = await resolveGoalMetricsForHealValidation({
+              projectId: effectiveProjectId,
+              savedMetrics: goalMetrics,
+              rows: validationRows,
+              scenarioIds,
+              deployAllGoals: options?.deployAllGoals === true,
+            })
+            validationGoalMetrics = resolvedGoals.metrics
+            if (resolvedGoals.industryAutoSelectable) {
+              goalsAutoSelectable = true
+            }
+          }
           if (
             definedSignals.loaded &&
             !definedSignals.goalsConfigured &&
@@ -2508,16 +2532,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               projectId: effectiveProjectId,
               auditCategories: categories,
               scenarioIds,
-              rows: rowsForTypes,
+              rows: validationRows,
               deployAllGoals: options?.deployAllGoals === true,
             })
           }
           const validation = validateAdobeHealPrerequisites({
             healUrl: url,
-            rows: rowsForTypes,
+            rows: validationRows,
             scenarioIds,
             urlGroups,
-            goalMetrics,
+            goalMetrics: validationGoalMetrics,
             goalsLoaded: definedSignals.loaded,
             goalsConfigured: definedSignals.goalsConfigured,
             goalsAutoSelectable,
@@ -2688,6 +2712,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           scenarioIds: pendingHeal.scenarioIds || [],
           rows: pendingHeal.rows || [],
           publishEnvironment: healPublishEnvironment,
+          originalAuditId: auditData?.id,
         }
       )
       lastHealDeployRef.current = { batch: healSnapshot, result }
@@ -2760,7 +2785,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         scenarioIds: payload.batch.scenarioIds,
         platform: "adobe_launch",
         beforeSnapshots: payload.batch.beforeSnapshots,
-        beforeHealthScore: auditData?.health_score,
       })
       void getAutotagByProject(pid)
         .then((res) => setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res)))
@@ -2769,14 +2793,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       lastHealDeployRef.current = null
       setHealVerifyError(null)
       setHealScoreDeltaBanner(null)
+      if (!auditData?.id) {
+        setHealVerifyError(
+          "Original audit id is required to calculate heal score impact."
+        )
+        return
+      }
       setHealVerifyRunning(true)
-      const beforeCategoryScores = extractCategoryScoresFromAudit(auditData)
       void runAdobePostHealVerification({
         projectId: pid,
+        originalAuditId: auditData.id,
         rowKeys: payload.batch.rowKeys,
         beforeSnapshots: payload.batch.beforeSnapshots || {},
-        beforeHealthScore: auditData?.health_score,
-        beforeCategoryScores,
         auditDepth:
           (auditData?.technical_details as { audit_depth?: string } | undefined)
             ?.audit_depth || "single",
@@ -2804,28 +2832,39 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               audit: auditData,
               scenarios,
               rowResults: summary.rowResults,
+              beforeHealthScore: summary.beforeHealthScore,
               afterHealthScore: summary.afterHealthScore,
               afterCategoryScores: summary.afterCategoryScores,
+              scoreDelta: summary.scoreDelta,
             })
             setAuditData(patched.audit)
             setScenarios(patched.scenarios)
           }
           try {
-            await persistAdobeHealVerification({
+            const persisted = await persistAdobeHealVerification({
               projectId: pid,
               configId: payload.result.configId,
               implementationId: payload.result.implementationId,
+              originalAuditId: auditData.id,
               verificationAuditId: summary.verificationAuditId,
               beforeHealthScore: summary.beforeHealthScore,
               afterHealthScore: summary.afterHealthScore,
               scoreDelta: summary.scoreDelta,
+              beforeCategoryScores: summary.beforeCategoryScores,
+              afterCategoryScores: summary.afterCategoryScores,
+              scenarioCount: summary.scenarioCount,
               rowResults: Object.entries(summary.rowResults).map(([storageKey, result]) => ({
                 storage_key: storageKey,
                 scenario_id: result.scenarioId,
+                source_url: result.url,
+                url: result.url,
                 category: result.category,
                 before_status: result.beforeStatus,
                 after_status: result.afterStatus,
                 verification_status: result.verificationStatus,
+                after_details: result.afterDetails,
+                after_evidence: result.afterEvidence,
+                after_recommendation: result.afterRecommendation,
                 before_health_score: result.beforeHealthScore,
                 after_health_score: result.afterHealthScore,
                 score_delta: result.scoreDelta,
@@ -2834,6 +2873,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 category_score_delta: result.categoryScoreDelta,
               })),
             })
+            if (persisted.originalAuditUpdated && auditData.id) {
+              const refreshed = await AuditApiService.getAuditById(auditData.id)
+              const refreshedScenarios = await AuditApiService.getAuditScenarios(
+                auditData.id
+              )
+              setAuditData(refreshed)
+              setScenarios(refreshedScenarios)
+            }
           } catch {
             // Local heal records already hold verification; backend sync is best-effort.
           }
@@ -2892,7 +2939,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const openBulkRollbackConfirm = React.useCallback(
     (storageKeys: string[]) => {
       const uniqueKeys = [...new Set(storageKeys.filter(Boolean))]
-      if (uniqueKeys.length === 0 || deployPlatform !== "gtm") return
+      if (
+        uniqueKeys.length === 0 ||
+        (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch")
+      ) {
+        return
+      }
       setRollbackError(null)
       setPendingRollbackKey(null)
       setPendingRollback(null)
@@ -2900,19 +2952,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setRollbackConfirmOpen(true)
     },
     [deployPlatform]
-  )
-
-  const finalizeRollbackUi = React.useCallback(
-    (pid: number, storageKey: string, implementationId?: string) => {
-      recordHealRollback(pid, storageKey, implementationId)
-      setHealRecords(readHealRecords(pid))
-      setRollbackConfirmOpen(false)
-      setPendingRollbackKey(null)
-      setPendingBulkRollbackKeys(null)
-      setPendingRollback(null)
-      setRollbackError(null)
-    },
-    []
   )
 
   const finalizeRollbackBatchUi = React.useCallback(
@@ -2954,60 +2993,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           : []
     if (storageKeys.length === 0) return
 
-    if (deployPlatform === "adobe_launch") {
-      const storageKey = storageKeys[0]
-      const record = healRecords[storageKey]
-      if (!record || record.rolledBack || !record.implementationId || !record.configId) {
-        return
-      }
-
-      setRollingBackRowKey(storageKey)
-      setRollbackError(null)
-      const implementationId = record.implementationId
-      try {
-        const result = await rollbackAdobeAutoHealDeploy(pid, record.configId, implementationId, {
-          includeBase: record.issueTypes.length === 0,
-        })
-        const rollbackOk =
-          (result as { adobe_rollback_status?: string; status?: string }).adobe_rollback_status ===
-            "completed" || result.status === "completed"
-        if (rollbackOk) {
-          finalizeRollbackUi(pid, storageKey, implementationId)
-          if (result.db_save_status === "failed") {
-            setRollbackError(
-              result.warning ||
-                "Adobe Launch rollback completed, but saving status to the app failed. Auto Heal is available again on this row."
-            )
-          }
-          return
-        }
-        setRollbackError(result.message || "Failed to roll back Auto Heal.")
-      } catch (err) {
-        const message =
-          err instanceof Error ? err.message : "Failed to roll back Auto Heal."
-        if (isAlreadyRolledBackMessage(message)) {
-          finalizeRollbackUi(pid, storageKey, implementationId)
-          return
-        }
-        if (isImplementationNotFoundMessage(message)) {
-          try {
-            const res = await getAutotagByProject(pid)
-            setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res))
-          } catch {
-            // keep existing local records if refresh fails
-          }
-          setRollbackError(
-            "This heal deploy could not be found on the server. The audit view was refreshed from backend heal history. If Roll Back is still shown, run Auto Heal again, then roll back using the new deploy."
-          )
-          return
-        }
-        setRollbackError(message)
-      } finally {
-        setRollingBackRowKey(null)
-      }
-      return
-    }
-
     const implGroups = new Map<
       string,
       { configId: number; includeBase: boolean; storageKeys: string[] }
@@ -3036,6 +3021,77 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     setRollingBackRowKey(storageKeys[0])
     setRollbackError(null)
+
+    if (deployPlatform === "adobe_launch") {
+      const warnings: string[] = []
+      let hadError = false
+
+      try {
+        for (const [implementationId, group] of implGroups) {
+          try {
+            const result = await rollbackAdobeAutoHealDeploy(
+              pid,
+              group.configId,
+              implementationId,
+              { includeBase: group.includeBase }
+            )
+            const rollbackOk =
+              result.adobe_rollback_status === "completed" ||
+              result.status === "completed"
+            if (rollbackOk) {
+              finalizeRollbackBatchUi(pid, implementationId)
+              if (result.db_save_status === "failed") {
+                warnings.push(
+                  result.warning ||
+                    "Adobe Launch rollback completed, but saving status to the app failed for one or more issues."
+                )
+              }
+              continue
+            }
+            hadError = true
+            setRollbackError(result.message || "Failed to roll back Auto Heal.")
+            break
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : "Failed to roll back Auto Heal."
+            if (isAlreadyRolledBackMessage(message)) {
+              finalizeRollbackBatchUi(pid, implementationId)
+              continue
+            }
+            if (isImplementationNotFoundMessage(message)) {
+              try {
+                const res = await getAutotagByProject(pid)
+                setHealRecords(mergeAdobeHealRecordsFromBackend(pid, res))
+              } catch {
+                // keep existing local records if refresh fails
+              }
+              hadError = true
+              setRollbackError(
+                "This heal deploy could not be found on the server. The audit view was refreshed from backend heal history. If Roll Back is still shown, run Auto Heal again, then roll back using the new deploy."
+              )
+              break
+            }
+            hadError = true
+            setRollbackError(message)
+            break
+          }
+        }
+
+        if (!hadError) {
+          setRollbackConfirmOpen(false)
+          setPendingBulkRollbackKeys(null)
+          setPendingRollbackKey(null)
+          setPendingRollback(null)
+          if (warnings.length > 0) {
+            setRollbackError(warnings[0])
+          }
+        }
+      } finally {
+        setRollingBackRowKey(null)
+      }
+      return
+    }
+
     setRollbackProgressError(null)
     setRollbackProgressWarning(null)
     setRollbackConfirmOpen(false)
@@ -3100,7 +3156,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     deployPlatform,
     effectiveProjectId,
     finalizeRollbackBatchUi,
-    finalizeRollbackUi,
     healRecords,
     pendingBulkRollbackKeys,
     pendingRollbackKey,
@@ -3125,7 +3180,6 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [projectId, gtmDisconnecting])
 
   const rowFilterMeta = React.useMemo(() => {
-    const interactionTypes = new Set<string>()
     const issueTypes = new Set<string>()
     let total = 0
     let showing = 0
@@ -3135,14 +3189,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     urlGroups.forEach((ug) => {
       const url = String(ug.url || "")
-      const allRows = buildUrlGroupTableRows(
-        ug,
-        johariFilter,
-        goalMetrics,
-        resolvedAuditType
+      const allRows = applyInfrastructureVisibility(
+        buildUrlGroupTableRows(
+          ug,
+          johariFilter,
+          goalMetrics,
+          resolvedAuditType
+        ),
+        showInfrastructureIssues
       )
       allRows.forEach((row) => {
-        interactionTypes.add(row.interactionType)
         issueTypes.add(row.issueTypeLabel)
       })
       const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
@@ -3155,12 +3211,25 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     })
 
     return {
-      interactionTypes: [...interactionTypes].sort(),
       issueTypes: [...issueTypes].sort(),
       healUsers: collectHealUsers(healRecords),
       summary: { total, showing, active, rolledBack, healed },
     }
-  }, [urlGroups, johariFilter, goalMetrics, resolvedAuditType, rowFilters, healRecords])
+  }, [urlGroups, johariFilter, goalMetrics, resolvedAuditType, rowFilters, healRecords, showInfrastructureIssues])
+
+  const diagnosisScopeBanner = React.useMemo(() => {
+    const scopeFromAudit =
+      auditData?.interaction_scope ||
+      (auditData?.technical_details?.interaction_scope as string[] | undefined)
+    const keys = (Array.isArray(scopeFromAudit) ? scopeFromAudit : [])
+      .map((key) => String(key || "").trim())
+      .filter(Boolean)
+    if (keys.length === 0) return null
+    if (areAuditInteractionFiltersReady()) {
+      return summarizeInteractionScopeLabels(keys, getActiveFilterKeysSync())
+    }
+    return keys.map((key) => getFilterKeyLabelSync(key)).join(", ")
+  }, [auditData?.interaction_scope, auditData?.technical_details])
 
   // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
@@ -3430,14 +3499,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     )
   }
 
-  if (displayError || healMappingsError) {
+  if (displayError) {
     return (
       <div className="p-8">
         <div className="flex items-center justify-center py-12">
           <div className="text-center">
             <XCircle className="mx-auto h-12 w-12 text-red-600" />
             <p className="mt-4 text-sm font-semibold text-gray-900">Error Loading Results</p>
-            <p className="mt-2 text-sm text-gray-600">{displayError || healMappingsError}</p>
+            <p className="mt-2 text-sm text-gray-600">{displayError}</p>
             <Button onClick={onBack} className="mt-4">Back to Dashboard</Button>
           </div>
         </div>
@@ -4191,11 +4260,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             </div>
           </div>
 
+          {diagnosisScopeBanner ? (
+            <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm text-blue-900">
+              Diagnosis scope: <span className="font-medium">{diagnosisScopeBanner}</span>
+            </div>
+          ) : null}
+
           {urlGroups.length > 0 ? (
             <AuditResultsFiltersPanel
               filters={rowFilters}
               onChange={setRowFilters}
-              interactionTypes={rowFilterMeta.interactionTypes}
               issueTypes={rowFilterMeta.issueTypes}
               healUsers={rowFilterMeta.healUsers}
               summary={{
@@ -4364,11 +4438,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 {(() => {
                   const url = String(ug.url || "")
                   const allRows = filterAuditTableRows(
-                    buildUrlGroupTableRows(
-                      ug,
-                      johariFilter,
-                      goalMetrics,
-                      resolvedAuditType
+                    applyInfrastructureVisibility(
+                      buildUrlGroupTableRows(
+                        ug,
+                        johariFilter,
+                        goalMetrics,
+                        resolvedAuditType
+                      ),
+                      showInfrastructureIssues
                     ),
                     rowFilters,
                     healRecords,
@@ -4441,11 +4518,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         <tbody>
                           {(() => {
                             const url = String(ug.url || "")
-                            const allRowsUnfiltered = buildUrlGroupTableRows(
-                              ug,
-                              johariFilter,
-                              goalMetrics,
-                              resolvedAuditType
+                            const allRowsUnfiltered = applyInfrastructureVisibility(
+                              buildUrlGroupTableRows(
+                                ug,
+                                johariFilter,
+                                goalMetrics,
+                                resolvedAuditType
+                              ),
+                              showInfrastructureIssues
                             )
                             const allRows = filterAuditTableRows(
                               allRowsUnfiltered,
@@ -4681,7 +4761,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 scenario_id: row.scenario_id,
                                                 scenario_title: row.scenario_title,
                                                 details: row.details,
+                                                raw_details: row.raw_details,
                                                 status: row.status,
+                                                evidence: row.evidence,
+                                                recommendation: row.recommendation,
                                               }
                                             }
                                             return { ...prev, [url]: perUrl }
@@ -4847,6 +4930,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 status: row.status,
                                                 evidence: row.evidence,
                                                 recommendation: row.recommendation,
+                                                interaction_filter_key: row.interaction_filter_key,
                                               }
                                               void openHealConfirm(
                                                 ug.url,

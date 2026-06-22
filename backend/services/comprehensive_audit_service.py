@@ -421,6 +421,8 @@ class ComprehensiveAuditService:
         audit_session_id: str = None,
         audit_id: int = None,
         audit_type: str = "launch",
+        interaction_scope: Optional[List[str]] = None,
+        show_infrastructure_issues: bool = True,
     ) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring.
@@ -435,10 +437,33 @@ class ComprehensiveAuditService:
         if self.is_audit_cancelled(audit_session_id):
             audit_logger.info(f"Comprehensive audit cancelled before starting: {audit_session_id}")
             return self._create_cancelled_result(url)
+
+        from services.audit_workflow_timing import (
+            STAGE_AUDIT,
+            STAGE_DIAGNOSIS,
+            AuditWorkflowTiming,
+        )
+
+        timing = AuditWorkflowTiming(
+            audit_session_id=audit_session_id,
+            audit_id=audit_id,
+        )
+        timing.start_workflow()
+        timing.start_stage(STAGE_AUDIT)
         
         try:
             audit_type_normalized = str(audit_type or "launch").strip().lower()
             audit_logger.info(f"Audit type: {audit_type_normalized}")
+
+            from services.audit_interaction_scope import InteractionScopeRunner
+
+            scope_runner = (
+                InteractionScopeRunner(interaction_scope)
+                if interaction_scope
+                else None
+            )
+            if interaction_scope:
+                audit_logger.info(f"Interaction scope: {interaction_scope}")
 
             # Normalize audit_depth to ensure consistent string comparison
             audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
@@ -473,10 +498,13 @@ class ComprehensiveAuditService:
                     audit_logger.info(f"Limited explicit URL list to {url_limit} URLs as per audit depth")
 
                 # If the explicit list is smaller than the requested depth, expand via crawling.
-                # This is important for "re-audit": the previous audit's stored requested_urls
-                # might be short (e.g., only the start URL), so the UI expects depth (10/25)
-                # to result in more pages scanned.
-                if audit_depth_normalized != "single" and len(urls_to_process) < url_limit:
+                # Skip expansion for scoped diagnosis: the user chose specific interaction
+                # types to test on the URLs they provided, not a broader site crawl.
+                if (
+                    audit_depth_normalized != "single"
+                    and len(urls_to_process) < url_limit
+                    and not interaction_scope
+                ):
                     audit_logger.info(
                         f"Explicit URL list ({len(urls_to_process)}) smaller than requested depth cap ({url_limit}); attempting expansion via crawling."
                     )
@@ -536,6 +564,16 @@ class ComprehensiveAuditService:
                             audit_logger.error(f"URL expansion via crawling failed: {str(expand_error)}. Keeping explicit list.")
                     else:
                         audit_logger.warning("URL crawler dependency unavailable; cannot expand explicit URL list.")
+
+                elif (
+                    audit_depth_normalized != "single"
+                    and len(urls_to_process) < url_limit
+                    and interaction_scope
+                ):
+                    audit_logger.info(
+                        f"Scoped diagnosis: keeping {len(urls_to_process)} explicit URL(s) "
+                        f"without crawl expansion (interaction_scope set)."
+                    )
 
                 audit_logger.info(
                     f"Will process {len(urls_to_process)} explicit URL(s): "
@@ -665,6 +703,10 @@ class ComprehensiveAuditService:
                 "total_urls": len(urls_to_process),
                 "completed_urls": 0
             })
+
+            timing.end_stage(STAGE_AUDIT)
+            timing.start_stage(STAGE_DIAGNOSIS)
+            audit_logger.info("Audit stage complete; starting diagnosis stage")
             
             # Use advanced analytics audit engine for actual website analysis
             try:
@@ -759,6 +801,7 @@ class ComprehensiveAuditService:
                             base_url=normalized_base_url,
                             audit_type=audit_type_normalized,
                             audit_id=audit_id,
+                            interaction_scope_runner=scope_runner,
                             )
                         )
                         for i, target_url in enumerate(batch_urls)
@@ -922,13 +965,17 @@ class ComprehensiveAuditService:
                 failed_scenarios_calc = len([s for s in all_scenario_results if s.get('status') == 'FAIL'])
                 warning_scenarios_calc = len([s for s in all_scenario_results if s.get('status') == 'WARN'])
 
-                health_score_calc = int((passed_scenarios_calc / total_scenarios_calc) * 100) if total_scenarios_calc > 0 else 0
-                if health_score_calc >= 80:
-                    overall_status_calc = "PASS"
-                elif health_score_calc >= 60:
-                    overall_status_calc = "WARN"
-                else:
-                    overall_status_calc = "FAIL"
+                from services.audit_weighted_scoring import (
+                    calculate_weighted_health_score,
+                    category_scores_to_percentage_map,
+                    overall_status_from_weighted_score,
+                )
+
+                weighted_score_result = calculate_weighted_health_score(all_scenario_results)
+                health_score_calc = int(weighted_score_result.get("health_score", 0))
+                category_breakdown_calc = weighted_score_result.get("category_scores") or {}
+                category_scores_calc = category_scores_to_percentage_map(category_breakdown_calc)
+                overall_status_calc = overall_status_from_weighted_score(health_score_calc)
 
                 failed_url_set = {f.get("url", "") for f in failed_urls if f.get("url")}
                 requested_urls = list(urls_to_process)
@@ -944,6 +991,7 @@ class ComprehensiveAuditService:
                     "passed_scenarios": passed_scenarios_calc,
                     "failed_scenarios": failed_scenarios_calc,
                     "warning_scenarios": warning_scenarios_calc,
+                    "category_scores": category_scores_calc,
                 }
                 # Persist issue count aligned with Audit UI / Excel Summary (category-based, not raw rows)
                 evidence_summary_calc["total_issues_found"] = count_ui_aligned_total_issues(
@@ -973,9 +1021,13 @@ class ComprehensiveAuditService:
                     "failed_urls": [f.get("url") for f in failed_urls if f.get("url")],
                     "per_url_details": all_technical_details,
                     "scenario_url_mapping": scenario_url_mapping,  # Map scenarios to their source URLs
+                    "category_breakdown": category_breakdown_calc,
                     # Persist audit_type so exports can filter by platform (launch / aep_websdk / gtm)
                     "audit_type": audit_type_normalized,
                 }
+                if scope_runner is not None:
+                    technical_details_calc.update(scope_runner.to_metadata())
+                technical_details_calc["show_infrastructure_issues"] = show_infrastructure_issues
                 if failed_urls:
                     technical_details_calc["failed_url_details"] = failed_urls
 
@@ -1371,6 +1423,18 @@ class ComprehensiveAuditService:
             })
             
             raise
+        finally:
+            if timing.is_stage_open():
+                timing.end_stage(timing.open_stage_name())
+            timing.finalize_total(includes_auto_heal=False)
+            try:
+                timing.persist()
+                timing.log_metrics(logger, audit_logger)
+            except Exception as timing_error:
+                logger.warning(
+                    "Failed to persist audit workflow timing metrics: %s",
+                    timing_error,
+                )
 
     def _persist_completed_url_live(
         self,
@@ -1473,7 +1537,19 @@ class ComprehensiveAuditService:
                 passed_s = len([s for s in persisted if s.status == "PASS"])
                 failed_s = len([s for s in persisted if s.status == "FAIL"])
                 warning_s = len([s for s in persisted if s.status == "WARN"])
-                health = int((passed_s / total_s) * 100) if total_s > 0 else 0
+                from services.audit_weighted_scoring import (
+                    calculate_weighted_health_score,
+                    category_scores_to_percentage_map,
+                    scenarios_dicts_from_db_rows,
+                )
+
+                scenario_dicts = scenarios_dicts_from_db_rows(persisted)
+                weighted_live = calculate_weighted_health_score(scenario_dicts)
+                health = int(weighted_live.get("health_score", 0))
+                category_breakdown_live = weighted_live.get("category_scores") or {}
+                category_scores_live = category_scores_to_percentage_map(
+                    category_breakdown_live
+                )
                 completed_pages = len({s.source_url for s in persisted if s.source_url})
 
                 audit.health_score = health
@@ -1493,6 +1569,7 @@ class ComprehensiveAuditService:
                     "passed_scenarios": passed_s,
                     "failed_scenarios": failed_s,
                     "warning_scenarios": warning_s,
+                    "category_scores": category_scores_live,
                     "live_partial": True,
                     "completed_urls": completed_pages,
                     "total_urls": total_urls,
@@ -1500,6 +1577,7 @@ class ComprehensiveAuditService:
                 audit.evidence_summary = live_es
 
                 live_td = dict(audit.technical_details or {})
+                live_td["category_breakdown"] = category_breakdown_live
                 live_td["live_partial"] = True
                 live_td["multi_url_analysis"] = total_urls > 1
                 if audit_type:
@@ -1648,6 +1726,7 @@ class ComprehensiveAuditService:
         base_url: str = None,
         audit_type: str = "launch",
         audit_id: Optional[int] = None,
+        interaction_scope_runner=None,
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing
@@ -1692,12 +1771,14 @@ class ComprehensiveAuditService:
                 if audit_type_val == "aep_websdk":
                     from .aep_websdk_audit_engine import AepWebSdkAuditEngine
                     engine = AepWebSdkAuditEngine(None, shared_browser, shared_context)
+                    engine.interaction_scope_runner = interaction_scope_runner
                     audit_logger.info("Using AEP Web SDK audit engine")
                 else:
                     from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
                     engine = AdvancedAnalyticsAuditEngine(
                         None, shared_browser, shared_context, audit_type=audit_type_val
                     )
+                    engine.interaction_scope_runner = interaction_scope_runner
                     audit_logger.info(
                         "Using GTM audit engine (GA4-only mode)"
                         if audit_type_val == "gtm"

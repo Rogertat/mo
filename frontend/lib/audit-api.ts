@@ -16,6 +16,8 @@ export interface AuditRequest {
   max_concurrent?: number
   audit_depth?: string
   audit_type?: string  // "launch" (Adobe Launch) or "aep_websdk" (AEP Web SDK)
+  interaction_scope?: string[]
+  show_infrastructure_issues?: boolean
 }
 
 export interface AuditResponse {
@@ -23,6 +25,52 @@ export interface AuditResponse {
   status: string
   message: string
   audit_id?: number
+}
+
+export type AuditCategoryBreakdownEntry = {
+  total?: number
+  passed?: number
+  weight?: number
+  score?: number
+  score_percentage?: number
+  warned?: number
+  failed?: number
+  orphaned?: number
+  info?: number
+}
+
+export type AuditHealImpact = {
+  before_health_score: number
+  after_health_score: number
+  score_delta: number
+  after_category_scores?: Record<string, number>
+  before_category_scores?: Record<string, number>
+  scenario_count?: number
+}
+
+export interface AuditWorkflowStageMetrics {
+  stage?: string
+  label?: string
+  started_at?: string
+  ended_at?: string | null
+  duration_ms?: number | null
+  duration_seconds?: number | null
+  implementation_id?: string
+  success?: boolean
+}
+
+export interface AuditWorkflowPerformanceMetrics {
+  workflow_started_at?: string
+  audit?: AuditWorkflowStageMetrics | null
+  diagnosis?: AuditWorkflowStageMetrics | null
+  auto_heal?: AuditWorkflowStageMetrics | null
+  total?: {
+    started_at?: string
+    ended_at?: string | null
+    duration_ms?: number | null
+    duration_seconds?: number | null
+    includes_auto_heal?: boolean
+  }
 }
 
 export interface AnalyticsPresenceAudit {
@@ -52,20 +100,22 @@ export interface AnalyticsPresenceAudit {
     tag_load_speed: number
     error_rate: number
     category_scores?: Record<string, number>
+    heal_impact?: AuditHealImpact
   }
   technical_details?: {
     audit_type?: string  // "launch" | "aep_websdk"
+    interaction_scope?: string[]
+    ran_engines?: string[]
+    skipped_engines?: string[]
+    show_infrastructure_issues?: boolean
     config_id?: string
     failed_url_details?: Array<{ url: string; error?: string; url_index?: number; error_type?: string }>
     interact_ee_requests?: string[]
     issues_by_category?: Record<string, number>
     tag_performance?: any
     key_issues?: any[]
-    category_breakdown?: Record<string, {
-      total: number
-      passed: number
-      weight: number
-    }>
+    category_breakdown?: Record<string, AuditCategoryBreakdownEntry>
+    heal_impact?: AuditHealImpact
     score_interpretation?: {
       status: string
       label: string
@@ -74,6 +124,7 @@ export interface AnalyticsPresenceAudit {
     }
     rsids?: string[]
   }
+  performance_metrics?: AuditWorkflowPerformanceMetrics
   // Additional fields from comprehensive validator
   all_issues?: Array<{
     category: string
@@ -92,6 +143,8 @@ export interface AnalyticsPresenceAudit {
   }
   status_label?: string
   status_description?: string
+  interaction_scope?: string[]
+  show_infrastructure_issues?: boolean
 }
 
 export interface AnalyticsPresenceScenario {
@@ -104,6 +157,9 @@ export interface AnalyticsPresenceScenario {
   details: string
   recommendation: string
   category?: string
+  ui_details?: string
+  interaction_filter_key?: string | null
+  element_metadata?: Record<string, unknown>
 }
 
 export interface AuditSummary {
