@@ -137,6 +137,37 @@ def is_ga4_cta_click_proof_event_name(norm_name: str) -> bool:
         return True
     return False
 
+
+def is_ga4_cta_preferred_click_style_event_name(norm_name: str) -> bool:
+    """
+    True for recommended button-click GA4 event names (contains click or standard actions).
+    Link-style names like custom_link are proof of tracking but not preferred naming.
+    """
+    if not norm_name or _is_non_cta_baseline_ga4_event_name(norm_name):
+        return False
+    if norm_name in ("file_download", "form_submit", "generate_lead"):
+        return True
+    return "click" in norm_name or norm_name.endswith("_click")
+
+
+def is_ga4_cta_link_style_event_name(norm_name: str) -> bool:
+    """True when CTA tracking fired with link-style naming (e.g. custom_link), not click-style."""
+    if not is_ga4_cta_click_proof_event_name(norm_name):
+        return False
+    return not is_ga4_cta_preferred_click_style_event_name(norm_name)
+
+
+def ga4_cta_proof_tracking_status(norm_name: str) -> Optional[str]:
+    """
+    Audit status when a GA4 event proves CTA activity.
+    PASS = Accurate (click-style); WARN = Mistracked (link-style e.g. custom_link); None = not proof.
+    """
+    if not is_ga4_cta_click_proof_event_name(norm_name):
+        return None
+    if is_ga4_cta_preferred_click_style_event_name(norm_name):
+        return "PASS"
+    return "WARN"
+
 # Card/listing context for CTAs that share the same label (e.g. many "Book Appointment" buttons).
 _CTA_CARD_CONTEXT_JS = """(el) => {
   const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
@@ -3018,35 +3049,67 @@ class AdvancedAnalyticsAuditEngine:
                 e for e in matched if _is_valid_cta_click_proof_norm(_ga4_hit_event_norm(e))
             ]
 
-            def _event_quality_score(ev: Dict[str, Any]) -> Tuple[int, int, int]:
+            def _event_quality_score(ev: Dict[str, Any]) -> Tuple[int, int, int, int]:
                 """
-                Prefer click-like events over incidental ones when multiple events match CTA text.
-                Returns (is_click, has_cta_details_param, has_any_params).
+                Prefer click-style events over link-style when multiple events match CTA text.
+                Returns (is_preferred_click_style, is_any_click_proof, has_cta_details_param, has_any_params).
                 """
                 nn = _ga4_hit_event_norm(ev)
                 try:
                     params = ev.get("parameters", {}) or {}
                 except Exception:
                     params = {}
-                is_click = 1 if is_ga4_cta_click_proof_event_name(nn) else 0
+                is_preferred = 1 if is_ga4_cta_preferred_click_style_event_name(nn) else 0
+                is_proof = 1 if is_ga4_cta_click_proof_event_name(nn) else 0
                 # Many sites store CTA text in custom params like ep.event_details / ep.link_text / ep.event_label
                 has_cta_details = 1 if any(k in params for k in ("ep.event_details", "ep.link_text", "ep.event_label", "ep.label")) else 0
                 has_any_params = 1 if bool(params) else 0
-                return (is_click, has_cta_details, has_any_params)
+                return (is_preferred, is_proof, has_cta_details, has_any_params)
+
+            def _append_gtm_cta_tracked_scenario(
+                event_name: str,
+                *,
+                evidence_prefix: str,
+                param_matched: bool = False,
+            ) -> None:
+                norm = _normalize_ga4_cta_event_name(str(event_name or ""))
+                status = ga4_cta_proof_tracking_status(norm) or "PASS"
+                if is_ga4_cta_link_style_event_name(norm):
+                    details = (
+                        f'CTA "{label}" click produced GA4 event "{event_name}" '
+                        f'(link-style name such as custom_link; preferred click-style naming is e.g. cta_click).'
+                    )
+                    recommendation = (
+                        "CTA tracking is firing, but use a dedicated click-style GA4 event name "
+                        '(e.g. cta_click) instead of link-style names like custom_link for consistent button reporting.'
+                    )
+                elif param_matched:
+                    details = (
+                        f'CTA "{label}" click produced GA4 event "{event_name}" (matched via ep.* params)'
+                    )
+                    recommendation = "CTA click is correctly tracked via GA4; verify reporting in GA4."
+                else:
+                    details = f'CTA "{label}" click produced GA4 event "{event_name}"'
+                    recommendation = "CTA click is correctly tracked via GA4; verify reporting in GA4."
+                scenarios.append({
+                    "scenario_id": "gtm_cta_tracking",
+                    "scenario_title": "GTM CTA tracking via GA4",
+                    "status": status,
+                    "evidence": [evidence_prefix] + (sig_lines or []),
+                    "details": details,
+                    "recommendation": recommendation,
+                })
 
             if matched_proof:
                 # Choose the best match (e.g., Banner_Click) instead of the first batched event.
                 matched_proof.sort(key=_event_quality_score, reverse=True)
                 first = matched_proof[0]
                 event_name = first.get("eventName") or first.get("en") or "unknown_event"
-                scenarios.append({
-                    "scenario_id": "gtm_cta_tracking",
-                    "scenario_title": "GTM CTA tracking via GA4",
-                    "status": "PASS",
-                    "evidence": [f'CTA "{label}" matched GA4 event "{event_name}" via parameters'] + (sig_lines or []),
-                    "details": f'CTA "{label}" click produced GA4 event "{event_name}" (matched via ep.* params)',
-                    "recommendation": "CTA click is correctly tracked via GA4; verify reporting in GA4.",
-                })
+                _append_gtm_cta_tracked_scenario(
+                    str(event_name),
+                    evidence_prefix=f'CTA "{label}" matched GA4 event "{event_name}" via parameters',
+                    param_matched=True,
+                )
                 continue
 
             # NOTE: Navigation-only GA4 page_view attribution is NOT treated as CTA tracking.
@@ -3279,11 +3342,12 @@ class AdvancedAnalyticsAuditEngine:
                 continue
 
             has_label = any(k in params for k in ("ep.link_text", "ep.section", "ep.position"))
+            proof_norm = _normalize_ga4_cta_event_name(str(event_name or ""))
 
-            # PASS only when proof_hits has click-style (or file_download / form_submit) GA4 events.
-            # Submit controls: INFO (Excel/report) — tracking verified without a real form submission.
-            status = "PASS" if proof_hits else "FAIL"
-            if status == "PASS" and was_submit_cta:
+            # PASS for click-style names; WARN (Mistracked) for link-style (e.g. custom_link).
+            # Submit controls: INFO — tracking verified without a real form submission.
+            status = ga4_cta_proof_tracking_status(proof_norm) or "FAIL"
+            if status in ("PASS", "WARN") and was_submit_cta:
                 status = "INFO"
             if status == "INFO":
                 details = (
@@ -3293,6 +3357,19 @@ class AdvancedAnalyticsAuditEngine:
                 recommendation = (
                     "Submit-style CTA: GA4 activity observed on click. Confirm live form-submit tracking; "
                     "consider a dedicated cta_click event or separate marketing button vs. send/submit for clearer reporting."
+                )
+                if not has_label:
+                    recommendation += (
+                        " Add descriptive event parameters (e.g., link_text/section/position) where possible."
+                    )
+            elif status == "WARN" and is_ga4_cta_link_style_event_name(proof_norm):
+                details = (
+                    f'CTA "{label}" click produced GA4 event "{event_name}" '
+                    f'(link-style name such as custom_link; preferred click-style naming is e.g. cta_click).'
+                )
+                recommendation = (
+                    "CTA tracking is firing, but use a dedicated click-style GA4 event name "
+                    '(e.g. cta_click) instead of link-style names like custom_link for consistent button reporting.'
                 )
                 if not has_label:
                     recommendation += (
