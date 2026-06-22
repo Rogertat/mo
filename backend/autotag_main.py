@@ -7,7 +7,7 @@ Complete FastAPI service for automated Adobe Launch property setup
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator
-from typing import AbstractSet, Dict, List, Optional, Any, Tuple
+from typing import AbstractSet, Awaitable, Dict, List, Optional, Any, Tuple
 import asyncio
 import httpx
 import json
@@ -43,6 +43,10 @@ from services.adobe_launch_rule_components import (
     validate_rule_components_from_payloads,
     validate_rule_components_have_send_beacon,
     validate_rules_send_beacon_readiness,
+)
+from services.adobe_launch_copublish_session import (
+    LaunchCoPublishSession,
+    gather_with_concurrency_limit,
 )
 from services.adobe_launch_integrity import (
     DEFAULT_LAUNCH_PUBLISH_ENVIRONMENT,
@@ -3550,53 +3554,69 @@ class AutotagService:
         prepared: Dict[str, List[str]],
         *,
         bumped_extension_heads: AbstractSet[str],
+        copublish_session: Optional[LaunchCoPublishSession] = None,
     ) -> Dict[str, List[str]]:
         """Re-revise rules and data elements after extension bumps so dependencies align."""
         if not bumped_extension_heads:
             return prepared
 
-        reconciled = {key: list(prepared.get(key) or []) for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
-        for resource_type in ("rules", "data_elements"):
-            refreshed: List[str] = []
-            for resource_id in prepared.get(resource_type) or []:
-                resource_id = str(resource_id or "").strip()
-                if not resource_id:
-                    continue
-                resource_payload = await self.get_launch_resource(
+        async def _resource_needs_reconcile(resource_type: str, resource_id: str) -> bool:
+            resource_id = str(resource_id or "").strip()
+            if not resource_id:
+                return False
+            resource_payload = await self.get_launch_resource(
+                access_token, credentials, resource_type, resource_id
+            )
+            extension_ref = launch_resource_extension_id(
+                resource_payload.get("data") or {}
+            )
+            if extension_ref and extension_ref in bumped_extension_heads:
+                return True
+            if resource_type != "rules":
+                return False
+            for component in await self.list_launch_rule_components(
+                access_token, credentials, resource_id
+            ):
+                component_extension = launch_resource_extension_id(component)
+                if component_extension in bumped_extension_heads:
+                    return True
+            return False
+
+        async def _reconcile_one(resource_type: str, resource_id: str) -> tuple[str, str]:
+            resource_id = str(resource_id or "").strip()
+            needs_refresh = await _resource_needs_reconcile(resource_type, resource_id)
+            if not needs_refresh:
+                return resource_type, resource_id
+            refreshed_id = await self.revise_launch_resource_for_co_publish(
+                access_token,
+                credentials,
+                resource_type,
+                resource_id,
+            )
+            if copublish_session is not None:
+                head_payload = await self.get_launch_resource(
                     access_token, credentials, resource_type, resource_id
                 )
-                extension_ref = launch_resource_extension_id(
-                    resource_payload.get("data") or {}
+                head_id = launch_resource_origin_id(
+                    (head_payload.get("data") or {})
                 )
-                if extension_ref and extension_ref in bumped_extension_heads:
-                    refreshed_id = await self.revise_launch_resource_for_co_publish(
-                        access_token,
-                        credentials,
-                        resource_type,
-                        resource_id,
-                    )
-                    refreshed.append(refreshed_id)
-                    continue
-                if resource_type == "rules":
-                    depends = False
-                    for component in await self.list_launch_rule_components(
-                        access_token, credentials, resource_id
-                    ):
-                        component_extension = launch_resource_extension_id(component)
-                        if component_extension in bumped_extension_heads:
-                            depends = True
-                            break
-                    if depends:
-                        refreshed_id = await self.revise_launch_resource_for_co_publish(
-                            access_token,
-                            credentials,
-                            resource_type,
-                            resource_id,
-                        )
-                        refreshed.append(refreshed_id)
-                        continue
-                refreshed.append(resource_id)
-            reconciled[resource_type] = refreshed
+                copublish_session.record_resource_revision(
+                    resource_type, head_id, refreshed_id
+                )
+            return resource_type, refreshed_id
+
+        reconcile_tasks: List[Awaitable[tuple[str, str]]] = []
+        for resource_type in ("rules", "data_elements"):
+            for resource_id in prepared.get(resource_type) or []:
+                if str(resource_id or "").strip():
+                    reconcile_tasks.append(_reconcile_one(resource_type, str(resource_id)))
+
+        reconciled: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
+        if reconcile_tasks:
+            reconcile_results = await gather_with_concurrency_limit(reconcile_tasks)
+            for resource_type, revision_id in reconcile_results:
+                reconciled[resource_type].append(revision_id)
+        reconciled["extensions"] = list(prepared.get("extensions") or [])
         return reconciled
 
     async def _launch_resource_existing_revisions_if_needed(
@@ -4398,13 +4418,9 @@ class AutotagService:
         *,
         target_build_environment_id: str = "",
         environment_upstream_extension_revision_ids: Optional[AbstractSet[str]] = None,
+        copublish_session: Optional[LaunchCoPublishSession] = None,
     ) -> None:
         """Fail early when revised rules/data elements lack scheduled extension revisions."""
-        scheduled_extensions = {
-            str(extension_id).strip()
-            for extension_id in (prepared.get("extensions") or [])
-            if str(extension_id).strip()
-        }
         rule_ids = [
             str(rule_id).strip()
             for rule_id in (prepared.get("rules") or [])
@@ -4419,6 +4435,48 @@ class AutotagService:
             return
 
         co_publish = bool(rule_ids or data_element_ids)
+
+        async def _required_extension_revision(extension_ref: str) -> str:
+            extension_ref = str(extension_ref or "").strip()
+            if not extension_ref:
+                return ""
+            if copublish_session is not None:
+                if copublish_session.has_extension_schedule_cache(extension_ref):
+                    return copublish_session.get_cached_extension_schedule(extension_ref) or ""
+                head_id, prior_revision_id, head_data, _revision_data = (
+                    await self._resolve_latest_launch_extension_revision(
+                        access_token,
+                        credentials,
+                        extension_ref,
+                    )
+                )
+                extension_head = head_id or launch_resource_origin_id(head_data)
+                return await copublish_session.resolve_extension_schedule(
+                    self.schedule_launch_extension_revision_for_library,
+                    access_token,
+                    credentials,
+                    extension_ref,
+                    target_build_environment_id=target_build_environment_id,
+                    environment_upstream_extension_revision_ids=environment_upstream_extension_revision_ids,
+                    co_publish_with_dependent_revisions=co_publish,
+                    extension_ref=extension_ref,
+                    extension_head=extension_head or extension_ref,
+                    prior_revision_id=prior_revision_id,
+                )
+            return await self.schedule_launch_extension_revision_for_library(
+                access_token,
+                credentials,
+                extension_ref,
+                target_build_environment_id=target_build_environment_id,
+                environment_upstream_extension_revision_ids=environment_upstream_extension_revision_ids,
+                co_publish_with_dependent_revisions=co_publish,
+            )
+
+        scheduled_extensions = {
+            str(extension_id).strip()
+            for extension_id in (prepared.get("extensions") or [])
+            if str(extension_id).strip()
+        }
         issues: List[str] = []
         for rule_id in rule_ids:
             rule_payload = await self.get_launch_resource(
@@ -4433,14 +4491,7 @@ class AutotagService:
                 if not extension_ref:
                     continue
                 component_id = str(component.get("id") or "").strip()
-                required_revision_id = await self.schedule_launch_extension_revision_for_library(
-                    access_token,
-                    credentials,
-                    extension_ref,
-                    target_build_environment_id=target_build_environment_id,
-                    environment_upstream_extension_revision_ids=environment_upstream_extension_revision_ids,
-                    co_publish_with_dependent_revisions=co_publish,
-                )
+                required_revision_id = await _required_extension_revision(extension_ref)
                 if required_revision_id and required_revision_id not in scheduled_extensions:
                     issues.append(
                         f"Rule '{rule_name or rule_id}' ({rule_id}) component {component_id} "
@@ -4459,14 +4510,7 @@ class AutotagService:
             extension_ref = launch_resource_extension_id(data_element_data)
             if not extension_ref:
                 continue
-            required_revision_id = await self.schedule_launch_extension_revision_for_library(
-                access_token,
-                credentials,
-                extension_ref,
-                target_build_environment_id=target_build_environment_id,
-                environment_upstream_extension_revision_ids=environment_upstream_extension_revision_ids,
-                co_publish_with_dependent_revisions=co_publish,
-            )
+            required_revision_id = await _required_extension_revision(extension_ref)
             if required_revision_id and required_revision_id not in scheduled_extensions:
                 issues.append(
                     f"Data element '{data_element_name or data_element_id}' "
@@ -4513,13 +4557,15 @@ class AutotagService:
     ) -> Dict[str, List[str]]:
         """Revise deploy-scoped Launch resources and include required extension revisions."""
         prepared: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
+        copublish_session = LaunchCoPublishSession()
         logger.info(
-            "Preparing Launch resources for library publish (input=%s, resources_already_revised=%s)",
+            "Preparing Launch resources for library publish (input=%s, resources_already_revised=%s, session=%s)",
             {
                 resource_type: len(resources.get(resource_type) or [])
                 for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES
             },
             resources_already_revised,
+            copublish_session.session_id,
         )
 
         extension_candidate_ids: set[str] = {
@@ -4607,60 +4653,54 @@ class AutotagService:
                 if str(resource_id).strip()
             ]
         else:
-            for resource_type in ("rules", "data_elements"):
-                for resource_id in resources.get(resource_type) or []:
-                    head_data = await self._launch_resource_working_copy(
+            async def _allocate_co_publish_revision(
+                resource_type: str,
+                resource_id: str,
+            ) -> tuple[str, str]:
+                resource_id = str(resource_id or "").strip()
+                head_data = await self._launch_resource_working_copy(
+                    access_token,
+                    credentials,
+                    resource_type,
+                    resource_id,
+                )
+                head_id = launch_resource_origin_id(head_data)
+                head_attrs = head_data.get("attributes") or {}
+                resource_name = str(head_attrs.get("name") or "").strip()
+                if co_publish:
+                    logger.info(
+                        "Allocating fresh co-publish revision for Launch %s '%s' (%s).",
+                        resource_type,
+                        resource_name or head_id,
+                        head_id,
+                    )
+                    revised_id = await self.revise_launch_resource_for_co_publish(
                         access_token,
                         credentials,
                         resource_type,
                         resource_id,
                     )
-                    head_id = launch_resource_origin_id(head_data)
-                    head_attrs = head_data.get("attributes") or {}
-                    resource_name = str(head_attrs.get("name") or "").strip()
-                    existing_revisions = await self._launch_resource_existing_revisions_if_needed(
-                        access_token,
-                        credentials,
+                    copublish_session.record_resource_revision(
                         resource_type,
                         head_id,
-                        head_attrs,
+                        revised_id,
                     )
+                    return resource_type, revised_id
 
-                    if co_publish:
-                        logger.info(
-                            "Allocating fresh co-publish revision for Launch %s '%s' (%s).",
-                            resource_type,
-                            resource_name or head_id,
-                            head_id,
-                        )
-                        revised_id = await self.revise_launch_resource_for_co_publish(
-                            access_token,
-                            credentials,
-                            resource_type,
-                            resource_id,
-                        )
-                        prepared[resource_type].append(revised_id)
-                        continue
-
-                    if not launch_resource_has_pending_publish_changes(
-                        head_data,
-                        existing_revisions=existing_revisions,
-                    ):
-                        logger.info(
-                            "Skipping upstream Launch %s '%s' (%s); "
-                            "no unpublished changes to publish (state=%s).",
-                            resource_type,
-                            resource_name or head_id,
-                            head_id,
-                            describe_launch_resource_publish_state(
-                                head_data,
-                                existing_revisions=existing_revisions,
-                            ),
-                        )
-                        continue
-
+                existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+                    access_token,
+                    credentials,
+                    resource_type,
+                    head_id,
+                    head_attrs,
+                )
+                if not launch_resource_has_pending_publish_changes(
+                    head_data,
+                    existing_revisions=existing_revisions,
+                ):
                     logger.info(
-                        "Revising Launch %s '%s' (%s) for library publish (state=%s).",
+                        "Skipping upstream Launch %s '%s' (%s); "
+                        "no unpublished changes to publish (state=%s).",
                         resource_type,
                         resource_name or head_id,
                         head_id,
@@ -4669,17 +4709,45 @@ class AutotagService:
                             existing_revisions=existing_revisions,
                         ),
                     )
+                    return resource_type, ""
 
-                    revised_id = await self.revise_launch_resource(
-                        access_token,
-                        credentials,
-                        resource_type,
-                        resource_id,
-                    )
-                    prepared[resource_type].append(revised_id)
+                logger.info(
+                    "Revising Launch %s '%s' (%s) for library publish (state=%s).",
+                    resource_type,
+                    resource_name or head_id,
+                    head_id,
+                    describe_launch_resource_publish_state(
+                        head_data,
+                        existing_revisions=existing_revisions,
+                    ),
+                )
+                revised_id = await self.revise_launch_resource(
+                    access_token,
+                    credentials,
+                    resource_type,
+                    resource_id,
+                )
+                copublish_session.record_resource_revision(
+                    resource_type,
+                    head_id,
+                    revised_id,
+                )
+                return resource_type, revised_id
+
+            co_publish_tasks: List[Awaitable[tuple[str, str]]] = []
+            for resource_type in ("rules", "data_elements"):
+                for resource_id in resources.get(resource_type) or []:
+                    if str(resource_id or "").strip():
+                        co_publish_tasks.append(
+                            _allocate_co_publish_revision(resource_type, str(resource_id))
+                        )
+            if co_publish_tasks:
+                co_publish_results = await gather_with_concurrency_limit(co_publish_tasks)
+                for resource_type, revised_id in co_publish_results:
+                    if revised_id:
+                        prepared[resource_type].append(revised_id)
 
         required_extension_revisions: set[str] = set()
-        bumped_extension_heads: set[str] = set()
         extension_refs: set[str] = set()
         if prepared["rules"] or prepared["data_elements"]:
             extension_refs.update(
@@ -4699,7 +4767,20 @@ class AutotagService:
                     extension_id,
                 )
                 head_id = launch_resource_origin_id(head_data)
-                if head_id:
+                if not head_id or head_id in extension_refs:
+                    continue
+                head_attrs = head_data.get("attributes") or {}
+                existing_revisions = await self._launch_resource_existing_revisions_if_needed(
+                    access_token,
+                    credentials,
+                    "extensions",
+                    head_id,
+                    head_attrs,
+                )
+                if launch_resource_has_pending_publish_changes(
+                    head_data,
+                    existing_revisions=existing_revisions,
+                ):
                     extension_refs.add(head_id)
         for extension_id in sorted(extension_candidate_ids):
             if co_publish:
@@ -4733,7 +4814,9 @@ class AutotagService:
                     extension_ref,
                 )
             )
-            revision_id = await self.schedule_launch_extension_revision_for_library(
+            extension_head = head_id or launch_resource_origin_id(head_data)
+            revision_id = await copublish_session.resolve_extension_schedule(
+                self.schedule_launch_extension_revision_for_library,
                 access_token,
                 credentials,
                 extension_ref,
@@ -4742,14 +4825,12 @@ class AutotagService:
                 co_publish_with_dependent_revisions=bool(
                     prepared["rules"] or prepared["data_elements"]
                 ),
+                extension_ref=extension_ref,
+                extension_head=extension_head,
+                prior_revision_id=prior_revision_id,
             )
             if revision_id:
                 required_extension_revisions.add(revision_id)
-                extension_head = head_id or launch_resource_origin_id(head_data)
-                if extension_head and (
-                    revision_id != prior_revision_id or co_publish
-                ):
-                    bumped_extension_heads.add(extension_head)
                 head_attrs = head_data.get("attributes") or {}
                 logger.info(
                     "Scheduled Launch extension '%s' revision %s for library publish.",
@@ -4760,12 +4841,18 @@ class AutotagService:
         prepared["rules"] = list(prepared.get("rules") or [])
         prepared["data_elements"] = list(prepared.get("data_elements") or [])
         prepared["extensions"] = sorted(required_extension_revisions)
-        if bumped_extension_heads:
+        if copublish_session.bumped_extension_heads:
             prepared = await self._reconcile_co_publish_dependent_resource_revisions(
                 access_token,
                 credentials,
                 prepared,
-                bumped_extension_heads=bumped_extension_heads,
+                bumped_extension_heads=copublish_session.bumped_extension_heads,
+                copublish_session=copublish_session,
+            )
+        else:
+            logger.info(
+                "Launch co-publish [%s] reconcile skipped reason=no_bumped_extension_heads",
+                copublish_session.session_id,
             )
 
         logger.info(
@@ -4780,6 +4867,7 @@ class AutotagService:
             prepared,
             target_build_environment_id=target_build_environment_id,
             environment_upstream_extension_revision_ids=environment_upstream_extension_revision_ids,
+            copublish_session=copublish_session,
         )
 
         logger.info(
