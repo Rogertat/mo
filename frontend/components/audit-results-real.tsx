@@ -147,6 +147,7 @@ import {
   isHealVerificationSuccessful,
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
+import { isHealVerificationAborted } from "@/lib/heal-verification-abort"
 import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
 import {
   autoHealConnectDisabledTitle,
@@ -445,6 +446,7 @@ function buildIssueRowKey(
 
 export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLive = false, onRunFinished }: AuditResultsProps) {
   const runFinishedNotifiedRef = useRef(false)
+  const healVerifyAbortRef = useRef<AbortController | null>(null)
   const [expandedRows, setExpandedRows] = useState<Set<string>>(new Set())
   const [selectedCategory, setSelectedCategory] = useState<string>("All")
   const [johariFilter, setJohariFilter] = useState<JohariFilter>("all")
@@ -552,6 +554,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
 
   const effectiveProjectId = resolveEffectiveProjectId(projectId)
+
+  useEffect(() => {
+    return () => {
+      healVerifyAbortRef.current?.abort()
+      healVerifyAbortRef.current = null
+    }
+  }, [])
 
   const [gtmDialogOpen, setGtmDialogOpen] = useState(() => {
     const pid = resolveEffectiveProjectId(projectId)
@@ -2800,6 +2809,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         return
       }
       setHealVerifyRunning(true)
+      healVerifyAbortRef.current?.abort()
+      const healVerifyController = new AbortController()
+      healVerifyAbortRef.current = healVerifyController
+      const healVerifySignal = healVerifyController.signal
+
       void runAdobePostHealVerification({
         projectId: pid,
         originalAuditId: auditData.id,
@@ -2817,8 +2831,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           scenario_title: row.scenario_title,
         })),
         deployAllGoals: payload.batch.deployAllGoals,
+        signal: healVerifySignal,
       })
         .then(async (summary) => {
+          if (healVerifySignal.aborted) return
           setHealRecords(readHealRecords(pid))
           const deltaLine = formatHealthScoreDeltaLine(
             summary.beforeHealthScore,
@@ -2886,6 +2902,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           }
         })
         .catch((err) => {
+          if (isHealVerificationAborted(err)) return
           setHealVerifyError(
             err instanceof Error ? err.message : "Post-heal verification failed."
           )

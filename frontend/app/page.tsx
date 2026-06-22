@@ -25,7 +25,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import React, { useEffect, useState, useMemo, useCallback, Suspense } from "react";
+import React, { useEffect, useState, useMemo, useCallback, useRef, Suspense } from "react";
 import {
   getProjects,
   getProjectById,
@@ -199,6 +199,8 @@ export default function Dashboard() {
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [currentActivity, setCurrentActivity] = useState("");
+  const scanPollCancelledRef = useRef(false);
+  const scanPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
   const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([]);
@@ -222,6 +224,23 @@ export default function Dashboard() {
       // Ignore bad storage payloads and keep manual entry behavior.
     }
   }, [domainUrl]);
+
+  const clearScanPoll = useCallback(() => {
+    scanPollCancelledRef.current = true;
+    if (scanPollTimeoutRef.current) {
+      clearTimeout(scanPollTimeoutRef.current);
+      scanPollTimeoutRef.current = null;
+    }
+  }, []);
+
+  const scheduleScanPoll = useCallback((fn: () => void, delay: number) => {
+    if (scanPollTimeoutRef.current) {
+      clearTimeout(scanPollTimeoutRef.current);
+    }
+    scanPollTimeoutRef.current = setTimeout(fn, delay);
+  }, []);
+
+  useEffect(() => () => clearScanPoll(), [clearScanPoll]);
   
   // Form schema for project creation
   const projectFormSchema = z.object({
@@ -534,6 +553,9 @@ export default function Dashboard() {
   // Start smart scan and track progress
   const startSmartScan = async (projectId: number, url: string) => {
     try {
+      clearScanPoll();
+      scanPollCancelledRef.current = false;
+
       const { AuditApiService } = await import("@/lib/audit-api");
       
       // Ensure URL has protocol
@@ -558,15 +580,21 @@ export default function Dashboard() {
       const interval = 500; // 500ms
 
       const poll = async () => {
+        if (scanPollCancelledRef.current) return;
+
         try {
           const status = await AuditApiService.getQuickScanStatus(
             scanResponse.scan_session_id
           );
 
+          if (scanPollCancelledRef.current) return;
+
           setScanProgress(status.progress_percentage || 0);
           setCurrentActivity(status.current_activity || "Scanning...");
 
           if (status.status === "COMPLETED") {
+            if (scanPollCancelledRef.current) return;
+
             setIsScanning(false);
             setScanProgress(100);
             setCurrentActivity("Scan complete");
@@ -575,6 +603,8 @@ export default function Dashboard() {
             const results = await AuditApiService.getQuickScanResults(
               scanResponse.scan_session_id
             );
+
+            if (scanPollCancelledRef.current) return;
             
             setScanResults(results);
             persistDetectedAuditTypes(projectId, results);
@@ -655,6 +685,8 @@ export default function Dashboard() {
           }
 
           if (status.status === "FAILED") {
+            if (scanPollCancelledRef.current) return;
+
             setIsScanning(false);
             setIsCreatingProject(false);
             
@@ -689,13 +721,19 @@ export default function Dashboard() {
           }
 
           if (Date.now() - startTime < maxDuration) {
-            setTimeout(poll, interval);
+            if (!scanPollCancelledRef.current) {
+              scheduleScanPoll(poll, interval);
+            }
           } else {
+            if (scanPollCancelledRef.current) return;
+
             setIsScanning(false);
             setIsCreatingProject(false);
             throw new Error("Scan timeout");
           }
         } catch (error: any) {
+          if (scanPollCancelledRef.current) return;
+
           setIsScanning(false);
           setIsCreatingProject(false);
           
@@ -717,7 +755,9 @@ export default function Dashboard() {
               console.warn(
                 "Scan session not found yet; treating as warm-up and continuing to poll."
               );
-              setTimeout(poll, interval);
+              if (!scanPollCancelledRef.current) {
+                scheduleScanPoll(poll, interval);
+              }
               return;
             }
 
