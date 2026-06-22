@@ -13,7 +13,7 @@ jest.mock('@/lib/api-config', () => ({
   },
 }));
 jest.mock('@/lib/auth', () => ({
-  getApiKey: jest.fn(() => 'test-api-key'),
+  getAuthToken: jest.fn(() => 'test-auth-token'),
 }));
 
 describe('AuditWebSocketService', () => {
@@ -51,13 +51,13 @@ describe('AuditWebSocketService', () => {
         expect.stringContaining(`/ws/audit/${auditSessionId}`)
       );
       expect(globalThis.WebSocket).toHaveBeenCalledWith(
-        expect.stringContaining('api_key=test-api-key')
+        expect.stringContaining('token=test-auth-token')
       );
     });
 
-    test('should connect without API key if not available', () => {
-      const { getApiKey } = require('@/lib/auth');
-      getApiKey.mockReturnValueOnce(null);
+    test('should connect without auth token if not available', () => {
+      const { getAuthToken } = require('@/lib/auth');
+      getAuthToken.mockReturnValueOnce(null);
 
       const auditSessionId = 'test-session-123';
       service.connect(auditSessionId);
@@ -66,7 +66,7 @@ describe('AuditWebSocketService', () => {
         expect.stringContaining(`/ws/audit/${auditSessionId}`)
       );
       expect(globalThis.WebSocket).toHaveBeenCalledWith(
-        expect.not.stringContaining('api_key=')
+        expect.not.stringContaining('token=')
       );
     });
 

@@ -1,138 +1,120 @@
 #!/usr/bin/env python3
 """
 WebSocket Authentication Middleware
-Provides secure authentication for WebSocket connections
+Validates JWT tokens for browser WebSocket connections (token via query param).
 """
 
 import logging
 from typing import Optional, Dict, Any
-from fastapi import WebSocket, HTTPException, Security
-from fastapi.security import APIKeyHeader
+
+from fastapi import WebSocket, HTTPException
 from sqlmodel import Session, select
+
+from jwt_auth import resolve_user_from_token
 from models import UserDB, ProjectDB, AuditSessionLogDB
 
 logger = logging.getLogger(__name__)
 
+
+def _is_admin_user(user: UserDB) -> bool:
+    return str(getattr(user, "role", "") or "").strip().lower() == "admin"
+
+
+def _user_has_project_access(user: UserDB, project: ProjectDB) -> bool:
+    """Mirror REST project access: admin or matching project owner email."""
+    if _is_admin_user(user):
+        return True
+
+    current_email = str(getattr(user, "email", "") or "").strip().lower()
+    project_owner = str(getattr(project, "owner", "") or "").strip().lower()
+    return bool(current_email and project_owner and current_email == project_owner)
+
+
 class WebSocketAuthMiddleware:
-    """
-    Handles WebSocket authentication and authorization
-    """
-    
+    """Handles WebSocket authentication and authorization."""
+
     def __init__(self, db: Session):
         self.db = db
-        self.api_key_header = APIKeyHeader(name="X-API-Key", auto_error=False)
-    
+
     async def authenticate_websocket(
-        self, 
-        websocket: WebSocket, 
-        audit_session_id: str, 
-        api_key: Optional[str] = None
+        self,
+        websocket: WebSocket,
+        audit_session_id: str,
+        token: Optional[str] = None,
     ) -> Dict[str, Any]:
         """
-        Authenticate WebSocket connection
-        
+        Authenticate WebSocket connection.
+
         Validates:
-        1. API Key
-        2. Audit Session Ownership
-        3. User Permissions
+        1. JWT bearer token
+        2. Audit session exists
+        3. User has access to the audit's project
         """
         try:
-            # 1. Validate API Key
-            if not api_key:
-                raise HTTPException(status_code=403, detail="No API key provided")
-            
-            # Find user with matching API key
-            user_statement = select(UserDB).where(UserDB.api_key == api_key)
-            user = self.db.exec(user_statement).first()
-            
-            if not user:
-                raise HTTPException(status_code=403, detail="Invalid API key")
-            
-            # 2. Validate Audit Session
-            audit_session_statement = select(AuditSessionLogDB).where(
-                AuditSessionLogDB.audit_session_id == audit_session_id
-            )
-            audit_session = self.db.exec(audit_session_statement).first()
-            
+            if not token:
+                raise HTTPException(status_code=403, detail="No token provided")
+
+            user = resolve_user_from_token(token, self.db)
+
+            audit_session = self.db.exec(
+                select(AuditSessionLogDB).where(
+                    AuditSessionLogDB.audit_session_id == audit_session_id
+                )
+            ).first()
             if not audit_session:
                 raise HTTPException(status_code=404, detail="Audit session not found")
-            
-            # 3. Check User Project Permissions
-            project_statement = select(ProjectDB).where(
-                ProjectDB.id == audit_session.project_id
-            )
-            project = self.db.exec(project_statement).first()
-            
+
+            project = self.db.exec(
+                select(ProjectDB).where(ProjectDB.id == audit_session.project_id)
+            ).first()
             if not project:
                 raise HTTPException(status_code=404, detail="Project not found")
-            
-            # 4. Verify User's Access to Project
-            if not self._user_has_project_access(user, project):
+
+            if not _user_has_project_access(user, project):
                 raise HTTPException(status_code=403, detail="Insufficient project access")
-            
-            # Authentication successful
+
             return {
                 "user_id": user.id,
-                "username": user.username,
+                "username": user.name or user.email,
                 "project_id": project.id,
-                "audit_session_id": audit_session_id
+                "audit_session_id": audit_session_id,
             }
-        
+
         except HTTPException:
             raise
         except Exception as e:
             logger.error(f"WebSocket authentication error: {e}")
             raise
-    
-    def _user_has_project_access(self, user: UserDB, project: ProjectDB) -> bool:
-        """
-        Check if user has access to the project
-        
-        Implement custom access control logic:
-        - Admin users have full access
-        - Project team members have access
-        - Restricted users have limited access
-        """
-        # Admin users have full access
-        if user.is_admin:
-            return True
-        
-        # Check project team membership
-        if project.team_members and user.id in project.team_members:
-            return True
-        
-        # Optional: Add more granular permission checks
-        return False
-    
-    async def validate_websocket_connection(
-        self, 
-        websocket: WebSocket, 
-        audit_session_id: str
-    ) -> Dict[str, Any]:
-        """
-        Validate WebSocket connection with API key from headers
-        """
-        try:
-            # Extract API key from headers
-            api_key = await self.api_key_header(websocket)
 
-            # Fallback: allow API key via query parameter for browser WS clients
-            if not api_key:
+    async def validate_websocket_connection(
+        self,
+        websocket: WebSocket,
+        audit_session_id: str,
+    ) -> Dict[str, Any]:
+        """Validate WebSocket connection using JWT from header or query param."""
+        try:
+            token: Optional[str] = None
+
+            auth_header = websocket.headers.get("authorization") or websocket.headers.get(
+                "Authorization"
+            )
+            if auth_header and auth_header.lower().startswith("bearer "):
+                token = auth_header[7:].strip()
+
+            if not token:
                 try:
                     query_params = websocket.query_params  # type: ignore[attr-defined]
                     if query_params:
-                        api_key = query_params.get("api_key")
+                        token = query_params.get("token")
                 except Exception:
-                    # If query params are not accessible, keep api_key as None
-                    api_key = api_key or None
+                    token = None
 
-            # Authenticate WebSocket
             return await self.authenticate_websocket(
                 websocket,
                 audit_session_id,
-                api_key
+                token,
             )
-        
+
         except HTTPException as e:
             logger.warning(f"WebSocket authentication failed: {e.detail}")
             raise
@@ -140,9 +122,7 @@ class WebSocketAuthMiddleware:
             logger.error(f"Unexpected WebSocket authentication error: {e}")
             raise
 
-# Global WebSocket authentication middleware
+
 def get_websocket_auth_middleware(db: Session) -> WebSocketAuthMiddleware:
-    """
-    Get or create WebSocket authentication middleware
-    """
+    """Get or create WebSocket authentication middleware."""
     return WebSocketAuthMiddleware(db)
