@@ -75,18 +75,16 @@ def _ensure_user_schema(db: Session) -> None:
         _user_schema_checked = True
 
 
-def get_current_user(
-    creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
-    db: Session = Depends(get_db),
-) -> UserDB:
-    if not creds or not creds.credentials:
-        raise HTTPException(status_code=401, detail="Missing bearer token")
-
+def resolve_user_from_token(token: str, db: Session) -> UserDB:
+    """Decode a JWT and return the corresponding active user."""
     _ensure_user_schema(db)
 
-    token = creds.credentials
+    normalized = str(token or "").replace("Bearer ", "").strip()
+    if not normalized:
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+
     try:
-        payload = _decode_token(token)
+        payload = _decode_token(normalized)
         sub = payload.get("sub")
         if not sub:
             raise HTTPException(status_code=401, detail="Invalid token")
@@ -104,6 +102,16 @@ def get_current_user(
     if getattr(user, "is_active", True) is not True:
         raise HTTPException(status_code=401, detail="User is inactive")
     return user
+
+
+def get_current_user(
+    creds: Optional[HTTPAuthorizationCredentials] = Depends(_bearer),
+    db: Session = Depends(get_db),
+) -> UserDB:
+    if not creds or not creds.credentials:
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+
+    return resolve_user_from_token(creds.credentials, db)
 
 
 def get_optional_current_user(

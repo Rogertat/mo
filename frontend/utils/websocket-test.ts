@@ -84,14 +84,14 @@ export class WebSocketTest {
     });
   }
 
-  async testAuditWebSocket(auditSessionId: string, apiKey: string, baseUrl: string = getDefaultBaseUrl()): Promise<{
+  async testAuditWebSocket(auditSessionId: string, authToken: string, baseUrl: string = getDefaultBaseUrl()): Promise<{
     success: boolean;
     error?: string;
     details?: any;
   }> {
     return new Promise((resolve) => {
       try {
-        const wsUrl = `${baseUrl.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://')}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`;
+        const wsUrl = `${baseUrl.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://')}/ws/audit/${auditSessionId}?token=${encodeURIComponent(authToken)}`;
         console.log('Testing audit WebSocket connection to:', wsUrl);
         
         this.socket = new WebSocket(wsUrl);

@@ -53,41 +53,6 @@ try:
 except Exception as e:
     logger.warning(f"Could not apply compatibility patch: {e}")
 
-# Apply FastAPI KeyError $ref fix
-try:
-    import fastapi._compat.v2 as v2_compat
-    
-    # Store the original function
-    original_remap = v2_compat._remap_definitions_and_field_mappings
-    
-    def patched_remap_definitions_and_field_mappings(field_mapping, definitions):
-        """Patched version that handles missing $ref gracefully"""
-        try:
-            return original_remap(field_mapping, definitions)
-        except KeyError as e:
-            if "$ref" in str(e):
-                logger.warning(f"Handling missing $ref in schema: {e}")
-                # Filter out problematic schemas
-                filtered_definitions = {}
-                for key, value in definitions.items():
-                    if isinstance(value, dict) and "$ref" in value:
-                        filtered_definitions[key] = value
-                    elif isinstance(value, dict):
-                        # Create a safe schema without $ref
-                        safe_schema = {k: v for k, v in value.items() if k != "$ref"}
-                        if safe_schema:
-                            filtered_definitions[key] = safe_schema
-                return field_mapping, filtered_definitions
-            raise
-    
-    # Apply the patch
-    v2_compat._remap_definitions_and_field_mappings = patched_remap_definitions_and_field_mappings
-    
-except ImportError:
-    pass  # FastAPI v2 compatibility module not found
-except Exception as e:
-    logger.warning(f"Could not apply FastAPI patch: {e}")
-
 #!/usr/bin/env python3
 """
 Complete main.py with validation fix integration, comprehensive debugging, Linux command integration,

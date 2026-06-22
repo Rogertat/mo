@@ -1,6 +1,6 @@
 import { AuditApiService } from '@/lib/audit-api';
 import { API_CONFIG } from '@/lib/api-config';
-import { getApiKey } from '@/lib/auth'; // Assume this function exists to retrieve API key
+import { getAuthToken } from '@/lib/auth';
 
 export class AuditWebSocketService {
   private socket: WebSocket | null = null;
@@ -24,20 +24,15 @@ export class AuditWebSocketService {
 
     this.auditSessionId = auditSessionId;
     
-    // Retrieve API key for authentication
-    const apiKey = getApiKey();
-    if (!apiKey) {
-      console.warn('No API key found for WebSocket connection, attempting without authentication');
-      // Don't return early - try connection without auth as fallback
+    const authToken = getAuthToken();
+    if (!authToken) {
+      console.warn('No auth token found for WebSocket connection, attempting without authentication');
     }
-    
-    // Construct WebSocket URL with API key using env config
-    const baseHttp = API_CONFIG.PYTHON_API_URL; // e.g., http://localhost:8000
-    // Determine ws protocol based on API URL's protocol (not page protocol)
-    // If API is HTTPS, use WSS; if API is HTTP, use WS
+
+    const baseHttp = API_CONFIG.PYTHON_API_URL;
     const wsBase = baseHttp.replace(/^https:\/\//, 'wss://').replace(/^http:\/\//, 'ws://');
-    const wsUrl = apiKey 
-      ? `${wsBase}/ws/audit/${auditSessionId}?api_key=${encodeURIComponent(apiKey)}`
+    const wsUrl = authToken
+      ? `${wsBase}/ws/audit/${auditSessionId}?token=${encodeURIComponent(authToken)}`
       : `${wsBase}/ws/audit/${auditSessionId}`;
 
     try {
