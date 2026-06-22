@@ -263,17 +263,18 @@ export default function EnvironmentDetailsPage() {
     }
   }
 
-  const handleDepthConfirm = async (depth: string) => {
+  const handleDepthConfirm = async (payload: {
+    depth: string
+    auditType: string
+    interactionScope: string[]
+    showInfrastructureIssues: boolean
+  }) => {
     if (!selectedEnvironment?.url) return
-    
+
     setShowDepthDialog(false)
 
     try {
-      // Ensure depth is a string and trim whitespace
-      const cleanDepth = String(depth).trim()
-      console.log('🔍 Starting audit with depth:', cleanDepth)
-      console.log('📊 Depth type:', typeof depth, '-> cleaned:', typeof cleanDepth)
-      
+      const cleanDepth = String(payload.depth).trim()
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: selectedEnvironment.projectId,
         url: selectedEnvironment.url,
@@ -281,9 +282,9 @@ export default function EnvironmentDetailsPage() {
         max_concurrent: 3,
         audit_depth: cleanDepth,
         audit_type: "launch",
+        interaction_scope: payload.interactionScope,
+        show_infrastructure_issues: payload.showInfrastructureIssues,
       })
-      
-      console.log('✅ Audit request sent with audit_depth:', cleanDepth)
 
       if (result.audit_session_id) {
         saveActiveAuditSession({
@@ -292,6 +293,8 @@ export default function EnvironmentDetailsPage() {
           projectId: selectedEnvironment.projectId,
           auditDepth: cleanDepth,
           auditType: "launch",
+          interactionScope: payload.interactionScope,
+          showInfrastructureIssues: payload.showInfrastructureIssues,
         })
       }
 
@@ -697,6 +700,7 @@ export default function EnvironmentDetailsPage() {
         }}
         onConfirm={handleDepthConfirm}
         projectName={selectedEnvironment?.projectName}
+        projectId={selectedEnvironment?.projectId}
       />
 
       <CustomUrlAuditDialog

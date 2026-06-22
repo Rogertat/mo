@@ -4,12 +4,13 @@
  * only explicit datalayer fields (no inferred event names).
  */
 
-import { healRowMatchesMetric, type GoalMetricSpec } from "@/lib/audit-interaction-utils"
 import {
+  collectAllowedHealMetricIds,
   healRowsFromScenarioIds,
   normalizeTriggerType,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
+import { type GoalMetricSpec } from "@/lib/audit-interaction-utils"
 import { PAGELOAD_CANONICAL } from "@/lib/adobe-trigger-types"
 
 const GOALS_CONTAINER_KEYS = ["details", "project_data", "projectData"] as const
@@ -239,8 +240,17 @@ export function metricHasHealableDataLayerContract(metric: GoalMetricSpec): bool
   return Boolean(String(metric.eventName || "").trim()) && collectMetricDataLayerPaths(metric).length > 0
 }
 
+/** Metrics that can deploy Adobe Launch rules without a site data layer push. */
+export function metricHasAdobeDeployContract(metric: GoalMetricSpec): boolean {
+  return Boolean(String(metric.eventName || "").trim())
+}
+
 export function listHealReadyGoalMetrics(metrics: GoalMetricSpec[]): GoalMetricSpec[] {
   return metrics.filter(metricHasHealableDataLayerContract)
+}
+
+export function listAdobeDeployReadyGoalMetrics(metrics: GoalMetricSpec[]): GoalMetricSpec[] {
+  return metrics.filter(metricHasAdobeDeployContract)
 }
 
 /** Normalize complete-details API payload into the project_data shape used by deploy. */
@@ -406,7 +416,8 @@ export function scopeProjectGoalsForHeal(
   projectData: Record<string, unknown>,
   context: HealGoalsScopeContext
 ): Record<string, unknown> {
-  if (context.deployAllGoals) {
+  const deployAllGoals = context.deployAllGoals === true
+  if (deployAllGoals) {
     return { ...projectData }
   }
 
@@ -425,15 +436,11 @@ export function scopeProjectGoalsForHeal(
   }
 
   const metricSpecs = listMetricSpecsFromGoals(goals)
-  const allowedMetricIds = new Set<number>()
-
-  for (const row of healRows) {
-    for (const spec of metricSpecs) {
-      if (healRowMatchesMetric(spec, row)) {
-        allowedMetricIds.add(spec.metricId)
-      }
-    }
-  }
+  const allowedMetricIds = collectAllowedHealMetricIds(
+    metricSpecs,
+    healRows,
+    deployAllGoals
+  )
 
   if (allowedMetricIds.size === 0) {
     return { ...projectData, goals: [] }

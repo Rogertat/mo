@@ -17,6 +17,22 @@ from uuid import uuid4
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
+from services.audit_interaction_scope import (
+    KEY_FORM,
+    filter_out_of_scope_interaction_scenarios,
+    form_tracking_enabled,
+    full_cta_tracking_enabled,
+    infrastructure_enabled,
+    interaction_probes_enabled,
+    scope_includes_key,
+    scroll_depth_enabled,
+)
+from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
+from services.adobe_analytics_beacon import (
+    BEACON_KIND_INTERACTION,
+    BEACON_KIND_PAGE_VIEW,
+    classify_ss_beacon,
+)
 from services.playwright_audit_browser import (
     get_chromium_launch_args,
     get_cta_audit_timing,
@@ -59,6 +75,26 @@ GA4_CTA_BASELINE_EVENT_NAMES = frozenset({
     "percent_scrolled",
     "percentage_scrolled",
 })
+
+
+def _extract_rsids_from_ss_beacon_url(url: str) -> List[str]:
+    """Parse report suite id(s) from an Adobe Analytics /b/ss/ beacon URL."""
+    match = re.search(r"/b/ss/([^/]+)/", url or "")
+    if not match:
+        return []
+    return [part.strip() for part in match.group(1).split(",") if part.strip()]
+
+
+def _extract_pagenames_from_ss_beacon_url(url: str) -> List[str]:
+    """Best-effort PageName extraction from beacon query parameters."""
+    names: List[str] = []
+    for key in ("pageName", "gn"):
+        match = re.search(rf"{key}=([^&]+)", url or "")
+        if match:
+            value = unquote(match.group(1)).strip()
+            if value:
+                names.append(value)
+    return names
 
 
 def _normalize_ga4_cta_event_name(raw: str) -> str:
@@ -340,6 +376,41 @@ class AdvancedAnalyticsAuditEngine:
         self.audit_type = (audit_type or "launch").strip().lower()
         # Base URL for multi-page audits; used for "first page only" rules (e.g., nav CTAs).
         self.base_url: Optional[str] = None
+        self._audit_data_layer_pushes: List[Dict[str, Any]] = []
+        self._data_layer_hook_installed = False
+        # Live /b/ss/ capture for the full audit page session (includes interaction probes).
+        self._live_ss_beacon_urls: List[str] = []
+        self._live_rsids: set = set()
+        self._live_pagenames: List[str] = []
+        self._live_ss_call_timestamps: List[Tuple[str, datetime, str]] = []
+        self._page_load_start: Optional[datetime] = None
+
+    def _reset_live_beacon_state(self) -> None:
+        self._live_ss_beacon_urls = []
+        self._live_rsids = set()
+        self._live_pagenames = []
+        self._live_ss_call_timestamps = []
+        self._page_load_start = None
+
+    def _record_live_ss_beacon(self, url_str: str, post_data: str = "") -> None:
+        """Track /b/ss/ beacons for the entire page lifetime (not only detection phase)."""
+        if "/b/ss/" not in (url_str or ""):
+            return
+        if url_str not in self._live_ss_beacon_urls:
+            self._live_ss_beacon_urls.append(url_str)
+        self._live_rsids.update(_extract_rsids_from_ss_beacon_url(url_str))
+        for pagename in _extract_pagenames_from_ss_beacon_url(url_str):
+            self._live_pagenames.append(pagename)
+        if post_data:
+            try:
+                parsed = parse_qs(post_data, keep_blank_values=False)
+                for key in ("pageName", "gn"):
+                    for value in parsed.get(key, []):
+                        if isinstance(value, str) and value.strip():
+                            self._live_pagenames.append(value.strip())
+            except Exception:
+                pass
+        self._live_ss_call_timestamps.append((url_str, datetime.now(), post_data or ""))
 
     def _page_label(self, url: str) -> str:
         """Return a compact, human-readable page label for details text."""
@@ -778,6 +849,7 @@ class AdvancedAnalyticsAuditEngine:
         self.audit_session_id = audit_session_id  # Store for use in helper methods
         # Persist base URL so CTA flows can apply "first page only" behavior.
         self.base_url = base_url or url
+        self._reset_audit_data_layer_pushes()
         mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
         audit_logger.info(f"Starting {mode_label} audit for {url}")
         
@@ -807,25 +879,49 @@ class AdvancedAnalyticsAuditEngine:
                 self.gtm_script_loaded = False
                 self.gtm_console_issues = []
                 await self._collect_ga4_hits_only(url)
+                await self._merge_data_layer_pushes_from_page()
                 # Snapshot initial navigation hits only — scroll analysis reloads the page
                 # and would otherwise produce a second page_view on the same URL.
                 self._page_load_ga4_hits = list(self.ga4_hits)
+                scope_runner = getattr(self, "interaction_scope_runner", None)
+                run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
                 # Validate GTM presence/runtime immediately after initial page load.
                 # Later interaction phases may alter page context and cause false negatives.
-                tag_presence_scenarios = await self._run_gtm_tag_presence_audit(url)
-                library_validation_scenarios = await self._run_gtm_library_validation(url)
+                tag_presence_scenarios = (
+                    await self._run_gtm_tag_presence_audit(url) if run_infrastructure else []
+                )
+                library_validation_scenarios = (
+                    await self._run_gtm_library_validation(url) if run_infrastructure else []
+                )
 
                 # GTM interaction scenarios: forms first on the loaded URL, then CTAs (may navigate away).
-                # Ensures form_start beacons are captured before CTA noise or page changes.
-                form_scenarios = await self._run_gtm_form_checks(url)
-                cta_scenarios = await self._run_gtm_cta_checks(url)
-                # Scroll depth analysis (shared analyzer)
-                scroll_results = await self._run_scroll_depth_analysis(url)
+                form_scenarios = (
+                    await self._run_gtm_form_checks(url)
+                    if form_tracking_enabled(scope_runner, audit_logger)
+                    else []
+                )
+                await self._merge_data_layer_pushes_from_page()
+                cta_scenarios = (
+                    await self._run_gtm_cta_checks(url)
+                    if full_cta_tracking_enabled(scope_runner, audit_logger)
+                    else []
+                )
+                await self._merge_data_layer_pushes_from_page()
+                scroll_results = (
+                    await self._run_scroll_depth_analysis(url)
+                    if scroll_depth_enabled(scope_runner, audit_logger)
+                    else None
+                )
+                await self._merge_data_layer_pushes_from_page()
                 # Error detection based on console output
-                error_scenarios = self._generate_gtm_error_detection_scenarios(url)
+                error_scenarios = (
+                    self._generate_gtm_error_detection_scenarios(url) if run_infrastructure else []
+                )
                 # Core GA4 behavior scenarios should use all hits captured across
                 # the full audit flow (initial navigation + CTA/form interactions).
-                ga4_core_scenarios = self._generate_ga4_scenarios(self.ga4_hits, url)
+                ga4_core_scenarios = (
+                    self._generate_ga4_scenarios(self.ga4_hits, url) if run_infrastructure else []
+                )
 
                 scenario_results = (
                     ga4_core_scenarios
@@ -836,12 +932,21 @@ class AdvancedAnalyticsAuditEngine:
                     + error_scenarios
                 )
                 session_scroll_evidence = self._gtm_session_scroll_evidence_for_audit_url(url)
-                scenario_results.append(
-                    self._build_scroll_depth_scenario(
-                        scroll_results,
-                        session_ga4_scroll_evidence=session_scroll_evidence,
+                if scroll_results is not None:
+                    scenario_results.append(
+                        self._build_scroll_depth_scenario(
+                            scroll_results,
+                            session_ga4_scroll_evidence=session_scroll_evidence,
+                        )
                     )
+
+                probe_scenarios = (
+                    await self._run_interaction_probes(url)
+                    if interaction_probes_enabled(scope_runner, audit_logger)
+                    else []
                 )
+                if probe_scenarios:
+                    scenario_results.extend(probe_scenarios)
 
                 # Check for cancellation after scroll depth analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -854,7 +959,7 @@ class AdvancedAnalyticsAuditEngine:
                 page404_results = None
                 attempted_404 = False
                 effective_base_url = base_url or url
-                if effective_base_url:
+                if run_infrastructure and effective_base_url:
                     normalized_current = url.replace('https://', '').replace('http://', '').rstrip('/')
                     normalized_base = effective_base_url.replace('https://', '').replace('http://', '').rstrip('/')
                     if normalized_current == normalized_base:
@@ -888,6 +993,10 @@ class AdvancedAnalyticsAuditEngine:
                             "source_url": effective_base_url,
                         }
                     )
+                scenario_results = filter_out_of_scope_interaction_scenarios(
+                    scenario_results,
+                    scope_runner,
+                )
                 total_scenarios = len(scenario_results)
                 passed_scenarios = len([s for s in scenario_results if s['status'] == 'PASS'])
                 failed_scenarios = len([s for s in scenario_results if s['status'] in ('FAIL', 'ORPHAN')])
@@ -947,6 +1056,9 @@ class AdvancedAnalyticsAuditEngine:
                     else:
                         recommendations.append(rec)
 
+                await self._merge_data_layer_pushes_from_page()
+                self._log_data_layer_details_for_scenarios(audit_logger, scenario_results)
+
                 return {
                     "audit_session_id": audit_logger.audit_session_id,
                     "url": url,
@@ -964,6 +1076,7 @@ class AdvancedAnalyticsAuditEngine:
 
             # Run Adobe Analytics detection
             detection_results = await self._detect_adobe_analytics(url)
+            await self._merge_data_layer_pushes_from_page()
 
             # Retry once if we likely hit anti-bot/interstitial content.
             # This reduces false FAIL classifications when the first pass is challenged.
@@ -993,6 +1106,7 @@ class AdvancedAnalyticsAuditEngine:
                     detection_results["challenge_retry_attempted"] = True
                     detection_results["challenge_retry_initial_detected"] = True
                     detection_results["challenge_retry_final_detected"] = True
+                await self._merge_data_layer_pushes_from_page()
 
             # Check for cancellation after Adobe Analytics detection
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1001,16 +1115,21 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Run CTA tracking analysis
-            try:
-                cta_results = await asyncio.wait_for(
-                    self._run_cta_tracking_analysis(url),
-                    timeout=self.CTA_ANALYSIS_TIMEOUT_SECONDS,
-                )
-            except asyncio.TimeoutError:
-                self.audit_logger.error(
-                    f"CTA tracking analysis timed out after {self.CTA_ANALYSIS_TIMEOUT_SECONDS} seconds for {url}"
-                )
-                cta_results = None
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            cta_results = None
+            if full_cta_tracking_enabled(scope_runner, audit_logger):
+                try:
+                    cta_results = await asyncio.wait_for(
+                        self._run_cta_tracking_analysis(url),
+                        timeout=self.CTA_ANALYSIS_TIMEOUT_SECONDS,
+                    )
+                except asyncio.TimeoutError:
+                    self.audit_logger.error(
+                        f"CTA tracking analysis timed out after {self.CTA_ANALYSIS_TIMEOUT_SECONDS} seconds for {url}"
+                    )
+                    cta_results = None
+                else:
+                    await self._merge_data_layer_pushes_from_page()
             
             # Check for cancellation after CTA analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1019,7 +1138,13 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Run form tracking analysis
-            form_results = await self._run_form_tracking_analysis(url)
+            form_results = (
+                await self._run_form_tracking_analysis(url)
+                if form_tracking_enabled(scope_runner, audit_logger)
+                else None
+            )
+            if form_results:
+                await self._merge_data_layer_pushes_from_page()
             
             # Check for cancellation after form analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1028,7 +1153,19 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Run scroll depth analysis
-            scroll_results = await self._run_scroll_depth_analysis(url)
+            scroll_results = (
+                await self._run_scroll_depth_analysis(url)
+                if scroll_depth_enabled(scope_runner, audit_logger)
+                else None
+            )
+            if scroll_results:
+                await self._merge_data_layer_pushes_from_page()
+            
+            probe_scenarios = (
+                await self._run_interaction_probes(url)
+                if interaction_probes_enabled(scope_runner, audit_logger)
+                else []
+            )
             
             # Check for cancellation after scroll depth analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1060,7 +1197,13 @@ class AdvancedAnalyticsAuditEngine:
             detection_results = await self._reconcile_late_detection_signals(detection_results)
             
             # Generate scenario results based on detection and CTA results
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
             scenario_results = self._generate_scenario_results(detection_results, cta_results, scroll_results)
+            if not run_infrastructure:
+                scenario_results = filter_out_infrastructure_scenarios(scenario_results)
+            if probe_scenarios:
+                scenario_results.extend(probe_scenarios)
 
             # ------------------------------------------------------------------
             # GA4 / GTM scenarios (based on captured GA4 hits)
@@ -1083,18 +1226,24 @@ class AdvancedAnalyticsAuditEngine:
                 if int(form_results.get("forms_found", 0) or 0) > 0:
                     scenario_results.extend(form_results.get('form_scenarios', []))
             else:
-                # Do not mark as FAIL when the analysis couldn't be performed (timeouts/selectors/CMP/bot protections)
-                scenario_results.append({
-                    "scenario_id": "form_tracking_analysis",
-                    "scenario_title": "Form Tracking Analysis",
-                    "status": "WARN",
-                    "evidence": ["Form tracking analysis returned no results (engine did not run or failed silently)"],
-                    "details": "Form tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
-                    "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate form beacons manually for this page."
-                })
+                form_in_scope = (
+                    not scope_runner
+                    or not scope_runner.is_scoped
+                    or scope_includes_key(scope_runner, KEY_FORM)
+                )
+                if form_in_scope:
+                    # Do not mark as FAIL when the analysis couldn't be performed (timeouts/selectors/CMP/bot protections)
+                    scenario_results.append({
+                        "scenario_id": "form_tracking_analysis",
+                        "scenario_title": "Form Tracking Analysis",
+                        "status": "WARN",
+                        "evidence": ["Form tracking analysis returned no results (engine did not run or failed silently)"],
+                        "details": "Form tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
+                        "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate form beacons manually for this page.",
+                    })
             
             # Add 404 tracking scenario (only for base URL)
-            if attempted_404:
+            if run_infrastructure and attempted_404:
                 scenario_results.append(
                     page404_results
                     or {
@@ -1112,6 +1261,11 @@ class AdvancedAnalyticsAuditEngine:
                         "source_url": base_url,
                     }
                 )
+
+            scenario_results = filter_out_of_scope_interaction_scenarios(
+                scenario_results,
+                scope_runner,
+            )
             
             # Calculate overall results (for backward compatibility)
             total_scenarios = len(scenario_results)
@@ -1244,6 +1398,9 @@ class AdvancedAnalyticsAuditEngine:
                 }
             
             audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
+
+            await self._merge_data_layer_pushes_from_page()
+            self._log_data_layer_details_for_scenarios(audit_logger, scenario_results)
             
             return {
                 "audit_session_id": audit_logger.audit_session_id,
@@ -1291,6 +1448,55 @@ class AdvancedAnalyticsAuditEngine:
             
             self.context = await new_audit_browser_context(self.browser, audit_logger=self.audit_logger)
             self.page = await self.context.new_page()
+        await self._ensure_data_layer_hook_installed()
+
+    def _reset_audit_data_layer_pushes(self) -> None:
+        self._audit_data_layer_pushes = []
+
+    async def _ensure_data_layer_hook_installed(self) -> None:
+        if not self.context or self._data_layer_hook_installed:
+            return
+        try:
+            from services.audit_data_layer_logging import AUDIT_DATA_LAYER_HOOK_SCRIPT
+
+            await self.context.add_init_script(AUDIT_DATA_LAYER_HOOK_SCRIPT)
+            self._data_layer_hook_installed = True
+            if self.audit_logger:
+                self.audit_logger.info("Installed Data Layer capture hook for audit browser context")
+        except Exception as exc:
+            logger.debug("Data Layer hook install skipped: %s", exc)
+
+    async def _merge_data_layer_pushes_from_page(self) -> None:
+        if not self.page:
+            return
+        try:
+            pushes = await self.page.evaluate("() => window.__healProofPushes || []")
+        except Exception as exc:
+            logger.debug("Failed to read Data Layer pushes from page: %s", exc)
+            return
+        if not isinstance(pushes, list):
+            return
+        for push in pushes:
+            if isinstance(push, dict):
+                self._audit_data_layer_pushes.append(push)
+
+    def _log_data_layer_details_for_scenarios(
+        self,
+        audit_logger: AuditLogger,
+        scenario_results: List[Dict[str, Any]],
+    ) -> None:
+        from services.audit_data_layer_logging import (
+            load_active_project_goals,
+            log_all_scenarios_data_layer_details,
+        )
+
+        goals = load_active_project_goals(getattr(audit_logger, "project_id", None))
+        log_all_scenarios_data_layer_details(
+            audit_logger,
+            scenario_results,
+            self._audit_data_layer_pushes,
+            goals,
+        )
 
     async def _collect_ga4_hits_only(self, url: str) -> None:
         """Navigate and capture GA4 /g/collect hits (GTM audit mode)."""
@@ -3529,6 +3735,8 @@ class AdvancedAnalyticsAuditEngine:
         
         # Track page load start time
         page_load_start = datetime.now()
+        self._reset_live_beacon_state()
+        self._page_load_start = page_load_start
         
         # Lists to store detection results
         ss_calls = []
@@ -3720,8 +3928,15 @@ class AdvancedAnalyticsAuditEngine:
             # Check for /b/ss/ API calls (Adobe Analytics beacon ONLY)
             if '/b/ss/' in url_str:
                 timestamp = datetime.now()
+                post_data = ""
+                try:
+                    if request.method and request.method.upper() == "POST":
+                        post_data = request.post_data or ""
+                except Exception:
+                    post_data = ""
                 ss_calls.append(url_str)
-                ss_call_timestamps.append((url_str, timestamp))
+                ss_call_timestamps.append((url_str, timestamp, post_data))
+                self._record_live_ss_beacon(url_str, post_data)
                 beacon_seen_event.set()
                 
                 # Extract RSID from URL path
@@ -4105,71 +4320,100 @@ class AdvancedAnalyticsAuditEngine:
                 },
             }
     
-    def _analyze_multiple_server_calls(self, ss_call_timestamps: List[Tuple[str, datetime]], page_load_start: datetime) -> Dict[str, Any]:
-        """Analyze multiple server call patterns to detect misconfiguration"""
-        if len(ss_call_timestamps) <= 1:
+    def _analyze_multiple_server_calls(
+        self,
+        ss_call_timestamps: List[Tuple[str, datetime, str]],
+        page_load_start: datetime,
+    ) -> Dict[str, Any]:
+        """Analyze page-view beacon patterns; ignore s.tl() link hits."""
+        if not ss_call_timestamps:
             return {
                 'has_issue': False,
                 'severity': 'NONE',
-                'message': 'Single beacon detected - optimal configuration'
+                'message': 'No Adobe Analytics beacons detected',
             }
-        
-        analysis = {
-            'has_issue': True,
-            'total_beacons': len(ss_call_timestamps),
-            'beacon_details': [],
-            'severity': 'WARNING',
-            'recommendations': []
-        }
-        
-        # Calculate time differences
-        for i, (url, timestamp) in enumerate(ss_call_timestamps):
+
+        beacon_details: List[Dict[str, Any]] = []
+        page_view_beacons: List[Dict[str, Any]] = []
+        link_beacons: List[Dict[str, Any]] = []
+
+        for i, (url, timestamp, post_data) in enumerate(ss_call_timestamps):
             time_since_load = (timestamp - page_load_start).total_seconds()
-            
             if i > 0:
-                prev_timestamp = ss_call_timestamps[i-1][1]
+                prev_timestamp = ss_call_timestamps[i - 1][1]
                 time_since_prev = (timestamp - prev_timestamp).total_seconds()
             else:
                 time_since_prev = 0
-            
-            analysis['beacon_details'].append({
+
+            classification = classify_ss_beacon(url, post_data)
+            detail = {
                 'beacon_number': i + 1,
                 'time_since_load': round(time_since_load, 2),
                 'time_since_previous': round(time_since_prev, 2) if i > 0 else 0,
-                'url_snippet': url[:100] + '...' if len(url) > 100 else url
-            })
-        
-        # Determine severity and root cause
-        early_beacons = [b for b in analysis['beacon_details'] if b['time_since_load'] <= 3.0]
-        
-        if len(early_beacons) > 1:
+                'tracking_method': classification.get('method'),
+                'beacon_kind': classification.get('kind'),
+                'link_type': classification.get('link_type'),
+                'interaction': classification.get('interaction') or '',
+                'pageName': classification.get('pageName') or '',
+                'url_snippet': url[:100] + '...' if len(url) > 100 else url,
+            }
+            beacon_details.append(detail)
+            if classification.get('kind') == BEACON_KIND_PAGE_VIEW:
+                page_view_beacons.append(detail)
+            elif classification.get('kind') == BEACON_KIND_INTERACTION:
+                link_beacons.append(detail)
+
+        if len(page_view_beacons) <= 1:
+            return {
+                'has_issue': False,
+                'severity': 'NONE',
+                'message': (
+                    'Single page-view beacon detected - optimal configuration'
+                    if len(page_view_beacons) == 1
+                    else 'No duplicate page-view beacons detected'
+                ),
+                'total_beacons': len(ss_call_timestamps),
+                'page_view_beacons': len(page_view_beacons),
+                'link_beacons': len(link_beacons),
+                'beacon_details': beacon_details,
+            }
+
+        early_page_views = [
+            beacon for beacon in page_view_beacons if beacon['time_since_load'] <= 3.0
+        ]
+
+        analysis: Dict[str, Any] = {
+            'has_issue': True,
+            'total_beacons': len(ss_call_timestamps),
+            'page_view_beacons': len(page_view_beacons),
+            'link_beacons': len(link_beacons),
+            'beacon_details': beacon_details,
+            'severity': 'WARNING',
+            'recommendations': [],
+        }
+
+        if len(early_page_views) > 1:
             analysis['severity'] = 'CRITICAL'
-            analysis['root_cause'] = 'Multiple s.t() calls on page load'
+            analysis['root_cause'] = 'Multiple s.t() page-view beacons on initial load'
             analysis['recommendations'] = [
-                'CRITICAL ISSUE: Multiple page view beacons firing on initial load',
+                'CRITICAL ISSUE: Multiple page-view beacons (s.t) firing on initial load',
                 'Root Cause: s.t() is being called multiple times in your implementation',
                 'Check for:',
                 '  1. Duplicate Adobe Launch rules (multiple "Page Load" rules)',
                 '  2. s.t() called in both custom code AND Launch rule',
                 '  3. Multiple script tags loading AppMeasurement',
                 '  4. SPA (Single Page App) not properly handling route changes',
-                'Action: Review Adobe Launch rules and remove duplicate s.t() calls'
+                'Action: Review Adobe Launch rules and remove duplicate s.t() calls',
             ]
         else:
-            # Some beacons are from interactions
-            interaction_beacons = len(analysis['beacon_details']) - len(early_beacons)
-            analysis['severity'] = 'WARNING'
-            analysis['root_cause'] = 'Mix of page load and interaction tracking'
+            analysis['root_cause'] = 'Multiple page-view beacons detected after initial load'
             analysis['recommendations'] = [
-                f'Found {len(early_beacons)} page load beacon(s) and {interaction_beacons} interaction beacon(s)',
-                'This may be normal if tracking user interactions (clicks, scrolls, etc.)',
-                'Verify that additional beacons are intentional:',
-                '  1. Link tracking (s.tl()) should be used for clicks, not s.t()',
-                '  2. Event tracking should use s.tl() with link type',
-                '  3. Confirm each beacon serves a specific tracking purpose',
-                'If unexpected, review event handlers and interaction tracking rules'
+                f'Found {len(page_view_beacons)} page-view beacon(s) (s.t) and {len(link_beacons)} link beacon(s) (s.tl)',
+                'Verify duplicate page-view beacons are intentional virtual page views',
+                'Link tracking (s.tl) beacons are expected for clicks, scrolls, and other interactions',
+                'If unexpected duplicate page views occur, review SPA route-change rules and manual s.t() calls',
             ]
-        
+
         return analysis
     
     def _map_scenario_to_prd_category(self, scenario_id: str, scenario_title: str) -> str:
@@ -4215,7 +4459,15 @@ class AdvancedAnalyticsAuditEngine:
             return 'Library Validation'
         
         # Interaction Tracking Audit (1.2×)
-        if id_lower == 'button_click_tracking':
+        if id_lower in {'button_click_tracking', 'button_tracking_summary'}:
+            return 'Interaction Tracking Audit'
+        if id_lower in {
+            'click_to_phone_tracking',
+            'click_to_whatsapp_tracking',
+            'dropdown_menu_tracking',
+            'location_interaction_tracking',
+            'click_to_top_tracking',
+        } or id_lower.startswith('cta_interaction_'):
             return 'Interaction Tracking Audit'
         
         # Form & Engagement Tracking Audit (1.2×)
@@ -4541,6 +4793,9 @@ class AdvancedAnalyticsAuditEngine:
             )
         })
         
+        launch_script_count = len(detection_results.get("launch_scripts") or [])
+        js_objects = detection_results.get("js_objects") or {}
+        launch_via_satellite = bool(js_objects.get("hasSatellite"))
         # Adobe Launch Container
         scenarios.append({
             "scenario_id": "adobe_launch",
@@ -4556,7 +4811,13 @@ class AdvancedAnalyticsAuditEngine:
                 else (detection_results.get("challenge_signals", []) if challenge_detected else [])
             ),
             "details": (
-                f"Found {len(detection_results['launch_scripts'])} Launch scripts"
+                (
+                    f"Found {launch_script_count} Launch script(s)"
+                    if launch_script_count > 0
+                    else "Adobe Launch container detected via _satellite (Launch script loaded at runtime)"
+                    if launch_via_satellite
+                    else "Adobe Launch container detected"
+                )
                 if detection_results['adobe_launch']
                 else (
                     f"Launch container detection inconclusive due to challenge/interstitial response. {challenge_reason}"
@@ -4587,22 +4848,36 @@ class AdvancedAnalyticsAuditEngine:
         
         # Multiple Server Call Analysis
         if detection_results['multiple_server_call_analysis'] and detection_results['multiple_server_call_analysis']['has_issue']:
+            msc = detection_results['multiple_server_call_analysis']
             scenarios.append({
                 "scenario_id": "multiple_server_calls",
                 "scenario_title": "Multiple Server Call Analysis",
-                "status": "FAIL" if detection_results['multiple_server_call_analysis']['severity'] == 'CRITICAL' else "WARN",
-                "evidence": [f"Total beacons: {detection_results['multiple_server_call_analysis']['total_beacons']}"],
-                "details": f"Root cause: {detection_results['multiple_server_call_analysis']['root_cause']}",
-                "recommendation": "; ".join(detection_results['multiple_server_call_analysis']['recommendations'][:2])
+                "status": "FAIL" if msc['severity'] == 'CRITICAL' else "WARN",
+                "evidence": [
+                    f"Total beacons: {msc['total_beacons']}",
+                    f"Page-view beacons (s.t): {msc.get('page_view_beacons', 0)}",
+                    f"Link beacons (s.tl): {msc.get('link_beacons', 0)}",
+                ],
+                "details": f"Root cause: {msc['root_cause']}",
+                "recommendation": "; ".join(msc['recommendations'][:2])
             })
         else:
+            msc = detection_results.get('multiple_server_call_analysis') or {}
+            page_view_count = msc.get('page_view_beacons', 0)
+            link_count = msc.get('link_beacons', 0)
             scenarios.append({
                 "scenario_id": "multiple_server_calls",
                 "scenario_title": "Multiple Server Call Analysis",
                 "status": "PASS",
-                "evidence": ["Single beacon detected - optimal configuration"],
-                "details": "No multiple server call issues detected",
-                "recommendation": "Adobe Analytics beacon configuration is optimal"
+                "evidence": [
+                    f"Page-view beacons (s.t): {page_view_count}",
+                    f"Link beacons (s.tl): {link_count}",
+                ],
+                "details": msc.get(
+                    'message',
+                    'No duplicate page-view beacons detected',
+                ),
+                "recommendation": "Adobe Analytics page-view beacon configuration is optimal"
             })
         
         # RSID Detection
@@ -5030,6 +5305,24 @@ class AdvancedAnalyticsAuditEngine:
             "recommendations": self._generate_recommendations(detection_results, 0)
         }
     
+    async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
+        """Run P3 interaction probes (phone, WhatsApp, dropdown, location, click-to-top)."""
+        try:
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_probes.runner import run_interaction_probes
+
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            scenarios = await run_interaction_probes(
+                self.page,
+                audit_logger=self.audit_logger,
+                scope_runner=scope_runner,
+            )
+            return apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"Interaction probes failed: {exc}")
+            logger.warning("Interaction probes failed for %s: %s", url, exc)
+            return []
+
     async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict[str, Any]]:
         """Run CTA tracking analysis using the CTA tracking engine"""
         try:
@@ -5163,10 +5456,18 @@ class AdvancedAnalyticsAuditEngine:
         if not self.page:
             return detection_results
 
-        ss_beacons = detection_results.get("ss_beacon_urls") or []
-        launch_scripts = detection_results.get("launch_scripts") or []
+        ss_beacons = list(detection_results.get("ss_beacon_urls") or [])
+        launch_scripts = list(detection_results.get("launch_scripts") or [])
         rsids_found = set(detection_results.get("rsids_found") or [])
+        pagenames_found = list(detection_results.get("pagenames_found") or [])
         js_objects = detection_results.get("js_objects") or {}
+
+        # Merge beacons captured after the initial detection snapshot (interaction probes, etc.).
+        for req_url in self._live_ss_beacon_urls or []:
+            if req_url not in ss_beacons:
+                ss_beacons.append(req_url)
+        rsids_found.update(self._live_rsids or [])
+        pagenames_found.extend(self._live_pagenames or [])
 
         try:
             late_runtime = await self.page.evaluate("""
@@ -5188,7 +5489,13 @@ class AdvancedAnalyticsAuditEngine:
             """)
         except Exception as reconcile_error:
             logger.debug("Late signal reconciliation skipped: %s", reconcile_error)
-            return detection_results
+            late_runtime = {
+                "resources": [],
+                "scripts": [],
+                "hasS": bool(js_objects.get("hasS")),
+                "hasSatellite": bool(js_objects.get("hasSatellite")),
+                "hasAppMeasurement": bool(js_objects.get("hasAppMeasurement")),
+            }
 
         candidate_urls = []
         candidate_urls.extend(late_runtime.get("resources") or [])
@@ -5210,11 +5517,21 @@ class AdvancedAnalyticsAuditEngine:
             if re.search(r'launch-[a-zA-Z0-9]+\.min\.js', req_url) and req_url not in launch_scripts:
                 launch_scripts.append(req_url)
 
+        for req_url in ss_beacons:
+            rsids_found.update(_extract_rsids_from_ss_beacon_url(req_url))
+            pagenames_found.extend(_extract_pagenames_from_ss_beacon_url(req_url))
+
         detection_results["ss_beacon_urls"] = ss_beacons
         detection_results["beacon_urls"] = ss_beacons + (detection_results.get("websdk_urls") or [])
         detection_results["launch_scripts"] = launch_scripts
         detection_results["rsids_found"] = list(rsids_found)
+        detection_results["pagenames_found"] = pagenames_found
         detection_results["adobe_analytics_beacons"] = bool(ss_beacons) or bool(detection_results.get("websdk_urls"))
+        if self._live_ss_call_timestamps and self._page_load_start:
+            detection_results["multiple_server_call_analysis"] = self._analyze_multiple_server_calls(
+                self._live_ss_call_timestamps,
+                self._page_load_start,
+            )
         detection_results["adobe_launch"] = bool(launch_scripts) or bool(late_runtime.get("hasSatellite")) or bool(js_objects.get("hasSatellite"))
         detection_results["adobe_analytics_js"] = (
             bool(late_runtime.get("hasS"))

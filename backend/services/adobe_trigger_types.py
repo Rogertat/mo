@@ -44,19 +44,32 @@ LINK_BEACON_TYPE = "link"
 PAGE_BEACON_TYPE = "page"
 CUSTOM_LINK_TYPE = "o"
 
+PATH_ROOT_DEFAULT_TRIGGER_LABEL: Dict[str, str] = {
+    "internalcampaign": "Click",
+    "form": "Focus",
+    "searches": "Click",
+    "search": "Click",
+    "scroll": "Scroll",
+    "video": "Click",
+    "page": "Page Load",
+}
+
 __all__ = [
     "CUSTOM_LINK_TYPE",
     "INTERACTION_CANONICAL",
     "LINK_BEACON_TYPE",
     "PAGELOAD_CANONICAL",
     "PAGE_BEACON_TYPE",
+    "PATH_ROOT_DEFAULT_TRIGGER_LABEL",
     "TRIGGER_TYPE_ALIASES",
     "beacon_type_for_canonical_trigger",
     "beacon_type_for_trigger",
     "canonicalize_trigger_type",
+    "infer_event_trigger_type_label",
     "is_pageload_canonical",
     "is_pageload_trigger",
     "list_supported_trigger_labels",
+    "normalize_goals_missing_event_trigger_types",
     "validate_goals_event_trigger_types",
 ]
 
@@ -102,6 +115,117 @@ def beacon_type_for_trigger(value: Any) -> Optional[str]:
 def _metric_events(metric: Dict[str, Any]) -> List[Dict[str, Any]]:
     events = metric.get("events") or []
     return [event for event in events if isinstance(event, dict)]
+
+
+def _read_data_layer_paths(node: Any) -> List[str]:
+    if not isinstance(node, dict):
+        return []
+    paths: List[str] = []
+    for key in ("data_layer_path", "datalayer_path", "data_layer_paths", "datalayer_paths"):
+        raw = node.get(key)
+        if isinstance(raw, str):
+            trimmed = raw.strip()
+            if trimmed:
+                paths.append(trimmed)
+            continue
+        if isinstance(raw, list):
+            for entry in raw:
+                if isinstance(entry, str):
+                    trimmed = entry.strip()
+                    if trimmed:
+                        paths.append(trimmed)
+    return paths
+
+
+def _path_root(path: str) -> str:
+    return str(path or "").split(".", 1)[0].strip().lower()
+
+
+def _collect_metric_path_roots(metric: Dict[str, Any], kpi: Dict[str, Any]) -> Set[str]:
+    roots: Set[str] = set()
+    for event in _metric_events(metric):
+        for path in _read_data_layer_paths(event):
+            root = _path_root(path)
+            if root:
+                roots.add(root)
+    for dimension in kpi.get("dimensions") or []:
+        if not isinstance(dimension, dict):
+            continue
+        for evar in dimension.get("evars") or []:
+            if not isinstance(evar, dict):
+                continue
+            for path in _read_data_layer_paths(evar):
+                root = _path_root(path)
+                if root:
+                    roots.add(root)
+    return roots
+
+
+def _infer_from_datalayer_event_name(metric: Dict[str, Any], event: Dict[str, Any]) -> Optional[str]:
+    candidates = [
+        event.get("datalayer_event_name"),
+        event.get("event_datalayer_event_name"),
+        metric.get("datalayer_event_name"),
+    ]
+    for raw in candidates:
+        text = str(raw or "").strip().lower()
+        if not text:
+            continue
+        if "scroll" in text:
+            return "Scroll"
+        if "click" in text:
+            return "Click"
+        if any(token in text for token in ("pageload", "pageview", "page_load", "page-view", "page load")):
+            return "Page Load"
+        if any(token in text for token in ("formstart", "form_start", "formfocus")):
+            return "Focus"
+        if any(token in text for token in ("formsubmit", "form_submit")):
+            return "Submit"
+    return None
+
+
+def infer_event_trigger_type_label(
+    metric: Dict[str, Any],
+    event: Dict[str, Any],
+    *,
+    kpi: Optional[Dict[str, Any]] = None,
+) -> Optional[str]:
+    """Infer a supported Define Goals trigger label from explicit data-layer contract fields."""
+    kpi_node = kpi if isinstance(kpi, dict) else {}
+    for root in sorted(_collect_metric_path_roots(metric, kpi_node)):
+        label = PATH_ROOT_DEFAULT_TRIGGER_LABEL.get(root)
+        if label:
+            return label
+    return _infer_from_datalayer_event_name(metric, event)
+
+
+def normalize_goals_missing_event_trigger_types(goals: List[Any]) -> int:
+    """Fill missing event_trigger_type values from data-layer path roots / event names."""
+    if not isinstance(goals, list):
+        return 0
+
+    fixed = 0
+    for goal in goals:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    for event in _metric_events(metric):
+                        if canonicalize_trigger_type(event.get("event_trigger_type")):
+                            continue
+                        label = infer_event_trigger_type_label(metric, event, kpi=kpi)
+                        if not label:
+                            continue
+                        event["event_trigger_type"] = label
+                        fixed += 1
+    return fixed
 
 
 def validate_goals_event_trigger_types(goals: List[Any]) -> Optional[str]:

@@ -1,6 +1,0 @@
-2025-10-10 20:29:47,445 - audit_4c9a2714-1231-4f7d-88e3-d9029ea2f989 - INFO - Starting analytics presence audit | Data: {"url": "https://example.com", "project_id": 1, "audit_session_id": "4c9a2714-1231-4f7d-88e3-d9029ea2f989"}
-2025-10-10 20:29:47,449 - audit_4c9a2714-1231-4f7d-88e3-d9029ea2f989 - ERROR - Failed to import analytics presence audit module: No module named 'analytics_presence_audit'
-2025-10-10 20:29:47,453 - audit_4c9a2714-1231-4f7d-88e3-d9029ea2f989 - INFO - Creating mock audit results for testing
-2025-10-10 20:29:47,455 - audit_4c9a2714-1231-4f7d-88e3-d9029ea2f989 - INFO - Saving audit results to database
-2025-10-10 20:29:47,476 - audit_4c9a2714-1231-4f7d-88e3-d9029ea2f989 - INFO - SUCCESS: Created audit record with ID: 4
-2025-10-10 20:29:47,492 - audit_4c9a2714-1231-4f7d-88e3-d9029ea2f989 - INFO - SUCCESS: Saved 7 scenario records

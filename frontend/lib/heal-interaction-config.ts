@@ -1,4 +1,5 @@
 import { PAGELOAD_CANONICAL, canonicalizeTriggerType } from "@/lib/adobe-trigger-types"
+import { DEFAULT_HEAL_INTERACTION_MAPPINGS_API } from "@/lib/heal-interaction-defaults"
 
 export type HealInteractionMappingsState = {
   interactionTriggerTypes: Readonly<Record<string, ReadonlySet<string>>>
@@ -24,8 +25,11 @@ type ApiHealInteractionMappings = {
 
 export type HealInteractionMappingsApiPayload = ApiHealInteractionMappings
 
-let activeMappings: HealInteractionMappingsState | null = null
+let activeMappings: HealInteractionMappingsState = normalizeApiPayload(
+  DEFAULT_HEAL_INTERACTION_MAPPINGS_API
+)
 let loadPromise: Promise<HealInteractionMappingsState> | null = null
+let loadedFromApi = false
 
 function toSetMap(
   input: Readonly<Record<string, readonly string[]>> | undefined
@@ -83,15 +87,10 @@ export function setHealInteractionMappings(mappings: HealInteractionMappingsStat
 }
 
 export function areHealInteractionMappingsLoaded(): boolean {
-  return activeMappings !== null
+  return loadedFromApi || activeMappings !== null
 }
 
 export function getHealInteractionMappings(): HealInteractionMappingsState {
-  if (!activeMappings) {
-    throw new Error(
-      "Heal interaction mappings are not loaded. Call ensureHealInteractionMappingsLoaded() before heal matching."
-    )
-  }
   return activeMappings
 }
 
@@ -107,6 +106,7 @@ async function fetchHealInteractionMappingsFromApi(): Promise<HealInteractionMap
   const payload = (await response.json()) as ApiHealInteractionMappings
   const mappings = normalizeApiPayload(payload)
   activeMappings = mappings
+  loadedFromApi = true
   return mappings
 }
 
@@ -130,6 +130,7 @@ export async function fetchHealInteractionMappingsPayload(): Promise<HealInterac
   const payload = (await response.json()) as HealInteractionMappingsApiPayload
   const mappings = normalizeApiPayload(payload)
   activeMappings = mappings
+  loadedFromApi = true
   loadPromise = Promise.resolve(mappings)
   return payload
 }
@@ -152,6 +153,7 @@ export async function saveHealInteractionMappingsPayload(
   }
   const saved = (await response.json()) as HealInteractionMappingsApiPayload
   activeMappings = normalizeApiPayload(saved)
+  loadedFromApi = true
   loadPromise = Promise.resolve(activeMappings)
   return saved
 }
@@ -180,17 +182,26 @@ export function healInteractionMappingsStateToApiPayload(
 }
 
 export async function ensureHealInteractionMappingsLoaded(): Promise<HealInteractionMappingsState> {
-  if (activeMappings) {
+  if (loadedFromApi) {
     return activeMappings
   }
   if (!loadPromise) {
-    loadPromise = fetchHealInteractionMappings()
+    loadPromise = fetchHealInteractionMappings().catch((error) => {
+      loadPromise = null
+      throw error
+    })
   }
-  return loadPromise
+  try {
+    return await loadPromise
+  } catch {
+    // Keep built-in defaults when the API is unavailable.
+    return activeMappings
+  }
 }
 
 export function invalidateHealInteractionMappingsCache(): void {
-  activeMappings = null
+  activeMappings = normalizeApiPayload(DEFAULT_HEAL_INTERACTION_MAPPINGS_API)
+  loadedFromApi = false
   loadPromise = null
 }
 

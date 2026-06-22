@@ -18,7 +18,7 @@ import os
 # Import our custom modules
 from response_logger import ResponseLogger, ResponseMiddleware
 from file_manager import LogFileManager
-from logging_config import setup_response_logging
+from logging_config import setup_response_logging, get_current_run_log_path
 
 # 🔁 Define constants at the top
 DOMAIN_REGEX = r'^[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
@@ -1252,20 +1252,21 @@ async def create_company_extension_adobe_format(property_id: str, extension_data
 # Logging endpoints for retrieving stored logs
 @app.get("/logs/recent")
 async def get_recent_logs(lines: int = 50):
-    """Get recent log entries from system log file"""
+    """Get recent log entries from the current run log file."""
     try:
-        log_path = Path("adobe_aep_integration.log")
-        if not log_path.exists():
-            return {"logs": [], "message": "Log file not found"}
-        
-        with open(log_path, 'r') as f:
+        log_path = get_current_run_log_path()
+        if log_path is None or not log_path.exists():
+            return {"logs": [], "message": "Logging disabled or log file not found"}
+
+        with open(log_path, "r", encoding="utf-8") as f:
             all_lines = f.readlines()
             recent_lines = all_lines[-lines:] if len(all_lines) > lines else all_lines
-        
+
         return {
             "logs": [line.strip() for line in recent_lines],
+            "log_file": str(log_path),
             "total_lines": len(all_lines),
-            "returned_lines": len(recent_lines)
+            "returned_lines": len(recent_lines),
         }
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))

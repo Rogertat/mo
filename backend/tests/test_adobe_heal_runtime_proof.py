@@ -82,6 +82,20 @@ def test_derive_analytics_proof_status_partial_missing_evars():
     )
 
 
+def test_derive_analytics_proof_status_adobe_only_without_data_layer():
+    assert (
+        derive_analytics_proof_status(
+            data_layer_pass=False,
+            beacon_present=True,
+            payload_complete=True,
+            audit_improved=True,
+            library_build_skipped=False,
+            requires_data_layer=False,
+        )
+        == "verified"
+    )
+
+
 def test_combine_heal_verification_status_prefers_stricter_proof():
     assert combine_heal_verification_status("verified", "failed") == "failed"
     assert combine_heal_verification_status("verified", "partial") == "partial"

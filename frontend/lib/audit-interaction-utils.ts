@@ -9,6 +9,7 @@ import {
   healRowMatchesMetricSpec,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
+import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
 
 export type GoalMetricSpec = {
   goalName: string
@@ -35,6 +36,7 @@ export type AuditRowContext = {
   evidence?: string[]
   recommendation?: string
   source_url?: string
+  interaction_filter_key?: string | null
 }
 
 export type EnrichedAuditRow = {
@@ -778,11 +780,13 @@ export function enrichAuditRow(
   auditType: string,
   issueTypeLabel: string
 ): EnrichedAuditRow {
-  const interactionType = deriveInteractionType(
+  const derivedInteractionType = deriveInteractionType(
     row.scenario_id,
     row.category,
     row.scenario_title
   )
+  const filterKey = String(row.interaction_filter_key || "").trim()
+  const interactionType = filterKey ? getFilterKeyLabelSync(filterKey) : derivedInteractionType
   let interaction = parseInteractionLabel(
     row.ui_details || row.details,
     row.evidence,
@@ -796,7 +800,9 @@ export function enrichAuditRow(
       "Issue"
   }
   const metadata =
-    interactionType === "Click" ? buildClickMetadataSummary(row) : "Not Applicable"
+    derivedInteractionType === "Click" || filterKey === "cta" || filterKey === "hero_banner"
+      ? buildClickMetadataSummary(row)
+      : "Not Applicable"
   const isGtm =
     auditType === "gtm" ||
     String(row.scenario_id || "").toLowerCase().startsWith("gtm_")

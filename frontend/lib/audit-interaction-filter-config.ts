@@ -1,0 +1,174 @@
+import type { HealInteractionMappingsApiPayload } from "@/lib/heal-interaction-config"
+
+export type AuditInteractionFilterKeySpec = {
+  key: string
+  label: string
+  description?: string | null
+  engine_gate?: string | null
+  is_active: boolean
+  sort_order: number
+  heal_issue_types?: readonly string[]
+}
+
+export type AuditInteractionFiltersState = {
+  filterKeys: readonly AuditInteractionFilterKeySpec[]
+  scenarioFilterKey: Readonly<Record<string, string>>
+  scenarioFilterKeyPrefix: Readonly<Record<string, string>>
+  linkKindFilterKey: Readonly<Record<string, string>>
+  placementFilterKey: Readonly<Record<string, string>>
+  interactionKindFilterKey: Readonly<Record<string, string>>
+  logoHomeRule: Readonly<Record<string, string>>
+  defaultClickFilterKey?: string | null
+  filterKeyToIssueTypes: Readonly<Record<string, readonly string[]>>
+}
+
+export type AuditInteractionFiltersApiPayload = {
+  filter_keys?: readonly AuditInteractionFilterKeySpec[]
+  scenario_filter_key?: Readonly<Record<string, string>>
+  scenario_filter_key_prefix?: Readonly<Record<string, string>>
+  link_kind_filter_key?: Readonly<Record<string, string>>
+  placement_filter_key?: Readonly<Record<string, string>>
+  interaction_kind_filter_key?: Readonly<Record<string, string>>
+  logo_home_rule?: Readonly<Record<string, string>>
+  default_click_filter_key?: string | null
+  filter_key_to_issue_types?: Readonly<Record<string, readonly string[]>>
+}
+
+let activeFilters: AuditInteractionFiltersState | null = null
+let loadPromise: Promise<AuditInteractionFiltersState> | null = null
+
+function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditInteractionFiltersState {
+  return {
+    filterKeys: (payload.filter_keys || [])
+      .map((item) => ({
+        key: String(item.key || "").trim(),
+        label: String(item.label || item.key || "").trim(),
+        description: item.description ?? null,
+        engine_gate: item.engine_gate ?? null,
+        is_active: item.is_active !== false,
+        sort_order: Number(item.sort_order || 0),
+        heal_issue_types: item.heal_issue_types || [],
+      }))
+      .filter((item) => Boolean(item.key)),
+    scenarioFilterKey: { ...(payload.scenario_filter_key || {}) },
+    scenarioFilterKeyPrefix: { ...(payload.scenario_filter_key_prefix || {}) },
+    linkKindFilterKey: { ...(payload.link_kind_filter_key || {}) },
+    placementFilterKey: { ...(payload.placement_filter_key || {}) },
+    interactionKindFilterKey: { ...(payload.interaction_kind_filter_key || {}) },
+    logoHomeRule: { ...(payload.logo_home_rule || {}) },
+    defaultClickFilterKey: payload.default_click_filter_key ?? null,
+    filterKeyToIssueTypes: { ...(payload.filter_key_to_issue_types || {}) },
+  }
+}
+
+export function setAuditInteractionFilters(filters: AuditInteractionFiltersState): void {
+  activeFilters = filters
+}
+
+export function areAuditInteractionFiltersLoaded(): boolean {
+  return activeFilters !== null
+}
+
+export function getAuditInteractionFilters(): AuditInteractionFiltersState {
+  if (!activeFilters) {
+    throw new Error(
+      "Audit interaction filters are not loaded. Call ensureAuditInteractionFiltersLoaded() before use."
+    )
+  }
+  return activeFilters
+}
+
+async function fetchAuditInteractionFiltersFromApi(): Promise<AuditInteractionFiltersState> {
+  const { API_CONFIG } = await import("@/lib/api-config")
+  const response = await fetch(`${API_CONFIG.BASE_URL}/audit/interaction-filters`, {
+    method: "GET",
+    credentials: "include",
+  })
+  if (!response.ok) {
+    throw new Error(`Failed to load audit interaction filters (${response.status})`)
+  }
+  const payload = (await response.json()) as AuditInteractionFiltersApiPayload
+  const filters = normalizeApiPayload(payload)
+  activeFilters = filters
+  return filters
+}
+
+export async function fetchAuditInteractionFiltersPayload(): Promise<AuditInteractionFiltersApiPayload> {
+  const { API_CONFIG } = await import("@/lib/api-config")
+  const response = await fetch(`${API_CONFIG.BASE_URL}/audit/interaction-filters`, {
+    method: "GET",
+    credentials: "include",
+  })
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}))
+    throw new Error(
+      (err as { detail?: string })?.detail ||
+        `Failed to load audit interaction filters (${response.status})`
+    )
+  }
+  const payload = (await response.json()) as AuditInteractionFiltersApiPayload
+  const filters = normalizeApiPayload(payload)
+  activeFilters = filters
+  loadPromise = Promise.resolve(filters)
+  return payload
+}
+
+export async function saveAuditInteractionFiltersPayload(
+  payload: AuditInteractionFiltersApiPayload
+): Promise<AuditInteractionFiltersApiPayload> {
+  const { API_CONFIG, getAuthRequestHeaders } = await import("@/lib/api-config")
+  const response = await fetch(`${API_CONFIG.BASE_URL}/audit/interaction-filters`, {
+    method: "PUT",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify(payload),
+  })
+  if (!response.ok) {
+    const err = await response.json().catch(() => ({}))
+    throw new Error(
+      (err as { detail?: string })?.detail ||
+        `Failed to save audit interaction filters (${response.status})`
+    )
+  }
+  const saved = (await response.json()) as AuditInteractionFiltersApiPayload
+  activeFilters = normalizeApiPayload(saved)
+  loadPromise = Promise.resolve(activeFilters)
+  return saved
+}
+
+export function auditInteractionFiltersStateToApiPayload(
+  state: AuditInteractionFiltersState
+): AuditInteractionFiltersApiPayload {
+  return {
+    filter_keys: state.filterKeys.map((item) => ({
+      key: item.key,
+      label: item.label,
+      description: item.description,
+      engine_gate: item.engine_gate,
+      is_active: item.is_active,
+      sort_order: item.sort_order,
+      heal_issue_types: [...(item.heal_issue_types || [])],
+    })),
+    scenario_filter_key: { ...state.scenarioFilterKey },
+    scenario_filter_key_prefix: { ...state.scenarioFilterKeyPrefix },
+    link_kind_filter_key: { ...state.linkKindFilterKey },
+    placement_filter_key: { ...state.placementFilterKey },
+    interaction_kind_filter_key: { ...state.interactionKindFilterKey },
+    logo_home_rule: { ...state.logoHomeRule },
+    default_click_filter_key: state.defaultClickFilterKey,
+    filter_key_to_issue_types: Object.fromEntries(
+      Object.entries(state.filterKeyToIssueTypes).map(([key, values]) => [key, [...values]])
+    ),
+  }
+}
+
+export async function ensureAuditInteractionFiltersLoaded(): Promise<AuditInteractionFiltersState> {
+  if (activeFilters) return activeFilters
+  if (!loadPromise) {
+    loadPromise = fetchAuditInteractionFiltersFromApi().finally(() => {
+      loadPromise = null
+    })
+  }
+  return loadPromise
+}
+
+export type { HealInteractionMappingsApiPayload }

@@ -1,0 +1,184 @@
+"""Tests for heal impact scoring on patched original audit scenarios."""
+from services.adobe_heal_impact import compute_heal_impact, patch_scenarios_for_heal
+
+
+def _scenario(scenario_id: str, status: str, title: str = "", source_url: str = ""):
+    return {
+        "scenario_id": scenario_id,
+        "scenario_title": title or scenario_id,
+        "status": status,
+        "source_url": source_url,
+    }
+
+
+def test_patch_only_verified_rows():
+    original = [
+        _scenario("adobe_launch", "FAIL", "Adobe Launch", "https://example.com"),
+        _scenario("rsid_detection", "PASS", "RSID", "https://example.com"),
+    ]
+    row_results = [
+        {
+            "scenario_id": "adobe_launch",
+            "source_url": "https://example.com",
+            "verification_status": "verified",
+            "after_status": "PASS",
+            "after_details": "Adobe Launch container detected",
+        },
+        {
+            "scenario_id": "form_tracking_1_formStart",
+            "source_url": "https://example.com",
+            "verification_status": "failed",
+            "after_status": "FAIL",
+        },
+    ]
+    patched = patch_scenarios_for_heal(original, row_results)
+    assert patched[0]["status"] == "PASS"
+    assert patched[0]["details"] == "Adobe Launch container detected"
+    assert patched[1]["status"] == "PASS"
+
+
+def test_patch_downgrades_contradictory_pass_status():
+    original = [
+        {
+            "scenario_id": "adobe_analytics_beacons",
+            "scenario_title": "Adobe Analytics Beacons Detection",
+            "status": "FAIL",
+            "source_url": "https://example.com",
+            "details": "No Adobe Analytics beacons found",
+        }
+    ]
+    row_results = [
+        {
+            "scenario_id": "adobe_analytics_beacons",
+            "source_url": "https://example.com",
+            "verification_status": "verified",
+            "after_status": "PASS",
+            "after_details": "No Adobe Analytics beacons found",
+        }
+    ]
+    patched = patch_scenarios_for_heal(original, row_results)
+    assert patched[0]["status"] == "FAIL"
+    assert patched[0]["details"] == "No Adobe Analytics beacons found"
+
+
+def test_compute_heal_impact_increases_when_critical_scenario_healed():
+    original = [
+        _scenario("adobe_launch", "FAIL", "Adobe Launch", "https://example.com"),
+        _scenario("rsid_detection", "PASS", "RSID", "https://example.com"),
+        _scenario("form_tracking_1_formStart", "FAIL", "Form start", "https://example.com"),
+    ]
+    row_results = [
+        {
+            "scenario_id": "adobe_launch",
+            "source_url": "https://example.com",
+            "verification_status": "verified",
+            "after_status": "PASS",
+        }
+    ]
+    impact = compute_heal_impact(original, row_results)
+    assert impact is not None
+    assert impact["after_health_score"] > impact["before_health_score"]
+    assert impact["score_delta"] > 0
+    assert impact["scenario_count"] == 3
+
+
+def test_build_weighted_audit_snapshot_from_scenarios():
+    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+
+    class _Audit:
+        health_score = 10
+        overall_status = "FAIL"
+        evidence_summary = {}
+        technical_details = {}
+        total_scenarios = 2
+        passed_scenarios = 0
+        failed_scenarios = 2
+        warning_scenarios = 0
+
+    class _Row:
+        def __init__(self, scenario_id, scenario_title, status, source_url):
+            self.scenario_id = scenario_id
+            self.scenario_title = scenario_title
+            self.status = status
+            self.source_url = source_url
+
+    snapshot = build_weighted_audit_snapshot(
+        _Audit(),
+        [
+            _Row("adobe_launch", "Adobe Launch", "PASS", "https://example.com"),
+            _Row("rsid_detection", "RSID", "PASS", "https://example.com"),
+        ],
+    )
+    assert snapshot["health_score"] > 10
+    assert snapshot["evidence_summary"]["category_scores"]
+    assert snapshot["technical_details"]["category_breakdown"]
+
+
+def test_apply_heal_impact_to_audit_updates_scenario_statuses():
+    class _Scenario:
+        def __init__(self, scenario_id, scenario_title, status, source_url):
+            self.scenario_id = scenario_id
+            self.scenario_title = scenario_title
+            self.status = status
+            self.source_url = source_url
+
+    class _Audit:
+        def __init__(self):
+            self.health_score = 0
+            self.total_scenarios = 0
+            self.passed_scenarios = 0
+            self.failed_scenarios = 0
+            self.warning_scenarios = 0
+            self.overall_status = "FAIL"
+            self.evidence_summary = {}
+            self.technical_details = {}
+
+    class _Db:
+        def __init__(self, audit, scenarios):
+            self._audit = audit
+            self._scenarios = scenarios
+            self.added = []
+
+        def get(self, _model, audit_id):
+            del audit_id
+            return self._audit
+
+        def exec(self, _query):
+            class _Result:
+                def __init__(self, rows):
+                    self._rows = rows
+
+                def all(self):
+                    return self._rows
+
+            return _Result(self._scenarios)
+
+        def add(self, obj):
+            self.added.append(obj)
+
+    from services.adobe_heal_impact import apply_heal_impact_to_audit
+
+    audit = _Audit()
+    scenarios = [
+        _Scenario("adobe_launch", "Adobe Launch", "FAIL", "https://example.com"),
+        _Scenario("rsid_detection", "RSID", "PASS", "https://example.com"),
+    ]
+    db = _Db(audit, scenarios)
+    impact = apply_heal_impact_to_audit(
+        db,
+        1,
+        [
+            {
+                "scenario_id": "adobe_launch",
+                "source_url": "https://example.com",
+                "verification_status": "verified",
+                "after_status": "PASS",
+            }
+        ],
+    )
+    assert impact is not None
+    assert scenarios[0].status == "PASS"
+    assert audit.health_score == impact["after_health_score"]
+    assert audit.evidence_summary["category_scores"]
+    assert audit.technical_details["category_breakdown"]
+    assert audit.technical_details["heal_impact"]["score_delta"] == impact["score_delta"]

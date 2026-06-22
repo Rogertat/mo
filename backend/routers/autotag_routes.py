@@ -216,6 +216,7 @@ class GtmTriggerImplementationRequest(BaseModel):
     categories: List[str] = Field(default_factory=list)
     deploy_all_goals: bool = False
     row_keys: List[str] = Field(default_factory=list)
+    original_audit_id: Optional[int] = None
 
 
 class AdobeTriggerImplementationRequest(BaseModel):
@@ -231,16 +232,26 @@ class AdobeTriggerImplementationRequest(BaseModel):
     scoped_project_data: Optional[Dict[str, Any]] = None
     auto_verify: bool = True
     publish_environment: str = "staging"
+    original_audit_id: Optional[int] = None
+
+
+class AdobeHealImpactRequest(BaseModel):
+    original_audit_id: int
+    row_results: List[Dict[str, Any]] = Field(default_factory=list)
 
 
 class AdobeHealVerificationRequest(BaseModel):
     config_id: int
     project_id: int
     implementation_id: str
+    original_audit_id: Optional[int] = None
     verification_audit_id: Optional[int] = None
     before_health_score: Optional[int] = None
     after_health_score: Optional[int] = None
     score_delta: Optional[int] = None
+    before_category_scores: Optional[Dict[str, int]] = None
+    after_category_scores: Optional[Dict[str, int]] = None
+    scenario_count: Optional[int] = None
     row_results: List[Dict[str, Any]] = Field(default_factory=list)
 
 
@@ -2500,12 +2511,13 @@ async def execute_autotag_implementation_with_db_update(
     project_id: Optional[int] = None,
 ):
     """Execute auto-tag implementation and update database with results."""
+    heal_context = implementation_request.heal_context or {}
+    original_audit_id = heal_context.get("original_audit_id")
     try:
         from autotag_main import execute_implementation
 
         await execute_implementation(implementation_id, implementation_request, config_id)
 
-        heal_context = implementation_request.heal_context or {}
         if heal_context:
             with DatabaseSessionManager() as db:
                 config = db.get(AutotagConfigureDB, config_id)
@@ -2571,7 +2583,31 @@ async def execute_autotag_implementation_with_db_update(
                 },
             )
 
+        if original_audit_id:
+            from services.audit_workflow_timing import complete_auto_heal_stage
+
+            complete_auto_heal_stage(
+                int(original_audit_id),
+                success=True,
+                implementation_id=implementation_id,
+            )
+
     except Exception as e:
+        if original_audit_id:
+            try:
+                from services.audit_workflow_timing import complete_auto_heal_stage
+
+                complete_auto_heal_stage(
+                    int(original_audit_id),
+                    success=False,
+                    implementation_id=implementation_id,
+                )
+            except Exception as timing_error:
+                logger.warning(
+                    "Failed to record Auto-Heal timing failure for audit_id=%s: %s",
+                    original_audit_id,
+                    timing_error,
+                )
         with DatabaseSessionManager() as db:
             log_activity_for_actor(
                 db,
@@ -5157,7 +5193,32 @@ def _execute_gtm_implementation_with_db_update(
                     "deploy_type": deploy_type,
                 },
             )
+            original_audit_id = (heal_context or {}).get("original_audit_id")
+            if original_audit_id:
+                from services.audit_workflow_timing import complete_auto_heal_stage
+
+                complete_auto_heal_stage(
+                    int(original_audit_id),
+                    success=True,
+                    implementation_id=implementation_id,
+                )
     except Exception as e:
+        original_audit_id = (heal_context or {}).get("original_audit_id")
+        if original_audit_id:
+            try:
+                from services.audit_workflow_timing import complete_auto_heal_stage
+
+                complete_auto_heal_stage(
+                    int(original_audit_id),
+                    success=False,
+                    implementation_id=implementation_id,
+                )
+            except Exception as timing_error:
+                logger.warning(
+                    "Failed to record GTM Auto-Heal timing failure for audit_id=%s: %s",
+                    original_audit_id,
+                    timing_error,
+                )
         try:
             config = db.get(AutotagConfigureDB, config_id)
             if config:
@@ -5248,6 +5309,14 @@ async def trigger_gtm_implementation(
             "deploy_all_goals": bool(request.deploy_all_goals),
             "row_keys": list(request.row_keys or []),
         }
+        if request.original_audit_id:
+            heal_context["original_audit_id"] = request.original_audit_id
+            from services.audit_workflow_timing import start_auto_heal_stage
+
+            start_auto_heal_stage(
+                request.original_audit_id,
+                implementation_id=implementation_id,
+            )
         actor_user_id, actor_email = actor_fields(current_user)
         log_activity_fresh_session(
             actor_user_id=actor_user_id,
@@ -5516,6 +5585,8 @@ async def trigger_adobe_implementation(
                 request.publish_environment
             ),
         }
+        if request.original_audit_id:
+            heal_context["original_audit_id"] = request.original_audit_id
         heal_plan = build_adobe_deploy_plan(project_data, heal_context)
         scoped_project_data = heal_plan.get("scoped_project_data") or resolve_scoped_project_data_for_heal(
             project_data, heal_context
@@ -5526,6 +5597,14 @@ async def trigger_adobe_implementation(
 
         implementation_id = f"adobe_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
         heal_deploy_step_count = 7
+
+        if request.original_audit_id:
+            from services.audit_workflow_timing import start_auto_heal_stage
+
+            start_auto_heal_stage(
+                request.original_audit_id,
+                implementation_id=implementation_id,
+            )
 
         with DatabaseSessionManager() as write_db:
             config = write_db.get(AutotagConfigureDB, request.config_id)
@@ -5648,6 +5727,51 @@ async def run_adobe_heal_runtime_proof(
         )
 
 
+@router.post("/adobe/heal-impact", response_model=Dict[str, Any])
+async def compute_adobe_heal_impact(
+    request: AdobeHealImpactRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Recalculate weighted health score on the original audit after verified heal patches."""
+    del current_user
+    try:
+        from sqlmodel import select
+        from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
+        from services.adobe_heal_impact import compute_heal_impact
+        from services.audit_weighted_scoring import scenarios_dicts_from_db_rows
+
+        audit = db.get(AnalyticsPresenceAuditDB, request.original_audit_id)
+        if not audit:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Audit with ID {request.original_audit_id} not found",
+            )
+
+        scenario_rows = db.exec(
+            select(AnalyticsPresenceScenarioDB).where(
+                AnalyticsPresenceScenarioDB.audit_id == request.original_audit_id
+            )
+        ).all()
+        original_scenarios = scenarios_dicts_from_db_rows(list(scenario_rows))
+        impact = compute_heal_impact(original_scenarios, list(request.row_results or []))
+        if impact is None:
+            raise HTTPException(
+                status_code=422,
+                detail="Original audit has no scenarios; heal impact cannot be calculated.",
+            )
+
+        return {"status": "ok", **impact}
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Error computing Adobe heal impact: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error computing Adobe heal impact: {str(e)}",
+        )
+
+
 @router.post("/adobe/heal-verification", response_model=Dict[str, Any])
 async def persist_adobe_heal_verification(
     request: AdobeHealVerificationRequest,
@@ -5662,12 +5786,48 @@ async def persist_adobe_heal_verification(
         if config.project_id != request.project_id:
             raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
 
+        impact = None
+        if request.original_audit_id:
+            from services.adobe_heal_impact import apply_heal_impact_to_audit
+
+            impact = apply_heal_impact_to_audit(
+                db,
+                request.original_audit_id,
+                list(request.row_results or []),
+            )
+
         verification = {
             "verified_at": datetime.now(timezone.utc).isoformat(),
+            "original_audit_id": request.original_audit_id,
             "verification_audit_id": request.verification_audit_id,
-            "before_health_score": request.before_health_score,
-            "after_health_score": request.after_health_score,
-            "score_delta": request.score_delta,
+            "before_health_score": (
+                impact.get("before_health_score")
+                if impact
+                else request.before_health_score
+            ),
+            "after_health_score": (
+                impact.get("after_health_score")
+                if impact
+                else request.after_health_score
+            ),
+            "score_delta": (
+                impact.get("score_delta") if impact else request.score_delta
+            ),
+            "before_category_scores": (
+                impact.get("before_category_scores")
+                if impact
+                else request.before_category_scores
+            ),
+            "after_category_scores": (
+                impact.get("after_category_scores")
+                if impact
+                else request.after_category_scores
+            ),
+            "scenario_count": (
+                impact.get("scenario_count")
+                if impact
+                else request.scenario_count
+            ),
             "row_results": list(request.row_results or []),
         }
         update_adobe_heal_verification(config, request.implementation_id, verification)
@@ -5684,14 +5844,21 @@ async def persist_adobe_heal_verification(
                 "project_id": request.project_id,
                 "config_id": request.config_id,
                 "implementation_id": request.implementation_id,
-                "score_delta": request.score_delta,
+                "original_audit_id": request.original_audit_id,
+                "score_delta": verification.get("score_delta"),
             },
         )
 
         return {
             "status": "saved",
             "implementation_id": request.implementation_id,
-            "score_delta": request.score_delta,
+            "score_delta": verification.get("score_delta"),
+            "before_health_score": verification.get("before_health_score"),
+            "after_health_score": verification.get("after_health_score"),
+            "before_category_scores": verification.get("before_category_scores"),
+            "after_category_scores": verification.get("after_category_scores"),
+            "scenario_count": verification.get("scenario_count"),
+            "original_audit_updated": impact is not None,
         }
     except HTTPException:
         raise

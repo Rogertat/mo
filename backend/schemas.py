@@ -948,6 +948,10 @@ class AnalyticsPresenceScenarioBase(BaseModel):
     evidence: Optional[List[str]] = Field(None, description="List of evidence items found")
     details: Optional[str] = Field(None, max_length=1000, description="Detailed description of findings")
     recommendation: Optional[str] = Field(None, max_length=1000, description="Recommendation for improvement")
+    interaction_filter_key: Optional[str] = Field(default=None, max_length=32)
+    category: Optional[str] = Field(default=None, max_length=128)
+    ui_details: Optional[str] = Field(default=None)
+    element_metadata: Optional[Dict[str, Any]] = Field(default=None)
 
 class AnalyticsPresenceScenarioCreate(AnalyticsPresenceScenarioBase):
     audit_id: int = Field(..., description="Parent audit ID")
@@ -981,6 +985,12 @@ class AnalyticsPresenceAuditBase(BaseModel):
     evidence_summary: Optional[Dict] = Field(None, description="Summary of evidence found")
     recommendations: Optional[List[str]] = Field(None, description="List of recommendations")
     technical_details: Optional[Dict] = Field(None, description="Technical details and metadata")
+    interaction_scope: Optional[List[str]] = Field(None, description="Interaction types selected at audit start")
+    show_infrastructure_issues: bool = Field(True, description="Whether infrastructure rows are shown in results UI")
+    performance_metrics: Optional[Dict] = Field(
+        None,
+        description="Workflow stage timing (audit, diagnosis, auto_heal, total)",
+    )
 
 class AnalyticsPresenceAuditCreate(AnalyticsPresenceAuditBase):
     pass
@@ -998,6 +1008,7 @@ class AnalyticsPresenceAuditUpdate(BaseModel):
     evidence_summary: Optional[Dict] = None
     recommendations: Optional[List[str]] = None
     technical_details: Optional[Dict] = None
+    performance_metrics: Optional[Dict] = None
 
 class AnalyticsPresenceAudit(AnalyticsPresenceAuditBase):
     id: int
@@ -1033,6 +1044,14 @@ class AnalyticsPresenceAuditRequest(BaseModel):
     max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
     audit_depth: str = Field("single", description="Audit depth (single, 10, 25, 50, 100, all)")
     audit_type: str = Field("launch", description="Audit type: launch (Adobe Launch/Analytics) or aep_websdk (AEP Web SDK)")
+    interaction_scope: Optional[List[str]] = Field(
+        None,
+        description="Subset of interaction_filter_key values; omit to run all interaction checks",
+    )
+    show_infrastructure_issues: bool = Field(
+        True,
+        description="When false, infrastructure/Page Load rows are hidden in results UI",
+    )
 
 class AnalyticsPresenceAuditResponse(BaseModel):
     audit_session_id: str = Field(..., description="Unique audit session identifier")

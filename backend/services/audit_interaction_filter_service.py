@@ -1,0 +1,77 @@
+"""Cached access to DB-backed audit interaction filter configuration."""
+
+from __future__ import annotations
+
+from threading import Lock
+from typing import Optional
+
+from sqlmodel import Session
+
+from database import DatabaseSessionManager
+from repositories.audit_interaction_filter_repository import (
+    load_audit_interaction_filters,
+    replace_audit_interaction_filters,
+    seed_default_audit_interaction_filters,
+)
+from services.audit_interaction_filter_mappings import AuditInteractionFilters
+
+_cache_lock = Lock()
+_cached_filters: Optional[AuditInteractionFilters] = None
+
+
+class AuditInteractionFilterConfigError(RuntimeError):
+    """Raised when interaction filter configuration is unavailable."""
+
+
+def invalidate_audit_interaction_filters_cache() -> None:
+    global _cached_filters
+    with _cache_lock:
+        _cached_filters = None
+
+
+def refresh_audit_interaction_filters(session: Session) -> AuditInteractionFilters:
+    global _cached_filters
+    seed_default_audit_interaction_filters(session)
+    filters = load_audit_interaction_filters(session)
+    if not filters.filter_keys:
+        raise AuditInteractionFilterConfigError(
+            "Audit interaction filter keys are empty. Seed audit_interaction_filter_keys before use."
+        )
+    with _cache_lock:
+        _cached_filters = filters
+    return filters
+
+
+def get_audit_interaction_filters(session: Optional[Session] = None) -> AuditInteractionFilters:
+    global _cached_filters
+    if session is not None:
+        return refresh_audit_interaction_filters(session)
+
+    with _cache_lock:
+        if _cached_filters is not None:
+            return _cached_filters
+
+    with DatabaseSessionManager() as db_session:
+        return refresh_audit_interaction_filters(db_session)
+
+
+def update_audit_interaction_filters(
+    session: Session,
+    payload: dict,
+) -> AuditInteractionFilters:
+    filters = AuditInteractionFilters.from_api_dict(payload)
+    if not filters.filter_keys:
+        raise AuditInteractionFilterConfigError("filter_keys must include at least one active key.")
+    saved = replace_audit_interaction_filters(session, filters)
+    global _cached_filters
+    with _cache_lock:
+        _cached_filters = saved
+    return saved
+
+
+def bootstrap_audit_interaction_filters() -> int:
+    """Seed defaults and warm cache during application startup."""
+    with DatabaseSessionManager() as session:
+        inserted = seed_default_audit_interaction_filters(session)
+        refresh_audit_interaction_filters(session)
+        return inserted

@@ -1,0 +1,1792 @@
+{
+  "database": "acc_xdr",
+  "table_count": 46,
+  "tables": {
+    "activity_logs": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "created_at": "2026-04-03T06:57:05",
+          "actor_user_id": 2,
+          "actor_email": "tkadmin@xerago.com",
+          "category": "project",
+          "action": "PROJECT_CREATE",
+          "description": "Created project: Embedur Project",
+          "details": "{\"name\": \"Embedur Project\", \"domain\": \"embedur.ai/\", \"platform\": \"Web\", \"project_id\": 1871}"
+        },
+        {
+          "id": 2,
+          "created_at": "2026-04-03T06:57:05",
+          "actor_user_id": 2,
+          "actor_email": "tkadmin@xerago.com",
+          "category": "project",
+          "action": "PROJECT_CREATE",
+          "description": "Created project: Embedur Project",
+          "details": "{\"name\": \"Embedur Project\", \"domain\": \"embedur.ai/\", \"platform\": \"Web\", \"project_id\": 1872}"
+        },
+        {
+          "id": 3,
+          "created_at": "2026-04-03T06:57:12",
+          "actor_user_id": 2,
+          "actor_email": "tkadmin@xerago.com",
+          "category": "auth",
+          "action": "AUTH_LOGIN",
+          "description": "Admin User logged in",
+          "details": "{\"role\": \"admin\", \"email\": \"tkadmin@xerago.com\"}"
+        },
+        {
+          "id": 4,
+          "created_at": "2026-04-03T06:57:20",
+          "actor_user_id": 2,
+          "actor_email": "tkadmin@xerago.com",
+          "category": "project",
+          "action": "PROJECT_CREATE",
+          "description": "Created project: Embedur Project",
+          "details": "{\"name\": \"Embedur Project\", \"domain\": \"embedur.ai/\", \"platform\": \"Web\", \"project_id\": 1873}"
+        },
+        {
+          "id": 5,
+          "created_at": "2026-04-03T06:58:31",
+          "actor_user_id": 2,
+          "actor_email": "tkadmin@xerago.com",
+          "category": "project",
+          "action": "PROJECT_UPDATE",
+          "description": "Updated project: Embedur Project",
+          "details": "{\"project_id\": 1873, \"changed_fields\": [\"project_analytics_tool\"]}"
+        }
+      ]
+    },
+    "analytics_presence_audits": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 2,
+          "project_id": 1,
+          "audit_session_id": "audit_3a88b01b-8bb8-4cd3-bb66-0019232647c2",
+          "url": "https://www.xerago.ai/",
+          "overall_status": "COMPLETED",
+          "health_score": 21,
+          "total_scenarios": 23,
+          "passed_scenarios": 5,
+          "...": "(+9 keys)"
+        },
+        {
+          "id": 3,
+          "project_id": 3,
+          "audit_session_id": "audit_7f53e5f1-9348-4ce9-88b7-19899b5a5feb",
+          "url": "https://www.citibank.com.sg/",
+          "overall_status": "COMPLETED",
+          "health_score": 73,
+          "total_scenarios": 23,
+          "passed_scenarios": 17,
+          "...": "(+9 keys)"
+        },
+        {
+          "id": 4,
+          "project_id": 4,
+          "audit_session_id": "audit_e3780abb-f379-445c-a334-d25e1f7cdc25",
+          "url": "https://www.citibank.com.sg/",
+          "overall_status": "COMPLETED",
+          "health_score": 37,
+          "total_scenarios": 292,
+          "passed_scenarios": 110,
+          "...": "(+9 keys)"
+        },
+        {
+          "id": 6,
+          "project_id": 5,
+          "audit_session_id": "audit_bea73bed-5486-4d87-938d-459aee043441",
+          "url": "https://www.xerago.ai/",
+          "overall_status": "COMPLETED",
+          "health_score": 20,
+          "total_scenarios": 24,
+          "passed_scenarios": 5,
+          "...": "(+9 keys)"
+        },
+        {
+          "id": 9,
+          "project_id": 8,
+          "audit_session_id": "audit_49899ee7-833a-4af8-8fe1-3c71e510a234",
+          "url": "https://www.hlb.com.my/en/personal-banking/home.html",
+          "overall_status": "COMPLETED",
+          "health_score": 66,
+          "total_scenarios": 15,
+          "passed_scenarios": 10,
+          "...": "(+9 keys)"
+        }
+      ]
+    },
+    "analytics_presence_scenarios": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "audit_id": 2,
+          "scenario_id": "ga4_page_view_coverage",
+          "scenario_title": "GA4 page_view coverage",
+          "status": "PASS",
+          "evidence": "[\"__METADATA_SOURCE_URL__:https://xerago.ai/__\"]",
+          "details": "[xerago.ai/] GA4 page_view detected on this page",
+          "recommendation": "Keep GA4 page_view firing consistently on this page.",
+          "...": "(+6 keys)"
+        },
+        {
+          "id": 2,
+          "audit_id": 2,
+          "scenario_id": "ga4_business_events_presence",
+          "scenario_title": "Business events tracked via GA4 & GTM",
+          "status": "INFO",
+          "evidence": "[\"__METADATA_SOURCE_URL__:https://xerago.ai/__\"]",
+          "details": "[xerago.ai/] No business events detected in GA4 on this page",
+          "recommendation": "Configure GTM to send key business events (e.g., add_to_cart, purchase, form_submit) to GA4 from this page.",
+          "...": "(+6 keys)"
+        },
+        {
+          "id": 3,
+          "audit_id": 2,
+          "scenario_id": "gtm_cta_tracking_delayed_collect",
+          "scenario_title": "GTM CTA tracking (queued, collect delayed)",
+          "status": "FAIL",
+          "evidence": "[\"__METADATA_SOURCE_URL__:https://xerago.ai/__\", \"CTA \\\"Talk to Us\\\" click queued tracking but no GA4 collect hit was...",
+          "details": "CTA \"Talk to Us\" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear in time",
+          "recommendation": "GA4/GTM may be loading late or blocked by consent/adblock. Verify GTM container load timing and consent gating; ensur...",
+          "...": "(+6 keys)"
+        },
+        {
+          "id": 4,
+          "audit_id": 2,
+          "scenario_id": "gtm_cta_tracking_missing",
+          "scenario_title": "GTM CTA tracking not configured",
+          "status": "FAIL",
+          "evidence": "[\"__METADATA_SOURCE_URL__:https://xerago.ai/__\", \"CTA \\\"Read article\\\" click produced no GA4 event\", \"Clicked element...",
+          "details": "CTA \"Read article\" was clicked but no GA4 collect hit was detected",
+          "recommendation": "Configure a GTM tag to send a GA4 event with CTA context when this button is clicked. Recommended GTM: Trigger=Click ...",
+          "...": "(+6 keys)"
+        },
+        {
+          "id": 5,
+          "audit_id": 2,
+          "scenario_id": "gtm_cta_tracking_delayed_collect",
+          "scenario_title": "GTM CTA tracking (queued, collect delayed)",
+          "status": "FAIL",
+          "evidence": "[\"__METADATA_SOURCE_URL__:https://xerago.ai/__\", \"CTA \\\"Explore Solutions\\\" click queued tracking but no GA4 collect ...",
+          "details": "CTA \"Explore Solutions\" was clicked; dataLayer/gtag activity was observed but GA4 network collection did not appear i...",
+          "recommendation": "GA4/GTM may be loading late or blocked by consent/adblock. Verify GTM container load timing and consent gating; ensur...",
+          "...": "(+6 keys)"
+        }
+      ]
+    },
+    "audit_interaction_filter_keys": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "key": "popup",
+          "label": "Pop-up interaction",
+          "description": null,
+          "engine_gate": "cta_tracking",
+          "is_active": 1,
+          "sort_order": 1,
+          "created_at": "2026-06-19T09:06:36",
+          "...": "(+1 keys)"
+        },
+        {
+          "id": 2,
+          "key": "search",
+          "label": "Search interaction",
+          "description": null,
+          "engine_gate": "internal_search",
+          "is_active": 1,
+          "sort_order": 2,
+          "created_at": "2026-06-19T09:06:36",
+          "...": "(+1 keys)"
+        },
+        {
+          "id": 3,
+          "key": "click_phone",
+          "label": "Click to phone",
+          "description": null,
+          "engine_gate": "cta_tracking",
+          "is_active": 1,
+          "sort_order": 3,
+          "created_at": "2026-06-19T09:06:36",
+          "...": "(+1 keys)"
+        },
+        {
+          "id": 4,
+          "key": "dropdown",
+          "label": "Dropdown menus",
+          "description": null,
+          "engine_gate": "dropdown_probe",
+          "is_active": 1,
+          "sort_order": 4,
+          "created_at": "2026-06-19T09:06:36",
+          "...": "(+1 keys)"
+        },
+        {
+          "id": 5,
+          "key": "logo_home",
+          "label": "Logo / Home interaction",
+          "description": null,
+          "engine_gate": "cta_tracking",
+          "is_active": 1,
+          "sort_order": 5,
+          "created_at": "2026-06-19T09:06:36",
+          "...": "(+1 keys)"
+        }
+      ]
+    },
+    "audit_interaction_filter_mappings": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "mapping_kind": "scenario_filter_key",
+          "source_key": "scroll_depth_tracking",
+          "target_key": "scroll",
+          "canonical_trigger": null,
+          "is_active": 1,
+          "sort_order": 0,
+          "updated_at": "2026-06-19T09:06:36"
+        },
+        {
+          "id": 2,
+          "mapping_kind": "scenario_filter_key",
+          "source_key": "aep_scroll_depth_tracking",
+          "target_key": "scroll",
+          "canonical_trigger": null,
+          "is_active": 1,
+          "sort_order": 0,
+          "updated_at": "2026-06-19T09:06:36"
+        },
+        {
+          "id": 3,
+          "mapping_kind": "scenario_filter_key",
+          "source_key": "aep_internal_search_classified",
+          "target_key": "search",
+          "canonical_trigger": null,
+          "is_active": 1,
+          "sort_order": 0,
+          "updated_at": "2026-06-19T09:06:36"
+        },
+        {
+          "id": 4,
+          "mapping_kind": "scenario_filter_key",
+          "source_key": "internal_search_tracking",
+          "target_key": "search",
+          "canonical_trigger": null,
+          "is_active": 1,
+          "sort_order": 0,
+          "updated_at": "2026-06-19T09:06:36"
+        },
+        {
+          "id": 5,
+          "mapping_kind": "scenario_filter_key",
+          "source_key": "button_click_tracking",
+          "target_key": "cta",
+          "canonical_trigger": null,
+          "is_active": 1,
+          "sort_order": 0,
+          "updated_at": "2026-06-19T09:06:36"
+        }
+      ]
+    },
+    "audit_logs": {
+      "sampled_rows": 0,
+      "rows": []
+    },
+    "audit_schedules": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "project_id": 6,
+          "target_url": "xerago.ai",
+          "audit_type": "gtm",
+          "audit_depth": "single",
+          "schedule_type": "once",
+          "run_at": "2026-04-24T08:17:00",
+          "interval_days": null,
+          "...": "(+8 keys)"
+        },
+        {
+          "id": 2,
+          "project_id": 41,
+          "target_url": "embedur.ai/",
+          "audit_type": "gtm",
+          "audit_depth": "single",
+          "schedule_type": "once",
+          "run_at": "2026-04-27T07:29:00",
+          "interval_days": null,
+          "...": "(+8 keys)"
+        },
+        {
+          "id": 3,
+          "project_id": 41,
+          "target_url": "embedur.ai/",
+          "audit_type": "gtm",
+          "audit_depth": "single",
+          "schedule_type": "once",
+          "run_at": "2026-04-27T07:38:00",
+          "interval_days": null,
+          "...": "(+8 keys)"
+        },
+        {
+          "id": 4,
+          "project_id": 41,
+          "target_url": "embedur.ai/",
+          "audit_type": "gtm",
+          "audit_depth": "single",
+          "schedule_type": "once",
+          "run_at": "2026-04-27T07:44:00",
+          "interval_days": null,
+          "...": "(+8 keys)"
+        },
+        {
+          "id": 5,
+          "project_id": 41,
+          "target_url": "embedur.ai/",
+          "audit_type": "gtm",
+          "audit_depth": "single",
+          "schedule_type": "once",
+          "run_at": "2026-04-27T11:40:00",
+          "interval_days": null,
+          "...": "(+8 keys)"
+        }
+      ]
+    },
+    "audit_session_logs": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 113,
+          "audit_session_id": "audit_3a88b01b-8bb8-4cd3-bb66-0019232647c2",
+          "project_id": 1,
+          "level": "INFO",
+          "message": "Audit type: gtm",
+          "url": null,
+          "created_date": "2026-04-22T10:35:52",
+          "data": "null"
+        },
+        {
+          "id": 114,
+          "audit_session_id": "audit_3a88b01b-8bb8-4cd3-bb66-0019232647c2",
+          "project_id": 1,
+          "level": "INFO",
+          "message": "Audit depth received: 'single'",
+          "url": null,
+          "created_date": "2026-04-22T10:35:52",
+          "data": "null"
+        },
+        {
+          "id": 115,
+          "audit_session_id": "audit_3a88b01b-8bb8-4cd3-bb66-0019232647c2",
+          "project_id": 1,
+          "level": "INFO",
+          "message": "URL limit calculated: 1 (for depth: 'single')",
+          "url": null,
+          "created_date": "2026-04-22T10:35:52",
+          "data": "null"
+        },
+        {
+          "id": 116,
+          "audit_session_id": "audit_3a88b01b-8bb8-4cd3-bb66-0019232647c2",
+          "project_id": 1,
+          "level": "INFO",
+          "message": "Single page audit mode - will process only the provided URL: https://xerago.ai/",
+          "url": null,
+          "created_date": "2026-04-22T10:35:52",
+          "data": "null"
+        },
+        {
+          "id": 117,
+          "audit_session_id": "audit_3a88b01b-8bb8-4cd3-bb66-0019232647c2",
+          "project_id": 1,
+          "level": "INFO",
+          "message": "Single page mode confirmed - no URL crawling will occur",
+          "url": null,
+          "created_date": "2026-04-22T10:35:52",
+          "data": "null"
+        }
+      ]
+    },
+    "audits": {
+      "sampled_rows": 0,
+      "rows": []
+    },
+    "autotag": {
+      "sampled_rows": 0,
+      "rows": []
+    },
+    "autotag_configure": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "project_id": 1,
+          "auto_tag_schema_details": "{\"gtm_client_id\": \"929780518473-e98qi3j2emm2ib9mf2dcgp73o1fbfdf8.apps.googleusercontent.com\", \"gtm_account_id\": \"6320...",
+          "auto_tag_project_details": "{\"details\": {\"goals\": [{\"goal_id\": 6, \"goal_name\": \"Maximize the percentage of visitors who complete desired actions,...",
+          "auto_tag_status": "configured",
+          "implementation_id": null,
+          "implementation_results": null,
+          "error_details": null,
+          "...": "(+17 keys)"
+        },
+        {
+          "id": 2,
+          "project_id": 5,
+          "auto_tag_schema_details": "{\"gtm_client_id\": \"929780518473-e98qi3j2emm2ib9mf2dcgp73o1fbfdf8.apps.googleusercontent.com\", \"gtm_account_id\": \"6320...",
+          "auto_tag_project_details": "{\"details\": {\"goals\": [{\"goal_id\": 6, \"goal_name\": \"Maximize the percentage of visitors who complete desired actions,...",
+          "auto_tag_status": "completed",
+          "implementation_id": "gtm_impl_2_1776856813",
+          "implementation_results": "{\"status\": \"completed\", \"current_step\": 8, \"total_steps\": 8, \"steps\": [{\"id\": \"validate_auth\", \"name\": \"Validate Auth...",
+          "error_details": null,
+          "...": "(+17 keys)"
+        },
+        {
+          "id": 3,
+          "project_id": 48,
+          "auto_tag_schema_details": "{\"gtm_client_id\": \"929780518473-e98qi3j2emm2ib9mf2dcgp73o1fbfdf8.apps.googleusercontent.com\", \"gtm_account_id\": \"6320...",
+          "auto_tag_project_details": "{\"details\": {\"goals\": [{\"goal_id\": 10, \"goal_name\": \"Increase user engagement with specific calls-to-action (CTAs) to...",
+          "auto_tag_status": "archived",
+          "implementation_id": null,
+          "implementation_results": null,
+          "error_details": null,
+          "...": "(+17 keys)"
+        },
+        {
+          "id": 4,
+          "project_id": 48,
+          "auto_tag_schema_details": "{\"gtm_client_id\": \"929780518473-e98qi3j2emm2ib9mf2dcgp73o1fbfdf8.apps.googleusercontent.com\", \"gtm_account_id\": \"6320...",
+          "auto_tag_project_details": "{\"details\": {\"goals\": [{\"goal_id\": 10, \"goal_name\": \"Increase user engagement with specific calls-to-action (CTAs) to...",
+          "auto_tag_status": "configured",
+          "implementation_id": null,
+          "implementation_results": null,
+          "error_details": null,
+          "...": "(+17 keys)"
+        },
+        {
+          "id": 5,
+          "project_id": 228,
+          "auto_tag_schema_details": "{\"gtm_client_id\": \"929780518473-e98qi3j2emm2ib9mf2dcgp73o1fbfdf8.apps.googleusercontent.com\", \"gtm_account_id\": \"6320...",
+          "auto_tag_project_details": "{\"details\": {\"goals\": [{\"goal_id\": 10, \"goal_name\": \"Increase user engagement with specific calls-to-action (CTAs) to...",
+          "auto_tag_status": "configured",
+          "implementation_id": null,
+          "implementation_results": null,
+          "error_details": null,
+          "...": "(+17 keys)"
+        }
+      ]
+    },
+    "calls": {
+      "sampled_rows": 0,
+      "rows": []
+    },
+    "deploy_requests": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "project_id": 56,
+          "config_id": 3,
+          "deployment_type": "adobe",
+          "status": "pending",
+          "requested_by_user_id": 10,
+          "requested_by_email": "gangesh@xerago.com",
+          "requested_by_role": "auditor",
+          "...": "(+6 keys)"
+        },
+        {
+          "id": 2,
+          "project_id": 56,
+          "config_id": 1,
+          "deployment_type": "adobe",
+          "status": "approved",
+          "requested_by_user_id": 10,
+          "requested_by_email": "gangesh@xerago.com",
+          "requested_by_role": "auditor",
+          "...": "(+6 keys)"
+        },
+        {
+          "id": 3,
+          "project_id": 56,
+          "config_id": 4,
+          "deployment_type": "adobe",
+          "status": "approved",
+          "requested_by_user_id": 10,
+          "requested_by_email": "gangesh@xerago.com",
+          "requested_by_role": "auditor",
+          "...": "(+6 keys)"
+        },
+        {
+          "id": 4,
+          "project_id": 58,
+          "config_id": 5,
+          "deployment_type": "adobe",
+          "status": "approved",
+          "requested_by_user_id": 10,
+          "requested_by_email": "gangesh@xerago.com",
+          "requested_by_role": "auditor",
+          "...": "(+6 keys)"
+        },
+        {
+          "id": 5,
+          "project_id": 75,
+          "config_id": 6,
+          "deployment_type": "gtm",
+          "status": "approved",
+          "requested_by_user_id": 10,
+          "requested_by_email": "gangesh@xerago.com",
+          "requested_by_role": "auditor",
+          "...": "(+6 keys)"
+        }
+      ]
+    },
+    "dimensions": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "Page Name",
+          "is_active": 1
+        },
+        {
+          "id": 2,
+          "name": "URL",
+          "is_active": 1
+        },
+        {
+          "id": 3,
+          "name": "Page Scroll Depth",
+          "is_active": 1
+        },
+        {
+          "id": 4,
+          "name": "Error Messages",
+          "is_active": 1
+        },
+        {
+          "id": 5,
+          "name": "Pages Not Found",
+          "is_active": 1
+        }
+      ]
+    },
+    "evars": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "eVar40",
+          "is_active": 1,
+          "Context": "Form Identification",
+          "Adobe_Analytics_Name": "Form Name",
+          "Status": "Enabled",
+          "Expiration": "Visit",
+          "Platforms": null,
+          "...": "(+12 keys)"
+        },
+        {
+          "id": 2,
+          "name": "eVar41",
+          "is_active": 1,
+          "Context": "Product Category",
+          "Adobe_Analytics_Name": "Form Category",
+          "Status": "Enabled",
+          "Expiration": "Visit",
+          "Platforms": null,
+          "...": "(+12 keys)"
+        },
+        {
+          "id": 3,
+          "name": "eVar42",
+          "is_active": 1,
+          "Context": "Flow Tracking",
+          "Adobe_Analytics_Name": "Form Flow Type",
+          "Status": "Enabled",
+          "Expiration": "Visit",
+          "Platforms": null,
+          "...": "(+12 keys)"
+        },
+        {
+          "id": 4,
+          "name": "eVar43",
+          "is_active": 1,
+          "Context": "Step Progress",
+          "Adobe_Analytics_Name": "Form Progress",
+          "Status": "Enabled",
+          "Expiration": "Visit",
+          "Platforms": null,
+          "...": "(+12 keys)"
+        },
+        {
+          "id": 5,
+          "name": "eVar44",
+          "is_active": 1,
+          "Context": "Error Diagnostics",
+          "Adobe_Analytics_Name": "Error Message",
+          "Status": "Enabled",
+          "Expiration": "Visit",
+          "Platforms": null,
+          "...": "(+12 keys)"
+        }
+      ]
+    },
+    "events": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "Name": "event40",
+          "Context": "Page Load",
+          "Adobe_Analytics_Name": "Form View",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "Form page loaded",
+          "WhereWhenToSet": "On page load",
+          "...": "(+15 keys)"
+        },
+        {
+          "id": 2,
+          "Name": "event41",
+          "Context": "Focus / Start",
+          "Adobe_Analytics_Name": "Form Start",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "First interaction in form",
+          "WhereWhenToSet": "On first input focus",
+          "...": "(+15 keys)"
+        },
+        {
+          "id": 3,
+          "Name": "event42",
+          "Context": "Completion",
+          "Adobe_Analytics_Name": "Form Complete",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "User completed the form",
+          "WhereWhenToSet": "On form submission success",
+          "...": "(+15 keys)"
+        },
+        {
+          "id": 4,
+          "Name": "event43",
+          "Context": "Form Steps Completed ",
+          "Adobe_Analytics_Name": "Form Steps Complete",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "Form Steps Completed",
+          "WhereWhenToSet": "Form Steps Completed",
+          "...": "(+15 keys)"
+        },
+        {
+          "id": 5,
+          "Name": "event44",
+          "Context": "Abandonment",
+          "Adobe_Analytics_Name": "Step Completion Time",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "Exited without completion",
+          "WhereWhenToSet": "On error",
+          "...": "(+15 keys)"
+        }
+      ]
+    },
+    "goals": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "Improve user satisfaction and retention by providing a fast and seamless browsing experience",
+          "is_active": null
+        },
+        {
+          "id": 2,
+          "name": "Ensure accessibility and convenience for mobile users, increasing the customer base and engagement on mobile device",
+          "is_active": null
+        },
+        {
+          "id": 3,
+          "name": "Reduce the bounce rate by making the website more engaging and relevant, leading to higher conversion rates and custo...",
+          "is_active": null
+        },
+        {
+          "id": 4,
+          "name": "Increase user engagement by encouraging visitors to explore more content and services, leading to higher chances of c...",
+          "is_active": null
+        },
+        {
+          "id": 5,
+          "name": "Ensure that all website links are accurate and up-to-date, leading to a smoother experience and improved site navigation",
+          "is_active": null
+        }
+      ]
+    },
+    "heal_interaction_mappings": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 89,
+          "mapping_kind": "interaction_trigger",
+          "source_key": "Click",
+          "target_key": null,
+          "canonical_trigger": "click",
+          "is_active": 1,
+          "sort_order": 0,
+          "updated_at": "2026-06-18T11:58:46"
+        },
+        {
+          "id": 90,
+          "mapping_kind": "interaction_trigger",
+          "source_key": "Click",
+          "target_key": null,
+          "canonical_trigger": "interaction",
+          "is_active": 1,
+          "sort_order": 1,
+          "updated_at": "2026-06-18T11:58:46"
+        },
+        {
+          "id": 91,
+          "mapping_kind": "interaction_trigger",
+          "source_key": "Form",
+          "target_key": null,
+          "canonical_trigger": "blur",
+          "is_active": 1,
+          "sort_order": 2,
+          "updated_at": "2026-06-18T11:58:46"
+        },
+        {
+          "id": 92,
+          "mapping_kind": "interaction_trigger",
+          "source_key": "Form",
+          "target_key": null,
+          "canonical_trigger": "change",
+          "is_active": 1,
+          "sort_order": 3,
+          "updated_at": "2026-06-18T11:58:46"
+        },
+        {
+          "id": 93,
+          "mapping_kind": "interaction_trigger",
+          "source_key": "Form",
+          "target_key": null,
+          "canonical_trigger": "click",
+          "is_active": 1,
+          "sort_order": 4,
+          "updated_at": "2026-06-18T11:58:46"
+        }
+      ]
+    },
+    "implementation_status": {
+      "sampled_rows": 0,
+      "rows": []
+    },
+    "industries": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "Banking",
+          "is_active": 1
+        },
+        {
+          "id": 2,
+          "name": "Retail",
+          "is_active": 1
+        },
+        {
+          "id": 3,
+          "name": "Travel",
+          "is_active": 1
+        },
+        {
+          "id": 4,
+          "name": "Healthcare",
+          "is_active": 1
+        },
+        {
+          "id": 5,
+          "name": "Aviation",
+          "is_active": 1
+        }
+      ]
+    },
+    "integration_settings": {
+      "sampled_rows": 1,
+      "rows": [
+        {
+          "id": 1,
+          "key": "web_proxy",
+          "is_enabled": 0,
+          "proxy_entries": "31.59.20.176:6754:gboftlkr:dbqynt82058w,23.95.150.145:6114:gboftlkr:dbqynt82058w,198.23.239.134:6540:gboftlkr:dbqynt8...",
+          "updated_at": "2026-04-21T05:45:46.451361",
+          "updated_by_user_id": 2,
+          "updated_by_email": "tkadmin@xerago.com",
+          "settings_json": null
+        }
+      ]
+    },
+    "kpi_categories": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "User Experience",
+          "is_active": 1
+        },
+        {
+          "id": 2,
+          "name": "Conversion",
+          "is_active": 1
+        },
+        {
+          "id": 3,
+          "name": "Traffic and Engagement",
+          "is_active": 1
+        },
+        {
+          "id": 4,
+          "name": "Security and Compliance",
+          "is_active": 1
+        },
+        {
+          "id": 5,
+          "name": "Customer Support",
+          "is_active": 1
+        }
+      ]
+    },
+    "kpi_structured_details": {
+      "sampled_rows": 0,
+      "rows": []
+    },
+    "kpi_structured_details_backup": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 6,
+          "kpi_id": 1,
+          "kpi_name": "Page Load Time",
+          "is_kpi_active": 1,
+          "metric_id": 1,
+          "metric_name": "Page Load Time",
+          "is_metric_active": 1,
+          "events_count": 0,
+          "...": "(+26 keys)"
+        },
+        {
+          "id": 10,
+          "kpi_id": 7,
+          "kpi_name": "Page Scroll Depth",
+          "is_kpi_active": 1,
+          "metric_id": 38,
+          "metric_name": "Page Interactions",
+          "is_metric_active": 1,
+          "events_count": 1,
+          "...": "(+26 keys)"
+        },
+        {
+          "id": 14,
+          "kpi_id": 6,
+          "kpi_name": "Session Duration",
+          "is_kpi_active": 1,
+          "metric_id": 3,
+          "metric_name": "Time Spent",
+          "is_metric_active": 1,
+          "events_count": 1,
+          "...": "(+26 keys)"
+        },
+        {
+          "id": 19,
+          "kpi_id": 7,
+          "kpi_name": "Page Scroll Depth",
+          "is_kpi_active": 1,
+          "metric_id": 38,
+          "metric_name": "Page Interactions",
+          "is_metric_active": 1,
+          "events_count": 1,
+          "...": "(+26 keys)"
+        },
+        {
+          "id": 24,
+          "kpi_id": 6,
+          "kpi_name": "Session Duration",
+          "is_kpi_active": 1,
+          "metric_id": 7,
+          "metric_name": "Avg Time Spent",
+          "is_metric_active": 1,
+          "events_count": 1,
+          "...": "(+26 keys)"
+        }
+      ]
+    },
+    "kpis": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "Page Load Time",
+          "is_active": 1
+        },
+        {
+          "id": 2,
+          "name": "Mobile Responsiveness",
+          "is_active": 1
+        },
+        {
+          "id": 3,
+          "name": "Crashes",
+          "is_active": 1
+        },
+        {
+          "id": 4,
+          "name": "Errors",
+          "is_active": 1
+        },
+        {
+          "id": 5,
+          "name": "Bounce Rate",
+          "is_active": 1
+        }
+      ]
+    },
+    "login_otps": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "email": "mamatha@xerago.com",
+          "otp_hash": "9eb8ddb0b69a2430dbd5b20d4494a0af119a2fd364a462517ed782ae8f49c3d0",
+          "purpose": "non_admin_login",
+          "expires_at": "2026-05-07T12:16:41",
+          "attempts": 0,
+          "consumed_at": "2026-05-07T12:15:37",
+          "created_at": "2026-05-07T12:11:41"
+        },
+        {
+          "id": 2,
+          "email": "mamatha@xerago.com",
+          "otp_hash": "c6eb6621b7406e2051d0694f66370731a9399bce383601724e289ebc3ad33c8e",
+          "purpose": "non_admin_login",
+          "expires_at": "2026-05-07T12:20:37",
+          "attempts": 0,
+          "consumed_at": "2026-05-07T12:16:25",
+          "created_at": "2026-05-07T12:15:37"
+        },
+        {
+          "id": 3,
+          "email": "suryaprakash.a@xerago.com",
+          "otp_hash": "7d8e3ba2045baeff806aa644aa37d7f3c33959e75d1290f3f96e99a76d826347",
+          "purpose": "non_admin_login",
+          "expires_at": "2026-05-07T12:23:35",
+          "attempts": 0,
+          "consumed_at": "2026-05-07T12:19:38",
+          "created_at": "2026-05-07T12:18:35"
+        },
+        {
+          "id": 4,
+          "email": "suhailakram2003@gmail.com",
+          "otp_hash": "8b1658fc3e0d8ae96dfc8e69c902578fd334632155620414daf0ffd92e38014f",
+          "purpose": "non_admin_login",
+          "expires_at": "2026-05-07T12:25:52",
+          "attempts": 0,
+          "consumed_at": null,
+          "created_at": "2026-05-07T12:20:52"
+        },
+        {
+          "id": 5,
+          "email": "suryaprakash.a@xerago.com",
+          "otp_hash": "1b684f31843421eff9e8e4979e64725818704b9aa73dd5965579e3ec3f156798",
+          "purpose": "non_admin_login",
+          "expires_at": "2026-05-07T13:23:53",
+          "attempts": 0,
+          "consumed_at": "2026-05-07T13:19:58",
+          "created_at": "2026-05-07T13:18:53"
+        }
+      ]
+    },
+    "map_dimension_evar": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "dimension_id_bigint": 1,
+          "evar_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:43"
+        },
+        {
+          "id": 2,
+          "dimension_id_bigint": 7,
+          "evar_id_bigint": 2,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:43"
+        },
+        {
+          "id": 3,
+          "dimension_id_bigint": 4,
+          "evar_id_bigint": 3,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:43"
+        },
+        {
+          "id": 4,
+          "dimension_id_bigint": 9,
+          "evar_id_bigint": 4,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:43"
+        },
+        {
+          "id": 5,
+          "dimension_id_bigint": 11,
+          "evar_id_bigint": 5,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:43"
+        }
+      ]
+    },
+    "map_dimension_property": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "dimension_id_bigint": 1,
+          "property_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:55"
+        },
+        {
+          "id": 2,
+          "dimension_id_bigint": 2,
+          "property_id_bigint": 2,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:55"
+        },
+        {
+          "id": 3,
+          "dimension_id_bigint": 3,
+          "property_id_bigint": 3,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:55"
+        },
+        {
+          "id": 4,
+          "dimension_id_bigint": 4,
+          "property_id_bigint": 4,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:55"
+        },
+        {
+          "id": 5,
+          "dimension_id_bigint": 5,
+          "property_id_bigint": 5,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:22:55"
+        }
+      ]
+    },
+    "map_goal_industry": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "goal_id_bigint": 6,
+          "industry_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-06-12T06:02:19"
+        },
+        {
+          "id": 2,
+          "goal_id_bigint": 4,
+          "industry_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-06-12T08:47:56"
+        },
+        {
+          "id": 3,
+          "goal_id_bigint": 13,
+          "industry_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-06-12T08:48:08"
+        },
+        {
+          "id": 4,
+          "goal_id_bigint": 10,
+          "industry_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-06-12T08:49:27"
+        },
+        {
+          "id": 5,
+          "goal_id_bigint": 13,
+          "industry_id_bigint": 4,
+          "is_active": 1,
+          "created_date": "2025-06-12T10:00:50"
+        }
+      ]
+    },
+    "map_goal_kpi": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "goal_id_bigint": 1,
+          "kpi_id_bigint": 6,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:04"
+        },
+        {
+          "id": 2,
+          "goal_id_bigint": 1,
+          "kpi_id_bigint": 7,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:04"
+        },
+        {
+          "id": 3,
+          "goal_id_bigint": 1,
+          "kpi_id_bigint": 17,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:04"
+        },
+        {
+          "id": 4,
+          "goal_id_bigint": 2,
+          "kpi_id_bigint": 8,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:04"
+        },
+        {
+          "id": 5,
+          "goal_id_bigint": 3,
+          "kpi_id_bigint": 9,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:04"
+        }
+      ]
+    },
+    "map_goal_kpi_category": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "goal_id_bigint": 1,
+          "kpi_category_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:17"
+        },
+        {
+          "id": 2,
+          "goal_id_bigint": 2,
+          "kpi_category_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:17"
+        },
+        {
+          "id": 3,
+          "goal_id_bigint": 3,
+          "kpi_category_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:17"
+        },
+        {
+          "id": 4,
+          "goal_id_bigint": 4,
+          "kpi_category_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:17"
+        },
+        {
+          "id": 5,
+          "goal_id_bigint": 5,
+          "kpi_category_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:17"
+        }
+      ]
+    },
+    "map_goal_kpi_category_kpi": {
+      "sampled_rows": 1,
+      "rows": [
+        {
+          "id": 1,
+          "goal_id_bigint": 1,
+          "kpi_category_id_bigint": 1,
+          "kpi_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-06-16T07:26:11",
+          "updated_date": "2025-06-16T07:26:11"
+        }
+      ]
+    },
+    "map_kpi_category_kpi": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "kpi_category_id_bigint": 1,
+          "kpi_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:34",
+          "kpi_goal_id": 1
+        },
+        {
+          "id": 2,
+          "kpi_category_id_bigint": 1,
+          "kpi_id_bigint": 2,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:34",
+          "kpi_goal_id": 5
+        },
+        {
+          "id": 3,
+          "kpi_category_id_bigint": 1,
+          "kpi_id_bigint": 8,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:34",
+          "kpi_goal_id": 5
+        },
+        {
+          "id": 4,
+          "kpi_category_id_bigint": 2,
+          "kpi_id_bigint": 9,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:34",
+          "kpi_goal_id": 6
+        },
+        {
+          "id": 5,
+          "kpi_category_id_bigint": 2,
+          "kpi_id_bigint": 10,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:34",
+          "kpi_goal_id": 7
+        }
+      ]
+    },
+    "map_kpi_dimension": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "kpi_id_bigint": 1,
+          "dimension_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:43"
+        },
+        {
+          "id": 2,
+          "kpi_id_bigint": 1,
+          "dimension_id_bigint": 2,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:43"
+        },
+        {
+          "id": 3,
+          "kpi_id_bigint": 2,
+          "dimension_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:43"
+        },
+        {
+          "id": 4,
+          "kpi_id_bigint": 3,
+          "dimension_id_bigint": 4,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:43"
+        },
+        {
+          "id": 5,
+          "kpi_id_bigint": 3,
+          "dimension_id_bigint": 29,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:43"
+        }
+      ]
+    },
+    "map_kpi_metric": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "kpi_id_bigint": 1,
+          "metric_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:55"
+        },
+        {
+          "id": 2,
+          "kpi_id_bigint": 2,
+          "metric_id_bigint": 1,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:55"
+        },
+        {
+          "id": 3,
+          "kpi_id_bigint": 3,
+          "metric_id_bigint": 4,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:55"
+        },
+        {
+          "id": 4,
+          "kpi_id_bigint": 2,
+          "metric_id_bigint": 2,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:55"
+        },
+        {
+          "id": 5,
+          "kpi_id_bigint": 2,
+          "metric_id_bigint": 3,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:23:55"
+        }
+      ]
+    },
+    "map_metric_event": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "metric_id_bigint": 1,
+          "event_id_bigint": 3,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:24:20"
+        },
+        {
+          "id": 2,
+          "metric_id_bigint": 1,
+          "event_id_bigint": 2,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:24:20"
+        },
+        {
+          "id": 3,
+          "metric_id_bigint": 4,
+          "event_id_bigint": 3,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:24:20"
+        },
+        {
+          "id": 4,
+          "metric_id_bigint": 2,
+          "event_id_bigint": 8,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:24:20"
+        },
+        {
+          "id": 5,
+          "metric_id_bigint": 3,
+          "event_id_bigint": 5,
+          "is_active": 1,
+          "created_date": "2025-05-21T03:24:20"
+        }
+      ]
+    },
+    "map_textspec_event": {
+      "sampled_rows": 0,
+      "rows": []
+    },
+    "metrics": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "Page Load Time",
+          "is_active": 1
+        },
+        {
+          "id": 2,
+          "name": "Bounces",
+          "is_active": 1
+        },
+        {
+          "id": 3,
+          "name": "Time Spent",
+          "is_active": 1
+        },
+        {
+          "id": 4,
+          "name": "Crashes",
+          "is_active": 1
+        },
+        {
+          "id": 5,
+          "name": "Errors",
+          "is_active": 1
+        }
+      ]
+    },
+    "project_complete_details": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "project_id": 1,
+          "project_title": "Xerago Project",
+          "project_data": "{\"goals\": [{\"goal_id\": 6, \"goal_name\": \"Maximize the percentage of visitors who complete desired actions, driving rev...",
+          "project_details": "null",
+          "created_date": "2026-04-22T10:51:21",
+          "updated_date": null,
+          "is_active": 1
+        },
+        {
+          "id": 2,
+          "project_id": 5,
+          "project_title": "Xerago Project",
+          "project_data": "{\"goals\": [{\"goal_id\": 6, \"goal_name\": \"Maximize the percentage of visitors who complete desired actions, driving rev...",
+          "project_details": "null",
+          "created_date": "2026-04-22T11:08:21",
+          "updated_date": null,
+          "is_active": 1
+        },
+        {
+          "id": 3,
+          "project_id": 48,
+          "project_title": "Embedur Project",
+          "project_data": "{\"goals\": [{\"goal_id\": 10, \"goal_name\": \"Increase user engagement with specific calls-to-action (CTAs) to drive conve...",
+          "project_details": "null",
+          "created_date": "2026-04-28T07:14:18",
+          "updated_date": null,
+          "is_active": 1
+        },
+        {
+          "id": 4,
+          "project_id": 96,
+          "project_title": "Xerago Project",
+          "project_data": "{\"goals\": [{\"goal_id\": 6, \"goal_name\": \"Maximize the percentage of visitors who complete desired actions, driving rev...",
+          "project_details": "null",
+          "created_date": "2026-05-04T11:40:09",
+          "updated_date": "2026-05-12T06:34:02",
+          "is_active": 0
+        },
+        {
+          "id": 5,
+          "project_id": 97,
+          "project_title": "Embedur Project",
+          "project_data": "{\"goals\": [{\"goal_id\": 6, \"goal_name\": \"Maximize the percentage of visitors who complete desired actions, driving rev...",
+          "project_details": "null",
+          "created_date": "2026-05-04T12:13:34",
+          "updated_date": "2026-05-28T19:56:23",
+          "is_active": 0
+        }
+      ]
+    },
+    "projects": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "title": "Xerago Project",
+          "owner": "Admin",
+          "created_date": "2026-04-22T10:35:06",
+          "xdr_status": 100,
+          "tagxpert_status": 25,
+          "validate_status": 0,
+          "project_type": "Web",
+          "...": "(+16 keys)"
+        },
+        {
+          "id": 2,
+          "title": "Citibank Project",
+          "owner": "Admin",
+          "created_date": "2026-04-22T10:45:42",
+          "xdr_status": 40,
+          "tagxpert_status": 40,
+          "validate_status": 0,
+          "project_type": "Web",
+          "...": "(+16 keys)"
+        },
+        {
+          "id": 3,
+          "title": "Citibank Project",
+          "owner": "Admin",
+          "created_date": "2026-04-22T10:47:13",
+          "xdr_status": 40,
+          "tagxpert_status": 40,
+          "validate_status": 0,
+          "project_type": "Web",
+          "...": "(+16 keys)"
+        },
+        {
+          "id": 4,
+          "title": "Citibank Project",
+          "owner": "Admin",
+          "created_date": "2026-04-22T10:55:00",
+          "xdr_status": 40,
+          "tagxpert_status": 40,
+          "validate_status": 0,
+          "project_type": "Web",
+          "...": "(+16 keys)"
+        },
+        {
+          "id": 5,
+          "title": "Xerago Project",
+          "owner": "Admin",
+          "created_date": "2026-04-22T10:57:57",
+          "xdr_status": 100,
+          "tagxpert_status": 100,
+          "validate_status": 0,
+          "project_type": "Web",
+          "...": "(+16 keys)"
+        }
+      ]
+    },
+    "properties": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "prop41",
+          "is_active": 1,
+          "Context": "Form Name",
+          "Adobe_Analytics_Name": "Form Name",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "Same as eVar41 for pathing",
+          "...": "(+11 keys)"
+        },
+        {
+          "id": 2,
+          "name": "prop45",
+          "is_active": 1,
+          "Context": "Error Message",
+          "Adobe_Analytics_Name": "Error",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "Used to track sequences of error displays",
+          "...": "(+11 keys)"
+        },
+        {
+          "id": 3,
+          "name": "prop46",
+          "is_active": 1,
+          "Context": "Page Type",
+          "Adobe_Analytics_Name": "Page",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "Tracks type of page user is on",
+          "...": "(+11 keys)"
+        },
+        {
+          "id": 4,
+          "name": "prop47",
+          "is_active": 1,
+          "Context": "Campaign Name",
+          "Adobe_Analytics_Name": "Campaign",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "Identifies marketing campaigns",
+          "...": "(+11 keys)"
+        },
+        {
+          "id": 5,
+          "name": "prop48",
+          "is_active": 1,
+          "Context": "Form Error",
+          "Adobe_Analytics_Name": "Form Err",
+          "Status": "Enabled",
+          "Platforms": "Web",
+          "Description": "Used to track form validation issues",
+          "...": "(+11 keys)"
+        }
+      ]
+    },
+    "quick_scan_sessions": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "scan_session_id": "scan_006a6630-3dcf-4717-acfb-bf52de8e200d",
+          "project_id": 240,
+          "url": "https://dbs.bank.in",
+          "status": "COMPLETED",
+          "progress_percentage": 100,
+          "current_phase": "completed",
+          "current_activity": "Scan complete",
+          "error": "Page.goto: net::ERR_SSL_VERSION_OR_CIPHER_MISMATCH at https://dbs.bank.in/\nCall log:\n  - navigating to \"https://dbs.b...",
+          "...": "(+6 keys)"
+        },
+        {
+          "scan_session_id": "scan_0096fc36-0528-4d0d-a0e7-777b10f82566",
+          "project_id": 23,
+          "url": "https://xerago.ai/",
+          "status": "COMPLETED",
+          "progress_percentage": 100,
+          "current_phase": "completed",
+          "current_activity": "Scan complete",
+          "error": null,
+          "...": "(+6 keys)"
+        },
+        {
+          "scan_session_id": "scan_0159370d-3f1e-44fd-a884-3881b2bddf49",
+          "project_id": 324,
+          "url": "https://gamestop.com",
+          "status": "COMPLETED",
+          "progress_percentage": 100,
+          "current_phase": "completed",
+          "current_activity": "Scan complete",
+          "error": null,
+          "...": "(+6 keys)"
+        },
+        {
+          "scan_session_id": "scan_024b496f-1cfa-4137-afbf-50de8e80231a",
+          "project_id": 6,
+          "url": "https://viewqwest.com/sg/",
+          "status": "COMPLETED",
+          "progress_percentage": 100,
+          "current_phase": "completed",
+          "current_activity": "Scan complete",
+          "error": null,
+          "...": "(+6 keys)"
+        },
+        {
+          "scan_session_id": "scan_02f42dcf-6653-4d46-8fce-a6ec513b0bec",
+          "project_id": 294,
+          "url": "https://uob.com.sg/general/index.page",
+          "status": "COMPLETED",
+          "progress_percentage": 100,
+          "current_phase": "completed",
+          "current_activity": "Scan complete",
+          "error": null,
+          "...": "(+6 keys)"
+        }
+      ]
+    },
+    "signup_requests": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "Mohamed Suhail Akram",
+          "domain_name": "xerago.ai",
+          "mobile_number": "9025305797",
+          "email": "mohamed.suhail@xerago.com",
+          "status": "approved",
+          "submitted_at": "2026-04-29T09:44:34",
+          "approved_at": "2026-04-29T10:00:04",
+          "...": "(+2 keys)"
+        },
+        {
+          "id": 2,
+          "name": "Gangesh",
+          "domain_name": "xerabank.xerago.com",
+          "mobile_number": "7871913103",
+          "email": "gangesh@xerago.com",
+          "status": "rejected",
+          "submitted_at": "2026-04-29T10:23:39",
+          "approved_at": "2026-05-04T10:09:07",
+          "...": "(+2 keys)"
+        },
+        {
+          "id": 3,
+          "name": "Mamatha",
+          "domain_name": "xerabank.xerago.com",
+          "mobile_number": "9867543221",
+          "email": "mamatha@xerago.com",
+          "status": "approved",
+          "submitted_at": "2026-04-29T10:29:00",
+          "approved_at": "2026-04-29T10:29:33",
+          "...": "(+2 keys)"
+        },
+        {
+          "id": 4,
+          "name": "Mohamed Suhail Akram E",
+          "domain_name": "xerago.ai",
+          "mobile_number": "9025305797",
+          "email": "suhailakram2003@gmail.com",
+          "status": "rejected",
+          "submitted_at": "2026-05-04T08:48:11",
+          "approved_at": "2026-05-04T09:10:46",
+          "...": "(+2 keys)"
+        },
+        {
+          "id": 5,
+          "name": "test",
+          "domain_name": "xerago.ai",
+          "mobile_number": "9750475085",
+          "email": "suryaprakash.a@xerago.com",
+          "status": "approved",
+          "submitted_at": "2026-05-04T08:48:30",
+          "approved_at": "2026-05-04T08:48:50",
+          "...": "(+2 keys)"
+        }
+      ]
+    },
+    "textspec": {
+      "sampled_rows": 0,
+      "rows": []
+    },
+    "types": {
+      "sampled_rows": 2,
+      "rows": [
+        {
+          "id": 1,
+          "name": "metrics",
+          "is_active": 1
+        },
+        {
+          "id": 2,
+          "name": "dimension",
+          "is_active": 1
+        }
+      ]
+    },
+    "users": {
+      "sampled_rows": 5,
+      "rows": [
+        {
+          "id": 1,
+          "name": "Admin",
+          "email": "admin@example.com",
+          "role": "admin",
+          "hashed_password": "240be518fabd2724ddb6f04eeb1da5967448d7e831c08c8fa822809f74c720a9",
+          "created_date": "2025-07-23T22:23:04",
+          "is_active": 1,
+          "allowed_domain": null
+        },
+        {
+          "id": 2,
+          "name": "Admin User",
+          "email": "tkadmin@xerago.com",
+          "role": "admin",
+          "hashed_password": "ee2ceb943724f534ec123861c86a4b373550e52939646fa150988000db511d58",
+          "created_date": "2025-10-31T10:53:04",
+          "is_active": 1,
+          "allowed_domain": null
+        },
+        {
+          "id": 9,
+          "name": "kaviya",
+          "email": "kaviya@xerago.com",
+          "role": "reviewer",
+          "hashed_password": "ee2ceb943724f534ec123861c86a4b373550e52939646fa150988000db511d58",
+          "created_date": "2026-04-20T10:37:00",
+          "is_active": 1,
+          "allowed_domain": null
+        },
+        {
+          "id": 10,
+          "name": "gangesh",
+          "email": "gangesh@xerago.com",
+          "role": "auditor",
+          "hashed_password": "$2b$12$6JYHzPx3rY0x8IyixP7m6O6OmigazMzFjzOndnn18dGNfnCxDwdcK",
+          "created_date": "2026-04-20T11:58:19",
+          "is_active": 0,
+          "allowed_domain": "xerago.ai"
+        },
+        {
+          "id": 11,
+          "name": "rakshitha",
+          "email": "rakshitha@xerago.com",
+          "role": "publisher",
+          "hashed_password": "ee2ceb943724f534ec123861c86a4b373550e52939646fa150988000db511d58",
+          "created_date": "2026-04-22T10:06:10",
+          "is_active": 1,
+          "allowed_domain": null
+        }
+      ]
+    }
+  }
+}

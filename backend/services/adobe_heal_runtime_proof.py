@@ -7,6 +7,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import parse_qs, urlparse
 
+from services.adobe_analytics_beacon import parse_ss_beacon as _parse_ss_beacon_full
 from services.adobe_heal_metrics import find_matching_metric_for_row, list_metric_specs_from_goals
 from services.adobe_heal_scenario_registry import (
     derive_interaction_type,
@@ -16,7 +17,6 @@ from services.adobe_heal_scenario_registry import (
 logger = logging.getLogger(__name__)
 
 SS_BEACON_PATH_RE = re.compile(r"/b/ss/", re.I)
-EVAR_PARAM_RE = re.compile(r"^v\d+$", re.I)
 
 DATA_LAYER_HOOK_SCRIPT = """
 () => {
@@ -59,26 +59,14 @@ def _normalize_event_id(event_id: Any) -> str:
     return text
 
 
-def parse_ss_beacon_url(url: str) -> Dict[str, Any]:
+def parse_ss_beacon_url(url: str, post_data: Optional[str] = None) -> Dict[str, Any]:
     """Parse Adobe Analytics /b/ss/ beacon query parameters."""
-    parsed = urlparse(str(url or ""))
-    raw_params = parse_qs(parsed.query, keep_blank_values=True)
-    params: Dict[str, Any] = {}
-    for key, values in raw_params.items():
-        if not values:
-            continue
-        params[key] = values[0] if len(values) == 1 else values
-
-    evars: Dict[str, str] = {}
-    for key, value in params.items():
-        if EVAR_PARAM_RE.match(str(key)):
-            evars[str(key).lower()] = str(value or "")
-
+    parsed = _parse_ss_beacon_full(url, post_data)
     return {
-        "events": str(params.get("events") or ""),
-        "pe": str(params.get("pe") or ""),
-        "evars": evars,
-        "raw_params": params,
+        "events": str(parsed.get("events") or ""),
+        "pe": str(parsed.get("pe") or ""),
+        "evars": dict(parsed.get("evars") or {}),
+        "raw_params": dict(parsed.get("raw_params") or {}),
     }
 
 
@@ -209,11 +197,19 @@ def derive_analytics_proof_status(
     payload_complete: bool,
     audit_improved: bool,
     library_build_skipped: bool,
+    requires_data_layer: bool = True,
 ) -> str:
     """Module 13 — map proof layers to verification status."""
     if library_build_skipped:
         return "failed"
     if audit_improved and not beacon_present:
+        return "failed"
+    # Adobe-only heal: site data layer pushes are optional; beacon proof is enough.
+    if not requires_data_layer:
+        if beacon_present and audit_improved:
+            return "verified"
+        if beacon_present:
+            return "partial"
         return "failed"
     if beacon_present and not payload_complete:
         return "partial"
@@ -327,6 +323,8 @@ def build_runtime_proof_contracts(
                 "event_id": event.get("event_id"),
                 "associated_evars": _associated_evars_from_goals(goal_list, matched),
                 "interaction_type": derive_interaction_type(row),
+                # Adobe Launch fixes do not require the site to push data layer events.
+                "requires_data_layer_runtime": False,
             }
         )
     return contracts
@@ -462,11 +460,16 @@ async def run_runtime_proof_for_contract(
         pushes = []
 
     data_layer_paths = _data_layer_paths_from_contract(contract)
-    data_layer_pass, dl_errors = validate_data_layer_runtime(
-        pushes,
-        datalayer_event_name=str(contract.get("datalayer_event_name") or ""),
-        data_layer_paths=data_layer_paths,
-    )
+    requires_data_layer = bool(contract.get("requires_data_layer_runtime"))
+    if requires_data_layer:
+        data_layer_pass, dl_errors = validate_data_layer_runtime(
+            pushes,
+            datalayer_event_name=str(contract.get("datalayer_event_name") or ""),
+            data_layer_paths=data_layer_paths,
+        )
+    else:
+        data_layer_pass = True
+        dl_errors = []
     beacon_present, payload_complete, beacon_errors = validate_beacon_payload_mapping(
         beacon_urls,
         event_id=contract.get("event_id"),
@@ -480,6 +483,7 @@ async def run_runtime_proof_for_contract(
         payload_complete=payload_complete,
         audit_improved=True,
         library_build_skipped=False,
+        requires_data_layer=requires_data_layer,
     )
 
     return {

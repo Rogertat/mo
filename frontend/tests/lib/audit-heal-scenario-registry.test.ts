@@ -1,4 +1,5 @@
 import {
+  collectAllowedHealMetricIds,
   collectIssueTypesFromHealContext,
   findMatchingGoalMetricForHeal,
   healRowMatchesMetricSpec,
@@ -105,6 +106,31 @@ describe("audit-heal-scenario-registry", () => {
     ).toBe(true)
   })
 
+  it("matches click-to-phone rows to internalCampaign metrics", () => {
+    const ctaMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Click-Through Rate (CTR)",
+      metricId: 27,
+      metricName: "Internal Campaign Click",
+      eventName: "internalcampaignClick",
+      dimensions: [
+        { name: "Internal Campaign CTA Text", datalayerPaths: ["internalCampaign.ctatext"] },
+      ],
+      eventPaths: [],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const row = {
+      scenario_id: "click_to_phone_tracking",
+      category: "Tag Presence Audit",
+    }
+    expect(scenarioToIssueTypes("click_to_phone_tracking")).toEqual(["Button / CTA"])
+    expect(healRowMatchesMetricSpec(ctaMetric, row)).toBe(true)
+    expect(findMatchingGoalMetricForHeal([ctaMetric], row)?.metricId).toBe(27)
+  })
+
   it("matches button/CTA rows to internalCampaign metrics with pageload triggers", () => {
     const ctaMetric: GoalMetricSpec = {
       goalName: "Goal",
@@ -150,5 +176,73 @@ describe("audit-heal-scenario-registry", () => {
         category: "Button Click Tracking",
       })
     ).toBe(false)
+  })
+
+  it("selects one pageload metric for infrastructure beacon heal rows", () => {
+    const formLoadMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Conversion",
+      kpiName: "Conversion Rate",
+      metricId: 1,
+      metricName: "Form Load",
+      eventName: "formLoad",
+      dimensions: [{ name: "Form Name", datalayerPaths: ["form.name"] }],
+      eventPaths: ["form.name"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+    const formCompleteMetric: GoalMetricSpec = {
+      ...formLoadMetric,
+      metricId: 2,
+      metricName: "Form Complete",
+      eventName: "formComplete",
+    }
+    const pageMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Site health",
+      kpiName: "Page KPI",
+      metricId: 99,
+      metricName: "Page View",
+      eventName: "pageLoad",
+      dimensions: [{ name: "Page Type", datalayerPaths: ["page.pageType"] }],
+      eventPaths: ["page.pageType"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const row = { scenario_id: "adobe_analytics_beacons", category: "Tag Presence Audit" }
+    const allowed = collectAllowedHealMetricIds(
+      [formLoadMetric, formCompleteMetric, pageMetric],
+      [row]
+    )
+    expect(allowed.size).toBe(1)
+    expect(allowed.has(99)).toBe(true)
+    expect(findMatchingGoalMetricForHeal([formLoadMetric, pageMetric], row)?.metricId).toBe(99)
+  })
+
+  it("selects one pageload metric when only form pageload metrics exist", () => {
+    const formLoadMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Conversion",
+      kpiName: "Conversion Rate",
+      metricId: 1,
+      metricName: "Form Load",
+      eventName: "formLoad",
+      dimensions: [{ name: "Form Name", datalayerPaths: ["form.name"] }],
+      eventPaths: ["form.name"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+    const formCompleteMetric: GoalMetricSpec = {
+      ...formLoadMetric,
+      metricId: 2,
+      metricName: "Form Complete",
+      eventName: "formComplete",
+    }
+
+    const row = { scenario_id: "adobe_analytics_beacons", category: "Tag Presence Audit" }
+    const allowed = collectAllowedHealMetricIds([formLoadMetric, formCompleteMetric], [row])
+    expect(allowed.size).toBe(1)
+    expect(allowed.has(1)).toBe(true)
   })
 })

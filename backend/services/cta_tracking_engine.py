@@ -8,6 +8,10 @@ from dataclasses import dataclass
 from typing import Optional, List, Dict, Any, Tuple
 import time
 import logging
+from services.adobe_analytics_beacon import (
+    check_link_tracking_in_payload,
+    classify_ss_beacon,
+)
 from services.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
 
 logger = logging.getLogger(__name__)
@@ -125,16 +129,6 @@ def load_proxies_from_env() -> List[Dict[str, str]]:
 
     logger.info("Loaded %d proxies from Web Proxy settings", len(proxies))
     return proxies
-
-def check_link_tracking_in_payload(url):
-    """Check if the URL contains link tracking parameters"""
-    if 'lnk_o=' in url or 'pe=lnk_o' in url:
-        return True, 'lnk_o (Custom Link)'
-    elif 'lnk_d=' in url or 'pe=lnk_d' in url:
-        return True, 'lnk_d (Download Link)'
-    elif 'lnk_e=' in url or 'pe=lnk_e' in url:
-        return True, 'lnk_e (Exit Link)'
-    return False, None
 
 async def is_menu_element(element):
     """Use regex patterns to detect if element is part of menu/navigation bar"""
@@ -629,13 +623,25 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
         )
         
         # Track network calls
-        interaction_calls = []
+        interaction_calls: List[Dict[str, Any]] = []
         initial_load_complete = False
         
         async def handle_request(request):
             url_str = request.url
             if '/b/ss/' in url_str and initial_load_complete:
-                interaction_calls.append(url_str)
+                post_data = ""
+                try:
+                    if request.method and request.method.upper() == "POST":
+                        post_data = request.post_data or ""
+                except Exception:
+                    post_data = ""
+                interaction_calls.append(
+                    {
+                        "url": url_str,
+                        "post_data": post_data,
+                        "classification": classify_ss_beacon(url_str, post_data),
+                    }
+                )
         
         context.on("request", handle_request)
         page = await context.new_page()
@@ -749,12 +755,20 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                         if 'timeout' in error_msg.lower():
                             timeout_occurred = True
 
-                    # Check for link tracking across all captured calls in this click window.
-                    # Some implementations emit multiple /b/ss calls where the first one is not the link hit.
+                    # Check for s.tl() link tracking across captured calls in this click window.
+                    # Page-view beacons (s.t) must not count as interaction proof.
+                    link_calls = [
+                        call
+                        for call in interaction_calls
+                        if call.get("classification", {}).get("kind") == "INTERACTION"
+                    ]
                     has_link_tracking = False
                     link_type = None
-                    for tracked_url in interaction_calls:
-                        call_has_link, call_link_type = check_link_tracking_in_payload(tracked_url)
+                    for call in link_calls:
+                        call_has_link, call_link_type = check_link_tracking_in_payload(
+                            call.get("url") or "",
+                            call.get("post_data") or "",
+                        )
                         if call_has_link:
                             has_link_tracking = True
                             link_type = call_link_type
@@ -764,9 +778,9 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     result = WorkerResult(
                         worker_id=worker_id,
                         iteration=iteration,
-                        success=(len(interaction_calls) > 0),
+                        success=has_link_tracking,
                         button_info=button_info,
-                        tracking_calls=len(interaction_calls),
+                        tracking_calls=len(link_calls),
                         has_link_tracking=has_link_tracking,
                         link_type=link_type,
                         error=error_msg,
@@ -1755,7 +1769,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
         ui_details = ""  # Simple UI-friendly details
         
         if worker_result.success:
-            # Tracking call was fired
+            # s.tl() link tracking call was fired
             if worker_result.tracking_calls == 1:
                 result_text = "Single tracking call fired"
                 status = "PASS"
@@ -1772,15 +1786,15 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
                 details_parts.append(f"  Link tracking found - {worker_result.link_type or 'Unknown'}")
             else:
                 details_parts.append("Link tracking NOT found!")
-                details_parts.append("Expected one of: lnk_o, lnk_d, or lnk_e")
+                details_parts.append("Expected s.tl() link beacon (pe=lnk_o, lnk_d, or lnk_e)")
                 status = "FAIL"  # Override to FAIL if no link tracking
                 ui_details = "Button Click - Link tracking missing"  # Simple for UI
             
             recommendation = "Button click tracking is working properly" if status == "PASS" else "Implement button click tracking properly"
             
         else:
-            # No tracking call fired
-            result_text = "No tracking call fired for button interaction"
+            # No s.tl() link tracking call fired
+            result_text = "No s.tl() link tracking call fired for button interaction"
             status = "FAIL"
             ui_details = "Button Click - No tracking call fired"  # Simple for UI
             

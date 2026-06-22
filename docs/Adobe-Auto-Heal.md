@@ -405,6 +405,8 @@ flowchart TB
 
 ## 7. Phase 5 — Health Score Improvement
 
+> **Architecture (canonical):** [Adobe-Heal-Health-Score-Architecture.md](./Adobe-Heal-Health-Score-Architecture.md) — weighted health score, heal impact on the original audit scenario set, verification as evidence only.
+
 Health score uses the **same PRD weighted formula** as diagnostics (`_calculate_weighted_score`):
 
 
