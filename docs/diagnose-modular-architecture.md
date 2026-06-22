@@ -3,7 +3,8 @@
 > **Document status:** Authoritative modular reference for the **Diagnose** workflow (Smart Scan + Full Diagnosis).  
 > **Audience:** Engineers, solution architects, and operators deploying across **multiple independent instances**.  
 > **Design constraint:** Instance-agnostic — use **explicit structured fields** and **database/API-backed configuration**. Do **not** rely on site-specific regex, hard-coded taxonomy arrays, silent fallback chains, or re-derivation of classification at render time.  
-> **Code review:** 2026-06-22 — aligned with `interaction_probes/`, DB taxonomy (Module 5), scope gating (Module 6), and platform capability gaps (Appendix C).
+> **Code review:** 2026-06-22 — aligned with `interaction_probes/`, DB taxonomy (Module 5), scope gating (Module 6), and platform capability gaps (Appendix C).  
+> **Interaction engine detail:** See [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) for taxonomy, scope gating, sub-engines, probes, classification, and extension guide.
 
 ---
 
@@ -443,6 +444,8 @@ After wizard confirm, UI navigates to `/audit?projectId=42&auditSessionId=...&in
 
 ## Module 5: Interaction taxonomy & configuration
 
+> **Deep dive:** [Interaction-Engine-Architecture.md §4](./Interaction-Engine-Architecture.md#4-taxonomy-registry-module-a)
+
 ### Purpose
 
 Central, instance-local registry of interaction filter keys and resolver mappings — the **single source of truth** for taxonomy across wizard, backend gating, results filtering, and heal bridging.
@@ -560,6 +563,8 @@ Content-Type: application/json
 ---
 
 ## Module 6: Interaction scope & engine gating
+
+> **Deep dive:** [Interaction-Engine-Architecture.md §5](./Interaction-Engine-Architecture.md#5-scope--engine-gating-module-b)
 
 ### Purpose
 
