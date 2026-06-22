@@ -9,6 +9,7 @@ from autotag_main import (
     AutotagService,
     _is_pageload_trigger,
     collect_deploy_run_resource_ids,
+    collect_heal_publish_resource_ids,
     extract_launch_build_artifact_url,
     extract_launch_build_failure_details,
     extract_reactor_data_resource_id,
@@ -23,9 +24,12 @@ from autotag_main import (
     launch_resource_has_pending_publish_changes,
     launch_library_publishing_state,
     launch_resource_extension_id,
+    launch_data_element_config_matches,
+    launch_working_copy_is_dirty,
     manifest_created_resource_ids,
     manifest_deploy_resource_ids,
     merge_launch_library_resource_ids,
+    normalize_launch_settings_value,
     revision_attributes_for_launch_resource,
     select_latest_launch_revision_id,
     validate_launch_publish_readiness,
@@ -983,8 +987,9 @@ def test_add_resources_to_launch_library_skips_resources_already_present():
         assert resource_type == "extensions"
         return {"EX_ALREADY"}
 
-    async def fake_post(url, json=None, headers=None):
-        posted.append(json or {})
+    async def fake_request(method, url, json=None, headers=None, **kwargs):
+        if str(method).upper() == "POST":
+            posted.append(json or {})
 
         class Response:
             status_code = 201
@@ -996,7 +1001,7 @@ def test_add_resources_to_launch_library_skips_resources_already_present():
     with patch("httpx.AsyncClient") as client_cls:
         client = AsyncMock()
         client.__aenter__.return_value = client
-        client.post = fake_post
+        client.request = fake_request
         client_cls.return_value = client
 
         asyncio.run(
@@ -1633,7 +1638,66 @@ def test_extract_launch_build_artifact_url_uses_links_cdn_when_meta_missing():
 
 
 
-def test_resolve_launch_library_resources_uses_deploy_and_manifest_only():
+def test_normalize_launch_settings_value_compares_json_equivalents():
+    left = {"path": "form.name", "source": "computedState"}
+    right = '{"source":"computedState","path":"form.name"}'
+    assert normalize_launch_settings_value(left) == normalize_launch_settings_value(right)
+
+
+def test_launch_data_element_config_matches():
+    attrs = {
+        "delegate_descriptor_id": "gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+        "settings": '{"path":"form.name","source":"computedState"}',
+    }
+    desired = {"path": "form.name", "source": "computedState"}
+    assert launch_data_element_config_matches(
+        attrs,
+        desired,
+        delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+    )
+    assert not launch_data_element_config_matches(
+        attrs,
+        {"path": "other.path"},
+        delegate_descriptor_id="gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state",
+    )
+
+
+def test_launch_working_copy_is_dirty():
+    assert launch_working_copy_is_dirty({"attributes": {"dirty": True}})
+    assert not launch_working_copy_is_dirty({"attributes": {"dirty": False}})
+
+
+def test_collect_heal_publish_resource_ids_uses_manifest_buckets_only():
+    manifest = {
+        "created": {"rules": [{"id": "RL1", "name": "New Rule"}]},
+        "updated": {"data_elements": [{"id": "DE1", "name": "Updated DE"}]},
+    }
+    assert collect_heal_publish_resource_ids(manifest) == {
+        "rules": ["RL1"],
+        "data_elements": ["DE1"],
+        "extensions": [],
+    }
+    assert collect_heal_publish_resource_ids(None) == {
+        "rules": [],
+        "data_elements": [],
+        "extensions": [],
+    }
+
+
+def test_heal_manifest_has_publishable_changes():
+    from autotag_main import heal_manifest_has_publishable_changes
+
+    assert heal_manifest_has_publishable_changes(None) is False
+    assert heal_manifest_has_publishable_changes({}) is False
+    assert heal_manifest_has_publishable_changes(
+        {"created": {"rules": [{"id": "RL1"}]}, "updated": {}}
+    )
+    assert not heal_manifest_has_publishable_changes(
+        {"created": {"rules": []}, "updated": {"data_elements": []}}
+    )
+
+
+def test_resolve_launch_library_resources_uses_manifest_created_updated_only():
 
     service = AutotagService()
 
@@ -1699,12 +1763,37 @@ def test_resolve_launch_library_resources_uses_deploy_and_manifest_only():
 
     )
 
-    assert resolved["rules"] == ["RL_RUN", "RL_MANIFEST"]
-
-    assert resolved["data_elements"] == ["DE_RUN", "DE_UPDATED"]
-
+    assert resolved["rules"] == ["RL_MANIFEST"]
+    assert resolved["data_elements"] == ["DE_UPDATED"]
 
 
+def test_resolve_launch_library_resources_without_manifest_uses_deploy_ids():
+    service = AutotagService()
+    credentials = AdobeCredentials(
+        client_secret="secret",
+        api_key="api-key",
+        ims_org="org@AdobeOrg",
+        technical_account_id="tech-account",
+        company_id="COabc",
+    )
+
+    resolved = asyncio.run(
+        service.resolve_launch_library_resources(
+            "token",
+            credentials,
+            "PR123",
+            deploy_resource_ids={
+                "rules": ["RL_RUN"],
+                "data_elements": ["DE_RUN"],
+                "extensions": [],
+            },
+        )
+    )
+    assert resolved == {
+        "rules": ["RL_RUN"],
+        "data_elements": ["DE_RUN"],
+        "extensions": [],
+    }
 
 
 def test_revise_launch_resource_returns_existing_library_ready_revision():
@@ -1890,11 +1979,12 @@ def test_create_launch_library_build_sends_json_api_attributes():
     fake_client.__aenter__ = AsyncMock(return_value=fake_client)
     fake_client.__aexit__ = AsyncMock(return_value=None)
 
-    async def capture_post(url, json=None, headers=None):
-        captured["json"] = json
+    async def capture_request(method, url, json=None, headers=None, **kwargs):
+        if str(method).upper() == "POST":
+            captured["json"] = json
         return FakeResponse()
 
-    fake_client.post = capture_post
+    fake_client.request = capture_request
 
     with patch("autotag_main.httpx.AsyncClient", return_value=fake_client):
         result = asyncio.run(

@@ -65,3 +65,15 @@ def test_gather_with_concurrency_limit_runs_all_tasks():
 
     results = asyncio.run(gather_with_concurrency_limit([task(1), task(2), task(3)]))
     assert sorted(results) == [2, 4, 6]
+
+
+def test_extension_bump_clears_cached_rule_revisions():
+    session = LaunchCoPublishSession()
+    session.record_resource_revision("rules", "RL_HEAD", "RL_REV1")
+    session.record_extension_schedule(
+        extension_head="EX_HEAD",
+        extension_ref="EX_HEAD",
+        prior_revision_id="EX_REV1",
+        scheduled_revision_id="EX_REV2",
+    )
+    assert session.rule_revisions_by_head == {}

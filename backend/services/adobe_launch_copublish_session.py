@@ -115,6 +115,22 @@ class LaunchCoPublishSession:
         )
         if dependency_changed:
             self.bumped_extension_heads.add(extension_head)
+            self._invalidate_dependent_resource_revisions(extension_head)
+
+    def _invalidate_dependent_resource_revisions(self, extension_head: str) -> None:
+        """Drop cached rule/DE revisions when an extension revision changes mid co-publish."""
+        if not self.rule_revisions_by_head and not self.data_element_revisions_by_head:
+            return
+        logger.info(
+            "Launch co-publish [%s] extension head=%s bumped; clearing %d rule and %d data element "
+            "revision cache entries",
+            self.session_id,
+            extension_head,
+            len(self.rule_revisions_by_head),
+            len(self.data_element_revisions_by_head),
+        )
+        self.rule_revisions_by_head.clear()
+        self.data_element_revisions_by_head.clear()
 
     def get_cached_extension_schedule(self, extension_ref: str) -> Optional[str]:
         return self.extension_schedule_by_ref.get(str(extension_ref or "").strip())

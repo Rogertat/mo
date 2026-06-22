@@ -2513,6 +2513,7 @@ async def execute_autotag_implementation_with_db_update(
     """Execute auto-tag implementation and update database with results."""
     heal_context = implementation_request.heal_context or {}
     original_audit_id = heal_context.get("original_audit_id")
+    launch_property_id = str(implementation_request.existing_property_id or "").strip()
     try:
         from autotag_main import execute_implementation
 
@@ -2630,6 +2631,11 @@ async def execute_autotag_implementation_with_db_update(
             e,
             exc_info=True,
         )
+    finally:
+        if launch_property_id:
+            from services.adobe_launch_deploy_lock import release_launch_property_deploy_lock
+
+            release_launch_property_deploy_lock(launch_property_id, implementation_id)
 
 @router.post("/configure", response_model=Dict[str, Any])
 async def save_autotag_configuration(
@@ -5596,101 +5602,120 @@ async def trigger_adobe_implementation(
             raise HTTPException(status_code=400, detail=validation_error)
 
         implementation_id = f"adobe_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
-        heal_deploy_step_count = 7
 
-        if request.original_audit_id:
-            from services.audit_workflow_timing import start_auto_heal_stage
+        from services.adobe_launch_deploy_lock import (
+            acquire_launch_property_deploy_lock,
+            launch_deploy_lock_conflict_message,
+            release_launch_property_deploy_lock,
+        )
 
-            start_auto_heal_stage(
-                request.original_audit_id,
-                implementation_id=implementation_id,
+        if not acquire_launch_property_deploy_lock(property_id, implementation_id):
+            raise HTTPException(
+                status_code=409,
+                detail=launch_deploy_lock_conflict_message(property_id),
             )
 
-        with DatabaseSessionManager() as write_db:
-            config = write_db.get(AutotagConfigureDB, request.config_id)
-            if not config:
-                raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
-            if config.project_id != request.project_id:
-                raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+        lock_held_by_trigger = True
+        try:
+            heal_deploy_step_count = 7
 
-            config.implementation_id = implementation_id
-            config.auto_tag_status = "implementing"
-            config.updated_at = datetime.now(timezone.utc)
-            config.implementation_results = json.dumps(
-                {
-                    "implementation_id": implementation_id,
-                    "status": "running",
-                    "current_step": 0,
-                    "total_steps": heal_deploy_step_count,
-                    "steps": [],
-                    "results": {},
-                    "implementation_finalized": False,
-                }
+            if request.original_audit_id:
+                from services.audit_workflow_timing import start_auto_heal_stage
+
+                start_auto_heal_stage(
+                    request.original_audit_id,
+                    implementation_id=implementation_id,
+                )
+
+            with DatabaseSessionManager() as write_db:
+                config = write_db.get(AutotagConfigureDB, request.config_id)
+                if not config:
+                    raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+                if config.project_id != request.project_id:
+                    raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+
+                config.implementation_id = implementation_id
+                config.auto_tag_status = "implementing"
+                config.updated_at = datetime.now(timezone.utc)
+                config.implementation_results = json.dumps(
+                    {
+                        "implementation_id": implementation_id,
+                        "status": "running",
+                        "current_step": 0,
+                        "total_steps": heal_deploy_step_count,
+                        "steps": [],
+                        "results": {},
+                        "implementation_finalized": False,
+                    }
+                )
+                config.error_details = None
+                register_adobe_heal_deploy_started(
+                    config,
+                    implementation_id,
+                    heal_context,
+                    actor_email=actor_email,
+                    actor_user_id=actor_user_id,
+                )
+                write_db.add(config)
+
+            implementation_request = ImplementationRequest(
+                credentials=SimpleDataProcessor.normalize_credentials(schema_details),
+                xdr_config={
+                    **(project_details if isinstance(project_details, dict) else {}),
+                    **scoped_project_data,
+                },
+                report_suite_dev=str(schema_details.get("report_suite_dev", "")),
+                report_suite_staging=str(schema_details.get("report_suite_staging", "")),
+                report_suite_prod=str(schema_details.get("report_suite_prod", "")),
+                heal_context=heal_context,
+                existing_property_id=property_id,
+                healed_by_email=actor_email,
+                healed_by_user_id=actor_user_id,
             )
-            config.error_details = None
-            register_adobe_heal_deploy_started(
-                config,
-                implementation_id,
-                heal_context,
-                actor_email=actor_email,
+
+            log_activity_fresh_session(
                 actor_user_id=actor_user_id,
+                actor_email=actor_email,
+                category="deploy",
+                action="ADOBE_HEAL_START",
+                description=f"Started Adobe Launch Auto-Heal for project {request.project_id}",
+                details={
+                    "project_id": request.project_id,
+                    "config_id": request.config_id,
+                    "implementation_id": implementation_id,
+                    "platform": "adobe_launch",
+                    "scenario_ids": heal_context.get("scenario_ids") or [],
+                    "issue_types": heal_context.get("issue_types") or [],
+                    "property_id": property_id,
+                },
             )
-            write_db.add(config)
 
-        implementation_request = ImplementationRequest(
-            credentials=SimpleDataProcessor.normalize_credentials(schema_details),
-            xdr_config={
-                **(project_details if isinstance(project_details, dict) else {}),
-                **scoped_project_data,
-            },
-            report_suite_dev=str(schema_details.get("report_suite_dev", "")),
-            report_suite_staging=str(schema_details.get("report_suite_staging", "")),
-            report_suite_prod=str(schema_details.get("report_suite_prod", "")),
-            heal_context=heal_context,
-            existing_property_id=property_id,
-            healed_by_email=actor_email,
-            healed_by_user_id=actor_user_id,
-        )
+            background_tasks.add_task(
+                execute_autotag_implementation_with_db_update,
+                implementation_id,
+                implementation_request,
+                request.config_id,
+                actor_user_id,
+                actor_email,
+                request.project_id,
+            )
+            lock_held_by_trigger = False
 
-        log_activity_fresh_session(
-            actor_user_id=actor_user_id,
-            actor_email=actor_email,
-            category="deploy",
-            action="ADOBE_HEAL_START",
-            description=f"Started Adobe Launch Auto-Heal for project {request.project_id}",
-            details={
-                "project_id": request.project_id,
-                "config_id": request.config_id,
+            return {
                 "implementation_id": implementation_id,
-                "platform": "adobe_launch",
-                "scenario_ids": heal_context.get("scenario_ids") or [],
-                "issue_types": heal_context.get("issue_types") or [],
-                "property_id": property_id,
-            },
-        )
-
-        background_tasks.add_task(
-            execute_autotag_implementation_with_db_update,
-            implementation_id,
-            implementation_request,
-            request.config_id,
-            actor_user_id,
-            actor_email,
-            request.project_id,
-        )
-
-        return {
-            "implementation_id": implementation_id,
-            "config_id": request.config_id,
-            "project_id": request.project_id,
-            "status": "started",
-            "message": "Adobe Launch Auto-Heal started successfully",
-            "heal_plan": {
-                "scenario_ids": heal_plan.get("scenario_ids"),
-                "form_contexts": heal_plan.get("form_contexts"),
-                "actions": heal_plan.get("actions"),
-            },
-        }
+                "config_id": request.config_id,
+                "project_id": request.project_id,
+                "status": "started",
+                "message": "Adobe Launch Auto-Heal started successfully",
+                "heal_plan": {
+                    "scenario_ids": heal_plan.get("scenario_ids"),
+                    "form_contexts": heal_plan.get("form_contexts"),
+                    "actions": heal_plan.get("actions"),
+                },
+            }
+        finally:
+            if lock_held_by_trigger:
+                release_launch_property_deploy_lock(property_id, implementation_id)
     except HTTPException:
         raise
     except Exception as e:

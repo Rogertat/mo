@@ -507,7 +507,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [healVerifyError, setHealVerifyError] = useState<string | null>(null)
   const [healScoreDeltaBanner, setHealScoreDeltaBanner] = useState<string | null>(null)
   const [healPublishEnvironment, setHealPublishEnvironment] =
-    useState<AdobeLaunchEmbedEnvironment>("production")
+    useState<AdobeLaunchEmbedEnvironment>("development")
   const lastHealDeployRef = useRef<{
     batch: {
       rowKeys: string[]
