@@ -197,11 +197,19 @@ def derive_analytics_proof_status(
     payload_complete: bool,
     audit_improved: bool,
     library_build_skipped: bool,
+    requires_data_layer: bool = True,
 ) -> str:
     """Module 13 — map proof layers to verification status."""
     if library_build_skipped:
         return "failed"
     if audit_improved and not beacon_present:
+        return "failed"
+    # Adobe-only heal: site data layer pushes are optional; beacon proof is enough.
+    if not requires_data_layer:
+        if beacon_present and audit_improved:
+            return "verified"
+        if beacon_present:
+            return "partial"
         return "failed"
     if beacon_present and not payload_complete:
         return "partial"
@@ -315,6 +323,8 @@ def build_runtime_proof_contracts(
                 "event_id": event.get("event_id"),
                 "associated_evars": _associated_evars_from_goals(goal_list, matched),
                 "interaction_type": derive_interaction_type(row),
+                # Adobe Launch fixes do not require the site to push data layer events.
+                "requires_data_layer_runtime": False,
             }
         )
     return contracts
@@ -450,11 +460,16 @@ async def run_runtime_proof_for_contract(
         pushes = []
 
     data_layer_paths = _data_layer_paths_from_contract(contract)
-    data_layer_pass, dl_errors = validate_data_layer_runtime(
-        pushes,
-        datalayer_event_name=str(contract.get("datalayer_event_name") or ""),
-        data_layer_paths=data_layer_paths,
-    )
+    requires_data_layer = bool(contract.get("requires_data_layer_runtime"))
+    if requires_data_layer:
+        data_layer_pass, dl_errors = validate_data_layer_runtime(
+            pushes,
+            datalayer_event_name=str(contract.get("datalayer_event_name") or ""),
+            data_layer_paths=data_layer_paths,
+        )
+    else:
+        data_layer_pass = True
+        dl_errors = []
     beacon_present, payload_complete, beacon_errors = validate_beacon_payload_mapping(
         beacon_urls,
         event_id=contract.get("event_id"),
@@ -468,6 +483,7 @@ async def run_runtime_proof_for_contract(
         payload_complete=payload_complete,
         audit_improved=True,
         library_build_skipped=False,
+        requires_data_layer=requires_data_layer,
     )
 
     return {

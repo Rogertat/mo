@@ -28,6 +28,7 @@ import {
   healRecordStorageKey,
   parseHealStorageKey,
   updateHealRecordVerification,
+  type AuditHealRecord,
   type HealVerificationResult,
   type HealVerificationStatus,
 } from "@/lib/audit-heal-records"
@@ -104,6 +105,23 @@ export function deriveVerificationStatus(
     return "partial"
   }
   return "partial"
+}
+
+/** True when a healed row should display as Accurate (PASS) in the audit UI. */
+export function isHealVerificationSuccessful(
+  result: HealVerificationResult
+): boolean {
+  const verificationStatus = String(result.verificationStatus || "").trim().toLowerCase()
+  if (verificationStatus === "verified") return true
+
+  const before = String(result.beforeStatus || "").toUpperCase()
+  const after = String(result.afterStatus || "").toUpperCase()
+  if (verificationStatus !== "partial") return false
+  if (after !== "PASS" || (before !== "FAIL" && before !== "WARN")) return false
+
+  // Adobe-side fix confirmed by re-audit; missing site data layer must not block PASS.
+  if (result.analyticsProof?.network_beacon === false) return false
+  return true
 }
 
 export function findScenarioOnUrl(
@@ -415,7 +433,7 @@ export function applyAdobeHealVerificationToAuditView(input: {
   const updatedScenarios = input.scenarios.map((scenario) => ({ ...scenario }))
 
   Object.values(input.rowResults).forEach((result) => {
-    if (result.verificationStatus !== "verified") return
+    if (!isHealVerificationSuccessful(result)) return
     const scenarioId = String(result.scenarioId || "").trim().toLowerCase()
     const url = String(result.url || "").trim().toLowerCase()
     const afterStatus = String(result.afterStatus || "").trim()
@@ -514,6 +532,49 @@ export function applyAdobeHealVerificationToAuditView(input: {
   }
 
   return { audit, scenarios: updatedScenarios }
+}
+
+/** Rebuild verification row results from persisted local heal records (page reload). */
+export function buildHealVerificationResultsFromRecords(
+  healRecords: Record<string, AuditHealRecord>
+): Record<string, HealVerificationResult> {
+  const results: Record<string, HealVerificationResult> = {}
+
+  Object.entries(healRecords).forEach(([storageKey, record]) => {
+    if (!record || record.rolledBack || !record.implementationId) return
+
+    const verificationStatus = String(record.verificationStatus || "").trim().toLowerCase()
+    if (verificationStatus !== "verified" && verificationStatus !== "partial") return
+
+    const latestHealed = [...(record.history || [])]
+      .reverse()
+      .find((event) => event.action === "healed")
+    if (!latestHealed) return
+
+    const scenarioId = String(
+      latestHealed.scenarioId || record.scenarioIds?.[0] || ""
+    ).trim()
+    const beforeStatus = String(latestHealed.beforeStatus || "").trim()
+    const afterStatus = String(latestHealed.afterStatus || "").trim()
+    if (!scenarioId || !beforeStatus || !afterStatus) return
+
+    results[storageKey] = {
+      scenarioId,
+      url: String(record.url || "").trim(),
+      category: record.category || latestHealed.category,
+      beforeStatus,
+      afterStatus,
+      verificationStatus: verificationStatus as HealVerificationStatus,
+      beforeHealthScore: latestHealed.beforeHealthScore ?? record.beforeHealthScore,
+      afterHealthScore: latestHealed.afterHealthScore ?? record.afterHealthScore,
+      scoreDelta: latestHealed.scoreDelta ?? record.scoreDelta,
+      beforeCategoryScore: latestHealed.beforeCategoryScore ?? record.beforeCategoryScore,
+      afterCategoryScore: latestHealed.afterCategoryScore ?? record.afterCategoryScore,
+      categoryScoreDelta: latestHealed.categoryScoreDelta ?? record.categoryScoreDelta,
+    }
+  })
+
+  return results
 }
 
 export function healStorageKeysFromBatch(

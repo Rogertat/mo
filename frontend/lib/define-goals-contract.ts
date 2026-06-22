@@ -240,8 +240,17 @@ export function metricHasHealableDataLayerContract(metric: GoalMetricSpec): bool
   return Boolean(String(metric.eventName || "").trim()) && collectMetricDataLayerPaths(metric).length > 0
 }
 
+/** Metrics that can deploy Adobe Launch rules without a site data layer push. */
+export function metricHasAdobeDeployContract(metric: GoalMetricSpec): boolean {
+  return Boolean(String(metric.eventName || "").trim())
+}
+
 export function listHealReadyGoalMetrics(metrics: GoalMetricSpec[]): GoalMetricSpec[] {
   return metrics.filter(metricHasHealableDataLayerContract)
+}
+
+export function listAdobeDeployReadyGoalMetrics(metrics: GoalMetricSpec[]): GoalMetricSpec[] {
+  return metrics.filter(metricHasAdobeDeployContract)
 }
 
 /** Normalize complete-details API payload into the project_data shape used by deploy. */

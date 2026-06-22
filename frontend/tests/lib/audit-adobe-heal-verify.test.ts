@@ -5,6 +5,7 @@ import {
   deriveVerificationStatus,
   enrichHealVerificationWithImpact,
   findScenarioStatusOnUrl,
+  isHealVerificationSuccessful,
   urlsFromHealRowKeys,
 } from "../../lib/audit-adobe-heal-verify"
 
@@ -262,6 +263,67 @@ describe("audit-adobe-heal-verify", () => {
     expect(results.key?.afterStatus).toBe("FAIL")
     expect(results.key?.verificationStatus).toBe("failed")
     expect(results.key?.afterDetails).toBe("No Adobe Analytics beacons found")
+  })
+
+  it("treats partial Adobe-only heal as successful when re-audit passed", () => {
+    expect(
+      isHealVerificationSuccessful({
+        scenarioId: "cta_interaction_1",
+        url: "https://xerabank.xerago.com/",
+        beforeStatus: "FAIL",
+        afterStatus: "PASS",
+        verificationStatus: "partial",
+        analyticsProof: {
+          network_beacon: true,
+          data_layer_runtime: false,
+        },
+      })
+    ).toBe(true)
+  })
+
+  it("patches audit view for partial Adobe-only heal rows", () => {
+    const patched = applyAdobeHealVerificationToAuditView({
+      audit: {
+        id: 586,
+        audit_session_id: "s1",
+        url: "https://xerabank.xerago.com/",
+        overall_status: "COMPLETED",
+        health_score: 50,
+        total_scenarios: 1,
+        passed_scenarios: 0,
+        failed_scenarios: 1,
+        warning_scenarios: 0,
+        created_date: "2026-06-21",
+        recommendations: [],
+      },
+      scenarios: [
+        {
+          id: 1,
+          scenario_id: "cta_interaction_1",
+          scenario_title: "Button Click - Interaction 1",
+          status: "FAIL",
+          source_url: "https://xerabank.xerago.com/",
+          evidence: [],
+          details: "No s.tl() link tracking call fired",
+          recommendation: "",
+        },
+      ],
+      rowResults: {
+        key: {
+          scenarioId: "cta_interaction_1",
+          url: "https://xerabank.xerago.com/",
+          beforeStatus: "FAIL",
+          afterStatus: "PASS",
+          verificationStatus: "partial",
+          analyticsProof: {
+            network_beacon: true,
+            data_layer_runtime: false,
+          },
+        },
+      },
+    })
+
+    expect(patched.scenarios[0]?.status).toBe("PASS")
   })
 
   it("patches audit view with verification details", () => {

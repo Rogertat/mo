@@ -143,6 +143,8 @@ import {
 import {
   buildBeforeSnapshotsFromHealRows,
   applyAdobeHealVerificationToAuditView,
+  buildHealVerificationResultsFromRecords,
+  isHealVerificationSuccessful,
   runAdobePostHealVerification,
 } from "@/lib/audit-adobe-heal-verify"
 import { formatHealthScoreDeltaLine } from "@/lib/audit-heal-score-delta"
@@ -1356,6 +1358,53 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setScenariosLoading(false)
     }
   }
+
+  const healPatchesAppliedRef = React.useRef<string>("")
+
+  React.useEffect(() => {
+    if (deployPlatform !== "adobe_launch" || !auditData?.id || scenarios.length === 0) {
+      return
+    }
+    if (!Object.keys(healRecords).length) return
+
+    const rowResults = buildHealVerificationResultsFromRecords(healRecords)
+    const successfulEntries = Object.entries(rowResults).filter(([, result]) =>
+      isHealVerificationSuccessful(result)
+    )
+    if (!successfulEntries.length) return
+
+    const patchKey = `${auditData.id}:${successfulEntries
+      .map(([key, result]) => `${key}:${result.afterStatus}`)
+      .join("|")}`
+    if (healPatchesAppliedRef.current === patchKey) return
+    healPatchesAppliedRef.current = patchKey
+
+    const healImpact = (auditData.evidence_summary as { heal_impact?: Record<string, unknown> } | undefined)
+      ?.heal_impact
+    const patched = applyAdobeHealVerificationToAuditView({
+      audit: auditData,
+      scenarios,
+      rowResults: Object.fromEntries(successfulEntries),
+      beforeHealthScore:
+        typeof healImpact?.before_health_score === "number"
+          ? healImpact.before_health_score
+          : undefined,
+      afterHealthScore:
+        typeof healImpact?.after_health_score === "number"
+          ? healImpact.after_health_score
+          : typeof auditData.health_score === "number"
+            ? auditData.health_score
+            : undefined,
+      afterCategoryScores:
+        (healImpact?.after_category_scores as Record<string, number> | undefined) ||
+        (auditData.evidence_summary?.category_scores as Record<string, number> | undefined),
+      scoreDelta:
+        typeof healImpact?.score_delta === "number" ? healImpact.score_delta : undefined,
+    })
+
+    setAuditData(patched.audit)
+    setScenarios(patched.scenarios)
+  }, [auditData, deployPlatform, healRecords, scenarios])
 
   const fetchAuditData = async (id: number) => {
     try {

@@ -1,6 +1,8 @@
 import {
   collectMetricDataLayerPaths,
+  listAdobeDeployReadyGoalMetrics,
   listHealReadyGoalMetrics,
+  metricHasAdobeDeployContract,
   metricHasHealableDataLayerContract,
 } from "@/lib/define-goals-contract"
 import {
@@ -144,6 +146,28 @@ function checkLaunchScriptInstalled(
   }
 }
 
+function listDeployReadyMetricsForHeal(
+  goalMetrics: GoalMetricSpec[],
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): GoalMetricSpec[] {
+  if (healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)) {
+    return listAdobeDeployReadyGoalMetrics(goalMetrics)
+  }
+  return listHealReadyGoalMetrics(goalMetrics)
+}
+
+function metricMeetsHealContract(
+  metric: GoalMetricSpec,
+  rows: AdobeHealValidationRow[],
+  scenarioIds: string[]
+): boolean {
+  if (healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)) {
+    return metricHasAdobeDeployContract(metric)
+  }
+  return metricHasHealableDataLayerContract(metric)
+}
+
 function scopeMetricsForHealSelection(
   goalMetrics: GoalMetricSpec[],
   rows: AdobeHealValidationRow[],
@@ -237,18 +261,20 @@ function checkDataLayerValuesDefined(
     }
   }
 
-  const healReadyMetrics = listHealReadyGoalMetrics(goalMetrics)
-  if (healReadyMetrics.length === 0) {
+  const deployReadyMetrics = listDeployReadyMetricsForHeal(goalMetrics, rows, scenarioIds)
+  if (deployReadyMetrics.length === 0) {
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
       passed: false,
       message:
-        "Define Goals are saved but no metrics include both a datalayer_event_name and at least one data layer path. Complete those fields for interaction KPIs you want to heal.",
+        requiresSiteDataLayerPush
+          ? "Define Goals are saved but no metrics include a datalayer_event_name for the selected Adobe Launch fixes. Complete Define Goals for the interaction KPIs you want to heal."
+          : "Define Goals are saved but no metrics include both a datalayer_event_name and at least one data layer path. Complete those fields for interaction KPIs you want to heal.",
     }
   }
 
-  const metricsToCheck = scopeMetricsForHealSelection(healReadyMetrics, rows, scenarioIds)
+  const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
   if (metricsToCheck.length === 0) {
     if (goalsAutoSelectable) {
       return {
@@ -268,7 +294,9 @@ function checkDataLayerValuesDefined(
     }
   }
 
-  const missingContract = metricsToCheck.filter((metric) => !metricHasHealableDataLayerContract(metric))
+  const missingContract = metricsToCheck.filter(
+    (metric) => !metricMeetsHealContract(metric, rows, scenarioIds)
+  )
   if (missingContract.length > 0) {
     const sample = missingContract
       .slice(0, 3)
@@ -278,9 +306,23 @@ function checkDataLayerValuesDefined(
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
       passed: false,
-      message: `Required data layer values are incomplete in Define Goals for: ${sample}${
-        missingContract.length > 3 ? ", …" : ""
-      }. Each heal metric needs datalayer_event_name and at least one data layer path.`,
+      message: requiresSiteDataLayerPush
+        ? `Define Goals metrics are incomplete for Adobe Launch fixes: ${sample}${
+            missingContract.length > 3 ? ", …" : ""
+          }. Each selected metric needs a datalayer_event_name. Site data layer pushes are optional.`
+        : `Required data layer values are incomplete in Define Goals for: ${sample}${
+            missingContract.length > 3 ? ", …" : ""
+          }. Each heal metric needs datalayer_event_name and at least one data layer path.`,
+    }
+  }
+
+  if (requiresSiteDataLayerPush) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: true,
+      message:
+        "Adobe Launch metrics are configured. Auto Heal will deploy tracking rules on the Adobe side; site data layer pushes are optional for verification.",
     }
   }
 
