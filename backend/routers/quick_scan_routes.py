@@ -1,0 +1,262 @@
+"""HTTP endpoints for Quick Analytics Scan."""
+
+from __future__ import annotations
+
+import asyncio
+import copy
+import logging
+from datetime import datetime
+
+from fastapi import APIRouter, Depends, HTTPException
+from sqlmodel import Session
+
+from database import get_db, get_db_session
+from jwt_auth import get_current_user
+from models import ProjectDB, UserDB
+from schemas import (
+    QuickAnalyticsScanRequest,
+    QuickAnalyticsScanResponse,
+    QuickAnalyticsScanStartResponse,
+    QuickAnalyticsScanStatusResponse,
+)
+from services.activity_log_service import log_activity, log_activity_for_actor
+from services.quick_scan.cache import result_cache
+from services.quick_scan.runner import run_quick_scan_in_thread
+from services.quick_scan.status_manager import scan_status_manager
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(tags=["QuickScan"])
+
+
+@router.post("/api/quick-analytics-scan", response_model=QuickAnalyticsScanStartResponse)
+async def quick_analytics_scan(
+    request: QuickAnalyticsScanRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """
+    Start a quick analytics scan for a given URL.
+
+    Returns scan_session_id immediately; poll /status for progress.
+    """
+    try:
+        project = db.get(ProjectDB, request.project_id)
+        if not project:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Project with ID {request.project_id} not found",
+            )
+
+        logger.info(
+            "Starting quick analytics scan for project %s, URL: %s",
+            request.project_id,
+            request.url,
+        )
+
+        scan_session_id = scan_status_manager.create_scan_session(
+            request.project_id, request.url
+        )
+
+        scan_url = request.url.strip()
+        if not scan_url.startswith(("http://", "https://")):
+            scan_url = f"https://{scan_url}"
+
+        cached = result_cache.get(scan_url)
+        if cached:
+            now = datetime.now().isoformat()
+            cached_results = copy.deepcopy(cached)
+            cached_results.update(
+                {
+                    "from_cache": True,
+                    "scan_start_time": now,
+                    "scan_end_time": now,
+                    "scan_duration_seconds": 0.01,
+                    "scan_duration_formatted": "0.0s",
+                }
+            )
+            scan_status_manager.complete_scan(scan_session_id, cached_results)
+            log_activity(
+                db,
+                actor=current_user,
+                category="audit",
+                action="QUICK_SCAN_CACHE_HIT",
+                description=f"Served cached quick scan for project {request.project_id}",
+                details={
+                    "project_id": request.project_id,
+                    "url": scan_url,
+                    "scan_session_id": scan_session_id,
+                },
+            )
+            return QuickAnalyticsScanStartResponse(
+                scan_session_id=scan_session_id,
+                status="RUNNING",
+                message="Scan started successfully",
+            )
+
+        log_activity(
+            db,
+            actor=current_user,
+            category="audit",
+            action="QUICK_SCAN_START",
+            description=f"Started quick analytics scan for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "url": scan_url,
+                "scan_session_id": scan_session_id,
+            },
+        )
+
+        actor_user_id = getattr(current_user, "id", None)
+        actor_email = getattr(current_user, "email", None)
+
+        loop = asyncio.get_event_loop()
+
+        def run_scan_background() -> None:
+            try:
+                results = run_quick_scan_in_thread(scan_url, scan_session_id)
+                result_cache.set(scan_url, results)
+                scan_status_manager.complete_scan(scan_session_id, results)
+                try:
+                    with get_db_session() as bg_db:
+                        log_activity_for_actor(
+                            bg_db,
+                            actor_user_id=actor_user_id,
+                            actor_email=actor_email,
+                            category="audit",
+                            action="QUICK_SCAN_COMPLETE",
+                            description=(
+                                f"Completed quick analytics scan for project {request.project_id}"
+                            ),
+                            details={
+                                "project_id": request.project_id,
+                                "url": scan_url,
+                                "scan_session_id": scan_session_id,
+                            },
+                        )
+                except Exception:
+                    pass
+            except Exception as exc:
+                logger.error("Background scan failed: %s", exc)
+                scan_status_manager.fail_scan(scan_session_id, str(exc))
+                try:
+                    with get_db_session() as bg_db:
+                        log_activity_for_actor(
+                            bg_db,
+                            actor_user_id=actor_user_id,
+                            actor_email=actor_email,
+                            category="audit",
+                            action="QUICK_SCAN_FAILED",
+                            description=(
+                                f"Quick analytics scan failed for project {request.project_id}"
+                            ),
+                            details={
+                                "project_id": request.project_id,
+                                "url": scan_url,
+                                "scan_session_id": scan_session_id,
+                                "error": str(exc),
+                            },
+                        )
+                except Exception:
+                    pass
+
+        loop.run_in_executor(None, run_scan_background)
+
+        return QuickAnalyticsScanStartResponse(
+            scan_session_id=scan_session_id,
+            status="RUNNING",
+            message="Scan started successfully",
+        )
+
+    except HTTPException:
+        raise
+    except Exception as exc:
+        logger.error("Quick scan failed: %s", exc)
+        raise HTTPException(
+            status_code=500, detail=f"Failed to start quick scan: {str(exc)}"
+        ) from exc
+
+
+@router.get(
+    "/api/quick-analytics-scan/{scan_session_id}/status",
+    response_model=QuickAnalyticsScanStatusResponse,
+)
+def get_quick_scan_status(scan_session_id: str):
+    """Get real-time quick scan status and progress."""
+    status = scan_status_manager.get_status(scan_session_id)
+
+    if not status:
+        return QuickAnalyticsScanStatusResponse(
+            scan_session_id=scan_session_id,
+            status="RUNNING",
+            progress_percentage=0,
+            current_phase="initializing",
+            current_activity="Preparing quick scan session...",
+            error="Scan session not found in current instance; treating as initializing.",
+        )
+
+    response_data = {
+        "scan_session_id": status["scan_session_id"],
+        "status": status["status"],
+        "progress_percentage": status["progress_percentage"],
+        "current_phase": status["current_phase"],
+        "current_activity": status["current_activity"],
+        "error": status.get("error"),
+    }
+
+    if status.get("scan_duration_seconds") is not None:
+        response_data["scan_duration_seconds"] = status["scan_duration_seconds"]
+
+    if status["status"] == "COMPLETED":
+        results = scan_status_manager.get_results(scan_session_id)
+        if results:
+            response_data["results"] = results
+
+    return QuickAnalyticsScanStatusResponse(**response_data)
+
+
+@router.get(
+    "/api/quick-analytics-scan/{scan_session_id}/results",
+    response_model=QuickAnalyticsScanResponse,
+)
+def get_quick_scan_results(scan_session_id: str):
+    """Get final scan results when status is COMPLETED."""
+    status = scan_status_manager.get_status(scan_session_id)
+
+    if not status:
+        raise HTTPException(status_code=404, detail="Scan session not found")
+
+    if status["status"] != "COMPLETED":
+        raise HTTPException(status_code=400, detail="Scan not completed yet")
+
+    results = scan_status_manager.get_results(scan_session_id)
+    if not results:
+        raise HTTPException(status_code=404, detail="Results not found")
+
+    return QuickAnalyticsScanResponse(
+        success=results.get("success", False),
+        url=results.get("url", ""),
+        adobe_beacons_detected=results.get("adobe_beacons_detected", False),
+        launch_container_detected=results.get("launch_container_detected", False),
+        rsids_found=results.get("rsids_found", []),
+        beacon_count=results.get("beacon_count", 0),
+        websdk_detected=results.get("websdk_detected", False),
+        websdk_edge_requests=results.get("websdk_edge_requests", []),
+        tealium_detected=results.get("tealium_detected", False),
+        tealium_requests=results.get("tealium_requests", []),
+        scan_duration_seconds=results.get("scan_duration_seconds", 0.0),
+        scan_duration_formatted=results.get("scan_duration_formatted", "0s"),
+        js_objects=results.get(
+            "js_objects",
+            {
+                "hasS": False,
+                "hasSatellite": False,
+                "hasAppMeasurement": False,
+                "hasAlloy": False,
+                "hasUtag": False,
+            },
+        ),
+        error=results.get("error"),
+        scan_start_time=results.get("scan_start_time"),
+        scan_end_time=results.get("scan_end_time"),
+    )

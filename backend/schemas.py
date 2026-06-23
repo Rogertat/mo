@@ -1085,6 +1085,7 @@ class QuickAnalyticsScanStatusResponse(BaseModel):
     current_phase: str = Field(..., description="Current scan phase")
     current_activity: str = Field(..., description="Current activity description")
     error: Optional[str] = Field(None, description="Error message if scan failed")
+    scan_duration_seconds: Optional[float] = Field(None, description="Scan duration when completed")
     results: Optional[Dict[str, Any]] = Field(None, description="Scan results if completed")
 
 class QuickAnalyticsScanResponse(BaseModel):

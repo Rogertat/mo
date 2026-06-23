@@ -112,7 +112,7 @@ else:
     )
 
 try:
-    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes
+    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes
     routers_available = True
 except ImportError as e:
     print("Routers import failed: %s" % e)
@@ -849,6 +849,7 @@ else:
 # Include routers if available
 if routers_available:
     app.include_router(base_routes.router)
+    app.include_router(quick_scan_routes.router)
     app.include_router(mapping_routes.router)
     app.include_router(autotag_routes.router)
     app.include_router(heal_interaction_routes.router)
