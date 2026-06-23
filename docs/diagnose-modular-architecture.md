@@ -268,7 +268,7 @@ sequenceDiagram
 
 | Table | Data |
 |-------|------|
-| `quick_scan_sessions` | `scan_session_id`, `project_id`, `url`, `status`, `progress_percentage`, `current_phase`, `current_activity`, `results_json` |
+| `quick_scan_sessions` | `scan_session_id`, `project_id`, `url`, `status`, `progress_percentage`, `current_phase`, `current_activity`, `results_json`, **`scan_duration_seconds`** (planned), `start_time`, `completed_time`, `last_update` |
 | `projects` | `project_analytics_tool`, `project_detected_tools` |
 | `activity_logs` | `QUICK_SCAN_START`, `QUICK_SCAN_COMPLETE` |
 

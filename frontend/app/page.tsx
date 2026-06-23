@@ -203,6 +203,8 @@ export default function Dashboard() {
   const scanPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
+  const [urlListFromWizard, setUrlListFromWizard] = useState(false);
+  const [pendingWizardInfra, setPendingWizardInfra] = useState(true);
   const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([]);
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [userRole, setUserRole] = useState("");
@@ -1001,6 +1003,7 @@ export default function Dashboard() {
       });
       return;
     }
+    setUrlListFromWizard(false);
     setDetectedAuditType(
       inferAuditTypeFromProjectTool({ project_analytics_tool: createdProject.analyticsTool }) ||
         dashboardAuditDialogResolution.alignedReAuditType
@@ -1082,13 +1085,15 @@ export default function Dashboard() {
         audit_depth: resolvedAuditDepth,
         audit_type: cleanAuditType,
         interaction_scope: scope,
-        show_infrastructure_issues: true,
+        show_infrastructure_issues: urlListFromWizard ? pendingWizardInfra : true,
       });
 
       toast({
         title: "URL List Audit Started",
         description: `Started audit for ${urls.length} URL${urls.length > 1 ? "s" : ""}. Redirecting...`,
       });
+
+      setUrlListFromWizard(false);
 
       if (result.audit_session_id) {
         saveActiveAuditSession({
@@ -1124,6 +1129,16 @@ export default function Dashboard() {
     interactionScope: string[]
     showInfrastructureIssues: boolean
   }) => {
+    if (payload.depth === "manual_entry") {
+      setDiagnosisInteractionScope(payload.interactionScope);
+      setDetectedAuditType(payload.auditType as "adobe_launch" | "aep_websdk" | "gtm");
+      setPendingWizardInfra(payload.showInfrastructureIssues);
+      setUrlListFromWizard(true);
+      setShowAuditDepthDialog(false);
+      setShowUrlListAuditDialog(true);
+      return;
+    }
+
     const ok = await runDashboardPresenceAudit(
       payload.depth,
       payload.auditType,
@@ -1765,18 +1780,34 @@ export default function Dashboard() {
 
       <UrlListAuditDialog
         open={showUrlListAuditDialog}
-        onClose={() => setShowUrlListAuditDialog(false)}
+        onClose={() => {
+          setShowUrlListAuditDialog(false);
+          setUrlListFromWizard(false);
+        }}
         onConfirm={handleUrlListAuditConfirm}
         baseUrl={createdProject?.url || domainUrl}
         maxUrls={100}
-        allowAuditTypeSelection={dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1}
+        allowAuditTypeSelection={
+          !urlListFromWizard && dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1
+        }
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
-        manualEntryOnly={!canAuditAnySiteUser}
+        manualEntryOnly={urlListFromWizard || !canAuditAnySiteUser}
         allowAnyDomain={canAuditAnySiteUser}
         projectId={createdProject?.id}
         interactionScope={diagnosisInteractionScope}
         onInteractionScopeChange={setDiagnosisInteractionScope}
+        hideInteractionPicker={urlListFromWizard}
+        dialogTitle={urlListFromWizard ? "Manual URL entry" : "URL List Audit"}
+        auditTypeLabel={
+          urlListFromWizard
+            ? detectedAuditType === "gtm"
+              ? "Google Tag Manager (GTM)"
+              : detectedAuditType === "aep_websdk"
+                ? "AEP Web SDK"
+                : "Adobe Launch"
+            : undefined
+        }
       />
 
     </div>

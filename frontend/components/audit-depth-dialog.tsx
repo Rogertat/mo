@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Label } from "@/components/ui/label"
 import { Checkbox } from "@/components/ui/checkbox"
-import { FileSearch, Clock } from "lucide-react"
+import { FileSearch, Clock, Upload } from "lucide-react"
 import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
 import { InteractionScopePicker } from "@/components/interaction-scope-picker"
 import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
@@ -46,6 +46,16 @@ interface AuditDepthDialogProps {
 const STEP_LABELS = ["Platform", "Interactions", "Depth", "Review"]
 
 type AuditWizardStep = 1 | 2 | 3 | 4
+
+const DEPTH_LABELS: Record<string, string> = {
+  single: "Single page",
+  "10": "Quick (10 pages)",
+  "25": "Focused (25 pages)",
+  "50": "Standard (50 pages)",
+  "100": "Deep (100 pages)",
+  all: "Full site",
+  manual_entry: "Manual URL entry",
+}
 
 export function AuditDepthDialog({
   open,
@@ -212,6 +222,11 @@ export function AuditDepthDialog({
                         { value: "all", label: "Full site", hint: "depends on site size" },
                       ]
                     : []),
+                  {
+                    value: "manual_entry",
+                    label: "Manual URL entry",
+                    hint: "Upload Excel/CSV or paste URLs",
+                  },
                 ].map((item) => (
                   <div
                     key={item.value}
@@ -221,7 +236,11 @@ export function AuditDepthDialog({
                     <Label htmlFor={`depth-${item.value}`} className="flex-1 cursor-pointer">
                       <div className="font-medium">{item.label}</div>
                       <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
-                        <Clock className="h-3 w-3" />
+                        {item.value === "manual_entry" ? (
+                          <Upload className="h-3 w-3" />
+                        ) : (
+                          <Clock className="h-3 w-3" />
+                        )}
                         <span>{item.hint}</span>
                       </div>
                     </Label>
@@ -240,14 +259,23 @@ export function AuditDepthDialog({
                 <span className="font-medium text-gray-900">Interactions:</span> {scopeSummary}
               </div>
               <div>
-                <span className="font-medium text-gray-900">Depth:</span> {selectedDepth}
+                <span className="font-medium text-gray-900">Depth:</span>{" "}
+                {DEPTH_LABELS[selectedDepth] ?? selectedDepth}
               </div>
-              <div>
-                <span className="font-medium text-gray-900">Estimated checks:</span> ~{estimatedChecks}
-              </div>
-              <div>
-                <span className="font-medium text-gray-900">Estimated duration:</span> {estimatedDuration}
-              </div>
+              {selectedDepth !== "manual_entry" ? (
+                <>
+                  <div>
+                    <span className="font-medium text-gray-900">Estimated checks:</span> ~{estimatedChecks}
+                  </div>
+                  <div>
+                    <span className="font-medium text-gray-900">Estimated duration:</span> {estimatedDuration}
+                  </div>
+                </>
+              ) : (
+                <div className="text-xs text-muted-foreground">
+                  You will upload or enter URLs on the next step.
+                </div>
+              )}
               <label className="flex items-center gap-2 pt-1">
                 <Checkbox
                   checked={showInfrastructureIssues}
@@ -289,7 +317,7 @@ export function AuditDepthDialog({
                 disabled={interactionScope.length === 0}
                 onClick={handleConfirm}
               >
-                Start audit
+                {selectedDepth === "manual_entry" ? "Continue to URL entry" : "Start audit"}
               </Button>
             )}
           </div>

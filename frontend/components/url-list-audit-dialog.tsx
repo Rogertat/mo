@@ -13,7 +13,27 @@ import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Upload, X, Plus, FileText } from "lucide-react"
+import * as XLSX from "xlsx"
 import { InteractionScopePicker } from "@/components/interaction-scope-picker"
+
+function extractUrlsFromSpreadsheet(buffer: ArrayBuffer): string[] {
+  const workbook = XLSX.read(buffer, { type: "array" })
+  const sheetName = workbook.SheetNames[0]
+  if (!sheetName) return []
+  const rows = XLSX.utils.sheet_to_json<(string | number | null)[]>(workbook.Sheets[sheetName], {
+    header: 1,
+    defval: "",
+  })
+  const urls: string[] = []
+  for (const row of rows) {
+    if (!Array.isArray(row)) continue
+    for (const cell of row) {
+      const val = String(cell ?? "").trim()
+      if (val.length > 0) urls.push(val)
+    }
+  }
+  return urls
+}
 
 interface UrlListAuditDialogProps {
   readonly open: boolean
@@ -41,6 +61,7 @@ interface UrlListAuditDialogProps {
   readonly onInteractionScopeChange?: (scope: string[]) => void
   /** When true, interaction scope is supplied by the parent (e.g. diagnostic dashboard). */
   readonly hideInteractionPicker?: boolean
+  readonly dialogTitle?: string
 }
 
 export function UrlListAuditDialog({
@@ -62,6 +83,7 @@ export function UrlListAuditDialog({
   interactionScope: interactionScopeProp,
   onInteractionScopeChange,
   hideInteractionPicker = false,
+  dialogTitle = "URL List Audit",
 }: UrlListAuditDialogProps) {
   const [urls, setUrls] = useState<string[]>([""])
   const [bulkMode, setBulkMode] = useState(false)
@@ -111,11 +133,13 @@ export function UrlListAuditDialog({
         : resolvedAllowedAuditTypes[0] || "adobe_launch"
     )
     setSelectedAuditDepth(manualEntryOnly ? "manual_entry" : "single")
-    setInteractionScope([])
-    if (onInteractionScopeChange) {
-      onInteractionScopeChange([])
+    if (!hideInteractionPicker) {
+      setInteractionScope([])
+      if (onInteractionScopeChange) {
+        onInteractionScopeChange([])
+      }
     }
-  }, [open, maxUrls, initialUrls?.length, Array.isArray(initialUrls) ? initialUrls.join("|") : "", defaultAuditType, resolvedAllowedAuditTypes, manualEntryOnly, onInteractionScopeChange])
+  }, [open, maxUrls, initialUrls?.length, Array.isArray(initialUrls) ? initialUrls.join("|") : "", defaultAuditType, resolvedAllowedAuditTypes, manualEntryOnly, hideInteractionPicker, onInteractionScopeChange, setInteractionScope])
 
   const totalPages = Math.max(1, Math.ceil(urls.length / urlsPerPage))
   const startIndex = (currentPage - 1) * urlsPerPage
@@ -184,6 +208,30 @@ export function UrlListAuditDialog({
     if (!file) return
     setUploadedFile(file)
     setErrorMessage("")
+
+    const lowerName = file.name.toLowerCase()
+    if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
+      const reader = new FileReader()
+      reader.onload = (e) => {
+        const buffer = e.target?.result
+        if (!(buffer instanceof ArrayBuffer)) return
+        const parsed = extractUrlsFromSpreadsheet(buffer)
+        if (parsed.length === 0) {
+          setErrorMessage("No URLs found in the uploaded spreadsheet.")
+          return
+        }
+        if (parsed.length > maxUrls) {
+          setErrorMessage(`You can upload up to ${maxUrls} URLs only.`)
+          setUrls(parsed.slice(0, maxUrls))
+          setCurrentPage(1)
+          return
+        }
+        setUrls(parsed)
+        setCurrentPage(1)
+      }
+      reader.readAsArrayBuffer(file)
+      return
+    }
 
     const reader = new FileReader()
     reader.onload = (e) => {
@@ -267,9 +315,11 @@ export function UrlListAuditDialog({
     <Dialog open={open} onOpenChange={handleClose}>
       <DialogContent className="sm:max-w-lg max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>URL List Audit</DialogTitle>
+          <DialogTitle>{dialogTitle}</DialogTitle>
           <DialogDescription>
-            {readOnlyList && listContext === "initial"
+            {manualEntryOnly && hideInteractionPicker
+              ? `Add or upload up to ${maxUrls} URLs (Excel, CSV, or TXT).`
+              : readOnlyList && listContext === "initial"
               ? `Using your production URL from ${normalizedBaseHost || "the detected domain"}.`
               : readOnlyList
                 ? `Using previously audited URLs from ${normalizedBaseHost || "the detected domain"}.`
@@ -429,7 +479,7 @@ export function UrlListAuditDialog({
                   <input
                     type="file"
                     id="url-list-file-upload"
-                    accept=".txt,.csv"
+                    accept=".txt,.csv,.xlsx,.xls"
                     onChange={handleFileUpload}
                     className="hidden"
                   />
@@ -442,7 +492,7 @@ export function UrlListAuditDialog({
                       Click to upload
                     </span>
                     <span className="text-xs text-gray-500">
-                      TXT or CSV with one URL per line (max {maxUrls})
+                      Excel, CSV, or TXT with one URL per row (max {maxUrls})
                     </span>
                   </label>
                   {uploadedFile && (
@@ -490,7 +540,7 @@ export function UrlListAuditDialog({
             disabled={interactionScope.length === 0}
             className="bg-green-600 hover:bg-green-700 disabled:opacity-50"
           >
-            {readOnlyList ? "Run Audit" : "Upload URLs & Audit"}
+            {manualEntryOnly ? "Start audit" : readOnlyList ? "Run Audit" : "Upload URLs & Audit"}
           </Button>
         </DialogFooter>
       </DialogContent>

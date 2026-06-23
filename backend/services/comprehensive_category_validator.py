@@ -523,8 +523,8 @@ class ComprehensiveAuditService:
             Dict containing either success results or error information
         """
         try:
-                audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
-            
+            audit_logger.info(f"Processing URL {url_index}/{total_urls}: {url}")
+
             # Create a fresh database session for this parallel task
             with DatabaseSessionManager() as audit_db:
                 # Initialize advanced analytics audit engine

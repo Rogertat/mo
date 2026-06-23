@@ -1,0 +1,16 @@
+{
+  "description": "Plain site with no analytics tags",
+  "url": "https://example-no-analytics.test",
+  "expected": {
+    "adobe_beacons_detected": false,
+    "launch_container_detected": false,
+    "websdk_detected": false,
+    "tealium_detected": false,
+    "gtm_detected": false,
+    "ga_detected": false,
+    "beacon_count": 0,
+    "rsids_found": []
+  },
+  "network_urls": [],
+  "js_objects": {}
+}

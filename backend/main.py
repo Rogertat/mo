@@ -112,7 +112,7 @@ else:
     )
 
 try:
-    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes
+    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes
     routers_available = True
 except ImportError as e:
     print("Routers import failed: %s" % e)
@@ -473,7 +473,7 @@ def setup_novnc_python_fallback():
     
     try:
         # Start Xvfb
-        logger.info("�� Starting Xvfb...")
+        logger.info("Starting Xvfb...")
         xvfb_process = subprocess.Popen([
             "Xvfb", ":99", 
             "-screen", "0", "1366x768x24",
@@ -849,6 +849,7 @@ else:
 # Include routers if available
 if routers_available:
     app.include_router(base_routes.router)
+    app.include_router(quick_scan_routes.router)
     app.include_router(mapping_routes.router)
     app.include_router(autotag_routes.router)
     app.include_router(heal_interaction_routes.router)
@@ -1413,7 +1414,7 @@ if __name__ == "__main__":
     logger.info( f"📊 Analytics Service: {analytics_status}")
     logger.info( f"⚙️ Admin Panel: {admin_status}")
     logger.info( f"🗄️ Database: {database_status}")
-    logger.info( f"�� Validation Fix: {' Active' if enhanced_features_available else '⚠️ Partial'}")
+    logger.info( f"Validation Fix: {' Active' if enhanced_features_available else 'Partial'}")
     logger.info( f"🧠 XRapper Analytics: {validation_status}")
     logger.info( f"🖥️ Display: {os.getenv('DISPLAY', 'not_set')}")
     logger.info( f"🌐 Server IP: {SERVER_IP}")

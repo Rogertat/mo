@@ -1,0 +1,20 @@
+{
+  "description": "Tealium iQ site — utag.js + window.utag",
+  "url": "https://example-tealium.test",
+  "expected": {
+    "adobe_beacons_detected": false,
+    "launch_container_detected": false,
+    "websdk_detected": false,
+    "tealium_detected": true,
+    "gtm_detected": false,
+    "ga_detected": false,
+    "beacon_count": 0,
+    "rsids_found": []
+  },
+  "network_urls": [
+    "https://tags.tiqcdn.com/utag/example/main/prod/utag.js"
+  ],
+  "js_objects": {
+    "hasUtag": true
+  }
+}

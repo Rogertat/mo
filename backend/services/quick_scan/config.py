@@ -1,0 +1,49 @@
+"""Central tunables for Quick Analytics Scan."""
+
+from __future__ import annotations
+
+import os
+
+# Signal wait timeouts (seconds)
+POST_LOAD_SIGNAL_TIMEOUT_S = float(os.getenv("POST_LOAD_SIGNAL_TIMEOUT_S", "3"))
+POST_COOKIE_SIGNAL_TIMEOUT_S = float(os.getenv("POST_COOKIE_SIGNAL_TIMEOUT_S", "2"))
+FINAL_SIGNAL_TIMEOUT_S = float(os.getenv("FINAL_SIGNAL_TIMEOUT_S", "2"))
+JS_WAIT_TIMEOUT_MS = int(os.getenv("JS_WAIT_TIMEOUT_MS", "3000"))
+
+# Feature flags
+QUICK_SCAN_EVENT_WAITS = os.getenv("QUICK_SCAN_EVENT_WAITS", "true").lower() in ("true", "1", "yes")
+QUICK_SCAN_LEGACY_MODE = os.getenv("QUICK_SCAN_LEGACY_MODE", "false").lower() in ("true", "1", "yes")
+SKIP_COOKIES_IF_DETECTED = os.getenv("SKIP_COOKIES_IF_DETECTED", "true").lower() in ("true", "1", "yes")
+SKIP_FINAL_WAIT_IF_DETECTED = os.getenv("SKIP_FINAL_WAIT_IF_DETECTED", "true").lower() in ("true", "1", "yes")
+
+# Resource blocking — empty env disables blocking
+_block_resources_env = os.getenv("QUICK_SCAN_BLOCK_RESOURCES", "image,font,media")
+BLOCKED_RESOURCE_TYPES: set[str] = (
+    {t.strip() for t in _block_resources_env.split(",") if t.strip()}
+    if _block_resources_env
+    else set()
+)
+
+# Cookie consent
+COOKIE_SELECTOR_TIMEOUT_MS = int(os.getenv("COOKIE_SELECTOR_TIMEOUT_MS", "500"))
+MAX_COOKIE_SELECTORS = int(os.getenv("MAX_COOKIE_SELECTORS", "5"))
+COOKIE_SELECTORS = [
+    'button:has-text("Accept")',
+    'button:has-text("Agree")',
+    'button:has-text("Allow all")',
+    '[id*="accept"]',
+    '[class*="cookie"] button',
+]
+
+# Navigation
+GOTO_TIMEOUT_MS = int(os.getenv("QUICK_SCAN_GOTO_TIMEOUT_MS", "60000"))
+
+# Browser pool (Phase 2) — reuse Chromium across scans
+QUICK_SCAN_BROWSER_POOL = os.getenv("QUICK_SCAN_BROWSER_POOL", "true").lower() in ("true", "1", "yes")
+
+# Domain result cache (Phase 2) — avoid duplicate onboarding scans
+QUICK_SCAN_CACHE_ENABLED = os.getenv("QUICK_SCAN_CACHE_ENABLED", "true").lower() in ("true", "1", "yes")
+QUICK_SCAN_CACHE_TTL_S = int(os.getenv("QUICK_SCAN_CACHE_TTL_S", "600"))
+
+# AEP Web SDK path fragments
+AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]
