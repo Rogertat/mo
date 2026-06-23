@@ -1,4 +1,4 @@
-"""Playwright browser launch, resource blocking, and cleanup."""
+"""Playwright browser launch, resource blocking, stealth, and cleanup."""
 
 from __future__ import annotations
 
@@ -6,11 +6,16 @@ import asyncio
 import logging
 import platform
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
-from services.quick_scan.config import BLOCKED_RESOURCE_TYPES
+from services.playwright_audit_browser import (
+    apply_playwright_stealth_to_context,
+    get_browser_context_options,
+    get_chromium_launch_args,
+)
+from services.quick_scan.config import BLOCKED_RESOURCE_TYPES, QUICK_SCAN_STEALTH
 from services.web_proxy_settings import choose_random_proxy_from_settings
 
 logger = logging.getLogger(__name__)
@@ -48,27 +53,36 @@ async def block_non_essential_route(route) -> None:
         await route.continue_()
 
 
+async def create_scan_context(browser: Browser) -> Tuple[BrowserContext, Page]:
+    """New isolated context + page with optional stealth and resource blocking."""
+    context = await browser.new_context(**get_browser_context_options())
+    if QUICK_SCAN_STEALTH:
+        await apply_playwright_stealth_to_context(context)
+    page = await context.new_page()
+    if BLOCKED_RESOURCE_TYPES:
+        await page.route("**/*", block_non_essential_route)
+    return context, page
+
+
+def get_launch_kwargs(proxy: Optional[Dict[str, str]]) -> Dict[str, Any]:
+    launch_kwargs: Dict[str, Any] = {
+        "headless": True,
+        "args": get_chromium_launch_args(),
+    }
+    if proxy:
+        launch_kwargs["proxy"] = proxy
+    return launch_kwargs
+
+
 async def launch_browser() -> tuple[Playwright, Browser, BrowserContext, Page]:
-    """Launch headless Chromium with optional proxy and resource blocking."""
+    """Launch headless Chromium with optional proxy, stealth, and resource blocking."""
     ensure_windows_proactor_policy()
 
     playwright = await async_playwright().start()
     proxy = load_proxy_from_settings()
 
-    launch_kwargs: Dict[str, Any] = {
-        "headless": True,
-        "args": [
-            "--ignore-certificate-errors",
-            "--ignore-certificate-errors-spki-list",
-            "--disable-web-security",
-            "--disable-features=IsolateOrigins,site-per-process",
-        ],
-    }
-    if proxy:
-        launch_kwargs["proxy"] = proxy
-
     try:
-        browser = await playwright.chromium.launch(**launch_kwargs)
+        browser = await playwright.chromium.launch(**get_launch_kwargs(proxy))
     except Exception as exc:
         error_msg = str(exc)
         await playwright.stop()
@@ -80,20 +94,7 @@ async def launch_browser() -> tuple[Playwright, Browser, BrowserContext, Page]:
             ) from exc
         raise
 
-    context = await browser.new_context(
-        ignore_https_errors=True,
-        user_agent=(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-            "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-        ),
-        viewport={"width": 1920, "height": 1080},
-    )
-    page = await context.new_page()
-
-    if BLOCKED_RESOURCE_TYPES:
-        await page.route("**/*", block_non_essential_route)
-        logger.debug("Resource blocking enabled for: %s", BLOCKED_RESOURCE_TYPES)
-
+    context, page = await create_scan_context(browser)
     return playwright, browser, context, page
 
 

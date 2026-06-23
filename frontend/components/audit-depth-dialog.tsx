@@ -22,12 +22,14 @@ import {
   estimateAuditDuration,
   summarizeInteractionScopeLabels,
 } from "@/lib/audit-cost-estimate"
+import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
 
 export type AuditDepthConfirmPayload = {
   depth: string
   auditType: string
   interactionScope: string[]
   showInfrastructureIssues: boolean
+  urls?: string[]
 }
 
 interface AuditDepthDialogProps {
@@ -40,12 +42,16 @@ interface AuditDepthDialogProps {
   readonly allowedAuditTypes?: Array<"adobe_launch" | "aep_websdk" | "gtm">
   readonly initialInteractionScope?: string[]
   /** When platform and/or interactions were chosen earlier (e.g. diagnostic dashboard), skip ahead. */
-  readonly startStep?: 1 | 2 | 3 | 4
+  readonly startStep?: 1 | 2 | 3 | 4 | 5
+  readonly baseUrl?: string
+  readonly allowAnyDomain?: boolean
+  readonly maxManualUrls?: number
 }
 
-const STEP_LABELS = ["Platform", "Interactions", "Depth", "Review"]
+const STEP_LABELS_STANDARD = ["Platform", "Interactions", "Depth", "Review"] as const
+const STEP_LABELS_MANUAL = ["Platform", "Interactions", "Depth", "URLs", "Review"] as const
 
-type AuditWizardStep = 1 | 2 | 3 | 4
+type AuditWizardStep = 1 | 2 | 3 | 4 | 5
 
 const DEPTH_LABELS: Record<string, string> = {
   single: "Single page",
@@ -67,6 +73,9 @@ export function AuditDepthDialog({
   allowedAuditTypes,
   initialInteractionScope,
   startStep = 1,
+  baseUrl = "",
+  allowAnyDomain = false,
+  maxManualUrls = 100,
 }: AuditDepthDialogProps) {
   const [step, setStep] = useState<AuditWizardStep>(startStep)
   const [selectedDepth, setSelectedDepth] = useState("single")
@@ -74,6 +83,14 @@ export function AuditDepthDialog({
   const [interactionScope, setInteractionScope] = useState<string[]>([])
   const [showInfrastructureIssues, setShowInfrastructureIssues] = useState(true)
   const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
+  const [manualUrls, setManualUrls] = useState<string[]>([""])
+  const [manualUrlError, setManualUrlError] = useState("")
+
+  const isManualEntry = selectedDepth === "manual_entry"
+  const totalSteps = isManualEntry ? 5 : 4
+  const stepLabels = isManualEntry ? STEP_LABELS_MANUAL : STEP_LABELS_STANDARD
+  const isReviewStep = isManualEntry ? step === 5 : step === 4
+  const isUrlStep = isManualEntry && step === 4
 
   const resolvedAllowedAuditTypes = useMemo(
     () =>
@@ -91,6 +108,8 @@ export function AuditDepthDialog({
     }
     setStep(startStep)
     setInteractionScope([])
+    setManualUrls([""])
+    setManualUrlError("")
     if (defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)) {
       setAuditType(defaultAuditType)
     } else {
@@ -112,19 +131,63 @@ export function AuditDepthDialog({
     if (["50", "100", "all"].includes(selectedDepth)) {
       setSelectedDepth("25")
     }
-  }, [canChooseExtendedDepth, selectedDepth])
+    if (step > totalSteps) {
+      setStep(totalSteps as AuditWizardStep)
+    }
+  }, [canChooseExtendedDepth, selectedDepth, step, totalSteps])
 
   const canAdvanceFromStep = (currentStep: number): boolean => {
     if (currentStep === 2) return interactionScope.length > 0
+    if (isManualEntry && currentStep === 4) {
+      const result = normalizeManualUrlList(manualUrls, {
+        maxUrls: maxManualUrls,
+        baseUrl,
+        allowAnyDomain,
+      })
+      return "urls" in result
+    }
     return true
   }
 
+  const handleNext = () => {
+    if (isUrlStep) {
+      const result = normalizeManualUrlList(manualUrls, {
+        maxUrls: maxManualUrls,
+        baseUrl,
+        allowAnyDomain,
+      })
+      if ("error" in result) {
+        setManualUrlError(result.error)
+        return
+      }
+      setManualUrlError("")
+      setManualUrls(result.urls)
+    }
+    setStep((s) => Math.min(s + 1, totalSteps) as AuditWizardStep)
+  }
+
   const handleConfirm = () => {
+    let urls: string[] | undefined
+    if (isManualEntry) {
+      const result = normalizeManualUrlList(manualUrls, {
+        maxUrls: maxManualUrls,
+        baseUrl,
+        allowAnyDomain,
+      })
+      if ("error" in result) {
+        setManualUrlError(result.error)
+        setStep(4)
+        return
+      }
+      urls = result.urls
+    }
+
     onConfirm({
       depth: selectedDepth,
       auditType,
       interactionScope,
       showInfrastructureIssues,
+      urls,
     })
     onClose()
   }
@@ -154,7 +217,7 @@ export function AuditDepthDialog({
             <div>
               <DialogTitle className="text-base">Configure diagnosis</DialogTitle>
               <DialogDescription className="text-xs mt-0.5">
-                Step {step} of 4 — {STEP_LABELS[step - 1]}
+                Step {step} of {totalSteps} — {stepLabels[step - 1]}
                 {projectName ? ` · ${projectName}` : ""}
               </DialogDescription>
             </div>
@@ -250,7 +313,20 @@ export function AuditDepthDialog({
             </div>
           )}
 
-          {step === 4 && (
+          {isUrlStep && (
+            <ManualUrlEntryPanel
+              baseUrl={baseUrl}
+              maxUrls={maxManualUrls}
+              allowAnyDomain={allowAnyDomain}
+              urls={manualUrls}
+              onUrlsChange={setManualUrls}
+              errorMessage={manualUrlError}
+              onErrorMessageChange={setManualUrlError}
+              uploadInputId="configure-diagnosis-url-upload"
+            />
+          )}
+
+          {isReviewStep && (
             <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
               <div>
                 <span className="font-medium text-gray-900">Platform:</span> {platformLabel}
@@ -272,8 +348,10 @@ export function AuditDepthDialog({
                   </div>
                 </>
               ) : (
-                <div className="text-xs text-muted-foreground">
-                  You will upload or enter URLs on the next step.
+                <div>
+                  <span className="font-medium text-gray-900">URLs:</span>{" "}
+                  {manualUrls.filter((u) => u.trim()).length} page
+                  {manualUrls.filter((u) => u.trim()).length !== 1 ? "s" : ""} selected
                 </div>
               )}
               <label className="flex items-center gap-2 pt-1">
@@ -301,12 +379,12 @@ export function AuditDepthDialog({
                 Back
               </Button>
             ) : null}
-            {step < 4 ? (
+            {step < totalSteps ? (
               <Button
                 size="sm"
                 className="bg-green-600 hover:bg-green-700"
                 disabled={!canAdvanceFromStep(step)}
-                onClick={() => setStep((s) => (s + 1) as AuditWizardStep)}
+                onClick={handleNext}
               >
                 Next
               </Button>
@@ -317,7 +395,7 @@ export function AuditDepthDialog({
                 disabled={interactionScope.length === 0}
                 onClick={handleConfirm}
               >
-                {selectedDepth === "manual_entry" ? "Continue to URL entry" : "Start audit"}
+                Start audit
               </Button>
             )}
           </div>

@@ -20,6 +20,7 @@ from services.quick_scan.config import (
     QUICK_SCAN_BROWSER_POOL,
     QUICK_SCAN_EVENT_WAITS,
     QUICK_SCAN_LEGACY_MODE,
+    QUICK_SCAN_PERF_LOGGING,
     SKIP_COOKIES_IF_DETECTED,
     SKIP_FINAL_WAIT_IF_DETECTED,
 )
@@ -36,6 +37,31 @@ from services.quick_scan.status_manager import scan_status_manager
 from services.quick_scan.url_utils import format_duration, normalize_url
 
 logger = logging.getLogger(__name__)
+
+
+def _log_perf(url: str, results: Dict[str, Any]) -> None:
+    """Structured production PERF line for ops dashboards."""
+    if not QUICK_SCAN_PERF_LOGGING:
+        return
+    timing = results.get("timing_breakdown") or {}
+    logger.info(
+        "QUICK_SCAN_PERF url=%s duration_s=%s browser_init_ms=%s navigation_ms=%s "
+        "signal_waits_ms=%s cookies_ms=%s js_check_ms=%s cleanup_ms=%s "
+        "launch=%s gtm=%s ga=%s websdk=%s from_cache=%s",
+        url,
+        results.get("scan_duration_seconds"),
+        timing.get("browser_init_ms"),
+        timing.get("navigation_ms"),
+        timing.get("signal_waits_ms"),
+        timing.get("cookies_ms"),
+        timing.get("js_check_ms"),
+        timing.get("cleanup_ms"),
+        results.get("launch_container_detected"),
+        results.get("gtm_detected"),
+        results.get("ga_detected"),
+        results.get("websdk_detected"),
+        results.get("from_cache", False),
+    )
 
 
 class QuickAnalyticsScanService:
@@ -119,6 +145,7 @@ class QuickAnalyticsScanService:
                 "Quick scan completed successfully in %s",
                 results["scan_duration_formatted"],
             )
+            _log_perf(url, results)
             return results
 
         except Exception as exc:

@@ -268,20 +268,29 @@ export default function EnvironmentDetailsPage() {
     auditType: string
     interactionScope: string[]
     showInfrastructureIssues: boolean
+    urls?: string[]
   }) => {
     if (!selectedEnvironment?.url) return
 
     setShowDepthDialog(false)
 
     try {
-      const cleanDepth = String(payload.depth).trim()
+      const cleanDepth =
+        payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
+      const cleanAuditType =
+        payload.auditType === "aep_websdk"
+          ? "aep_websdk"
+          : payload.auditType === "gtm"
+            ? "gtm"
+            : "launch"
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: selectedEnvironment.projectId,
         url: selectedEnvironment.url,
+        ...(payload.urls && payload.urls.length > 0 ? { urls: payload.urls } : {}),
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth,
-        audit_type: "launch",
+        audit_type: cleanAuditType,
         interaction_scope: payload.interactionScope,
         show_infrastructure_issues: payload.showInfrastructureIssues,
       })
@@ -299,7 +308,7 @@ export default function EnvironmentDetailsPage() {
       }
 
       // Redirect in same tab to audit loading view (avoids popup blockers)
-      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent("launch")}`
+      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`
       navigate(auditUrl)
 
       // Reload will happen when/if user returns to this page
@@ -701,6 +710,8 @@ export default function EnvironmentDetailsPage() {
         onConfirm={handleDepthConfirm}
         projectName={selectedEnvironment?.projectName}
         projectId={selectedEnvironment?.projectId}
+        baseUrl={selectedEnvironment?.url || ""}
+        maxManualUrls={100}
       />
 
       <CustomUrlAuditDialog

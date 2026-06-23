@@ -12,28 +12,8 @@ import {
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import { Upload, X, Plus, FileText } from "lucide-react"
-import * as XLSX from "xlsx"
 import { InteractionScopePicker } from "@/components/interaction-scope-picker"
-
-function extractUrlsFromSpreadsheet(buffer: ArrayBuffer): string[] {
-  const workbook = XLSX.read(buffer, { type: "array" })
-  const sheetName = workbook.SheetNames[0]
-  if (!sheetName) return []
-  const rows = XLSX.utils.sheet_to_json<(string | number | null)[]>(workbook.Sheets[sheetName], {
-    header: 1,
-    defval: "",
-  })
-  const urls: string[] = []
-  for (const row of rows) {
-    if (!Array.isArray(row)) continue
-    for (const cell of row) {
-      const val = String(cell ?? "").trim()
-      if (val.length > 0) urls.push(val)
-    }
-  }
-  return urls
-}
+import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
 
 interface UrlListAuditDialogProps {
   readonly open: boolean
@@ -86,8 +66,6 @@ export function UrlListAuditDialog({
   dialogTitle = "URL List Audit",
 }: UrlListAuditDialogProps) {
   const [urls, setUrls] = useState<string[]>([""])
-  const [bulkMode, setBulkMode] = useState(false)
-  const [uploadedFile, setUploadedFile] = useState<File | null>(null)
   const [errorMessage, setErrorMessage] = useState("")
   const [currentPage, setCurrentPage] = useState(1)
   const [selectedAuditType, setSelectedAuditType] = useState<"adobe_launch" | "aep_websdk" | "gtm">(defaultAuditType)
@@ -125,7 +103,6 @@ export function UrlListAuditDialog({
       setUrls([""])
     }
     setErrorMessage("")
-    setUploadedFile(null)
     setCurrentPage(1)
     setSelectedAuditType(
       resolvedAllowedAuditTypes.includes(defaultAuditType)
@@ -149,23 +126,6 @@ export function UrlListAuditDialog({
     setCurrentPage((prev) => Math.min(prev, totalPages))
   }, [totalPages])
 
-  const handleAddUrl = () => {
-    if (urls.length >= maxUrls) {
-      setErrorMessage(`You can upload up to ${maxUrls} URLs only.`)
-      return
-    }
-    const nextUrls = [...urls, ""]
-    setUrls(nextUrls)
-    setCurrentPage(Math.max(1, Math.ceil(nextUrls.length / urlsPerPage)))
-  }
-
-  const handleRemoveUrl = (index: number) => {
-    const nextUrls = urls.filter((_, i) => i !== index)
-    setUrls(nextUrls.length > 0 ? nextUrls : [""])
-    const nextTotalPages = Math.max(1, Math.ceil(Math.max(1, nextUrls.length) / urlsPerPage))
-    setCurrentPage((prev) => Math.min(prev, nextTotalPages))
-  }
-
   const handleUrlChange = (index: number, value: string) => {
     const newUrls = [...urls]
     newUrls[index] = value
@@ -188,90 +148,17 @@ export function UrlListAuditDialog({
     }
   }
 
-  const parseUploadedUrls = (content: string) => {
-    const parsed = content
-      .split(/[,\n]/)
-      .map((url) => url.trim())
-      .filter((url) => url.length > 0)
-    if (parsed.length > maxUrls) {
-      setErrorMessage(`You can upload up to ${maxUrls} URLs only.`)
-      setUrls(parsed.slice(0, maxUrls))
-      setCurrentPage(1)
-      return
-    }
-    setUrls(parsed)
-    setCurrentPage(1)
-  }
-
-  const handleFileUpload = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0]
-    if (!file) return
-    setUploadedFile(file)
-    setErrorMessage("")
-
-    const lowerName = file.name.toLowerCase()
-    if (lowerName.endsWith(".xlsx") || lowerName.endsWith(".xls")) {
-      const reader = new FileReader()
-      reader.onload = (e) => {
-        const buffer = e.target?.result
-        if (!(buffer instanceof ArrayBuffer)) return
-        const parsed = extractUrlsFromSpreadsheet(buffer)
-        if (parsed.length === 0) {
-          setErrorMessage("No URLs found in the uploaded spreadsheet.")
-          return
-        }
-        if (parsed.length > maxUrls) {
-          setErrorMessage(`You can upload up to ${maxUrls} URLs only.`)
-          setUrls(parsed.slice(0, maxUrls))
-          setCurrentPage(1)
-          return
-        }
-        setUrls(parsed)
-        setCurrentPage(1)
-      }
-      reader.readAsArrayBuffer(file)
-      return
-    }
-
-    const reader = new FileReader()
-    reader.onload = (e) => {
-      const content = String(e.target?.result || "")
-      parseUploadedUrls(content)
-    }
-    reader.readAsText(file)
-  }
-
   const normalizeAndValidate = (inputUrls: string[]): string[] | null => {
-    const normalized = inputUrls
-      .map((url) => url.trim())
-      .filter((url) => url.length > 0)
-      .map((url) => (url.startsWith("http://") || url.startsWith("https://") ? url : `https://${url}`))
-
-    const deduped = Array.from(new Set(normalized))
-    if (deduped.length === 0) {
-      setErrorMessage("Please provide at least one valid URL.")
+    const result = normalizeManualUrlList(inputUrls, {
+      maxUrls,
+      baseUrl,
+      allowAnyDomain,
+    })
+    if ("error" in result) {
+      setErrorMessage(result.error)
       return null
     }
-
-    if (deduped.length > maxUrls) {
-      setErrorMessage(`You can upload up to ${maxUrls} URLs only.`)
-      return null
-    }
-
-    for (const url of deduped) {
-      try {
-        const host = new URL(url).hostname.replace(/^www\./i, "").toLowerCase()
-        if (!allowAnyDomain && normalizedBaseHost && host !== normalizedBaseHost) {
-          setErrorMessage(`All URLs must belong to ${normalizedBaseHost}. Found: ${host}`)
-          return null
-        }
-      } catch {
-        setErrorMessage(`Invalid URL: ${url}`)
-        return null
-      }
-    }
-
-    return deduped
+    return result.urls
   }
 
   const handleConfirm = () => {
@@ -305,8 +192,6 @@ export function UrlListAuditDialog({
 
   const handleClose = () => {
     setUrls([""])
-    setBulkMode(false)
-    setUploadedFile(null)
     setErrorMessage("")
     onClose()
   }
@@ -362,9 +247,6 @@ export function UrlListAuditDialog({
                 onChange={(e) => {
                   const value = e.target.value as "single" | "10" | "25" | "50" | "100" | "all" | "manual_entry"
                   setSelectedAuditDepth(value)
-                  if (value !== "manual_entry") {
-                    setBulkMode(false)
-                  }
                 }}
               >
                 <option value="single">Single Page Audit</option>
@@ -386,141 +268,69 @@ export function UrlListAuditDialog({
         </DialogHeader>
 
         <div className="py-4 space-y-4">
-          {!bulkMode ? (
-            <>
-              <div>
-                <Label className="text-sm font-medium mb-2 block">
-                  {selectedAuditDepth === "manual_entry" ? "Manual URL List" : "Audited URL List"}
-                </Label>
-                <div className="space-y-2">
-                  {paginatedUrls.map((url, pageIndex) => {
-                    const index = startIndex + pageIndex
-                    return (
+          {selectedAuditDepth === "manual_entry" ? (
+            <ManualUrlEntryPanel
+              baseUrl={baseUrl}
+              maxUrls={maxUrls}
+              allowAnyDomain={allowAnyDomain}
+              urls={urls}
+              onUrlsChange={setUrls}
+              errorMessage={errorMessage}
+              onErrorMessageChange={setErrorMessage}
+              uploadInputId="url-list-file-upload"
+            />
+          ) : (
+            <div>
+              <Label className="text-sm font-medium mb-2 block">Audited URL List</Label>
+              <div className="space-y-2">
+                {paginatedUrls.map((url, pageIndex) => {
+                  const index = startIndex + pageIndex
+                  return (
                     <div key={`manual-url-${index}`} className="flex gap-2">
                       <Input
                         type="url"
                         placeholder="https://example.com/page"
                         value={url}
                         onChange={(e) => handleUrlChange(index, e.target.value)}
-                        readOnly={readOnlyList && selectedAuditDepth !== "manual_entry"}
-                        disabled={readOnlyList && selectedAuditDepth !== "manual_entry"}
+                        readOnly={readOnlyList}
+                        disabled={readOnlyList}
                         className="flex-1"
                       />
-                      {urls.length > 1 && selectedAuditDepth === "manual_entry" && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          onClick={() => handleRemoveUrl(index)}
-                          className="flex-shrink-0"
-                        >
-                          <X className="h-4 w-4" />
-                        </Button>
-                      )}
                     </div>
-                  )})}
-                </div>
-                <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
-                  <span>Page {currentPage} of {totalPages}</span>
-                  <div className="flex gap-1">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      disabled={currentPage <= 1}
-                    >
-                      Previous
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      disabled={currentPage >= totalPages}
-                    >
-                      Next
-                    </Button>
-                  </div>
-                </div>
-                {selectedAuditDepth === "manual_entry" && (
+                  )
+                })}
+              </div>
+              <div className="mt-2 flex items-center justify-between text-xs text-muted-foreground">
+                <span>
+                  Page {currentPage} of {totalPages}
+                </span>
+                <div className="flex gap-1">
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    onClick={handleAddUrl}
-                    className="mt-2 w-full"
+                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                    disabled={currentPage <= 1}
                   >
-                    <Plus className="h-4 w-4 mr-2" />
-                    Add Another URL
+                    Previous
                   </Button>
-                )}
-              </div>
-
-              {selectedAuditDepth === "manual_entry" && (
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setBulkMode(true)}
-                  className="w-full"
-                >
-                  <Upload className="h-4 w-4 mr-2" />
-                  Switch to Bulk Upload
-                </Button>
-              )}
-            </>
-          ) : (
-            <>
-              <div>
-                <Label className="text-sm font-medium mb-2 block">
-                  Upload File with URLs
-                </Label>
-                <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center hover:border-gray-400 transition-colors">
-                  <input
-                    type="file"
-                    id="url-list-file-upload"
-                    accept=".txt,.csv,.xlsx,.xls"
-                    onChange={handleFileUpload}
-                    className="hidden"
-                  />
-                  <label
-                    htmlFor="url-list-file-upload"
-                    className="cursor-pointer flex flex-col items-center gap-2"
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                    disabled={currentPage >= totalPages}
                   >
-                    <Upload className="h-8 w-8 text-gray-400" />
-                    <span className="text-sm font-medium text-gray-700">
-                      Click to upload
-                    </span>
-                    <span className="text-xs text-gray-500">
-                      Excel, CSV, or TXT with one URL per row (max {maxUrls})
-                    </span>
-                  </label>
-                  {uploadedFile && (
-                    <div className="mt-4 flex items-center justify-center gap-2 text-sm text-gray-600">
-                      <FileText className="h-4 w-4" />
-                      <span>{uploadedFile.name}</span>
-                      <span className="text-gray-400">
-                        ({urls.length} URL{urls.length !== 1 ? "s" : ""} found)
-                      </span>
-                    </div>
-                  )}
+                    Next
+                  </Button>
                 </div>
               </div>
-
-              <Button
-                type="button"
-                variant="outline"
-                onClick={() => setBulkMode(false)}
-                className="w-full"
-              >
-                Cancel Bulk Upload
-              </Button>
-            </>
+            </div>
           )}
 
-          {errorMessage && (
+          {selectedAuditDepth !== "manual_entry" && errorMessage ? (
             <p className="text-sm text-red-600">{errorMessage}</p>
-          )}
+          ) : null}
 
           {!hideInteractionPicker ? (
             <InteractionScopePicker

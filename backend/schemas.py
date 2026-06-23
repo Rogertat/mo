@@ -1088,6 +1088,26 @@ class QuickAnalyticsScanStatusResponse(BaseModel):
     scan_duration_seconds: Optional[float] = Field(None, description="Scan duration when completed")
     results: Optional[Dict[str, Any]] = Field(None, description="Scan results if completed")
 
+class QuickScanTimingBreakdown(BaseModel):
+    browser_init_ms: Optional[float] = None
+    navigation_ms: Optional[float] = None
+    signal_waits_ms: Optional[float] = None
+    cookies_ms: Optional[float] = None
+    js_check_ms: Optional[float] = None
+    detection_ms: Optional[float] = None
+    cleanup_ms: Optional[float] = None
+
+class QuickScanDurationStatsResponse(BaseModel):
+    window_hours: int = Field(..., description="Lookback window in hours")
+    sample_count: int = Field(..., description="Number of completed scans in window")
+    avg_seconds: Optional[float] = Field(None, description="Mean scan duration")
+    p50_seconds: Optional[float] = Field(None, description="Median (p50) scan duration")
+    p95_seconds: Optional[float] = Field(None, description="95th percentile scan duration")
+    min_seconds: Optional[float] = Field(None, description="Minimum scan duration")
+    max_seconds: Optional[float] = Field(None, description="Maximum scan duration")
+    slow_scans: List[Dict[str, Any]] = Field(default_factory=list, description="Recent slow scans")
+    uses_duration_column: bool = Field(True, description="Whether stats used denormalized column")
+
 class QuickAnalyticsScanResponse(BaseModel):
     success: bool = Field(..., description="Whether the scan was successful")
     url: str = Field(..., description="Scanned URL")
@@ -1099,8 +1119,13 @@ class QuickAnalyticsScanResponse(BaseModel):
     websdk_edge_requests: List[str] = Field(default_factory=list, description="Requests with /interact or /ee")
     tealium_detected: bool = Field(False, description="Whether Tealium iQ was detected (tags.tiqcdn.com and/or utag.js and/or window.utag)")
     tealium_requests: List[str] = Field(default_factory=list, description="Tealium-related request URLs (tags.tiqcdn.com / utag.js)")
+    gtm_detected: bool = Field(False, description="Whether Google Tag Manager was detected")
+    gtm_requests: List[str] = Field(default_factory=list, description="GTM-related request URLs")
+    ga_detected: bool = Field(False, description="Whether Google Analytics 4 was detected")
+    ga_requests: List[str] = Field(default_factory=list, description="GA4-related request URLs")
     scan_duration_seconds: float = Field(..., description="Scan duration in seconds")
     scan_duration_formatted: str = Field(..., description="Human-readable scan duration")
+    timing_breakdown: Optional[QuickScanTimingBreakdown] = Field(None, description="Per-phase timing in milliseconds")
     js_objects: Dict[str, Any] = Field(..., description="JavaScript objects detected")
     error: Optional[str] = Field(None, description="Error message if scan failed")
     scan_start_time: Optional[str] = Field(None, description="Scan start timestamp")

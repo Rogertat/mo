@@ -881,7 +881,8 @@ export default function Dashboard() {
       depth: string,
       auditType?: string,
       interactionScope?: string[],
-      showInfrastructureIssues = true
+      showInfrastructureIssues = true,
+      urls?: string[]
     ): Promise<boolean> => {
       if (!createdProject) {
         toast({
@@ -892,7 +893,8 @@ export default function Dashboard() {
         return false;
       }
 
-      const cleanDepth = String(depth).trim();
+      const cleanDepth =
+        depth === "manual_entry" ? "single" : String(depth).trim();
       if (!cleanDepth) {
         toast({
           title: "Error",
@@ -918,6 +920,7 @@ export default function Dashboard() {
         const result = await AuditApiService.runAnalyticsPresenceAudit({
           project_id: createdProject.id,
           url: auditUrl,
+          ...(urls && urls.length > 0 ? { urls } : {}),
           enable_proxy_rotation: true,
           max_concurrent: 3,
           audit_depth: cleanDepth,
@@ -1128,22 +1131,14 @@ export default function Dashboard() {
     auditType: string
     interactionScope: string[]
     showInfrastructureIssues: boolean
+    urls?: string[]
   }) => {
-    if (payload.depth === "manual_entry") {
-      setDiagnosisInteractionScope(payload.interactionScope);
-      setDetectedAuditType(payload.auditType as "adobe_launch" | "aep_websdk" | "gtm");
-      setPendingWizardInfra(payload.showInfrastructureIssues);
-      setUrlListFromWizard(true);
-      setShowAuditDepthDialog(false);
-      setShowUrlListAuditDialog(true);
-      return;
-    }
-
     const ok = await runDashboardPresenceAudit(
       payload.depth,
       payload.auditType,
       payload.interactionScope,
-      payload.showInfrastructureIssues
+      payload.showInfrastructureIssues,
+      payload.urls
     );
     if (ok) {
       setShowAuditDepthDialog(false);
@@ -1776,6 +1771,9 @@ export default function Dashboard() {
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
+        baseUrl={createdProject?.url || domainUrl}
+        allowAnyDomain={canAuditAnySiteUser}
+        maxManualUrls={100}
       />
 
       <UrlListAuditDialog

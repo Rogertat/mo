@@ -244,38 +244,23 @@ class TestAnalyticsPresenceService:
 
 
 class TestQuickAnalyticsScanService:
-    """Tests for QuickAnalyticsScanService"""
-    
+    """Tests for QuickAnalyticsScanService (see also test_quick_scan_detection.py)."""
+
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_start_quick_scan_success(self, mock_db_session, sample_project):
-        """Test successful quick scan start"""
-        with patch('services.quick_analytics_scan_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            service = QuickAnalyticsScanService()
-            result = await service.start_scan(
-                project_id=sample_project.id,
-                url=sample_project.project_domain_url
-            )
-            assert result is not None
-            assert "scan_id" in result or "id" in result
-    
+    def test_normalize_url_via_service_module(self):
+        from services.quick_scan.url_utils import normalize_url
+
+        assert normalize_url("example.com") == "https://example.com"
+
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_get_scan_status_success(self, mock_db_session):
-        """Test getting scan status"""
-        mock_scan = Mock()
-        mock_scan.id = 1
-        mock_scan.status = "running"
-        mock_scan.progress = 50
-        
-        with patch('services.quick_analytics_scan_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = mock_scan
-            
-            service = QuickAnalyticsScanService()
-            status = await service.get_scan_status(scan_id=1)
-            assert status is not None
+    def test_legacy_shim_exports(self):
+        from services.quick_analytics_scan_service import (
+            QuickAnalyticsScanService,
+            run_quick_scan_in_thread,
+        )
+
+        assert QuickAnalyticsScanService is not None
+        assert callable(run_quick_scan_in_thread)
 
 
 class TestServiceEdgeCases:
