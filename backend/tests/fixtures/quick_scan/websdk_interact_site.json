@@ -1,0 +1,22 @@
+{
+  "description": "Site with AEP Web SDK — Launch/alloy + /interact request",
+  "url": "https://example-websdk.test",
+  "expected": {
+    "adobe_beacons_detected": false,
+    "launch_container_detected": true,
+    "websdk_detected": true,
+    "tealium_detected": false,
+    "gtm_detected": false,
+    "ga_detected": false,
+    "beacon_count": 0,
+    "rsids_found": []
+  },
+  "network_urls": [
+    "https://assets.adobedtm.com/launch-abc123.min.js",
+    "https://smetrics.example.com/ee/v1/interact?configId=abc"
+  ],
+  "js_objects": {
+    "hasSatellite": true,
+    "hasAlloy": true
+  }
+}

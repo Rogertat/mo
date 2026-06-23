@@ -25,7 +25,7 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
-import React, { useEffect, useState, useMemo, useCallback, Suspense } from "react";
+import React, { useEffect, useState, useMemo, useCallback, useRef, Suspense } from "react";
 import {
   getProjects,
   getProjectById,
@@ -199,8 +199,12 @@ export default function Dashboard() {
   const [isScanning, setIsScanning] = useState(false);
   const [scanProgress, setScanProgress] = useState(0);
   const [currentActivity, setCurrentActivity] = useState("");
+  const scanPollCancelledRef = useRef(false);
+  const scanPollTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false);
   const [showUrlListAuditDialog, setShowUrlListAuditDialog] = useState(false);
+  const [urlListFromWizard, setUrlListFromWizard] = useState(false);
+  const [pendingWizardInfra, setPendingWizardInfra] = useState(true);
   const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([]);
   const [isAdminUser, setIsAdminUser] = useState(false);
   const [userRole, setUserRole] = useState("");
@@ -222,6 +226,23 @@ export default function Dashboard() {
       // Ignore bad storage payloads and keep manual entry behavior.
     }
   }, [domainUrl]);
+
+  const clearScanPoll = useCallback(() => {
+    scanPollCancelledRef.current = true;
+    if (scanPollTimeoutRef.current) {
+      clearTimeout(scanPollTimeoutRef.current);
+      scanPollTimeoutRef.current = null;
+    }
+  }, []);
+
+  const scheduleScanPoll = useCallback((fn: () => void, delay: number) => {
+    if (scanPollTimeoutRef.current) {
+      clearTimeout(scanPollTimeoutRef.current);
+    }
+    scanPollTimeoutRef.current = setTimeout(fn, delay);
+  }, []);
+
+  useEffect(() => () => clearScanPoll(), [clearScanPoll]);
   
   // Form schema for project creation
   const projectFormSchema = z.object({
@@ -534,6 +555,9 @@ export default function Dashboard() {
   // Start smart scan and track progress
   const startSmartScan = async (projectId: number, url: string) => {
     try {
+      clearScanPoll();
+      scanPollCancelledRef.current = false;
+
       const { AuditApiService } = await import("@/lib/audit-api");
       
       // Ensure URL has protocol
@@ -558,15 +582,21 @@ export default function Dashboard() {
       const interval = 500; // 500ms
 
       const poll = async () => {
+        if (scanPollCancelledRef.current) return;
+
         try {
           const status = await AuditApiService.getQuickScanStatus(
             scanResponse.scan_session_id
           );
 
+          if (scanPollCancelledRef.current) return;
+
           setScanProgress(status.progress_percentage || 0);
           setCurrentActivity(status.current_activity || "Scanning...");
 
           if (status.status === "COMPLETED") {
+            if (scanPollCancelledRef.current) return;
+
             setIsScanning(false);
             setScanProgress(100);
             setCurrentActivity("Scan complete");
@@ -575,6 +605,8 @@ export default function Dashboard() {
             const results = await AuditApiService.getQuickScanResults(
               scanResponse.scan_session_id
             );
+
+            if (scanPollCancelledRef.current) return;
             
             setScanResults(results);
             persistDetectedAuditTypes(projectId, results);
@@ -655,6 +687,8 @@ export default function Dashboard() {
           }
 
           if (status.status === "FAILED") {
+            if (scanPollCancelledRef.current) return;
+
             setIsScanning(false);
             setIsCreatingProject(false);
             
@@ -689,13 +723,19 @@ export default function Dashboard() {
           }
 
           if (Date.now() - startTime < maxDuration) {
-            setTimeout(poll, interval);
+            if (!scanPollCancelledRef.current) {
+              scheduleScanPoll(poll, interval);
+            }
           } else {
+            if (scanPollCancelledRef.current) return;
+
             setIsScanning(false);
             setIsCreatingProject(false);
             throw new Error("Scan timeout");
           }
         } catch (error: any) {
+          if (scanPollCancelledRef.current) return;
+
           setIsScanning(false);
           setIsCreatingProject(false);
           
@@ -717,7 +757,9 @@ export default function Dashboard() {
               console.warn(
                 "Scan session not found yet; treating as warm-up and continuing to poll."
               );
-              setTimeout(poll, interval);
+              if (!scanPollCancelledRef.current) {
+                scheduleScanPoll(poll, interval);
+              }
               return;
             }
 
@@ -839,7 +881,8 @@ export default function Dashboard() {
       depth: string,
       auditType?: string,
       interactionScope?: string[],
-      showInfrastructureIssues = true
+      showInfrastructureIssues = true,
+      urls?: string[]
     ): Promise<boolean> => {
       if (!createdProject) {
         toast({
@@ -850,7 +893,8 @@ export default function Dashboard() {
         return false;
       }
 
-      const cleanDepth = String(depth).trim();
+      const cleanDepth =
+        depth === "manual_entry" ? "single" : String(depth).trim();
       if (!cleanDepth) {
         toast({
           title: "Error",
@@ -876,6 +920,7 @@ export default function Dashboard() {
         const result = await AuditApiService.runAnalyticsPresenceAudit({
           project_id: createdProject.id,
           url: auditUrl,
+          ...(urls && urls.length > 0 ? { urls } : {}),
           enable_proxy_rotation: true,
           max_concurrent: 3,
           audit_depth: cleanDepth,
@@ -961,6 +1006,7 @@ export default function Dashboard() {
       });
       return;
     }
+    setUrlListFromWizard(false);
     setDetectedAuditType(
       inferAuditTypeFromProjectTool({ project_analytics_tool: createdProject.analyticsTool }) ||
         dashboardAuditDialogResolution.alignedReAuditType
@@ -1042,13 +1088,15 @@ export default function Dashboard() {
         audit_depth: resolvedAuditDepth,
         audit_type: cleanAuditType,
         interaction_scope: scope,
-        show_infrastructure_issues: true,
+        show_infrastructure_issues: urlListFromWizard ? pendingWizardInfra : true,
       });
 
       toast({
         title: "URL List Audit Started",
         description: `Started audit for ${urls.length} URL${urls.length > 1 ? "s" : ""}. Redirecting...`,
       });
+
+      setUrlListFromWizard(false);
 
       if (result.audit_session_id) {
         saveActiveAuditSession({
@@ -1083,12 +1131,14 @@ export default function Dashboard() {
     auditType: string
     interactionScope: string[]
     showInfrastructureIssues: boolean
+    urls?: string[]
   }) => {
     const ok = await runDashboardPresenceAudit(
       payload.depth,
       payload.auditType,
       payload.interactionScope,
-      payload.showInfrastructureIssues
+      payload.showInfrastructureIssues,
+      payload.urls
     );
     if (ok) {
       setShowAuditDepthDialog(false);
@@ -1721,22 +1771,41 @@ export default function Dashboard() {
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
+        baseUrl={createdProject?.url || domainUrl}
+        allowAnyDomain={canAuditAnySiteUser}
+        maxManualUrls={100}
       />
 
       <UrlListAuditDialog
         open={showUrlListAuditDialog}
-        onClose={() => setShowUrlListAuditDialog(false)}
+        onClose={() => {
+          setShowUrlListAuditDialog(false);
+          setUrlListFromWizard(false);
+        }}
         onConfirm={handleUrlListAuditConfirm}
         baseUrl={createdProject?.url || domainUrl}
         maxUrls={100}
-        allowAuditTypeSelection={dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1}
+        allowAuditTypeSelection={
+          !urlListFromWizard && dashboardAuditDialogResolution.resolvedAllowedTypes.length > 1
+        }
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
-        manualEntryOnly={!canAuditAnySiteUser}
+        manualEntryOnly={urlListFromWizard || !canAuditAnySiteUser}
         allowAnyDomain={canAuditAnySiteUser}
         projectId={createdProject?.id}
         interactionScope={diagnosisInteractionScope}
         onInteractionScopeChange={setDiagnosisInteractionScope}
+        hideInteractionPicker={urlListFromWizard}
+        dialogTitle={urlListFromWizard ? "Manual URL entry" : "URL List Audit"}
+        auditTypeLabel={
+          urlListFromWizard
+            ? detectedAuditType === "gtm"
+              ? "Google Tag Manager (GTM)"
+              : detectedAuditType === "aep_websdk"
+                ? "AEP Web SDK"
+                : "Adobe Launch"
+            : undefined
+        }
       />
 
     </div>

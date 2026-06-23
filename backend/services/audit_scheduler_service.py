@@ -111,6 +111,12 @@ async def scheduler_loop(stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         try:
             await process_due_schedules_once()
+            try:
+                from services.quick_scan.status_manager import scan_status_manager
+
+                scan_status_manager.cleanup_old_sessions(max_age_hours=24)
+            except Exception as cleanup_exc:
+                logger.debug("Quick scan session cleanup skipped: %s", cleanup_exc)
         except Exception as exc:
             logger.exception("Audit scheduler iteration failed: %s", exc)
         try:

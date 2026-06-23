@@ -1,7 +1,20 @@
-// Authentication and API key management utilities
+// Authentication token utilities
 
+export function getAuthToken(): string | null {
+  try {
+    const raw =
+      sessionStorage.getItem('authToken') ||
+      localStorage.getItem('authToken') ||
+      '';
+    const token = raw.replace(/^Bearer\s+/i, '').trim();
+    return token || null;
+  } catch {
+    return null;
+  }
+}
+
+/** @deprecated Use getAuthToken — retained for legacy callers */
 export function getApiKey(): string | null {
-  // Retrieve API key from local storage or authentication context
   return localStorage.getItem('apiKey');
 }
 
@@ -16,6 +29,5 @@ export function clearApiKey(): void {
 }
 
 export function isAuthenticated(): boolean {
-  // Check if user is authenticated based on API key presence
-  return !!localStorage.getItem('apiKey');
+  return !!getAuthToken();
 }

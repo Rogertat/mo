@@ -20,6 +20,20 @@ from services.adobe_trigger_types import (
 )
 
 EVENT_NAME_KEYS = ("datalayer_event_name", "event_datalayer_event_name")
+
+# Path-root hints for infrastructure audit scenarios (instance-agnostic).
+INFRASTRUCTURE_SCENARIO_PREFERRED_PATH_ROOTS: Dict[str, Set[str]] = {
+    "pagename_detection": {"page"},
+    "adobe_analytics_beacons": {"page"},
+    "aep_page_view": {"page"},
+    "adobe_analytics_js": {"page"},
+}
+INFRASTRUCTURE_SCENARIO_DISFAVORED_PATH_ROOTS: Dict[str, Set[str]] = {
+    "pagename_detection": {"form"},
+    "rsid_detection": {"form"},
+    "adobe_analytics_js": {"form"},
+}
+
 DATA_LAYER_PATH_KEYS = (
     "datalayer_path",
     "data_layer_path",
@@ -211,6 +225,18 @@ def _collect_path_roots_from_spec(spec: Dict[str, Any]) -> Set[str]:
     return roots
 
 
+def _collect_metric_event_path_roots(spec: Dict[str, Any]) -> Set[str]:
+    """Path roots from metric events only (exclude KPI-wide dimension paths)."""
+    metric = spec.get("metric") or {}
+    roots: Set[str] = set()
+    for event in _metric_events(metric):
+        for path in _read_data_layer_paths(event):
+            root = str(path).split(".", 1)[0].strip().lower()
+            if root:
+                roots.add(root)
+    return roots
+
+
 def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optional[int]:
     """Rank heal metric candidates; higher score wins. None means not a candidate."""
     if not heal_row_matches_metric(spec, row):
@@ -226,7 +252,7 @@ def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optio
     if row_interaction == metric_interaction:
         score += 100
 
-    roots = _collect_path_roots_from_spec(spec)
+    roots = _collect_metric_event_path_roots(spec)
     if roots and _path_roots_match_interaction(roots, row_interaction):
         score += 50
 
@@ -234,6 +260,14 @@ def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optio
     if scenario_id in launch_infrastructure_scenario_ids():
         if row_interaction == metric_interaction:
             score += 200
+
+    roots = _collect_metric_event_path_roots(spec)
+    preferred = INFRASTRUCTURE_SCENARIO_PREFERRED_PATH_ROOTS.get(scenario_id)
+    if preferred and roots.intersection(preferred):
+        score += 300
+    disfavored = INFRASTRUCTURE_SCENARIO_DISFAVORED_PATH_ROOTS.get(scenario_id)
+    if disfavored and roots.intersection(disfavored) and not (preferred and roots.intersection(preferred)):
+        score -= 400
 
     return score
 
@@ -311,6 +345,44 @@ def _metric_selection_key(metric: Dict[str, Any], kpi_name: str) -> str:
     return f"name:{kpi_name}::{metric_name}"
 
 
+def _collect_paths_from_metrics(metrics: List[Dict[str, Any]]) -> Set[str]:
+    paths: Set[str] = set()
+    for metric in metrics:
+        if not isinstance(metric, dict):
+            continue
+        for event in _metric_events(metric):
+            for path in _read_data_layer_paths(event):
+                paths.add(path)
+    return paths
+
+
+def _dimension_paths(dimension: Dict[str, Any]) -> Set[str]:
+    paths: Set[str] = set()
+    if not isinstance(dimension, dict):
+        return paths
+    for evar in dimension.get("evars") or []:
+        if isinstance(evar, dict):
+            paths.update(_read_data_layer_paths(evar))
+    return paths
+
+
+def prune_dimensions_for_metrics(
+    kpi: Dict[str, Any],
+    metrics: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Keep only dimensions whose eVar paths are referenced by the selected metrics."""
+    needed_paths = _collect_paths_from_metrics(metrics)
+    dimensions = [d for d in (kpi.get("dimensions") or []) if isinstance(d, dict)]
+    if not needed_paths:
+        return dimensions
+
+    pruned: List[Dict[str, Any]] = []
+    for dimension in dimensions:
+        if _dimension_paths(dimension).intersection(needed_paths):
+            pruned.append(dimension)
+    return pruned
+
+
 def prune_goals_to_selection_keys(
     goals: List[Any],
     allowed_keys: Set[str],
@@ -339,7 +411,8 @@ def prune_goals_to_selection_keys(
                 ]
                 if not metrics:
                     continue
-                kpis.append({**kpi, "metrics": metrics})
+                pruned_dimensions = prune_dimensions_for_metrics(kpi, metrics)
+                kpis.append({**kpi, "metrics": metrics, "dimensions": pruned_dimensions})
             if not kpis:
                 continue
             kpi_categories.append({**category, "kpis": kpis})

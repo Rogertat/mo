@@ -1,0 +1,23 @@
+{
+  "description": "Baseline xerabank.xerago.com — Launch + GTM, no Web SDK Edge calls",
+  "url": "https://xerabank.xerago.com",
+  "expected": {
+    "adobe_beacons_detected": false,
+    "launch_container_detected": true,
+    "websdk_detected": false,
+    "tealium_detected": false,
+    "gtm_detected": true,
+    "ga_detected": true,
+    "beacon_count": 0,
+    "rsids_found": []
+  },
+  "js_objects": {
+    "hasSatellite": true,
+    "hasAppMeasurement": true,
+    "hasDataLayer": true,
+    "hasGoogleTagManager": true
+  },
+  "network_urls": [
+    "https://www.googletagmanager.com/gtag/js?id=G-XXXXXXXX"
+  ]
+}

@@ -2,7 +2,9 @@
 
 > **Document status:** Authoritative modular reference for the **Diagnose** workflow (Smart Scan + Full Diagnosis).  
 > **Audience:** Engineers, solution architects, and operators deploying across **multiple independent instances**.  
-> **Design constraint:** Instance-agnostic — use **explicit structured fields** and **database/API-backed configuration**. Do **not** rely on site-specific regex, hard-coded taxonomy arrays, silent fallback chains, or re-derivation of classification at render time.
+> **Design constraint:** Instance-agnostic — use **explicit structured fields** and **database/API-backed configuration**. Do **not** rely on site-specific regex, hard-coded taxonomy arrays, silent fallback chains, or re-derivation of classification at render time.  
+> **Code review:** 2026-06-22 — aligned with `interaction_probes/`, DB taxonomy (Module 5), scope gating (Module 6), and platform capability gaps (Appendix C).  
+> **Interaction engine detail:** See [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) for taxonomy, scope gating, sub-engines, probes, classification, and extension guide.
 
 ---
 
@@ -38,6 +40,8 @@
 | 16 | [Heal integration (adjacent)](#module-16-heal-integration-adjacent) | Post-diagnosis auto-heal |
 | A | [Appendix: database tables](#appendix-database-tables) | Column reference |
 | B | [Appendix: API reference](#appendix-api-reference) | Endpoints summary |
+| C | [Appendix: platform capability matrix](#appendix-c-platform-capability-matrix) | Per-platform interaction support |
+| D | [Appendix: backend file map](#appendix-d-backend-file-map) | Module → source files |
 | R | [Document review](#document-review) | Gaps, migration notes, acceptance |
 
 ---
@@ -179,6 +183,7 @@ sequenceDiagram
 | Component | Path |
 |-----------|------|
 | UI entry | `frontend/app/page.tsx` — `handleStartSmartScan`, project create |
+| Alternate entry | `frontend/components/create-project-form.tsx` — `SmartScanStep` |
 | Model | `backend/models.py` — `ProjectDB` |
 | Activity | `backend/services/activity_log_service.py` |
 
@@ -263,7 +268,7 @@ sequenceDiagram
 
 | Table | Data |
 |-------|------|
-| `quick_scan_sessions` | `scan_session_id`, `project_id`, `url`, `status`, `progress_percentage`, `current_phase`, `current_activity`, `results_json` |
+| `quick_scan_sessions` | `scan_session_id`, `project_id`, `url`, `status`, `progress_percentage`, `current_phase`, `current_activity`, `results_json`, **`scan_duration_seconds`** (planned), `start_time`, `completed_time`, `last_update` |
 | `projects` | `project_analytics_tool`, `project_detected_tools` |
 | `activity_logs` | `QUICK_SCAN_START`, `QUICK_SCAN_COMPLETE` |
 
@@ -409,7 +414,9 @@ flowchart TD
 | Component | Path |
 |-----------|------|
 | Wizard UI | `frontend/components/audit-depth-dialog.tsx` |
+| Dashboard inline wizard | `frontend/app/page.tsx` — platform + interaction scope before run |
 | Interaction picker | `frontend/components/interaction-scope-picker.tsx` |
+| Admin taxonomy UI | `frontend/components/audit-interaction-filters-settings.tsx` |
 | Taxonomy load | `frontend/lib/audit-interaction-filter-config.ts` |
 | Run trigger | `frontend/lib/audit-api.ts` — `runAnalyticsPresenceAudit` |
 
@@ -436,6 +443,8 @@ After wizard confirm, UI navigates to `/audit?projectId=42&auditSessionId=...&in
 ---
 
 ## Module 5: Interaction taxonomy & configuration
+
+> **Deep dive:** [Interaction-Engine-Architecture.md §4](./Interaction-Engine-Architecture.md#4-taxonomy-registry-module-a)
 
 ### Purpose
 
@@ -555,6 +564,8 @@ Content-Type: application/json
 
 ## Module 6: Interaction scope & engine gating
 
+> **Deep dive:** [Interaction-Engine-Architecture.md §5](./Interaction-Engine-Architecture.md#5-scope--engine-gating-module-b)
+
 ### Purpose
 
 Before Playwright runs, map the user's selected `interaction_scope` keys to **engine gates** so only requested interaction modules execute.
@@ -572,21 +583,30 @@ flowchart TD
     Eng -->|out of scope| Skip[Log skip + record in skipped_engines]
 ```
 
-### Engine gates
+### Engine gates (DB `engine_gate` column)
 
-| Gate id | Interaction keys (via DB `engine_gate`) | Engine module |
-|---------|----------------------------------------|---------------|
-| `infrastructure_audit` | `page_load` | Infrastructure / tag presence |
-| `form_tracking` | `form` | Form tracking engine |
-| `scroll_depth` | `scroll` | Scroll depth engine |
-| `internal_search` | `search` | Internal search engine |
-| `cta_tracking` | `cta`, `text_link`, `hero_banner`, `popup`, `logo_home`, `click_phone`, `click_whatsapp` | CTA engine + phone/WhatsApp probes |
-| `hover_probe` | `hover` | Hover probe |
-| `dropdown_probe` | `dropdown` | Dropdown probe |
-| `location_probe` | `location` | Location probe |
-| `click_to_top_probe` | `click_to_top` | Click-to-top probe |
+| Gate id | Filter keys (seed defaults) | Execution module | Cost profile |
+|---------|----------------------------|------------------|--------------|
+| `infrastructure_audit` | `page_load` | Tag presence, RSID, pageName, 404 (base URL) | Light |
+| `form_tracking` | `form` | `form_tracking_engine.py` | Medium |
+| `scroll_depth` | `scroll` | Scroll milestone analysis in platform engines | Medium |
+| `internal_search` | `search` | `_try_internal_search` — **AEP engine only today** | Medium |
+| `cta_tracking` | `cta`, `text_link`, `hero_banner`, `popup`, `logo_home`, `click_phone`, `click_whatsapp` | `cta_tracking_engine.py` (heavy) **or** phone/WhatsApp probes when only tel/WhatsApp keys scoped | Heavy / Light |
+| `hover_probe` | `hover` | **Not implemented** — selecting `hover` currently runs full CTA engine via `FULL_CTA_TRACKING_KEYS` | — |
+| `dropdown_probe` | `dropdown` | `interaction_probes/dropdown_probe.py` | Light |
+| `location_probe` | `location` | `interaction_probes/location_probe.py` | Light |
+| `click_to_top_probe` | `click_to_top` | `interaction_probes/click_to_top_probe.py` | Light |
 
-> **Note:** Gate grouping for CTA vs probes should migrate to DB columns (`execution_profile`, `gate_group`) per Module 0 — not hard-coded frozensets.
+### Scope → execution mapping (code today)
+
+`InteractionScopeRunner` resolves gates from DB (`engine_gates_for_scope`). Additional **hard-coded frozensets** in `audit_interaction_scope.py` still control which keys trigger the heavy CTA sweep:
+
+| Constant | Keys | Purpose |
+|----------|------|---------|
+| `FULL_CTA_TRACKING_KEYS` | `cta`, `text_link`, `hero_banner`, `popup`, `logo_home`, `hover` | `full_cta_tracking_enabled()` |
+| `INTERACTION_PROBE_KEYS` | `click_phone`, `click_whatsapp`, `dropdown`, `location`, `click_to_top` | `interaction_probes_enabled()` |
+
+> **Target (Module 0):** Move `FULL_CTA_TRACKING_KEYS`, `INTERACTION_PROBE_KEYS`, and per-key platform support into DB columns (`execution_profile`, `gate_group`, `supported_platforms`). Until then, adding a new interaction type may require **both** a DB row and a code change to these frozensets — document as technical debt, not instance configuration.
 
 ### Operations
 
@@ -641,7 +661,7 @@ HTTP/1.1 422 Unprocessable Entity
 ### Instance-agnostic notes
 
 - Scope validation always reads **active keys from DB** for that instance.
-- Out-of-scope scenario rows filtered via `filter_out_of_scope_interaction_scenarios` using **scenario_id registry from DB**, not title parsing.
+- Out-of-scope scenario rows filtered via `filter_out_of_scope_interaction_scenarios` using **hard-coded click/scroll scenario id lists** today — **target:** filter by persisted `interaction_filter_key` only (Appendix C).
 
 ---
 
@@ -1029,15 +1049,79 @@ Scroll page to configured milestones; validate scroll depth analytics events.
 
 ### Purpose
 
-Locate site search input, submit query, validate internal search tracking events.
+Locate site search input, submit a query, validate internal search analytics signals for the selected platform.
 
-### Scope key
+### Functionality flow
 
-`search` → gate `internal_search`
+```mermaid
+flowchart TD
+    Gate{search in interaction_scope?} -->|no| Skip[internal_search_enabled → skip]
+    Gate -->|yes| Platform{audit_type}
+    Platform -->|aep_websdk| Try[_try_internal_search page]
+    Try --> Classify[Classify /ee payloads as internal_search in XDM]
+    Classify --> Row[aep_internal_search_classified scenario]
+    Platform -->|launch / gtm| NotImpl[No search runner invoked — gate logs skip]
+```
+
+### Operations
+
+| Platform | `audit_type` | Behavior when `search` scoped |
+|----------|--------------|-------------------------------|
+| AEP Web SDK | `aep_websdk` | Playwright finds search input, submits query; classifies Edge `/ee` events |
+| Adobe Launch | `launch` | `internal_search_enabled()` returns true but **no search probe runs** in `AdvancedAnalyticsAuditEngine` |
+| GTM | `gtm` | Same as Launch — **not implemented** |
+
+### Configuration
+
+| Source | Purpose |
+|--------|---------|
+| Scope key | `search` |
+| DB gate | `engine_gate = internal_search` |
+| DB mapping | `scenario_filter_key` → `aep_internal_search_classified` → `search` |
 
 ### Backend handling
 
-Invoked from platform engines when `internal_search_enabled()` returns true.
+| Component | Path |
+|-----------|------|
+| Gate | `internal_search_enabled()` in `audit_interaction_scope.py` |
+| AEP search attempt | `_try_internal_search()` in `aep_websdk_audit_engine.py` |
+| Scenario emission | `_generate_aep_scenario_results()` — internal search classified row |
+
+### Real-time usage example
+
+**AEP scoped search audit:**
+
+```http
+POST /api/analytics-presence-audit/run
+Content-Type: application/json
+
+{
+  "project_id": 42,
+  "url": "https://www.example.com",
+  "audit_type": "aep_websdk",
+  "audit_depth": "single",
+  "interaction_scope": ["page_load", "search"]
+}
+```
+
+**Scenario row (structured):**
+
+```json
+{
+  "scenario_id": "aep_internal_search_classified",
+  "status": "PASS",
+  "interaction_filter_key": "search",
+  "category": "Interaction Tracking Audit",
+  "evidence": ["Internal search events: 1"],
+  "details": "Internal search events detected"
+}
+```
+
+### Instance-agnostic notes
+
+- Search validation must use **structured XDM / beacon fields** (`eventType`, `xdm.siteSearch`, classified `ee_counts`) — not URL path or page title heuristics.
+- When search is scoped on Launch/GTM today, the audit completes without a search scenario row — **target:** explicit `NOT_IMPLEMENTED` scenario with `interaction_filter_key=search` and `status=INFO` so the UI shows a clear gap per platform (no silent skip).
+- Do not substitute a PASS when no search interaction was attempted.
 
 ---
 
@@ -1045,23 +1129,122 @@ Invoked from platform engines when `internal_search_enabled()` returns true.
 
 ### Purpose
 
-Lightweight targeted checks for specific interaction types without running the full CTA discovery engine.
+Run **lightweight, targeted** Playwright checks for specific interaction types without invoking the full-page CTA discovery engine (`cta_tracking_engine.py`).
 
-| Scope key | Probe gate |
-|-----------|------------|
-| `click_phone` | `cta_tracking` (tel link probe) |
-| `click_whatsapp` | `cta_tracking` (WhatsApp probe) |
-| `dropdown` | `dropdown_probe` |
-| `location` | `location_probe` |
-| `click_to_top` | `click_to_top_probe` |
-| `hover` | `hover_probe` |
+### Package structure
+
+```
+backend/services/interaction_probes/
+├── runner.py                 # Orchestrator: scope-gated probe dispatch
+├── probe_common.py           # Shared probe helpers
+├── probe_config.py           # Selector / host registries (instance-overridable via project_config)
+├── beacon_capture.py         # Capture beacons during probe click
+├── link_utils.py             # Structured link classification helpers
+├── phone_whatsapp_probe.py   # click_phone, click_whatsapp
+├── dropdown_probe.py         # dropdown
+├── location_probe.py         # location
+└── click_to_top_probe.py     # click_to_top
+```
+
+### Functionality flow
+
+```mermaid
+flowchart TD
+    Adv[AdvancedAnalyticsAuditEngine] --> Gate{interaction_probes_enabled?}
+    Gate -->|no| Skip[Skip all probes]
+    Gate -->|yes| Run[run_interaction_probes page, scope_runner]
+    Run --> Phone{click_phone in scope?}
+    Run --> WA{click_whatsapp in scope?}
+    Run --> DD{dropdown gate?}
+    Run --> Loc{location gate?}
+    Run --> Top{click_to_top gate?}
+    Phone --> PW[phone_whatsapp_probe]
+    WA --> PW
+    DD --> DP[dropdown_probe]
+    Loc --> LP[location_probe]
+    Top --> CT[click_to_top_probe]
+    PW --> Tax[apply_interaction_filter_keys]
+    DP --> Tax
+    LP --> Tax
+    CT --> Tax
+```
+
+### Operations
+
+| Scope key | Probe module | `engine_gate` (DB) | Platforms |
+|-----------|--------------|-------------------|-----------|
+| `click_phone` | `phone_whatsapp_probe.py` | `cta_tracking` | Launch, GTM only |
+| `click_whatsapp` | `phone_whatsapp_probe.py` | `cta_tracking` | Launch, GTM only |
+| `dropdown` | `dropdown_probe.py` | `dropdown_probe` | Launch, GTM only |
+| `location` | `location_probe.py` | `location_probe` | Launch, GTM only |
+| `click_to_top` | `click_to_top_probe.py` | `click_to_top_probe` | Launch, GTM only |
+| `hover` | — | `hover_probe` | **No probe file** — use dedicated hover module (target) |
+
+**AEP Web SDK:** `AepWebSdkAuditEngine` does **not** call `run_interaction_probes()` — phone, dropdown, location, and click-to-top are **not diagnosed** on AEP audits today.
+
+### Configuration
+
+**Per-instance probe selectors** (`probe_config.py` defaults, overridable via `project_config` passed to runner):
+
+| Config key | Purpose |
+|------------|---------|
+| `location_controls` | List of `{selector, label}` for branch/location UI |
+| `back_to_top_controls` | List of `{selector, label}` for scroll-to-top controls |
+| `whatsapp_hosts` | Allowed WhatsApp link hosts (`wa.me`, etc.) |
+| `whatsapp_schemes` | Allowed URL schemes (`whatsapp`) |
+
+**Target:** Persist probe selector registries in a DB table (`interaction_probe_selectors`) keyed by `interaction_filter_key` so each instance configures selectors via admin API — not embedded defaults only.
 
 ### Backend handling
 
 | Component | Path |
 |-----------|------|
-| Runner | `backend/services/interaction_probes/runner.py` |
-| Gate | `interaction_probes_enabled()` |
+| Orchestrator entry | `advanced_analytics_audit_engine._run_interaction_probes()` |
+| Runner | `interaction_probes/runner.py` — `run_interaction_probes()` |
+| Scope gate | `interaction_probes_enabled()` in `audit_interaction_scope.py` |
+| Classification | `apply_interaction_filter_keys()` in `audit_interaction_taxonomy.py` |
+
+### Real-time usage example
+
+**Scoped probe-only audit (no full CTA sweep):**
+
+```http
+POST /api/analytics-presence-audit/run
+Content-Type: application/json
+
+{
+  "project_id": 42,
+  "url": "https://www.example.com/contact",
+  "audit_type": "launch",
+  "audit_depth": "single",
+  "interaction_scope": ["click_phone", "click_whatsapp"]
+}
+```
+
+`full_cta_tracking_enabled()` returns **false** (no `FULL_CTA_TRACKING_KEYS` match). `interaction_probes_enabled()` returns **true** — only tel/WhatsApp probes run.
+
+**Probe scenario row:**
+
+```json
+{
+  "scenario_id": "click_to_phone_tracking",
+  "status": "PASS",
+  "interaction_filter_key": "click_phone",
+  "category": "Interaction Tracking Audit",
+  "element_metadata": {
+    "link_kind": "tel",
+    "href": "tel:+18001234567"
+  },
+  "evidence": ["/b/ss/ link beacon within 3000ms"]
+}
+```
+
+### Instance-agnostic notes
+
+- Probes classify interactions via **`element_metadata.link_kind`** and DB `link_kind_filter_key` mappings — not by parsing evidence strings at filter time.
+- Selector lists in `probe_config.py` are **deployment defaults**; instances with different DOM patterns must override via `project_config` (target: DB-backed selector registry).
+- On probe failure: emit explicit `FAIL` or `WARN` with structured reason — **no synthetic PASS** and no fallback to CTA engine unless user scoped CTA keys.
+- `hover` must not remain routed through the full CTA engine long term; add `hover_probe.py` with `mouseover` + beacon capture gated by `hover_probe`.
 
 ---
 
@@ -1077,19 +1260,27 @@ Full diagnosis for Adobe Launch + Adobe Analytics (`audit_type=launch`).
 
 ### Sub-engine execution order (when in scope)
 
-1. Stealth browser + consent cookies  
-2. Adobe Analytics / Launch detection  
-3. CTA tracking (Module 8.3)  
-4. Form tracking (Module 8.2)  
-5. Scroll depth (Module 8.4)  
-6. Internal search (Module 8.5)  
-7. Interaction probes (Module 8.6)  
-8. 404 error-page tagging (base URL, infrastructure scope)  
-9. Scenario reconciliation + weighted score  
+Launch path (`audit_type=launch`) in `AdvancedAnalyticsAuditEngine.run_comprehensive_audit`:
+
+1. Stealth browser + consent cookies (`_initialize_browser`, `_apply_tracking_consent_cookies`)
+2. Adobe Analytics / Launch detection (`_detect_adobe_analytics`) — infrastructure scenarios
+3. CTA tracking (`_run_cta_tracking_analysis`) — if `full_cta_tracking_enabled`
+4. Form tracking (`_run_form_tracking_analysis`) — if `form_tracking_enabled`
+5. Scroll depth (`_run_scroll_depth_analysis`) — if `scroll_depth_enabled`
+6. Interaction probes (`_run_interaction_probes`) — if `interaction_probes_enabled`
+7. 404 error-page tagging (`_run_404_tracking_analysis`) — base URL only, if `infrastructure_enabled`
+8. Late signal reconciliation (`_reconcile_late_detection_signals`)
+9. Scenario assembly, scope filter, weighted score
+
+**Not in Launch path today:** internal search (Module 8.5) — scoped `search` key does not invoke a runner.
+
+### Cancellation checkpoints
+
+Engine checks `ComprehensiveAuditService.is_audit_cancelled(audit_session_id)` after each major phase — exits with `_create_cancelled_result` without partial mock data.
 
 ### Backend handling
 
-`backend/services/advanced_analytics_audit_engine.py`
+`backend/services/advanced_analytics_audit_engine.py` — sets `self.interaction_scope_runner` from orchestrator.
 
 ---
 
@@ -1113,15 +1304,56 @@ Same file as Module 8.7; GTM-specific collectors and `_generate_ga4_scenarios`.
 
 ### Purpose
 
-Diagnosis for Adobe Experience Platform Web SDK (`audit_type=aep_websdk`).
+Diagnosis for Adobe Experience Platform Web SDK (`audit_type=aep_websdk`) — Alloy, Edge `/interact` / `/ee`, XDM payloads, datastream config ID.
 
 ### Entry point
 
-`AepWebSdkAuditEngine.run_comprehensive_audit(...)`
+`AepWebSdkAuditEngine.run_comprehensive_audit(url, audit_logger, audit_session_id, base_url)`
+
+### Sub-engine execution order (when in scope)
+
+1. Browser init + AEP detection (`_detect_aep_websdk`)
+2. CTA tracking (`_run_cta_tracking_analysis`) — if `full_cta_tracking_enabled`
+3. Form tracking (`_run_form_tracking_analysis`) — if `form_tracking_enabled`
+4. Scroll depth (`_run_scroll_depth_analysis`) — if `scroll_depth_enabled`
+5. Internal search attempt during detection — if `internal_search_enabled` (`_try_internal_search`)
+6. 404 tagging — base URL, if `infrastructure_enabled`
+7. `_generate_aep_scenario_results` + `filter_out_infrastructure_scenarios` + `filter_out_of_scope_interaction_scenarios`
+
+**Not in AEP path today:** `interaction_probes` (Module 8.6) — phone, WhatsApp, dropdown, location, click-to-top.
+
+### Platform-specific signals
+
+| Signal | Collector |
+|--------|-----------|
+| `window.alloy` | JS evaluation in detection phase |
+| Edge `/interact`, `/ee` | Network listener |
+| XDM page view | `_has_valid_page_view_in_xdm` |
+| Classified interactions | `ee_counts` by interaction type |
 
 ### Backend handling
 
-`backend/services/aep_websdk_audit_engine.py`
+`backend/services/aep_websdk_audit_engine.py` — separate from Launch/GTM shell; shares form/scroll/CTA helper method names but uses AEP beacon semantics.
+
+### Real-time usage example
+
+```http
+POST /api/analytics-presence-audit/run
+Content-Type: application/json
+
+{
+  "project_id": 42,
+  "url": "https://www.example.com",
+  "audit_type": "aep_websdk",
+  "audit_depth": "single",
+  "interaction_scope": ["page_load", "form", "scroll", "search"]
+}
+```
+
+### Instance-agnostic notes
+
+- AEP scenario ids use `aep_*` prefix; resolver mappings in Module 5 map them to shared filter keys (`form`, `scroll`, `search`, etc.).
+- Parity target: invoke shared `interaction_probes` package with AEP beacon capture adapter — no duplicate probe logic per platform.
 
 ---
 
@@ -1253,6 +1485,8 @@ Stream diagnosis progress to the UI via WebSocket and pollable logs/status endpo
 | Channel | Path | Payload |
 |---------|------|---------|
 | WebSocket | `/ws/audit/{audit_session_id}` | `audit_status_update`, `scenario_update`, `audit_completed` |
+
+Router: `backend/routers/websocket_routes.py` — prefix `/ws`, endpoint `/audit/{audit_session_id}`.
 | Poll status | `GET /api/analytics-presence-audit/{session}/status` | Progress, counts |
 | Poll logs | `GET /api/analytics-presence-audit/{session}/logs` | Structured log lines |
 
@@ -1358,6 +1592,18 @@ flowchart TD
 | Results UI | `frontend/components/audit-results-real.tsx` |
 | Audit hub | `frontend/app/audit/page.tsx` |
 | API | `GET /api/analytics-presence-audit/by-id/{id}`, `GET .../scenarios` |
+
+### Instance-agnostic notes (required vs current)
+
+| Rule | Required behavior | Current code state |
+|------|-------------------|-------------------|
+| Interaction filter | Use `interaction_filter_key` column only | `audit-results-filters.ts` prefers persisted key; `enrichAuditRow()` still calls `deriveInteractionType()` when key is null |
+| Category grouping | Use `category` column only | `audit-results-real.tsx` still calls `mapScenarioToCategory(title, scenario_id)` for some group headers |
+| Unclassified | Show explicit Unclassified bucket | Rows with `interaction_filter_key: null` must not be silently relabeled |
+| Config load failure | Error UI, no embedded key list | `interaction-scope-picker.tsx` loads from API; throws if not loaded |
+| Infrastructure hide | `show_infrastructure_issues` flag | `applyInfrastructureVisibility` uses scenario id registry |
+
+**Migration (P0):** Remove `deriveInteractionType` / `mapScenarioToCategory` from filter and grouping paths; read persisted fields exclusively. Unclassified rows stay visible in dedicated bucket — **no default to Page Load or Click**.
 
 ### Real-time usage example
 
@@ -1561,22 +1807,88 @@ Post-diagnosis **Auto Heal** uses a separate but parallel mapping registry — b
 
 ---
 
+---
+
+## Appendix C: Platform capability matrix
+
+Authoritative **current** support per seed filter key (`audit_interaction_filter_defaults.py`). Target: expose via `GET /api/diagnosis/capabilities` so UI disables unsupported keys per platform without hard-coded matrices.
+
+| Filter key | Launch | GTM | AEP Web SDK | Execution module |
+|------------|:------:|:---:|:-----------:|------------------|
+| `page_load` | ✅ | ✅ | ✅ | Infrastructure / detection |
+| `form` | ✅ | ✅ | ✅ | `form_tracking_engine.py` |
+| `scroll` | ✅ | ✅ | ✅ | Scroll depth in platform engine |
+| `cta` | ✅ | ✅ | ✅ | `cta_tracking_engine.py` |
+| `text_link` | ✅ | ✅ | ✅ | CTA engine (link_kind metadata) |
+| `hero_banner` | ✅ | ✅ | ✅ | CTA engine (placement metadata) |
+| `popup` | ✅ | ✅ | ✅ | CTA engine (interaction_kind metadata) |
+| `logo_home` | ✅ | ✅ | ✅ | CTA engine (logo_home_rule mapping) |
+| `hover` | ⚠️ | ⚠️ | ⚠️ | Full CTA engine only — no hover probe |
+| `click_phone` | ✅ | ✅ | ❌ | `interaction_probes` |
+| `click_whatsapp` | ✅ | ✅ | ❌ | `interaction_probes` |
+| `dropdown` | ✅ | ✅ | ❌ | `interaction_probes` |
+| `location` | ✅ | ✅ | ❌ | `interaction_probes` |
+| `click_to_top` | ✅ | ✅ | ❌ | `interaction_probes` |
+| `search` | ❌ | ❌ | ⚠️ | AEP `_try_internal_search` only |
+
+Legend: ✅ implemented · ⚠️ partial · ❌ not implemented
+
+When a user scopes an unsupported key for a platform, **target behavior:** audit start returns `supported_interaction_keys` and HTTP **422** or explicit per-key `NOT_IMPLEMENTED` scenarios — **not** silent skip.
+
+---
+
+## Appendix D: Backend file map
+
+| Module | Primary files |
+|--------|---------------|
+| 1 Project entry | `routers/base_routes.py` (`POST /api/projects`), `models.ProjectDB` |
+| 2 Smart Scan | `quick_analytics_scan_service.py`, `quick_scan_status_manager.py` |
+| 3 Platform detection | `launcher_detection_service.py`, `POST /api/audit/detect-launchers` |
+| 4 Configure wizard | `frontend/components/audit-depth-dialog.tsx`, `interaction-scope-picker.tsx` |
+| 5 Taxonomy | `audit_interaction_filter_service.py`, `audit_interaction_filter_mappings.py`, `audit_interaction_filter_defaults.py`, `routers/audit_interaction_filter_routes.py`, `repositories/audit_interaction_filter_repository.py` |
+| 6 Scope gating | `audit_interaction_scope.py` |
+| 7 Audit stage | `comprehensive_audit_service.py` (`create_comprehensive_audit`, URL crawl) |
+| 8 Orchestration | `comprehensive_audit_service.py` (`_process_url_batch`, `_persist_completed_url_live`) |
+| 8.1 Infrastructure | `advanced_analytics_audit_engine.py`, `aep_websdk_audit_engine.py`, `audit_infrastructure_scenarios.py`, `page404_tracking_engine.py` |
+| 8.2 Form | `form_tracking_engine.py` |
+| 8.3 CTA | `cta_tracking_engine.py`, `cta_placement.py` |
+| 8.4 Scroll | Scroll methods in platform engines |
+| 8.5 Search | `aep_websdk_audit_engine._try_internal_search` |
+| 8.6 Probes | `interaction_probes/*` |
+| 8.7 Launch | `advanced_analytics_audit_engine.py` (`audit_type=launch`) |
+| 8.8 GTM | `advanced_analytics_audit_engine.py` (`audit_type=gtm`) |
+| 8.9 AEP | `aep_websdk_audit_engine.py` |
+| 9 Persistence | `comprehensive_audit_service._persist_completed_url_live`, `models.AnalyticsPresenceScenarioDB` |
+| 9 Classification | `audit_interaction_taxonomy.py` (`apply_interaction_filter_key`) |
+| 10 Scoring | `audit_weighted_scoring.py`, engine `_calculate_weighted_score` methods |
+| 11 Real-time | `websocket_manager.py`, `websocket_routes.py`, `audit_logger.py` |
+| 13 Cancel | `ComprehensiveAuditService.cancel_audit`, `POST .../cancel` |
+| 14 Schedules | `audit_scheduler_service.py`, `models.AuditScheduleDB` |
+| 15 Export | `audit_excel_export.py` |
+| 16 Heal | `heal_interaction_mappings`, `adobe_heal_scenario_registry.py` |
+
+---
+
 ## Document review
 
-### Alignment with instance-agnostic goals
+### Alignment with instance-agnostic goals (code review 2026-06-22)
 
 | Area | Current state | Target state |
 |------|---------------|--------------|
-| Interaction taxonomy | DB-backed with admin CRUD | **Met** — Module 5 |
-| Scope validation | DB active keys | **Met** — Module 6 |
-| Scenario classification | Partial; resolver exists | **Emit `interaction_filter_key` on every row** |
-| Results filtering | Still uses legacy classifiers in some paths | **Read persisted fields only** — Module 12 |
-| Engine gate grouping | Partially hard-coded frozensets | **Move to DB** (`gate_group`, `execution_profile`) |
-| Detection signals | Partially in service code | **Shared detection catalog (DB)** — Modules 2, 3, 8.1 |
-| Scoring weights | Hard-coded in engine | **DB table** — Module 10 |
-| URL crawl exclusions | Some site-specific paths in code | **Per-instance crawl config table** — Module 7 |
-| Engine failure | Mock data path exists in legacy code | **Remove**; use explicit `failed_urls` — Module 0 |
-| Config load failure | Frontend may show empty picker | **Explicit error UI** — Module 4 |
+| Interaction taxonomy | DB-backed with admin CRUD + startup bootstrap | **Met** — Module 5 |
+| Scope validation | DB active keys → HTTP 422 on unknown | **Met** — Module 6 |
+| Scenario classification | DB resolver + `apply_interaction_filter_key` | **Partial** — emit on every row; some legacy paths omit key |
+| Results filtering | `interaction_filter_key` preferred | **Partial** — `deriveInteractionType()` still used when key null — Module 12 |
+| URL/category grouping | `category` persisted | **Partial** — `mapScenarioToCategory()` still used in results UI |
+| Engine gate grouping | DB `engine_gate` + hard-coded frozensets | **Partial** — move to DB `execution_profile` / `gate_group` |
+| Platform parity | Launch/GTM share engine; AEP separate | **Gap** — probes + search missing on some platforms — Appendix C |
+| Hover interaction | DB gate `hover_probe` | **Gap** — no probe; routes to CTA engine |
+| Detection signals | Partially in service code | **Target:** shared detection catalog (DB) — Modules 2, 3, 8.1 |
+| Scoring weights | Hard-coded in engines | **Target:** DB table — Module 10 |
+| Probe selectors | `probe_config.py` defaults | **Target:** DB `interaction_probe_selectors` per instance |
+| Engine failure | Explicit `failed_urls` in orchestrator | **Met** for orchestrator; legacy mock path noted in Module 0 |
+| Config load failure | Frontend throws if filters not loaded | **Met** — `audit-interaction-filter-config.ts` |
+| `supported_interaction_keys` API | Documented only | **Not implemented** — add to audit start response |
 
 ### Module independence checklist
 
@@ -1600,15 +1912,18 @@ Post-diagnosis **Auto Heal** uses a separate but parallel mapping registry — b
 | 15 Export | Yes | 9 |
 | 16 Heal | Adjacent | 5 bridge mappings |
 
-### Recommended implementation order
+### Recommended implementation order (post code review)
 
-1. **P0** — Persist `interaction_filter_key` + `category` on all scenario rows; results UI reads them exclusively.  
-2. **P0** — Remove mock/fallback audit data paths; explicit errors only.  
-3. **P1** — Extend filter key schema (`platforms`, `gate_group`, `scenario_id_patterns`); remove frozensets from `audit_interaction_scope.py`.  
-4. **P1** — Add `GET /api/diagnosis/capabilities` (platform × interaction matrix).  
-5. **P2** — Detection signal catalog shared by Smart Scan and infrastructure modules.  
-6. **P2** — Scoring weights in DB.  
-7. **P3** — Platform registry + interaction handler plugins for new engines without orchestrator edits.
+1. **P0** — Results UI: filter/group by `interaction_filter_key` + `category` only; remove `deriveInteractionType` / `mapScenarioToCategory` from active paths.  
+2. **P0** — Emit `interaction_filter_key` on every scenario row at source (engines + probes).  
+3. **P1** — DB columns: `execution_profile`, `gate_group`, `supported_platforms`; remove frozensets from `audit_interaction_scope.py`.  
+4. **P1** — `GET /api/diagnosis/capabilities` (Appendix C matrix from DB).  
+5. **P1** — Implement `hover_probe.py`; stop routing `hover` through full CTA engine.  
+6. **P1** — Internal search runner for Launch/GTM OR explicit `NOT_IMPLEMENTED` rows per platform.  
+7. **P1** — Wire `interaction_probes` into `AepWebSdkAuditEngine` with AEP beacon adapter.  
+8. **P2** — Detection signal catalog (Smart Scan + infrastructure shared).  
+9. **P2** — Scoring weights in DB.  
+10. **P3** — Interaction plugin registry (`InteractionPlugin` contract) for 50+ types without orchestrator edits.
 
 ### Acceptance criteria (instance-agnostic)
 
@@ -1619,8 +1934,12 @@ Post-diagnosis **Auto Heal** uses a separate but parallel mapping registry — b
 - [ ] Unknown scope keys rejected at audit start with HTTP 422.  
 - [ ] No frontend hard-coded list of 14/15 interaction keys.  
 - [ ] Multi-instance deployments can diverge in taxonomy without forked code.  
-- [ ] Real-time progress uses structured counters in log `data` JSON.
+- [ ] Platform capability matrix served from API (Appendix C).  
+- [ ] No `FULL_CTA_TRACKING_KEYS` / `INTERACTION_PROBE_KEYS` frozensets in application code.  
+- [ ] Hover uses dedicated probe — not full CTA engine.  
+- [ ] AEP audits support same probe keys as Launch/GTM (or API marks unsupported).  
+- [ ] Scoped `search` on Launch/GTM emits explicit outcome — not silent skip.
 
 ---
 
-*Last updated: 2026-06-21. Complements `docs/filter_implementation.md` with full Diagnose modular drill-down.*
+*Last updated: 2026-06-22 (code review against current backend + frontend). Complements `docs/filter_implementation.md` with full Diagnose modular drill-down.*

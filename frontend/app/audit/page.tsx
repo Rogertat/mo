@@ -74,6 +74,8 @@ export default function AuditPage() {
   const [showProjectDialog, setShowProjectDialog] = useState(false)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
   const [showUrlListDialog, setShowUrlListDialog] = useState(false)
+  const [urlListFromWizard, setUrlListFromWizard] = useState(false)
+  const [pendingWizardInfra, setPendingWizardInfra] = useState(true)
   const [reAuditUrls, setReAuditUrls] = useState<string[]>([])
   const [reAuditType, setReAuditType] = useState<AuditType>("adobe_launch")
   const [reAuditAllowedTypes, setReAuditAllowedTypes] = useState<AuditType[]>(["adobe_launch"])
@@ -707,13 +709,28 @@ export default function AuditPage() {
     auditType: string
     interactionScope: string[]
     showInfrastructureIssues: boolean
+    urls?: string[]
   }) => {
     if (!selectedProject) return
     setAuditDepth(payload.depth)
     setShowDepthDialog(false)
+    setDiagnosisInteractionScope(payload.interactionScope)
+
+    const auditType = payload.auditType as AuditType
+    setReAuditType(auditType)
+
+    if (payload.depth === "manual_entry" && payload.urls && payload.urls.length > 0) {
+      await doRunUrlListAudit(
+        payload.urls,
+        auditType,
+        "single",
+        payload.interactionScope,
+        payload.showInfrastructureIssues
+      )
+      return
+    }
 
     const cleanDepth = String(payload.depth).trim()
-    const auditType = payload.auditType as AuditType
 
     await doRunAudit(
       cleanDepth,
@@ -721,7 +738,6 @@ export default function AuditPage() {
       payload.interactionScope,
       payload.showInfrastructureIssues
     )
-    setDiagnosisInteractionScope(payload.interactionScope)
   }
 
   const handleLauncherConfirm = (auditType: AuditType) => {
@@ -928,17 +944,24 @@ export default function AuditPage() {
         allowedAuditTypes={reAuditAllowedTypes}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
+        baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || ""}
+        allowAnyDomain={canAuditAnySiteUser}
+        maxManualUrls={100}
       />
 
       <UrlListAuditDialog
         open={showUrlListDialog}
         onClose={() => {
           setShowUrlListDialog(false)
+          setUrlListFromWizard(false)
           setReAuditUrls([])
           setUrlListDialogContext("reaudit")
         }}
         onConfirm={(urls, selectedType, selectedDepth, interactionScope) => {
+          const fromWizard = urlListFromWizard
+          const wizardInfra = pendingWizardInfra
           setShowUrlListDialog(false)
+          setUrlListFromWizard(false)
           setUrlListDialogContext("reaudit")
           if (interactionScope?.length) {
             setDiagnosisInteractionScope(interactionScope)
@@ -947,22 +970,28 @@ export default function AuditPage() {
             urls,
             selectedType || reAuditType,
             selectedDepth || "single",
-            interactionScope
+            interactionScope,
+            fromWizard ? wizardInfra : true
           )
         }}
         baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || "https://example.com"}
         maxUrls={100}
         initialUrls={reAuditUrls}
         readOnlyList={reAuditUrls.length > 0}
-        auditTypeLabel={reAuditUrls.length > 0 ? getAuditTypeLabel(reAuditType) : undefined}
-        allowAuditTypeSelection={reAuditUrls.length > 0}
+        auditTypeLabel={
+          urlListFromWizard || reAuditUrls.length > 0 ? getAuditTypeLabel(reAuditType) : undefined
+        }
+        allowAuditTypeSelection={!urlListFromWizard && reAuditUrls.length > 0}
         defaultAuditType={reAuditType}
         allowedAuditTypes={reAuditAllowedTypes}
         listContext={urlListDialogContext}
+        manualEntryOnly={urlListFromWizard}
         allowAnyDomain={canAuditAnySiteUser}
         projectId={selectedProject?.id}
         interactionScope={diagnosisInteractionScope}
         onInteractionScopeChange={setDiagnosisInteractionScope}
+        hideInteractionPicker={urlListFromWizard}
+        dialogTitle={urlListFromWizard ? "Manual URL entry" : "URL List Audit"}
       />
 
       <LauncherChoiceDialog

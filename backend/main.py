@@ -53,41 +53,6 @@ try:
 except Exception as e:
     logger.warning(f"Could not apply compatibility patch: {e}")
 
-# Apply FastAPI KeyError $ref fix
-try:
-    import fastapi._compat.v2 as v2_compat
-    
-    # Store the original function
-    original_remap = v2_compat._remap_definitions_and_field_mappings
-    
-    def patched_remap_definitions_and_field_mappings(field_mapping, definitions):
-        """Patched version that handles missing $ref gracefully"""
-        try:
-            return original_remap(field_mapping, definitions)
-        except KeyError as e:
-            if "$ref" in str(e):
-                logger.warning(f"Handling missing $ref in schema: {e}")
-                # Filter out problematic schemas
-                filtered_definitions = {}
-                for key, value in definitions.items():
-                    if isinstance(value, dict) and "$ref" in value:
-                        filtered_definitions[key] = value
-                    elif isinstance(value, dict):
-                        # Create a safe schema without $ref
-                        safe_schema = {k: v for k, v in value.items() if k != "$ref"}
-                        if safe_schema:
-                            filtered_definitions[key] = safe_schema
-                return field_mapping, filtered_definitions
-            raise
-    
-    # Apply the patch
-    v2_compat._remap_definitions_and_field_mappings = patched_remap_definitions_and_field_mappings
-    
-except ImportError:
-    pass  # FastAPI v2 compatibility module not found
-except Exception as e:
-    logger.warning(f"Could not apply FastAPI patch: {e}")
-
 #!/usr/bin/env python3
 """
 Complete main.py with validation fix integration, comprehensive debugging, Linux command integration,
@@ -147,7 +112,7 @@ else:
     )
 
 try:
-    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes
+    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes
     routers_available = True
 except ImportError as e:
     print("Routers import failed: %s" % e)
@@ -508,7 +473,7 @@ def setup_novnc_python_fallback():
     
     try:
         # Start Xvfb
-        logger.info("�� Starting Xvfb...")
+        logger.info("Starting Xvfb...")
         xvfb_process = subprocess.Popen([
             "Xvfb", ":99", 
             "-screen", "0", "1366x768x24",
@@ -715,7 +680,7 @@ async def startup_scheduler_event():
 
 @app.on_event("shutdown")
 async def shutdown_scheduler_event():
-    """Stop server-side audit scheduler loop cleanly."""
+    """Stop server-side audit scheduler loop and quick scan browser pool cleanly."""
     try:
         stop_event = getattr(app.state, "audit_scheduler_stop_event", None)
         task = getattr(app.state, "audit_scheduler_task", None)
@@ -726,6 +691,13 @@ async def shutdown_scheduler_event():
         logger.info("Audit scheduler stopped successfully")
     except Exception as e:
         logger.warning(f"Audit scheduler shutdown warning: {e}")
+
+    try:
+        from services.quick_scan.browser_pool import browser_pool
+
+        await browser_pool.shutdown()
+    except Exception as e:
+        logger.warning(f"Quick scan browser pool shutdown warning: {e}")
 
 # ---------------------------------------------------------------------------
 # Minimal fallback routes (when DB/routers fail to import, e.g., missing sqlmodel)
@@ -884,6 +856,7 @@ else:
 # Include routers if available
 if routers_available:
     app.include_router(base_routes.router)
+    app.include_router(quick_scan_routes.router)
     app.include_router(mapping_routes.router)
     app.include_router(autotag_routes.router)
     app.include_router(heal_interaction_routes.router)
@@ -1448,7 +1421,7 @@ if __name__ == "__main__":
     logger.info( f"📊 Analytics Service: {analytics_status}")
     logger.info( f"⚙️ Admin Panel: {admin_status}")
     logger.info( f"🗄️ Database: {database_status}")
-    logger.info( f"�� Validation Fix: {' Active' if enhanced_features_available else '⚠️ Partial'}")
+    logger.info( f"Validation Fix: {' Active' if enhanced_features_available else 'Partial'}")
     logger.info( f"🧠 XRapper Analytics: {validation_status}")
     logger.info( f"🖥️ Display: {os.getenv('DISPLAY', 'not_set')}")
     logger.info( f"🌐 Server IP: {SERVER_IP}")

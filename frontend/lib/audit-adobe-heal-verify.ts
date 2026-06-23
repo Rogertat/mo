@@ -65,9 +65,10 @@ const FINISHED_AUDIT_STATUSES = new Set([
   "CANCELLED",
 ])
 
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
-}
+import {
+  HealVerificationAbortedError,
+  sleep,
+} from "@/lib/heal-verification-abort"
 
 export function isAuditRunFinished(status?: string | null): boolean {
   if (!status) return false
@@ -261,15 +262,19 @@ export function enrichHealVerificationWithImpact(
 
 async function waitForAuditComplete(
   sessionId: string,
-  maxWaitMs = 300_000
+  maxWaitMs = 300_000,
+  signal?: AbortSignal
 ): Promise<AnalyticsPresenceAudit> {
   const started = Date.now()
   while (Date.now() - started < maxWaitMs) {
+    if (signal?.aborted) {
+      throw new HealVerificationAbortedError()
+    }
     const audit = await AuditApiService.getAuditBySessionId(sessionId)
     if (isAuditRunFinished(audit.overall_status)) {
       return audit
     }
-    await sleep(3000)
+    await sleep(3000, signal)
   }
   throw new Error("Verification audit timed out waiting for completion.")
 }
@@ -286,6 +291,7 @@ export async function runAdobePostHealVerification(input: {
   healRows?: HealScenarioRow[]
   deployAllGoals?: boolean
   libraryBuildSkipped?: boolean
+  signal?: AbortSignal
 }): Promise<AdobeHealVerificationSummary> {
   const urls = urlsFromHealRowKeys(input.rowKeys)
   if (!urls.length || !input.projectId) {
@@ -295,6 +301,10 @@ export async function runAdobePostHealVerification(input: {
   const auditDepth = String(input.auditDepth || "single").trim() || "single"
   const primaryUrl =
     String(input.primaryUrl || urls[0] || "").trim() || urls[0]
+
+  if (input.signal?.aborted) {
+    throw new HealVerificationAbortedError()
+  }
 
   const start = await AuditApiService.runAnalyticsPresenceAudit({
     project_id: input.projectId,
@@ -311,7 +321,7 @@ export async function runAdobePostHealVerification(input: {
     throw new Error("Verification audit did not return a session id.")
   }
 
-  const completed = await waitForAuditComplete(sessionId)
+  const completed = await waitForAuditComplete(sessionId, 300_000, input.signal)
   const auditId = completed.id ?? start.audit_id
   if (!auditId) {
     throw new Error("Verification audit completed without an audit id.")
