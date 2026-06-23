@@ -24,6 +24,7 @@ from services.audit_interaction_scope import (
     full_cta_tracking_enabled,
     infrastructure_enabled,
     interaction_probes_enabled,
+    internal_search_enabled,
     scope_includes_key,
     scroll_depth_enabled,
 )
@@ -979,6 +980,14 @@ class AdvancedAnalyticsAuditEngine:
                 if probe_scenarios:
                     scenario_results.extend(probe_scenarios)
 
+                search_scenarios = (
+                    await self._run_internal_search_probe(url)
+                    if internal_search_enabled(scope_runner, audit_logger)
+                    else []
+                )
+                if search_scenarios:
+                    scenario_results.extend(search_scenarios)
+
                 # Check for cancellation after scroll depth analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
                     audit_logger.info("Audit cancelled after scroll depth analysis")
@@ -1197,6 +1206,12 @@ class AdvancedAnalyticsAuditEngine:
                 if interaction_probes_enabled(scope_runner, audit_logger)
                 else []
             )
+
+            search_scenarios = (
+                await self._run_internal_search_probe(url)
+                if internal_search_enabled(scope_runner, audit_logger)
+                else []
+            )
             
             # Check for cancellation after scroll depth analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1235,6 +1250,8 @@ class AdvancedAnalyticsAuditEngine:
                 scenario_results = filter_out_infrastructure_scenarios(scenario_results)
             if probe_scenarios:
                 scenario_results.extend(probe_scenarios)
+            if search_scenarios:
+                scenario_results.extend(search_scenarios)
 
             # ------------------------------------------------------------------
             # GA4 / GTM scenarios (based on captured GA4 hits)
@@ -5383,7 +5400,7 @@ class AdvancedAnalyticsAuditEngine:
         }
     
     async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
-        """Run P3 interaction probes (phone, WhatsApp, dropdown, location, click-to-top)."""
+        """Run P3 interaction probes (phone, WhatsApp, dropdown, location, click-to-top, hover)."""
         try:
             from services.audit_interaction_taxonomy import apply_interaction_filter_keys
             from services.interaction_probes.runner import run_interaction_probes
@@ -5393,11 +5410,33 @@ class AdvancedAnalyticsAuditEngine:
                 self.page,
                 audit_logger=self.audit_logger,
                 scope_runner=scope_runner,
+                audit_type=self.audit_type,
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"Interaction probes failed: {exc}")
             logger.warning("Interaction probes failed for %s: %s", url, exc)
+            return []
+
+    async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:
+        """Run internal site search probe for GTM and Launch audits."""
+        try:
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_probes.internal_search_probe import run_internal_search_probe
+
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            ga4_before = len(self.ga4_hits) if self.audit_type == "gtm" else 0
+            scenarios = await run_internal_search_probe(
+                self.page,
+                audit_logger=self.audit_logger,
+                audit_type=self.audit_type or "launch",
+                ga4_hits=self.ga4_hits if self.audit_type == "gtm" else None,
+                ga4_hits_before=ga4_before,
+            )
+            return apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"Internal search probe failed: {exc}")
+            logger.warning("Internal search probe failed for %s: %s", url, exc)
             return []
 
     async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict[str, Any]]:

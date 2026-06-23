@@ -112,7 +112,7 @@ else:
     )
 
 try:
-    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes
+    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes, diagnosis_routes
     routers_available = True
 except ImportError as e:
     print("Routers import failed: %s" % e)
@@ -772,12 +772,12 @@ ALLOWED_ORIGINS = [
     "http://localhost:3001",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
-    "https://autoanalyticsdev.xerago.com",
+    "https://truemeasuredev.xerago.com",
     "https://tagkpidev-api.xerago.com",
     "https://tagkpitest-api.xerago.com",
     "https://xelera-api.xerago.com",
-    "https://autoanalyticstest.xerago.com",
-    "https://autoanalyticsdemo.xerago.com",
+    "https://truemeasuretest.xerago.com",
+    "https://truemeasuredemo.xerago.com",
     "https://autoanalyticskotak.xerago.com",
     "https://autoanalytics.xerago.com",
 ]
@@ -861,6 +861,7 @@ if routers_available:
     app.include_router(autotag_routes.router)
     app.include_router(heal_interaction_routes.router)
     app.include_router(audit_interaction_filter_routes.router)
+    app.include_router(diagnosis_routes.router)
     logger.info(" Base routers included successfully")
     _agent_dbg(
         "H3",

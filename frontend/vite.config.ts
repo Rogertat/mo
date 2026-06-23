@@ -13,9 +13,9 @@ export default defineConfig({
     port: 3000,
     strictPort: true,
     allowedHosts: [
-      "autoanalyticsdev.xerago.com",
-      "autoanalyticstest.xerago.com",
-      "autoanalyticsdemo.xerago.com",
+      "truemeasuredev.xerago.com",
+      "truemeasuretest.xerago.com",
+      "truemeasuredemo.xerago.com",
     ],
   },
 })

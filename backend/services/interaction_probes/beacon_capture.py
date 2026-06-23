@@ -9,6 +9,7 @@ from urllib.parse import urlparse
 
 GA4_HOST_SUFFIXES = ("google-analytics.com", "g.doubleclick.net", "google.com")
 GA4_PATHS = ("/collect", "/g/collect", "/mp/collect")
+AEP_TRACKING_PATH_MARKERS = ("/interact", "/ee/", "/ee")
 
 
 def is_tracking_request(url: str) -> bool:
@@ -18,6 +19,8 @@ def is_tracking_request(url: str) -> bool:
         parsed = urlparse(url)
         host = (parsed.hostname or "").lower()
         path = parsed.path or ""
+        if any(marker in path for marker in AEP_TRACKING_PATH_MARKERS):
+            return True
         if any(host.endswith(suffix) for suffix in GA4_HOST_SUFFIXES):
             if any(path.endswith(path_suffix) or path == path_suffix for path_suffix in GA4_PATHS):
                 return True

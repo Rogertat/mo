@@ -29,7 +29,7 @@ _DEFAULT_SMTP_USERNAME = "xeragotruemeasure@xerago.com"
 _DEFAULT_SMTP_PASSWORD = "Xmail$531"
 _DEFAULT_FROM_EMAIL = "xeragotruemeasure@xerago.com"
 _DEFAULT_FROM_NAME = "TrueMeasure Team"
-_DEFAULT_APPLICATION_URL = "https://autoanalyticsdemo.xerago.com"
+_DEFAULT_APPLICATION_URL = "https://truemeasuredemo.xerago.com"
 
 
 def env_aep_sandbox_name() -> str:

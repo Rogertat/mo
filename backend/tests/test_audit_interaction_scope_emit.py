@@ -14,10 +14,26 @@ from services.audit_interaction_scope import (
 
 def _sample_scenarios():
     return [
-        {"scenario_id": "adobe_analytics_beacons", "status": "FAIL"},
-        {"scenario_id": "page404_error_tagging", "status": "FAIL"},
-        {"scenario_id": "button_click_tracking", "status": "WARN"},
-        {"scenario_id": "scroll_depth_tracking", "status": "WARN"},
+        {
+            "scenario_id": "adobe_analytics_beacons",
+            "status": "FAIL",
+            "interaction_filter_key": "page_load",
+        },
+        {
+            "scenario_id": "page404_error_tagging",
+            "status": "FAIL",
+            "interaction_filter_key": "page_load",
+        },
+        {
+            "scenario_id": "button_click_tracking",
+            "status": "WARN",
+            "interaction_filter_key": "cta",
+        },
+        {
+            "scenario_id": "scroll_depth_tracking",
+            "status": "WARN",
+            "interaction_filter_key": "scroll",
+        },
     ]
 
 
@@ -61,6 +77,17 @@ def test_no_runner_keeps_all_rows():
     assert len(filtered) == 4
 
 
+def test_unclassified_rows_are_kept_when_scoped():
+    runner = InteractionScopeRunner(interaction_scope=["cta"])
+    scenarios = [
+        {"scenario_id": "unknown_scenario", "status": "WARN"},
+        {"scenario_id": "button_click_tracking", "status": "WARN", "interaction_filter_key": "cta"},
+    ]
+    filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
+    ids = {s["scenario_id"] for s in filtered}
+    assert ids == {"unknown_scenario", "button_click_tracking"}
+
+
 def test_gtm_and_aep_scenario_ids_are_classified():
     assert is_click_tracking_scenario_id("gtm_cta_tracking")
     assert is_click_tracking_scenario_id("aep_click_tracking_classified")
@@ -73,11 +100,31 @@ def test_gtm_and_aep_scenario_ids_are_classified():
 def test_page_load_only_drops_gtm_and_aep_interaction_rows():
     runner = InteractionScopeRunner(interaction_scope=["page_load"])
     scenarios = [
-        {"scenario_id": "adobe_analytics_beacons", "status": "PASS"},
-        {"scenario_id": "gtm_cta_tracking", "status": "FAIL"},
-        {"scenario_id": "aep_click_tracking_classified", "status": "FAIL"},
-        {"scenario_id": "aep_scroll_depth", "status": "WARN"},
-        {"scenario_id": "page404_error_tagging", "status": "FAIL"},
+        {
+            "scenario_id": "adobe_analytics_beacons",
+            "status": "PASS",
+            "interaction_filter_key": "page_load",
+        },
+        {
+            "scenario_id": "gtm_cta_tracking",
+            "status": "FAIL",
+            "interaction_filter_key": "cta",
+        },
+        {
+            "scenario_id": "aep_click_tracking_classified",
+            "status": "FAIL",
+            "interaction_filter_key": "cta",
+        },
+        {
+            "scenario_id": "aep_scroll_depth",
+            "status": "WARN",
+            "interaction_filter_key": "scroll",
+        },
+        {
+            "scenario_id": "page404_error_tagging",
+            "status": "FAIL",
+            "interaction_filter_key": "page_load",
+        },
     ]
     filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
     ids = {s["scenario_id"] for s in filtered}

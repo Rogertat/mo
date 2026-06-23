@@ -8,12 +8,14 @@ from typing import Any, Dict, List, Optional, Set
 from services.audit_interaction_scope import (
     GATE_CLICK_TO_TOP_PROBE,
     GATE_DROPDOWN_PROBE,
+    GATE_HOVER_PROBE,
     GATE_LOCATION_PROBE,
     InteractionScopeRunner,
     gate_enabled,
 )
 from services.interaction_probes.click_to_top_probe import run_click_to_top_probe
 from services.interaction_probes.dropdown_probe import run_dropdown_probe
+from services.interaction_probes.hover_probe import run_hover_probe
 from services.interaction_probes.location_probe import run_location_probe
 from services.interaction_probes.phone_whatsapp_probe import run_phone_whatsapp_probes
 
@@ -46,6 +48,7 @@ async def run_interaction_probes(
     audit_logger=None,
     scope_runner: Optional[InteractionScopeRunner] = None,
     project_config: Optional[Dict[str, Any]] = None,
+    audit_type: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
@@ -110,5 +113,19 @@ async def run_interaction_probes(
             logger.warning("Click-to-top probe failed: %s", exc)
             if audit_logger:
                 audit_logger.warning(f"Click-to-top probe failed: {exc}")
+
+    if gate_enabled(scope_runner, GATE_HOVER_PROBE, audit_logger):
+        try:
+            scenarios.extend(
+                await run_hover_probe(
+                    page,
+                    audit_logger=audit_logger,
+                    audit_type=audit_type,
+                )
+            )
+        except Exception as exc:
+            logger.warning("Hover probe failed: %s", exc)
+            if audit_logger:
+                audit_logger.warning(f"Hover probe failed: {exc}")
 
     return scenarios

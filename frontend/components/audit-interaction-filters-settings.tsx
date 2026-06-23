@@ -37,6 +37,10 @@ function payloadToState(payload: AuditInteractionFiltersApiPayload): AuditIntera
       label: String(item.label || item.key || ""),
       description: item.description ?? null,
       engine_gate: item.engine_gate ?? null,
+      taxonomy_category_key: item.taxonomy_category_key ?? null,
+      taxonomy_category_label: item.taxonomy_category_label ?? null,
+      taxonomy_category_sort_order: Number(item.taxonomy_category_sort_order || 0),
+      execution_profile: item.execution_profile ?? null,
       is_active: item.is_active !== false,
       sort_order: Number(item.sort_order || 0),
       heal_issue_types: item.heal_issue_types || [],
@@ -120,7 +124,7 @@ export function AuditInteractionFiltersSettings() {
           <div>
             <h2 className="text-lg font-semibold text-gray-900">Interaction filter registry</h2>
             <p className="text-sm text-gray-600">
-              Manage the 14 interaction filter keys used by results scope and heal routing.
+              Manage interaction filter keys with taxonomy categories for scope and heal routing.
             </p>
           </div>
         </div>
@@ -159,6 +163,44 @@ export function AuditInteractionFiltersSettings() {
                 value={item.engine_gate || ""}
                 className="mt-1"
                 onChange={(e) => updateKey(index, { engine_gate: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label className="text-xs text-gray-600">Category key</Label>
+              <Input
+                value={item.taxonomy_category_key || ""}
+                className="mt-1"
+                onChange={(e) => updateKey(index, { taxonomy_category_key: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label className="text-xs text-gray-600">Category label</Label>
+              <Input
+                value={item.taxonomy_category_label || ""}
+                className="mt-1"
+                onChange={(e) => updateKey(index, { taxonomy_category_label: e.target.value })}
+              />
+            </div>
+            <div>
+              <Label className="text-xs text-gray-600">Category sort order</Label>
+              <Input
+                type="number"
+                value={item.taxonomy_category_sort_order ?? 0}
+                className="mt-1"
+                onChange={(e) =>
+                  updateKey(index, {
+                    taxonomy_category_sort_order: Number(e.target.value || 0),
+                  })
+                }
+              />
+            </div>
+            <div>
+              <Label className="text-xs text-gray-600">Execution profile</Label>
+              <Input
+                value={item.execution_profile || ""}
+                placeholder="light | medium | heavy"
+                className="mt-1"
+                onChange={(e) => updateKey(index, { execution_profile: e.target.value })}
               />
             </div>
             <div className="md:col-span-2">

@@ -4543,7 +4543,21 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     # groups duplicate IDs (one row per URL in multi-URL AEP) and breaks URL mapping.
     statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.id)
     scenarios = db.exec(statement).all()
-    
+
+    from services.audit_interaction_filter_service import get_audit_interaction_filters
+
+    filters = get_audit_interaction_filters(db)
+    for scenario in scenarios:
+        if scenario.interaction_filter_key:
+            continue
+        element_metadata = scenario.element_metadata if isinstance(scenario.element_metadata, dict) else {}
+        resolved = filters.resolve_filter_key(
+            scenario_id=str(scenario.scenario_id or ""),
+            element_metadata=element_metadata,
+        )
+        if resolved:
+            scenario.interaction_filter_key = resolved
+
     return scenarios
 
 

@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
+from services.interaction_probes.internal_search_probe import try_internal_search as _try_internal_search
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn, a[href]"
@@ -284,38 +285,6 @@ async def _try_click_interactions(page: Page) -> None:
         return
 
 
-async def _try_internal_search(page: Page) -> bool:
-    """
-    Best-effort internal search trigger:
-    - find a search input
-    - type a query
-    - press Enter
-    Returns True if interaction was attempted.
-    """
-    selectors = [
-        "input[type='search']",
-        "input[placeholder*='search' i]",
-        "input[name*='search' i]",
-        "input[id*='search' i]",
-        "[role='search'] input",
-    ]
-    for sel in selectors:
-        try:
-            loc = page.locator(sel).first
-            if not await loc.is_visible(timeout=1000):
-                continue
-            await loc.scroll_into_view_if_needed(timeout=2000)
-            await loc.click(timeout=1000)
-            await loc.fill("test", timeout=2000)
-            await asyncio.sleep(0.3)
-            await loc.press("Enter", timeout=2000)
-            await asyncio.sleep(2)
-            return True
-        except Exception:
-            continue
-    return False
-
-
 def _has_running_event_loop() -> bool:
     """Check if there is a running event loop in the current context."""
     try:
@@ -392,6 +361,7 @@ class AepWebSdkAuditEngine:
                 form_tracking_enabled,
                 full_cta_tracking_enabled,
                 infrastructure_enabled,
+                interaction_probes_enabled,
                 scroll_depth_enabled,
             )
             from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
@@ -412,6 +382,12 @@ class AepWebSdkAuditEngine:
                 await self._run_scroll_depth_analysis(url)
                 if scroll_depth_enabled(scope_runner, audit_logger)
                 else None
+            )
+
+            probe_scenarios = (
+                await self._run_interaction_probes(url)
+                if interaction_probes_enabled(scope_runner, audit_logger)
+                else []
             )
 
             page404_results = None
@@ -443,6 +419,9 @@ class AepWebSdkAuditEngine:
 
             if page404_results:
                 scenario_results.append(page404_results)
+
+            if probe_scenarios:
+                scenario_results.extend(probe_scenarios)
 
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
@@ -1270,6 +1249,25 @@ class AepWebSdkAuditEngine:
         except Exception as e:
             self.audit_logger.error(f"Scroll depth analysis failed: {e}")
             return None
+
+    async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
+        """Run lightweight interaction probes (phone, dropdown, hover, etc.) for AEP audits."""
+        try:
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_probes.runner import run_interaction_probes
+
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            scenarios = await run_interaction_probes(
+                self.page,
+                audit_logger=self.audit_logger,
+                scope_runner=scope_runner,
+                audit_type="aep_websdk",
+            )
+            return apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"AEP interaction probes failed: {exc}")
+            logger.warning("AEP interaction probes failed for %s: %s", url, exc)
+            return []
 
     async def _run_404_tracking_analysis(self, base_url: str) -> Optional[Dict]:
         """Run 404 tracking analysis (already has Web SDK detection)."""

@@ -78,6 +78,7 @@ import {
   ensureHealInteractionMappingsLoaded,
 } from "@/lib/audit-heal-scenario-registry"
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
+import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
 import {
   getGtmAuditImpact,
@@ -405,6 +406,43 @@ const getCategoryImpact = (
   return CATEGORY_IMPACT[category] || DEFAULT_IMPACT;
 };
 
+type ScenarioIterationRow = {
+  scenario_id?: string
+  scenario_title?: string
+  status: string
+  source_url?: string
+  details?: string
+  ui_details?: string
+  evidence?: string[]
+  recommendation?: string
+  interaction_filter_key?: string | null
+  category?: string
+  element_metadata?: Record<string, unknown>
+}
+
+function scenarioToIterationRow(
+  scenario: AnalyticsPresenceScenario,
+  overrides: Partial<ScenarioIterationRow> = {}
+): ScenarioIterationRow {
+  return {
+    scenario_id: scenario.scenario_id,
+    scenario_title: scenario.scenario_title,
+    status: scenario.status,
+    source_url: scenario.source_url,
+    details: scenario.details,
+    ui_details: scenario.ui_details,
+    evidence: Array.isArray(scenario.evidence) ? scenario.evidence : [],
+    recommendation: scenario.recommendation,
+    interaction_filter_key: scenario.interaction_filter_key ?? null,
+    category: scenario.category,
+    element_metadata:
+      scenario.element_metadata && typeof scenario.element_metadata === "object"
+        ? scenario.element_metadata
+        : undefined,
+    ...overrides,
+  }
+}
+
 type JohariFilter = "all" | "open" | "blind" | "hiddenUnknown" | "orphan"
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
@@ -619,6 +657,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const [scenarioPageByUrl, setScenarioPageByUrl] = useState<Record<string, number>>({})
   const [hasMultipleAudits, setHasMultipleAudits] = useState<boolean>(false)
   const [isDownloadingReport, setIsDownloadingReport] = useState(false)
+  const [interactionFiltersReady, setInteractionFiltersReady] = useState(false)
+
+  useEffect(() => {
+    void ensureAuditInteractionFiltersLoaded()
+      .then(() => setInteractionFiltersReady(true))
+      .catch((error) => {
+        console.warn("Failed to load interaction filter labels for results", error)
+      })
+  }, [])
 
   const resolvedAuditType = React.useMemo(
     () =>
@@ -1795,16 +1842,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     (scenariosForDisplay || []).forEach((s) => {
       const cat = mapScenarioToCategory(s.scenario_title || '', s.scenario_id || '');
       if (!byCategory[cat]) byCategory[cat] = { iterations: [] };
-      byCategory[cat].iterations.push({
-        scenario_id: s.scenario_id,
-        scenario_title: s.scenario_title,
-        status: s.status,
-        source_url: (s as any).source_url,
-        details: s.details,
-        ui_details: (s as any).ui_details,
-        evidence: Array.isArray(s.evidence) ? s.evidence : [],
-        recommendation: s.recommendation,
-      });
+      byCategory[cat].iterations.push(scenarioToIterationRow(s, {
+        source_url: (s as AnalyticsPresenceScenario).source_url,
+      }));
     });
 
     const statusPriority: Record<string, number> = { ORPHAN: 4, FAIL: 3, WARN: 2, PASS: 1 };
@@ -1931,16 +1971,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
       lines.forEach((line, idx) => {
         const text = line.replace(/^•\s*Interaction:\s*/i, '').trim();
-        byCat[cat].iterations.push({
-          scenario_id: `${s.scenario_id || cat}_iter_${idx + 1}`,
-          scenario_title: s.scenario_title,
-          status: s.status,
-          source_url: urlForScenario,
-          details: text,
-          ui_details: text,
-          evidence: Array.isArray(s.evidence) ? s.evidence : [],
-          recommendation: s.recommendation,
-        });
+        byCat[cat].iterations.push(
+          scenarioToIterationRow(s, {
+            scenario_id: `${s.scenario_id || cat}_iter_${idx + 1}`,
+            source_url: urlForScenario,
+            details: text,
+            ui_details: text,
+          })
+        );
       });
 
       return true;
@@ -2008,16 +2046,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         }
 
         // Default: push scenario as-is
-        byCat[cat].iterations.push({
-          scenario_id: s.scenario_id,
-          scenario_title: s.scenario_title,
-          status: s.status,
-          source_url: urlForScenario,
-          details: s.details,
-          ui_details: (s as any).ui_details,
-          evidence: Array.isArray(s.evidence) ? s.evidence : [],
-          recommendation: s.recommendation,
-        });
+        byCat[cat].iterations.push(
+          scenarioToIterationRow(s, {
+            source_url: urlForScenario,
+          })
+        );
       });
 
       const categories = Object.entries(byCat).map(([category, data]) => {
@@ -4550,6 +4583,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                               healRecords,
                               url
                             )
+                            void interactionFiltersReady
 
                             const currentPage = Math.max(1, scenarioPageByUrl[ug.url] || 1)
                             const totalPages = Math.max(1, Math.ceil(allRows.length / ISSUE_LIST_SCENARIO_PAGE_SIZE))
@@ -4627,6 +4661,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   evidence: row.evidence,
                                   recommendation: row.recommendation,
                                   source_url: ug.url,
+                                  interaction_filter_key: row.interactionFilterKey ?? undefined,
                                 },
                                 ug.url,
                                 goalMetrics,
@@ -4640,7 +4675,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                 >
                                   <td className="px-2 py-3 align-top">
                                     <div className="text-[0.65rem] font-medium text-gray-800 whitespace-nowrap">
-                                      {enriched.interactionType}
+                                      {row.interactionType}
                                     </div>
                                   </td>
                                   <td className="px-2 py-3 align-top">
@@ -4648,7 +4683,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       <Tooltip>
                                         <TooltipTrigger asChild>
                                           <div className="text-[0.65rem] font-semibold text-gray-900 cursor-help break-words max-w-[100px]">
-                                            {enriched.interaction}
+                                            {row.interaction}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xs p-2 text-xs bg-gray-900 text-white z-50">
@@ -4666,13 +4701,13 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           <div
                                             className={`text-[0.65rem] text-gray-700 line-clamp-3 cursor-help break-words ${
                                               /^(not applicable|-)$/i.test(
-                                                String(enriched.metadata || "").trim()
+                                                String(row.metadata || "").trim()
                                               )
                                                 ? "text-center"
                                                 : ""
                                             }`}
                                           >
-                                            {enriched.metadata}
+                                            {row.metadata}
                                           </div>
                                         </TooltipTrigger>
                                         <TooltipContent side="top" className="max-w-xl p-3 text-sm bg-gray-900 text-white z-50">
@@ -4683,7 +4718,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   </td>
                                   <td className="px-2 py-3 align-top">
                                     <span className={`${statusClass} text-[0.65rem] font-semibold whitespace-nowrap`}>
-                                      {enriched.issueType}
+                                      {row.issueTypeLabel}
                                     </span>
                                   </td>
                                   <td className="px-4 py-3 align-top">

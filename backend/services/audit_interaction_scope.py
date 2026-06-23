@@ -29,20 +29,56 @@ ALL_INTERACTION_GATES = {
     GATE_CLICK_TO_TOP_PROBE,
 }
 
-# Filter keys that trigger the heavy full-page CTA click engine (not phone/WhatsApp probes).
+# Filter keys that trigger the full-page CTA click engine (execution_profile=heavy).
+# Kept as a thin alias for tests; runtime uses _heavy_cta_scope_keys() from DB.
 FULL_CTA_TRACKING_KEYS = frozenset(
-    {"cta", "text_link", "hero_banner", "popup", "logo_home", "hover"}
+    {"cta", "text_link", "hero_banner", "popup", "logo_home"}
 )
 
-# Filter keys handled by interaction_probes (lightweight targeted checks).
+# Filter keys handled by interaction_probes (execution_profile=light probe gates).
+# Kept as a thin alias for tests; runtime uses _probe_scope_keys() from DB.
 INTERACTION_PROBE_KEYS = frozenset(
-    {"click_phone", "click_whatsapp", "dropdown", "location", "click_to_top"}
+    {"click_phone", "click_whatsapp", "dropdown", "location", "click_to_top", "hover"}
 )
 
 KEY_PAGE_LOAD = "page_load"
 KEY_FORM = "form"
 KEY_SCROLL = "scroll"
 KEY_SEARCH = "search"
+
+_PROBE_ENGINE_GATES = {
+    GATE_DROPDOWN_PROBE,
+    GATE_LOCATION_PROBE,
+    GATE_CLICK_TO_TOP_PROBE,
+    GATE_HOVER_PROBE,
+}
+
+
+def _heavy_cta_scope_keys(session=None) -> frozenset[str]:
+    filters = get_audit_interaction_filters(session)
+    heavy = frozenset(
+        item.key
+        for item in filters.filter_keys
+        if item.is_active and (item.execution_profile or "").strip() == "heavy"
+    )
+    return heavy or FULL_CTA_TRACKING_KEYS
+
+
+def _probe_scope_keys(session=None) -> frozenset[str]:
+    filters = get_audit_interaction_filters(session)
+    probe_keys = frozenset(
+        item.key
+        for item in filters.filter_keys
+        if item.is_active
+        and (
+            (item.engine_gate or "").strip() in _PROBE_ENGINE_GATES
+            or (
+                (item.execution_profile or "").strip() == "light"
+                and (item.engine_gate or "").strip() == GATE_CTA_TRACKING
+            )
+        )
+    )
+    return probe_keys or INTERACTION_PROBE_KEYS
 
 
 def scope_includes_key(
@@ -188,16 +224,17 @@ def full_cta_tracking_enabled(
     audit_logger=None,
 ) -> bool:
     """Return True when the full CTA click engine should run (not phone/WhatsApp probes alone)."""
+    heavy_keys = _heavy_cta_scope_keys()
     if not runner or not runner.is_scoped:
         return gate_enabled(runner, GATE_CTA_TRACKING, audit_logger)
-    if scope_includes_any_key(runner, FULL_CTA_TRACKING_KEYS):
+    if scope_includes_any_key(runner, heavy_keys):
         runner.record_run(GATE_CTA_TRACKING)
         return True
     runner.record_skip(GATE_CTA_TRACKING)
     if audit_logger is not None:
         audit_logger.info(
             "Skipping full CTA tracking engine "
-            f"(none of {sorted(FULL_CTA_TRACKING_KEYS)} in interaction_scope)"
+            f"(none of {sorted(heavy_keys)} in interaction_scope)"
         )
     return False
 
@@ -258,9 +295,10 @@ def interaction_probes_enabled(
     audit_logger=None,
 ) -> bool:
     """Return True when any targeted interaction probe should run."""
+    probe_keys = _probe_scope_keys()
     if not runner or not runner.is_scoped:
         return True
-    matched = set(runner.interaction_scope or []).intersection(INTERACTION_PROBE_KEYS)
+    matched = set(runner.interaction_scope or []).intersection(probe_keys)
     if matched:
         for probe_key in sorted(matched):
             gate = {
@@ -269,6 +307,7 @@ def interaction_probes_enabled(
                 "dropdown": GATE_DROPDOWN_PROBE,
                 "location": GATE_LOCATION_PROBE,
                 "click_to_top": GATE_CLICK_TO_TOP_PROBE,
+                "hover": GATE_HOVER_PROBE,
             }.get(probe_key)
             if gate:
                 runner.record_run(gate)
@@ -276,7 +315,7 @@ def interaction_probes_enabled(
     if audit_logger is not None:
         audit_logger.info(
             "Skipping interaction probes "
-            f"(none of {sorted(INTERACTION_PROBE_KEYS)} in interaction_scope)"
+            f"(none of {sorted(probe_keys)} in interaction_scope)"
         )
     return False
 
@@ -350,7 +389,7 @@ def should_emit_click_tracking_scenario(
     """Return True when click/CTA summary scenarios should appear in audit output."""
     if not runner or not runner.is_scoped:
         return True
-    return scope_includes_any_key(runner, FULL_CTA_TRACKING_KEYS)
+    return scope_includes_any_key(runner, _heavy_cta_scope_keys())
 
 
 def should_emit_scroll_tracking_scenario(
@@ -366,21 +405,17 @@ def filter_out_of_scope_interaction_scenarios(
     scenarios: Sequence[Dict[str, Any]],
     runner: Optional[InteractionScopeRunner],
 ) -> List[Dict[str, Any]]:
-    """Drop click/scroll scenario rows when those interactions are not in scope."""
+    """Drop scenario rows whose interaction_filter_key is not in the current scope."""
     if not runner or not runner.is_scoped:
         return list(scenarios)
 
-    emit_click = should_emit_click_tracking_scenario(runner)
-    emit_scroll = should_emit_scroll_tracking_scenario(runner)
-    if emit_click and emit_scroll:
-        return list(scenarios)
-
+    allowed = set(runner.interaction_scope or [])
     filtered: List[Dict[str, Any]] = []
     for scenario in scenarios:
-        scenario_id = str(scenario.get("scenario_id") or "")
-        if not emit_click and is_click_tracking_scenario_id(scenario_id):
+        key = str(scenario.get("interaction_filter_key") or "").strip()
+        if not key:
+            filtered.append(scenario)
             continue
-        if not emit_scroll and is_scroll_tracking_scenario_id(scenario_id):
-            continue
-        filtered.append(scenario)
+        if key in allowed:
+            filtered.append(scenario)
     return filtered

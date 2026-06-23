@@ -12,6 +12,7 @@ import {
   findMatchingGoalMetric,
   type GoalMetricSpec,
 } from "../../lib/audit-interaction-utils"
+import { setAuditInteractionFilters } from "../../lib/audit-interaction-filter-config"
 import { setHealInteractionMappings } from "../../lib/heal-interaction-config"
 import { defaultHealInteractionMappingsForTests } from "../fixtures/heal-interaction-config.fixture"
 
@@ -87,7 +88,7 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Mistracked"
     )
-    expect(enriched.interactionType).toBe("Scroll")
+    expect(enriched.interactionType).toBe("Unclassified")
     expect(enriched.interaction).toBe("Scroll Depth Tracking")
     expect(enriched.metadata).toBe("Not Applicable")
     expect(enriched.technicalFix).toContain("dataLayer.push")
@@ -286,12 +287,117 @@ describe("audit-interaction-utils", () => {
     expect(md).toContain("Talk to Us")
   })
 
-  it("enriches audit row with interaction columns", () => {
+  it("shows Unclassified when interaction_filter_key is null", () => {
     const enriched = enrichAuditRow(
       {
         scenario_id: "gtm_cta_tracking_missing",
         category: "Interaction Tracking Audit",
         status: "FAIL",
+        interaction_filter_key: null,
+      },
+      "https://example.com/",
+      [],
+      "gtm",
+      "Dark Data"
+    )
+    expect(enriched.interactionType).toBe("Unclassified")
+  })
+
+  it("resolves interaction type from scenario_id mapping when filter key is absent", () => {
+    setAuditInteractionFilters({
+      filterKeys: [
+        {
+          key: "scroll",
+          label: "Scroll Depth",
+          is_active: true,
+          sort_order: 0,
+        },
+      ],
+      scenarioFilterKey: { scroll_depth_tracking: "scroll" },
+      scenarioFilterKeyPrefix: {},
+      linkKindFilterKey: {},
+      placementFilterKey: {},
+      interactionKindFilterKey: {},
+      logoHomeRule: {},
+      defaultClickFilterKey: null,
+      filterKeyToIssueTypes: {},
+    })
+
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "scroll_depth_tracking",
+        category: "Form & Engagement Tracking Audit",
+        status: "WARN",
+      },
+      "https://example.com/page",
+      [],
+      "gtm",
+      "Mistracked"
+    )
+    expect(enriched.interactionType).toBe("Scroll Depth")
+  })
+
+  it("uses filter key label when interaction_filter_key is set", () => {
+    setAuditInteractionFilters({
+      filterKeys: [
+        {
+          key: "scroll",
+          label: "Scroll Depth",
+          is_active: true,
+          sort_order: 0,
+        },
+      ],
+      scenarioFilterKey: {},
+      scenarioFilterKeyPrefix: {},
+      linkKindFilterKey: {},
+      placementFilterKey: {},
+      interactionKindFilterKey: {},
+      logoHomeRule: {},
+      defaultClickFilterKey: null,
+      filterKeyToIssueTypes: {},
+    })
+
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "scroll_depth_tracking",
+        category: "Form & Engagement Tracking Audit",
+        status: "WARN",
+        interaction_filter_key: "scroll",
+      },
+      "https://example.com/page",
+      [],
+      "gtm",
+      "Mistracked"
+    )
+    expect(enriched.interactionType).toBe("Scroll Depth")
+  })
+
+  it("enriches audit row with interaction columns", () => {
+    setAuditInteractionFilters({
+      filterKeys: [
+        {
+          key: "cta",
+          label: "CTA Click",
+          is_active: true,
+          sort_order: 0,
+        },
+      ],
+      scenarioFilterKey: {},
+      scenarioFilterKeyPrefix: {},
+      linkKindFilterKey: {},
+      placementFilterKey: {},
+      interactionKindFilterKey: {},
+      logoHomeRule: {},
+      defaultClickFilterKey: null,
+      filterKeyToIssueTypes: {},
+    })
+
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "gtm_cta_tracking_missing",
+        category: "Interaction Tracking Audit",
+        status: "FAIL",
+        interaction_filter_key: "cta",
         details: 'CTA "Get Started" was clicked but no GA4 collect hit was detected',
         evidence: ['Button: <a> "Talk to Us" pos=(0,0) [section="Grow with Confidence"]'],
       },
@@ -300,7 +406,7 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
-    expect(enriched.interactionType).toBe("Click")
+    expect(enriched.interactionType).toBe("CTA Click")
     expect(enriched.interaction).toBe("Get Started")
     expect(enriched.issueType).toBe("Dark Data")
     expect(enriched.metadata).toContain("Get Started")
