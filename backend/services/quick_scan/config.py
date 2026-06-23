@@ -45,5 +45,14 @@ QUICK_SCAN_BROWSER_POOL = os.getenv("QUICK_SCAN_BROWSER_POOL", "true").lower() i
 QUICK_SCAN_CACHE_ENABLED = os.getenv("QUICK_SCAN_CACHE_ENABLED", "true").lower() in ("true", "1", "yes")
 QUICK_SCAN_CACHE_TTL_S = int(os.getenv("QUICK_SCAN_CACHE_TTL_S", "600"))
 
+# Stealth evasions (Phase 2) — reuse audit browser stealth helpers
+QUICK_SCAN_STEALTH = os.getenv("QUICK_SCAN_STEALTH", "true").lower() in ("true", "1", "yes")
+
+# Concurrency limit (Phase 2) — cap parallel Playwright scans
+QUICK_SCAN_MAX_CONCURRENT = max(1, int(os.getenv("QUICK_SCAN_MAX_CONCURRENT", "3")))
+
+# Structured PERF logging (Phase 2)
+QUICK_SCAN_PERF_LOGGING = os.getenv("QUICK_SCAN_PERF_LOGGING", "true").lower() in ("true", "1", "yes")
+
 # AEP Web SDK path fragments
 AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]

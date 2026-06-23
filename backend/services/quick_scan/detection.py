@@ -28,7 +28,24 @@ JS_OBJECTS_EVAL = """
     sVersion: window.s && window.s.version ? window.s.version : null,
     satelliteVersion: window._satellite && window._satellite.buildInfo
         ? window._satellite.buildInfo.buildDate : null,
-    dataLayerLength: window.dataLayer ? window.dataLayer.length : 0
+    dataLayerLength: window.dataLayer ? window.dataLayer.length : 0,
+    launchRsid: (() => {
+        try {
+            if (window._satellite && typeof window._satellite.getVar === 'function') {
+                const names = [
+                    'report suite id', 'rsid', 'reportSuiteID', 's_account',
+                    'reportSuite', 'report suite', 'adobe report suite'
+                ];
+                for (const name of names) {
+                    try {
+                        const val = window._satellite.getVar(name);
+                        if (val && typeof val === 'string' && val.trim()) return val.trim();
+                    } catch (e) {}
+                }
+            }
+        } catch (e) {}
+        return null;
+    })()
 })
 """
 
@@ -219,12 +236,13 @@ class AnalyticsDetectionState:
 
 
 def _merge_js_rsids(state: AnalyticsDetectionState, js_check: Dict[str, Any]) -> None:
-    """Supplement beacon RSIDs with window.s_account / window.s.account when present."""
-    s_account = js_check.get("sAccount")
-    if not s_account or not isinstance(s_account, str):
-        return
-    for rsid in (r.strip() for r in s_account.split(",") if r.strip()):
-        state.rsids_found.add(rsid)
+    """Supplement beacon RSIDs with window.s_account, window.s.account, and Launch data elements."""
+    for key in ("sAccount", "launchRsid"):
+        raw = js_check.get(key)
+        if not raw or not isinstance(raw, str):
+            continue
+        for rsid in (r.strip() for r in raw.split(",") if r.strip()):
+            state.rsids_found.add(rsid)
 
 
 def compile_results(

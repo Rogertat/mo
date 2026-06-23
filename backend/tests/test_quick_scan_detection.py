@@ -133,6 +133,12 @@ class TestCompositeLogic:
         result = compile_results(state, "https://example.com", js)
         assert set(result["rsids_found"]) == {"beaconrsid", "jsrsid"}
 
+    def test_rsid_from_launch_data_element(self):
+        state = AnalyticsDetectionState()
+        js = {"launchRsid": "launch-prod-rsid"}
+        result = compile_results(state, "https://example.com", js)
+        assert "launch-prod-rsid" in result["rsids_found"]
+
     def test_websdk_true_with_interact(self):
         state = AnalyticsDetectionState()
         state.process_request_url(

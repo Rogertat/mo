@@ -6,8 +6,9 @@ import asyncio
 import copy
 import logging
 from datetime import datetime
+from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session
 
 from database import get_db, get_db_session
@@ -18,15 +19,68 @@ from schemas import (
     QuickAnalyticsScanResponse,
     QuickAnalyticsScanStartResponse,
     QuickAnalyticsScanStatusResponse,
+    QuickScanDurationStatsResponse,
+    QuickScanTimingBreakdown,
 )
 from services.activity_log_service import log_activity, log_activity_for_actor
 from services.quick_scan.cache import result_cache
+from services.quick_scan.concurrency import scan_concurrency
 from services.quick_scan.runner import run_quick_scan_in_thread
+from services.quick_scan.stats import get_duration_stats
 from services.quick_scan.status_manager import scan_status_manager
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["QuickScan"])
+
+
+def _results_to_response(results: Dict[str, Any]) -> QuickAnalyticsScanResponse:
+    timing_raw = results.get("timing_breakdown")
+    timing = QuickScanTimingBreakdown(**timing_raw) if isinstance(timing_raw, dict) else None
+    return QuickAnalyticsScanResponse(
+        success=results.get("success", False),
+        url=results.get("url", ""),
+        adobe_beacons_detected=results.get("adobe_beacons_detected", False),
+        launch_container_detected=results.get("launch_container_detected", False),
+        rsids_found=results.get("rsids_found", []),
+        beacon_count=results.get("beacon_count", 0),
+        websdk_detected=results.get("websdk_detected", False),
+        websdk_edge_requests=results.get("websdk_edge_requests", []),
+        tealium_detected=results.get("tealium_detected", False),
+        tealium_requests=results.get("tealium_requests", []),
+        gtm_detected=results.get("gtm_detected", False),
+        gtm_requests=results.get("gtm_requests", []),
+        ga_detected=results.get("ga_detected", False),
+        ga_requests=results.get("ga_requests", []),
+        scan_duration_seconds=results.get("scan_duration_seconds", 0.0),
+        scan_duration_formatted=results.get("scan_duration_formatted", "0s"),
+        timing_breakdown=timing,
+        js_objects=results.get(
+            "js_objects",
+            {
+                "hasS": False,
+                "hasSatellite": False,
+                "hasAppMeasurement": False,
+                "hasAlloy": False,
+                "hasUtag": False,
+            },
+        ),
+        error=results.get("error"),
+        scan_start_time=results.get("scan_start_time"),
+        scan_end_time=results.get("scan_end_time"),
+    )
+
+
+@router.get(
+    "/api/quick-analytics-scan/stats/duration",
+    response_model=QuickScanDurationStatsResponse,
+)
+def get_quick_scan_duration_stats(
+    hours: int = Query(24, ge=1, le=168, description="Lookback window in hours"),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """p50/p95 duration stats for completed quick scans (ops reporting)."""
+    return QuickScanDurationStatsResponse(**get_duration_stats(hours=hours))
 
 
 @router.post("/api/quick-analytics-scan", response_model=QuickAnalyticsScanStartResponse)
@@ -94,6 +148,19 @@ async def quick_analytics_scan(
                 message="Scan started successfully",
             )
 
+        if not scan_concurrency.try_acquire():
+            scan_status_manager.fail_scan(
+                scan_session_id,
+                "Too many concurrent quick scans. Please retry shortly.",
+            )
+            raise HTTPException(
+                status_code=429,
+                detail=(
+                    "Too many concurrent quick scans are running. "
+                    "Please wait and try again."
+                ),
+            )
+
         log_activity(
             db,
             actor=current_user,
@@ -159,6 +226,8 @@ async def quick_analytics_scan(
                         )
                 except Exception:
                     pass
+            finally:
+                scan_concurrency.release()
 
         loop.run_in_executor(None, run_scan_background)
 
@@ -233,30 +302,4 @@ def get_quick_scan_results(scan_session_id: str):
     if not results:
         raise HTTPException(status_code=404, detail="Results not found")
 
-    return QuickAnalyticsScanResponse(
-        success=results.get("success", False),
-        url=results.get("url", ""),
-        adobe_beacons_detected=results.get("adobe_beacons_detected", False),
-        launch_container_detected=results.get("launch_container_detected", False),
-        rsids_found=results.get("rsids_found", []),
-        beacon_count=results.get("beacon_count", 0),
-        websdk_detected=results.get("websdk_detected", False),
-        websdk_edge_requests=results.get("websdk_edge_requests", []),
-        tealium_detected=results.get("tealium_detected", False),
-        tealium_requests=results.get("tealium_requests", []),
-        scan_duration_seconds=results.get("scan_duration_seconds", 0.0),
-        scan_duration_formatted=results.get("scan_duration_formatted", "0s"),
-        js_objects=results.get(
-            "js_objects",
-            {
-                "hasS": False,
-                "hasSatellite": False,
-                "hasAppMeasurement": False,
-                "hasAlloy": False,
-                "hasUtag": False,
-            },
-        ),
-        error=results.get("error"),
-        scan_start_time=results.get("scan_start_time"),
-        scan_end_time=results.get("scan_end_time"),
-    )
+    return _results_to_response(results)

@@ -680,7 +680,7 @@ async def startup_scheduler_event():
 
 @app.on_event("shutdown")
 async def shutdown_scheduler_event():
-    """Stop server-side audit scheduler loop cleanly."""
+    """Stop server-side audit scheduler loop and quick scan browser pool cleanly."""
     try:
         stop_event = getattr(app.state, "audit_scheduler_stop_event", None)
         task = getattr(app.state, "audit_scheduler_task", None)
@@ -691,6 +691,13 @@ async def shutdown_scheduler_event():
         logger.info("Audit scheduler stopped successfully")
     except Exception as e:
         logger.warning(f"Audit scheduler shutdown warning: {e}")
+
+    try:
+        from services.quick_scan.browser_pool import browser_pool
+
+        await browser_pool.shutdown()
+    except Exception as e:
+        logger.warning(f"Quick scan browser pool shutdown warning: {e}")
 
 # ---------------------------------------------------------------------------
 # Minimal fallback routes (when DB/routers fail to import, e.g., missing sqlmodel)

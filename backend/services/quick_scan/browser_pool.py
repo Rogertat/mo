@@ -9,8 +9,7 @@ from typing import Optional, Tuple
 
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 
-from services.quick_scan.browser import block_non_essential_route, load_proxy_from_settings
-from services.quick_scan.config import BLOCKED_RESOURCE_TYPES
+from services.quick_scan.browser import create_scan_context, get_launch_kwargs, load_proxy_from_settings
 
 logger = logging.getLogger(__name__)
 
@@ -65,19 +64,7 @@ class QuickScanBrowserPool:
         self._playwright = await async_playwright().start()
         self._loop = current_loop
         proxy = load_proxy_from_settings()
-        launch_kwargs = {
-            "headless": True,
-            "args": [
-                "--ignore-certificate-errors",
-                "--ignore-certificate-errors-spki-list",
-                "--disable-web-security",
-                "--disable-features=IsolateOrigins,site-per-process",
-            ],
-        }
-        if proxy:
-            launch_kwargs["proxy"] = proxy
-
-        self._browser = await self._playwright.chromium.launch(**launch_kwargs)
+        self._browser = await self._playwright.chromium.launch(**get_launch_kwargs(proxy))
         logger.info("Quick scan browser pool: launched shared Chromium")
         return self._browser
 
@@ -85,18 +72,7 @@ class QuickScanBrowserPool:
         """Create an isolated context + page from the shared browser."""
         async with self._async_lock:
             browser = await self._ensure_browser()
-            context = await browser.new_context(
-                ignore_https_errors=True,
-                user_agent=(
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-                    "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                ),
-                viewport={"width": 1920, "height": 1080},
-            )
-            page = await context.new_page()
-            if BLOCKED_RESOURCE_TYPES:
-                await page.route("**/*", block_non_essential_route)
-            return context, page
+            return await create_scan_context(browser)
 
     async def release(self, context: Optional[BrowserContext], page: Optional[Page]) -> None:
         """Close per-scan context/page; keep shared browser alive."""
