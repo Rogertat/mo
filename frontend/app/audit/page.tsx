@@ -709,6 +709,7 @@ export default function AuditPage() {
     auditType: string
     interactionScope: string[]
     showInfrastructureIssues: boolean
+    urls?: string[]
   }) => {
     if (!selectedProject) return
     setAuditDepth(payload.depth)
@@ -718,12 +719,14 @@ export default function AuditPage() {
     const auditType = payload.auditType as AuditType
     setReAuditType(auditType)
 
-    if (payload.depth === "manual_entry") {
-      setPendingWizardInfra(payload.showInfrastructureIssues)
-      setUrlListFromWizard(true)
-      setReAuditUrls([])
-      setUrlListDialogContext("initial")
-      setShowUrlListDialog(true)
+    if (payload.depth === "manual_entry" && payload.urls && payload.urls.length > 0) {
+      await doRunUrlListAudit(
+        payload.urls,
+        auditType,
+        "single",
+        payload.interactionScope,
+        payload.showInfrastructureIssues
+      )
       return
     }
 
@@ -941,6 +944,9 @@ export default function AuditPage() {
         allowedAuditTypes={reAuditAllowedTypes}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
+        baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || ""}
+        allowAnyDomain={canAuditAnySiteUser}
+        maxManualUrls={100}
       />
 
       <UrlListAuditDialog
