@@ -473,7 +473,7 @@ def setup_novnc_python_fallback():
     
     try:
         # Start Xvfb
-        logger.info("�� Starting Xvfb...")
+        logger.info("Starting Xvfb...")
         xvfb_process = subprocess.Popen([
             "Xvfb", ":99", 
             "-screen", "0", "1366x768x24",
@@ -1413,7 +1413,7 @@ if __name__ == "__main__":
     logger.info( f"📊 Analytics Service: {analytics_status}")
     logger.info( f"⚙️ Admin Panel: {admin_status}")
     logger.info( f"🗄️ Database: {database_status}")
-    logger.info( f"�� Validation Fix: {' Active' if enhanced_features_available else '⚠️ Partial'}")
+    logger.info( f"Validation Fix: {' Active' if enhanced_features_available else 'Partial'}")
     logger.info( f"🧠 XRapper Analytics: {validation_status}")
     logger.info( f"🖥️ Display: {os.getenv('DISPLAY', 'not_set')}")
     logger.info( f"🌐 Server IP: {SERVER_IP}")
