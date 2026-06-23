@@ -3,9 +3,10 @@
 > **Document status:** Authoritative reference for the **Diagnose interaction engine** — taxonomy, scope gating, sub-engines, probes, classification, and platform behavior.  
 > **Parent document:** [diagnose-modular-architecture.md](./diagnose-modular-architecture.md) (full Diagnose workflow: Smart Scan → configure → audit stage → results).  
 > **Audience:** Engineers extending interaction types across **multiple independent instances**.  
-> **Design constraint:** Instance-agnostic — **explicit structured fields**, **database/API-backed configuration**. No site-specific regex for classification, no hard-coded taxonomy arrays in application logic, no silent fallback chains.
+> **Design constraint:** Instance-agnostic — **explicit structured fields**, **database/API-backed configuration**. No site-specific regex for classification, no hard-coded taxonomy arrays in application logic, no silent fallback chains.  
+> **Implementation note:** Sections marked **(target)** describe the designed state. [§14 Implementation status](#14-implementation-status-code-vs-document) records what is built in code today vs gaps. **Step-by-step build guide:** [Interaction-Engine-Taxonomy-Implementation.md](./Interaction-Engine-Taxonomy-Implementation.md).
 
-**Code review:** 2026-06-22
+**Code review:** 2026-06-23
 
 ---
 
@@ -32,6 +33,8 @@
 | 11 | [Configuration & admin APIs](#11-configuration--admin-apis) |
 | 12 | [Extending to 50+ interaction types](#12-extending-to-50-interaction-types) |
 | 13 | [Known gaps & roadmap](#13-known-gaps--roadmap) |
+| 14 | [Implementation status (code vs document)](#14-implementation-status-code-vs-document) |
+| — | **[Taxonomy implementation guide](./Interaction-Engine-Taxonomy-Implementation.md)** (how to build) |
 | A | [Appendix: file map](#appendix-file-map) |
 | B | [Appendix: API quick reference](#appendix-api-quick-reference) |
 
@@ -41,11 +44,13 @@
 
 The **interaction engine** is the backend layer that:
 
-1. Accepts a user-selected **`interaction_scope`** (list of filter keys) at audit start.
-2. Maps keys to **engine gates** via the DB taxonomy.
+1. Accepts a user-selected **`interaction_scope`** (list of subtype / filter keys) at audit start.
+2. Maps subtype keys to **engine gates** via the DB taxonomy (`audit_interaction_filter_keys`).
 3. Runs only the requested **sub-engines** (form, CTA, scroll, probes, etc.) inside platform shells (Launch, GTM, AEP).
-4. Emits **scenario rows** with persisted `interaction_filter_key`, `category`, and `element_metadata`.
-5. Filters out-of-scope rows before persistence using structured keys — not title parsing.
+4. Emits **scenario rows** with persisted `interaction_filter_key` (subtype key), `category`, and `element_metadata`.
+5. Filters out-of-scope rows before persistence using structured keys — not title parsing *(partial today: click/scroll only via scenario id lists — see §14)*.
+
+Taxonomy is organized as **Category → Subtype → Engine** for UI and reporting; execution always routes through a small set of shared audit engines.
 
 The orchestrator (`ComprehensiveAuditService`) attaches `InteractionScopeRunner` to each per-URL engine run. The interaction engine does **not** own URL crawling or final health-score aggregation — see the parent Diagnose document.
 
@@ -58,6 +63,8 @@ The orchestrator (`ComprehensiveAuditService`) attaches `InteractionScopeRunner`
 | Rule | Required behavior |
 |------|-------------------|
 | Taxonomy source | `audit_interaction_filter_keys` + mappings API — per instance |
+| Taxonomy hierarchy | **Category → Subtype (interaction key) → Engine** — stored on `audit_interaction_filter_keys`; scope uses leaf `key` only |
+| Organize UI by category | Do **not** organize interactions by audit engine in the wizard — engines are a property of each subtype row |
 | Scope validation | Unknown/inactive keys → HTTP **422** at audit start |
 | Classification input | `scenario_id` + structured `element_metadata` only |
 | Classification output | `interaction_filter_key` persisted at emit time |
@@ -74,6 +81,8 @@ The orchestrator (`ComprehensiveAuditService`) attaches `InteractionScopeRunner`
 | Regex on `evidence` / `details` / `title` to assign filter key | DB resolver + `element_metadata` |
 | Frontend `deriveInteractionType()` for filtering | Read `interaction_filter_key` column |
 | Hard-coded filter key lists in Python/TypeScript | DB + `GET /api/audit/interaction-filters` |
+| Hard-coded taxonomy category trees in frontend | Group `filter_keys` by `taxonomy_category_*` from API |
+| Organizing wizard by audit engine name | Group by taxonomy category; show `engine_gate` as metadata per subtype |
 | Silent default to `cta` when resolver returns null | Leave `null`; show Unclassified |
 | Routing all click-like types through full CTA engine | Lightweight probe per type where possible |
 | Site-specific URL path heuristics | Structured collectors + DB mappings |
@@ -148,7 +157,56 @@ Launch/GTM and AEP order sub-engines slightly differently — see [§7 Platform 
 
 ### Purpose
 
-Single source of truth for interaction **filter keys**, UI labels, engine gate assignment, and resolver mappings — per deployment instance.
+Single source of truth for interaction **filter keys**, **taxonomy grouping** (wizard + admin UI), UI labels, engine gate assignment, and resolver mappings — per deployment instance.
+
+### Taxonomy design principle
+
+For scalability, **do not organize interactions directly by individual audit engines** in the UI or mental model. Instead, use a **taxonomy hierarchy**:
+
+```text
+Category (Type)
+    ↓
+Interaction / Subtype  (interaction key — scope + classification id)
+    ↓
+Audit Engine(s)      (engine_gate — execution routing)
+    ↓
+Audit Rules          (resolver mappings + sub-engine collectors)
+```
+
+Many subtypes share one engine (e.g. eight Click subtypes may route to `cta_tracking`). One engine serves many subtypes — the category tree is for **UI, reporting, and admin**; engines are for **execution**.
+
+### Three-level model
+
+| Level | DB / API field | Example | Used for |
+|-------|----------------|---------|----------|
+| **1. Category (Type)** | `taxonomy_category_key` + `taxonomy_category_label` | Click Interactions | Wizard grouping, results sections, reporting |
+| **2. Subtype (Interaction)** | `key` + `label` | `text_link` / Text Link Click | `interaction_scope`, `interaction_filter_key`, heal bridging |
+| **3. Audit Engine** | `engine_gate` | `cta_tracking` | Scope runner, sub-engine dispatch |
+
+**Rules:**
+
+- `interaction_scope` always lists **subtype keys** (`cta`, `text_link`, …) — never category keys (`click`).
+- `resolve_filter_key()` always returns a **subtype key** (or `null`).
+- `engine_gate` is assigned per **subtype row** — categories do not have gates.
+- Multiple subtypes may share the same `engine_gate`; the runner deduplicates engines per URL run.
+- No hard-coded taxonomy trees in Python or TypeScript — load from `GET /api/audit/interaction-filters`.
+
+### Two tables, two jobs
+
+| Table | Role | Maps |
+|-------|------|------|
+| **`audit_interaction_filter_keys`** | Taxonomy + engine assignment | Category + Subtype + Engine (one row per interaction key) |
+| **`audit_interaction_filter_mappings`** | Classification resolver | Engine facts → subtype key (`scenario_id`, `link_kind`, `placement_id`, …) |
+
+The keys table **is** the canonical mapping table for Category → Subtype → Engine. The mappings table answers a different question: *given what the engine detected, which subtype key applies?*
+
+```text
+Detection: link_kind=tel
+    ↓  audit_interaction_filter_mappings
+interaction_filter_key: click_phone
+    ↓  audit_interaction_filter_keys lookup
+Category: Click Interactions | Subtype: Click to Phone | Engine: cta_tracking
+```
 
 ### Functionality flow
 
@@ -182,34 +240,256 @@ sequenceDiagram
 
 **Table: `audit_interaction_filter_keys`**
 
+#### Current schema (as implemented in code)
+
+`models.AuditInteractionFilterKeyDB` today:
+
+| Column | Purpose | Status |
+|--------|---------|--------|
+| `id` | Primary key | Implemented |
+| `key` | Stable subtype id (`page_load`, `cta`, …) | Implemented |
+| `label` | Subtype display name | Implemented |
+| `description` | Optional help text | Implemented |
+| `engine_gate` | Backend gate id (Module B) | Implemented |
+| `is_active` | Included in validation/UI when true | Implemented |
+| `sort_order` | Display order (flat list today) | Implemented |
+| `created_at` / `updated_at` | Timestamps | Implemented |
+
+#### Target schema additions **(not yet in model or migrations)**
+
+| Column | Purpose | Status |
+|--------|---------|--------|
+| `taxonomy_category_key` | Stable category id (`click`, `engagement`, …) | **Not implemented** |
+| `taxonomy_category_label` | Category heading (`Click Interactions`, …) | **Not implemented** |
+| `taxonomy_category_sort_order` | Order of category sections in grouped UI | **Not implemented** |
+| `execution_profile` | `light` \| `medium` \| `heavy` — replaces `FULL_CTA_TRACKING_KEYS` frozensets | **Not implemented** |
+
+> **Schema note:** The taxonomy hierarchy in §4 is the **target design**. `taxonomy_category_*` and `execution_profile` must be added via model migration before seed/API/frontend wiring. No separate mapping table is required for Category → Subtype → Engine — those fields live on each key row.
+
+**Table: `audit_interaction_filter_mappings`** (classification resolver — unchanged by taxonomy wiring)
+
 | Column | Purpose |
 |--------|---------|
-| `key` | Stable id (`page_load`, `form`, `cta`, …) |
-| `label` | Wizard + results banner label |
-| `description` | Optional help text |
-| `engine_gate` | Backend gate id (Module B) |
-| `is_active` | Included in validation/UI when true |
-| `sort_order` | Display order |
+| `id` | Primary key |
+| `mapping_kind` | Resolver kind (`scenario_filter_key`, `link_kind_filter_key`, `placement_filter_key`, `interaction_kind_filter_key`, `logo_home_rule`, `filter_key_to_issue_type`, …) |
+| `source_key` | Engine fact (`button_click_tracking`, `tel`, `hero_banner`, `popup`, …) |
+| `target_key` | Subtype key (`cta`, `click_phone`, `hero_banner`, …) |
+| `canonical_trigger` | Optional trigger token (e.g. `logo_home` nav rule) |
+| `is_active` | Active mapping |
+| `sort_order` | Priority hint |
+| `updated_at` | Last update |
+
+**Unique constraint:** `(mapping_kind, source_key, target_key, canonical_trigger)`
+
+### Full taxonomy hierarchy
+
+Target tree: **Category → Subtype → Engine**. Subtypes marked *(planned)* are future rows with `is_active: false` until engines support them.
+
+```text
+Interactions
+│
+├── 1. Click Interactions                    (taxonomy_category_key: click)
+│   ├── CTA Click                            → key: cta              → cta_tracking
+│   ├── Text Link Click                      → key: text_link        → cta_tracking
+│   ├── Logo / Home Click                    → key: logo_home        → cta_tracking
+│   ├── Click to Phone                       → key: click_phone      → cta_tracking *
+│   ├── Click to WhatsApp                    → key: click_whatsapp   → cta_tracking *
+│   ├── Click to Top                         → key: click_to_top     → click_to_top_probe
+│   ├── Hero Banner Click                    → key: hero_banner      → cta_tracking
+│   ├── Card Click                           → key: card_click       (planned)
+│   └── Image Click                          → key: image_click      (planned)
+│
+├── 2. Form Interactions                     (taxonomy_category_key: form)
+│   ├── Form Start                           → element_metadata.phase (planned split)
+│   ├── Form Field Interaction               → element_metadata.phase (planned split)
+│   ├── Form Submit                          → element_metadata.phase (planned split)
+│   ├── Form Error                           → element_metadata.phase (planned split)
+│   └── Form Interaction                     → key: form             → form_tracking
+│
+├── 3. Search Interactions                   (taxonomy_category_key: search)
+│   ├── Site Search                          → key: search           → internal_search
+│   ├── Search Result Click                  (planned)
+│   ├── Search Filter                        (planned)
+│   └── Search Refinement                    (planned)
+│
+├── 4. Navigation Interactions               (taxonomy_category_key: navigation)
+│   ├── Dropdown Menu                        → key: dropdown         → dropdown_probe
+│   ├── Breadcrumb Click                     (planned)
+│   ├── Menu Navigation                      (planned)
+│   └── Mega Menu                            (planned)
+│
+├── 5. Page Lifecycle Interactions           (taxonomy_category_key: page_lifecycle)
+│   ├── Page Load                            → key: page_load        → infrastructure_audit
+│   ├── Page View                            (planned)
+│   ├── Virtual Page View                    (planned)
+│   └── Route Change                         (planned)
+│
+├── 6. Engagement Interactions               (taxonomy_category_key: engagement)
+│   ├── Scroll Depth                         → key: scroll           → scroll_depth
+│   ├── Hover                                → key: hover            → hover_probe
+│   ├── Hover Highlight                      → key: hover_highlight  (planned)
+│   ├── Hover Animation                      → key: hover_animation  (planned)
+│   ├── Hover Tooltip                        → key: hover_tooltip    (planned)
+│   ├── Hover Dropdown                       → key: hover_dropdown   (planned)
+│   ├── Hover Zoom                           → key: hover_zoom       (planned)
+│   ├── Time on Page                         (planned)
+│   └── Session Activity                     (planned)
+│
+├── 7. Overlay & Modal Interactions          (taxonomy_category_key: overlay_modal)
+│   ├── Pop-up Open                          → key: popup            → cta_tracking
+│   ├── Pop-up Close                         (planned)
+│   ├── Modal Open                           (planned)
+│   └── Modal Close                          (planned)
+│
+└── 8. Location Interactions                 (taxonomy_category_key: location)
+    ├── Location Click                       → key: location         → location_probe
+    ├── Store Locator                        (planned)
+    └── Map Interaction                      (planned)
+```
+
+\* `click_phone` and `click_whatsapp` have `engine_gate: cta_tracking` in the registry but execute via **light probes** when scoped without other full-CTA keys — see [§5 Scope → execution](#scope--execution-additional-code-paths).
+
+### Canonical mapping table (15 seed keys)
+
+Each row in `audit_interaction_filter_keys` is one line in this table:
+
+| Interaction Key | Category | Subtype | Engine |
+|-----------------|----------|---------|--------|
+| `page_load` | Page Lifecycle | Page Load | `infrastructure_audit` |
+| `popup` | Overlay & Modal | Pop-up Open | `cta_tracking` |
+| `search` | Search | Site Search | `internal_search` |
+| `click_phone` | Click | Click to Phone | `cta_tracking` |
+| `click_whatsapp` | Click | Click to WhatsApp | `cta_tracking` |
+| `dropdown` | Navigation | Dropdown Menu | `dropdown_probe` |
+| `logo_home` | Click | Logo / Home Click | `cta_tracking` |
+| `form` | Form | Form Interaction | `form_tracking` |
+| `text_link` | Click | Text Link Click | `cta_tracking` |
+| `hero_banner` | Click | Hero Banner Click | `cta_tracking` |
+| `hover` | Engagement | Hover | `hover_probe` |
+| `scroll` | Engagement | Scroll Depth | `scroll_depth` |
+| `cta` | Click | CTA Click | `cta_tracking` |
+| `location` | Location | Location Click | `location_probe` |
+| `click_to_top` | Click | Click to Top | `click_to_top_probe` |
+
+**Category key reference:**
+
+| `taxonomy_category_key` | `taxonomy_category_label` | `taxonomy_category_sort_order` |
+|-------------------------|---------------------------|--------------------------------|
+| `click` | Click Interactions | 1 |
+| `form` | Form Interactions | 2 |
+| `search` | Search Interactions | 3 |
+| `navigation` | Navigation Interactions | 4 |
+| `page_lifecycle` | Page Lifecycle Interactions | 5 |
+| `engagement` | Engagement Interactions | 6 |
+| `overlay_modal` | Overlay & Modal Interactions | 7 |
+| `location` | Location Interactions | 8 |
+
+### Why this scales to 50–100+ interactions
+
+If you add many interactions later, you **do not** create 50 separate top-level wizard items. You add new **subtypes under existing categories**:
+
+```text
+Click Interactions
+├── CTA Click
+├── Text Link Click
+├── Product Click          (new key row)
+├── Card Click
+├── Download Click
+├── Video Play Click
+├── Social Share Click
+├── Banner Click
+└── ...
+```
+
+Each new subtype is one row: set category fields, `engine_gate`, resolver mappings, and collector — no taxonomy redesign.
+
+**Planned subtype states:**
+
+| State | `is_active` | `engine_gate` | Wizard | Scope |
+|-------|-------------|---------------|--------|-------|
+| Live (15 today) | `true` | set | selectable | runs audit |
+| Planned | `false` | `null` or set | hidden / greyed | not selectable |
+| New + ready | `true` | set | selectable | add mappings + collector |
+
+Form phases (start, submit, error) may stay as `element_metadata.phase` on the single `form` key until split into `form_start`, `form_submit`, etc.
+
+### Execution flow
+
+```mermaid
+flowchart TD
+    UI[User selects subtypes in grouped wizard]
+    Scope[interaction_scope = leaf keys]
+    Lookup[Lookup engine_gate per key from DB]
+    Dedup[Deduplicate engines per URL run]
+    Run[Run sub-engines: cta_tracking, form_tracking, probes, …]
+    Emit[Emit scenario rows]
+    Resolve[Resolver mappings → interaction_filter_key]
+    Display[Results grouped by Category → Subtype]
+
+    UI --> Scope --> Lookup --> Dedup --> Run --> Emit --> Resolve --> Display
+```
+
+```text
+Category          → never executed; UI / reporting only
+Interaction Type  → interaction_scope + interaction_filter_key
+Audit Engine      → engine_gate → sub-engine module
+Audit Rules       → audit_interaction_filter_mappings + collectors
+```
 
 **Seed keys (15 defaults)** — `audit_interaction_filter_defaults.py`:
 
-| key | label | engine_gate |
-|-----|-------|-------------|
-| `page_load` | Page Load / Page view | `infrastructure_audit` |
-| `popup` | Pop-up interaction | `cta_tracking` |
-| `search` | Search interaction | `internal_search` |
-| `click_phone` | Click to phone | `cta_tracking` |
-| `click_whatsapp` | Click to WhatsApp | `cta_tracking` |
-| `dropdown` | Dropdown menus | `dropdown_probe` |
-| `logo_home` | Logo / Home interaction | `cta_tracking` |
-| `form` | Form interaction | `form_tracking` |
-| `text_link` | Text link interaction | `cta_tracking` |
-| `hero_banner` | Hero banner interaction | `cta_tracking` |
-| `hover` | Hover | `hover_probe` |
-| `scroll` | Scroll | `scroll_depth` |
-| `cta` | CTA's | `cta_tracking` |
-| `location` | Location interaction | `location_probe` |
-| `click_to_top` | Click to top | `click_to_top_probe` |
+| key | label (subtype) | engine_gate | taxonomy_category_key | taxonomy_category_label | taxonomy_category_sort_order |
+|-----|-----------------|-------------|----------------------|-------------------------|------------------------------|
+| `cta` | CTA Click | `cta_tracking` | `click` | Click Interactions | 1 |
+| `text_link` | Text Link Click | `cta_tracking` | `click` | Click Interactions | 1 |
+| `logo_home` | Logo / Home Click | `cta_tracking` | `click` | Click Interactions | 1 |
+| `click_phone` | Click to Phone | `cta_tracking` | `click` | Click Interactions | 1 |
+| `click_whatsapp` | Click to WhatsApp | `cta_tracking` | `click` | Click Interactions | 1 |
+| `click_to_top` | Click to Top | `click_to_top_probe` | `click` | Click Interactions | 1 |
+| `hero_banner` | Hero Banner Click | `cta_tracking` | `click` | Click Interactions | 1 |
+| `form` | Form Interaction | `form_tracking` | `form` | Form Interactions | 2 |
+| `search` | Site Search | `internal_search` | `search` | Search Interactions | 3 |
+| `dropdown` | Dropdown Menu | `dropdown_probe` | `navigation` | Navigation Interactions | 4 |
+| `page_load` | Page Load | `infrastructure_audit` | `page_lifecycle` | Page Lifecycle Interactions | 5 |
+| `scroll` | Scroll Depth | `scroll_depth` | `engagement` | Engagement Interactions | 6 |
+| `hover` | Hover | `hover_probe` | `engagement` | Engagement Interactions | 6 |
+| `popup` | Pop-up Open | `cta_tracking` | `overlay_modal` | Overlay & Modal Interactions | 7 |
+| `location` | Location Click | `location_probe` | `location` | Location Interactions | 8 |
+
+Within each category, `sort_order` on the key row controls subtype order (e.g. `cta` before `text_link` before `logo_home`).
+
+### Seed data vs canonical mapping (current code gap)
+
+`audit_interaction_filter_defaults.py` seeds 15 keys with `key`, `label`, `engine_gate`, `sort_order` only — **no taxonomy categories** and **legacy labels**:
+
+| key | Code seed label (today) | Target subtype label | Target category |
+|-----|-------------------------|----------------------|-----------------|
+| `cta` | CTA's | CTA Click | Click |
+| `popup` | Pop-up interaction | Pop-up Open | Overlay & Modal |
+| `search` | Search interaction | Site Search | Search |
+| `page_load` | Page Load / Page view | Page Load | Page Lifecycle |
+| `hover` | Hover | Hover | Engagement |
+| `scroll` | Scroll | Scroll Depth | Engagement |
+| *(others)* | Legacy labels | Per canonical table §4 | Per canonical table §4 |
+
+### Taxonomy implementation checklist
+
+> **How-to:** See [Interaction-Engine-Taxonomy-Implementation.md](./Interaction-Engine-Taxonomy-Implementation.md) for phased steps, code snippets, and verification.
+
+| Step | Layer | Action | Status |
+|------|-------|--------|--------|
+| 0 | Model | Add `taxonomy_category_*` + `execution_profile` columns to `AuditInteractionFilterKeyDB`; migration script | **Not started** |
+| 1 | Seed | Add taxonomy fields + subtype labels to all 15 rows in `DEFAULT_FILTER_KEYS` | **Not started** |
+| 2 | Repository | Read/write taxonomy columns on create, update, seed, backfill | **Not started** |
+| 3 | In-memory model | Extend `AuditInteractionFilterKey` + `to_api_dict` / `from_api_dict` / `from_rows` | **Not started** |
+| 4 | API | Include taxonomy fields in `GET`/`PUT`/`POST`/`PATCH` key payloads; optional grouped `taxonomy[]` view | **Not started** |
+| 5 | Backfill | Migration or bootstrap patch for existing DB rows | **Not started** |
+| 6 | Frontend types | Extend `AuditInteractionFilterKeySpec` in `audit-interaction-filter-config.ts` | **Not started** |
+| 7 | Frontend UI | Group `interaction-scope-picker.tsx` by category → subtype | **Not started** (flat chips today) |
+| 8 | Scope runner | Replace `FULL_CTA_TRACKING_KEYS` / `INTERACTION_PROBE_KEYS` with DB `execution_profile` | **Not started** |
+| 9 | Docs/tests | Update API examples and interaction-filter tests | Partial (this doc) |
+
+**Unchanged for taxonomy wiring:** `audit_interaction_filter_mappings` resolver rows for the 15 keys; classification priority; sub-engine modules.
 
 ### Backend handling
 
@@ -224,6 +504,26 @@ sequenceDiagram
 
 ### Real-time usage example
 
+**Current API response** (no taxonomy fields today):
+
+```json
+{
+  "filter_keys": [
+    {
+      "key": "cta",
+      "label": "CTA's",
+      "engine_gate": "cta_tracking",
+      "is_active": true,
+      "sort_order": 12
+    }
+  ],
+  "scenario_filter_key": { "button_click_tracking": "cta" },
+  "link_kind_filter_key": { "tel": "click_phone", "text_link": "text_link" }
+}
+```
+
+**Target API response** (after taxonomy wiring):
+
 ```http
 GET /api/audit/interaction-filters
 Authorization: Bearer <token>
@@ -233,11 +533,34 @@ Authorization: Bearer <token>
 {
   "filter_keys": [
     {
-      "key": "form",
-      "label": "Form interaction",
-      "engine_gate": "form_tracking",
+      "key": "cta",
+      "label": "CTA Click",
+      "engine_gate": "cta_tracking",
+      "taxonomy_category_key": "click",
+      "taxonomy_category_label": "Click Interactions",
+      "taxonomy_category_sort_order": 1,
       "is_active": true,
-      "sort_order": 7
+      "sort_order": 0
+    },
+    {
+      "key": "popup",
+      "label": "Pop-up Open",
+      "engine_gate": "cta_tracking",
+      "taxonomy_category_key": "overlay_modal",
+      "taxonomy_category_label": "Overlay & Modal Interactions",
+      "taxonomy_category_sort_order": 7,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "key": "form",
+      "label": "Form Interaction",
+      "engine_gate": "form_tracking",
+      "taxonomy_category_key": "form",
+      "taxonomy_category_label": "Form Interactions",
+      "taxonomy_category_sort_order": 2,
+      "is_active": true,
+      "sort_order": 0
     }
   ],
   "scenario_filter_key": { "button_click_tracking": "cta" },
@@ -247,7 +570,56 @@ Authorization: Bearer <token>
 }
 ```
 
-Frontend: `frontend/lib/audit-interaction-filter-config.ts` — must load before wizard; throws if unavailable (no embedded key list).
+**Optional grouped API shape** (derivable from `filter_keys` on frontend or server):
+
+```json
+{
+  "taxonomy": [
+    {
+      "category_key": "click",
+      "category_label": "Click Interactions",
+      "sort_order": 1,
+      "interactions": [
+        { "key": "cta", "label": "CTA Click", "engine_gate": "cta_tracking", "is_active": true },
+        { "key": "text_link", "label": "Text Link Click", "engine_gate": "cta_tracking", "is_active": true }
+      ]
+    }
+  ]
+}
+```
+
+**Grouped wizard scope** (UI uses category → subtype; API request uses subtype keys only):
+
+```http
+POST /api/analytics-presence-audit/run
+Content-Type: application/json
+
+{
+  "project_id": 42,
+  "interaction_scope": ["cta", "text_link", "hover"],
+  "audit_type": "launch"
+}
+```
+
+Frontend: `frontend/lib/audit-interaction-filter-config.ts` — loads keys from API before wizard (**implemented**). Grouped picker by `taxonomy_category_key` in `interaction-scope-picker.tsx` is **target** — today the picker renders a **flat** chip list.
+
+**Grouped wizard UI (target):**
+
+```text
+☑ Click Interactions
+    ☑ CTA Click
+    ☑ Text Link Click
+    ☐ Card Click (planned)
+
+☑ Engagement Interactions
+    ☑ Scroll Depth
+    ☑ Hover
+
+☑ Overlay & Modal Interactions
+    ☑ Pop-up Open
+```
+
+Stored scope: `["cta", "text_link", "scroll", "hover", "popup"]` — subtype keys only.
 
 ---
 
@@ -272,13 +644,15 @@ flowchart TD
 
 ### Engine gates
 
-| Gate id | Filter keys (seed) | Sub-engine |
-|---------|-------------------|------------|
+Engines are the **third level** of the taxonomy — many subtypes map to one gate. Registry source: `engine_gate` column on each key row.
+
+| Gate id | Subtype keys (seed) | Sub-engine |
+|---------|---------------------|------------|
 | `infrastructure_audit` | `page_load` | Tag presence, RSID, pageName, 404 |
 | `form_tracking` | `form` | `form_tracking_engine.py` |
 | `scroll_depth` | `scroll` | Scroll milestone analysis |
 | `internal_search` | `search` | AEP search attempt only (today) |
-| `cta_tracking` | `cta`, `text_link`, `hero_banner`, `popup`, `logo_home` | `cta_tracking_engine.py` |
+| `cta_tracking` | `cta`, `text_link`, `hero_banner`, `popup`, `logo_home`, `click_phone`, `click_whatsapp` | `cta_tracking_engine.py` and/or light probes |
 | `hover_probe` | `hover` | **Not implemented** — see §13 |
 | `dropdown_probe` | `dropdown` | `interaction_probes/dropdown_probe.py` |
 | `location_probe` | `location` | `interaction_probes/location_probe.py` |
@@ -292,6 +666,14 @@ flowchart TD
 |----------|------|----------|
 | `FULL_CTA_TRACKING_KEYS` | `cta`, `text_link`, `hero_banner`, `popup`, `logo_home`, `hover` | `full_cta_tracking_enabled()` |
 | `INTERACTION_PROBE_KEYS` | `click_phone`, `click_whatsapp`, `dropdown`, `location`, `click_to_top` | `interaction_probes_enabled()` |
+
+**Code gaps in this module:**
+
+| Issue | Current behavior | Target |
+|-------|------------------|--------|
+| `hover` in `FULL_CTA_TRACKING_KEYS` | Scoped `hover` runs **full CTA engine**, not `hover_probe` | Dedicated `hover_probe.py` or remove `hover` from frozenset |
+| `filter_out_of_scope_interaction_scenarios` | Filters click/scroll only via `CLICK_TRACKING_SCENARIO_IDS` / `SCROLL_TRACKING_SCENARIO_IDS` | Filter all subtypes by persisted `interaction_filter_key` |
+| `engine_gates_for_scope` | **Implemented** — reads `engine_gate` from DB per scoped key | Keep |
 
 Phone/WhatsApp keys have DB `engine_gate=cta_tracking` but execute via **light probes** when only those keys are scoped (full CTA sweep skipped).
 
@@ -349,6 +731,8 @@ HTTP/1.1 422
 ### Purpose
 
 Assign `interaction_filter_key` to each scenario row at **emit time** using structured facts — never at UI render time.
+
+> **Code gap (P0):** Backend resolver is implemented. Frontend `enrichAuditRow()` in `audit-interaction-utils.ts` still calls `deriveInteractionType()` (regex on `scenario_id` / `category` / `title`) when `interaction_filter_key` is null — see §14.
 
 ### Resolver priority
 
@@ -781,12 +1165,13 @@ Current implementation status per seed filter key.
 
 ### Frontend consumers
 
-| Component | Uses taxonomy for |
-|-----------|-------------------|
-| `interaction-scope-picker.tsx` | Wizard multi-select |
-| `audit-interaction-filters-settings.tsx` | Admin CRUD |
-| `audit-results-real.tsx` | Scope banner labels |
-| `audit-interaction-filter-taxonomy.ts` | Label lookup by key |
+| Component | Uses taxonomy for | Status |
+|-----------|-------------------|--------|
+| `interaction-scope-picker.tsx` | Wizard multi-select | **Flat chips today**; target: grouped by `taxonomy_category_*` |
+| `audit-interaction-filters-settings.tsx` | Admin CRUD (key + category fields) | Keys/mappings only — **no category fields** |
+| `audit-results-real.tsx` | Scope banner labels (leaf `label` via key) | Partial |
+| `audit-interaction-filter-taxonomy.ts` | Label lookup by leaf key | Done |
+| `audit-interaction-utils.ts` | `enrichAuditRow` display column | **P0 gap** — `deriveInteractionType` fallback |
 
 ### Audit start (interaction scope)
 
@@ -799,6 +1184,29 @@ Body fields: `interaction_scope`, `audit_type`, `show_infrastructure_issues` —
 ---
 
 ## 12. Extending to 50+ interaction types
+
+### Scalability model
+
+Add new **subtype rows** under existing categories — do not add top-level wizard sections per interaction:
+
+```text
+Click Interactions
+├── cta              (existing)
+├── text_link        (existing)
+├── product_click    (new row → same or new engine_gate)
+├── card_click       (new row)
+└── download_click   (new row)
+```
+
+| Step | Action |
+|------|--------|
+| 1 | Insert subtype row in `audit_interaction_filter_keys` with category + `engine_gate` |
+| 2 | Set `is_active: true` when collector is ready |
+| 3 | Add resolver mappings in `audit_interaction_filter_mappings` |
+| 4 | Implement or extend sub-engine / probe collector |
+| 5 | *(target)* Set `execution_profile` on row — no frozenset edit in `audit_interaction_scope.py` |
+
+A normalized `audit_interaction_taxonomy_categories` table is only needed at 3+ hierarchy levels or shared category metadata — not required for 50–100 subtypes under 8 categories.
 
 ### Target plugin model (not yet implemented)
 
@@ -816,13 +1224,23 @@ class InteractionPlugin(Protocol):
 
 | Step | Action |
 |------|--------|
-| 1 | Insert row in `audit_interaction_filter_keys` (via admin API) |
+| 1 | Insert row in `audit_interaction_filter_keys` (via admin API) — set `taxonomy_category_key`, `taxonomy_category_label`, `taxonomy_category_sort_order` |
 | 2 | Add resolver mappings (`scenario_filter_key`, `element_metadata` kinds) |
 | 3 | Implement collector in new probe file or extend sub-engine |
 | 4 | Register gate in `audit_interaction_scope.py` if new gate id |
 | 5 | Add to `FULL_CTA_TRACKING_KEYS` or `INTERACTION_PROBE_KEYS` if needed (**debt**) |
 | 6 | Wire gate helper in platform shell(s) |
 | 7 | Update platform capability matrix + tests |
+
+### Adding a taxonomy category or subtype
+
+| Goal | Action |
+|------|--------|
+| New **category** | New shared `taxonomy_category_key` / `taxonomy_category_label` on subtype rows |
+| New **subtype** under Click, Form, etc. | New `key` row + mappings + collector; assign existing category |
+| Form phases without split keys | `element_metadata.phase` on `form` rows until `form_start`, `form_submit` keys exist |
+| Hover subtypes without split keys | `element_metadata.hover_kind` for display; or new keys `hover_tooltip`, etc. |
+| 3+ level tree | `audit_interaction_taxonomy_categories` table with `parent_key` |
 
 ### Adding a type (target process)
 
@@ -847,25 +1265,103 @@ Scoped audits should default to **light + medium** unless user explicitly select
 
 ## 13. Known gaps & roadmap
 
-| Gap | Impact | Priority |
-|-----|--------|----------|
-| `FULL_CTA_TRACKING_KEYS` / `INTERACTION_PROBE_KEYS` hard-coded | New types need code + DB | P1 |
-| `hover` → full CTA engine, no `hover_probe.py` | Misleading label, slow | P1 |
-| `search` not on Launch/GTM | Silent skip when scoped | P1 |
-| AEP missing `interaction_probes` | No phone/dropdown/location on AEP sites | P1 |
-| `filter_out_of_scope_interaction_scenarios` uses scenario id lists | Does not scale to 50+ types | P1 → filter by `interaction_filter_key` |
-| `deriveInteractionType` in frontend when key null | Instance-agnostic violation | P0 |
-| `supported_interaction_keys` not on audit start response | UI cannot pre-validate platform | P1 |
-| Probe selectors only in `probe_config.py` | Per-instance DOM variance | P2 → DB selector registry |
-| No `InteractionPlugin` registry | God-class engines | P3 |
+Summary table — see [§14](#14-implementation-status-code-vs-document) for file-level detail.
+
+| Gap | Impact | Priority | Code location |
+|-----|--------|----------|---------------|
+| `taxonomy_category_*` not in model, seed, API, frontend | Flat wizard; no Category → Subtype UI | P1 | `models.py`, `audit_interaction_filter_defaults.py`, `audit-interaction-filter-config.ts`, `interaction-scope-picker.tsx` |
+| `deriveInteractionType()` regex fallback when `interaction_filter_key` null | Instance-agnostic violation; wrong labels | P0 | `frontend/lib/audit-interaction-utils.ts` — `enrichAuditRow()` |
+| `FULL_CTA_TRACKING_KEYS` / `INTERACTION_PROBE_KEYS` hard-coded | New types need code deploy | P1 | `backend/services/audit_interaction_scope.py` |
+| `hover` in `FULL_CTA_TRACKING_KEYS`; no `hover_probe.py` | Slow/misleading hover audits | P1 | `audit_interaction_scope.py`, missing `interaction_probes/hover_probe.py` |
+| `search` not on Launch/GTM | Silent skip when `search` scoped | P1 | `advanced_analytics_audit_engine.py` (AEP has `_try_internal_search`) |
+| AEP missing `interaction_probes` | No phone/dropdown/location on AEP | P1 | `aep_websdk_audit_engine.py` vs `advanced_analytics_audit_engine._run_interaction_probes` |
+| `filter_out_of_scope_interaction_scenarios` — scenario id lists only | Does not scale; misses most subtypes | P1 | `audit_interaction_scope.py` |
+| `GET /api/diagnosis/capabilities` | UI cannot disable unsupported combos | P1 | Not implemented |
+| `supported_interaction_keys` on audit start response | No platform pre-validation | P1 | Not implemented |
+| Probe selectors in `probe_config.py` only | Per-instance DOM variance | P2 | `interaction_probes/probe_config.py` |
+| `InteractionPlugin` registry | God-class engines | P3 | Not implemented |
 
 ### Recommended order
 
-1. **P0** — Filter/group results by persisted `interaction_filter_key` only.  
-2. **P1** — DB `execution_profile` + `supported_platforms`; remove frozensets.  
-3. **P1** — `hover_probe`, Launch/GTM search, AEP probes.  
-4. **P1** — `GET /api/diagnosis/capabilities`.  
-5. **P3** — Plugin registry for 50+ types.
+See **[Interaction-Engine-Taxonomy-Implementation.md](./Interaction-Engine-Taxonomy-Implementation.md)** for detailed steps per phase.
+
+1. **P0** — Show **Unclassified** when `interaction_filter_key` is null; remove `deriveInteractionType()` from results display/filter path.  
+2. **P1** — Model migration: add `taxonomy_category_*` + `execution_profile`; wire seed, API, backfill, grouped picker per §4.  
+3. **P1** — DB-driven `execution_profile`; remove `FULL_CTA_TRACKING_KEYS` / `INTERACTION_PROBE_KEYS` frozensets.  
+4. **P1** — `hover_probe`, Launch/GTM search, AEP `interaction_probes`.  
+5. **P1** — `filter_out_of_scope_interaction_scenarios` by `interaction_filter_key`.  
+6. **P1** — `GET /api/diagnosis/capabilities`.  
+7. **P3** — Plugin registry for 50+ subtypes; optional normalized category table.
+
+---
+
+## 14. Implementation status (code vs document)
+
+> **Reviewed:** 2026-06-23. This section tracks **what is built** vs the **target** in §4–§12.
+
+### Implemented (aligned with doc)
+
+| Area | Status | Key files |
+|------|--------|-----------|
+| DB tables `audit_interaction_filter_keys` + `audit_interaction_filter_mappings` | Done | `models.py`, `audit_interaction_filter_repository.py` |
+| 15 seed keys + resolver mappings | Done | `audit_interaction_filter_defaults.py` |
+| `GET`/`PUT` interaction-filters API | Done | `audit_interaction_filter_routes.py` |
+| `interaction_scope` on audit start + validation | Done | `base_routes.py`, `schemas.py` |
+| `engine_gates_for_scope` from DB `engine_gate` | Done | `audit_interaction_scope.py` |
+| `apply_interaction_filter_keys()` at emit time | Done | `audit_interaction_taxonomy.py` |
+| `interaction_filter_key` column on scenarios | Done | `models.py` — `analytics_presence_scenarios` |
+| Light probes (phone, dropdown, location, click_to_top) | Done — **Launch/GTM only** | `interaction_probes/*`, `advanced_analytics_audit_engine.py` |
+| Flat wizard scope picker (loads from API) | Done | `interaction-scope-picker.tsx` |
+| Admin CRUD for keys/mappings (no taxonomy fields) | Done | `audit-interaction-filters-settings.tsx` |
+
+### Not implemented (target in §4)
+
+| Area | Gap |
+|------|-----|
+| `taxonomy_category_key` / `taxonomy_category_label` / `taxonomy_category_sort_order` on model | Columns absent from `AuditInteractionFilterKeyDB` |
+| `execution_profile` on model | Not defined |
+| Seed labels + category assignment per canonical table | Seed uses legacy flat labels |
+| Taxonomy in API `filter_keys` payload | `to_api_dict()` omits taxonomy fields |
+| Grouped Category → Subtype picker | Flat chip list only |
+| Optional `taxonomy[]` grouped API shape | Not exposed |
+| Backfill migration for taxonomy on existing rows | None |
+
+### Partial / violates design principles
+
+| Area | Current behavior | Doc target |
+|------|------------------|------------|
+| Results interaction type column | `enrichAuditRow()` uses `getFilterKeyLabelSync(filterKey)` when key set; **falls back to `deriveInteractionType()` regex** when null | Show **Unclassified**; never regex-classify |
+| Out-of-scope scenario filter | `filter_out_of_scope_interaction_scenarios()` — click + scroll scenario ids only | Filter by `interaction_filter_key` vs `interaction_scope` |
+| Hover audits | `hover` in `FULL_CTA_TRACKING_KEYS` → full CTA sweep | `hover_probe` engine |
+| Internal search | AEP only (`aep_websdk_audit_engine._try_internal_search`) | Launch/GTM + AEP |
+| Interaction probes | `advanced_analytics_audit_engine._run_interaction_probes` | Also on AEP shell |
+| Platform capabilities API | Matrix in §10 is manual doc | `GET /api/diagnosis/capabilities` from DB |
+
+### Classification resolver (Module C) — implemented
+
+`audit_interaction_filter_mappings` resolver is **unchanged** and **working** for the 15 keys:
+
+| `mapping_kind` | Example | Status |
+|----------------|---------|--------|
+| `scenario_filter_key` | `button_click_tracking` → `cta` | Done |
+| `link_kind_filter_key` | `tel` → `click_phone` | Done |
+| `placement_filter_key` | `hero_banner` → `hero_banner` | Done |
+| `interaction_kind_filter_key` | `popup` → `popup` | Done |
+| `logo_home_rule` | `header_nav` + `logo_home` → `logo_home` | Done |
+
+Taxonomy wiring does **not** require changes to these mapping rows for the existing 15 subtypes.
+
+| **Maturity summary** | See [implementation guide](./Interaction-Engine-Taxonomy-Implementation.md) Phase 9 for QA checklist |
+
+### Bottom line
+
+| Layer | Maturity |
+|-------|----------|
+| **Target architecture** (§4 taxonomy, §12 scaling) | Documented |
+| **Classification + DB keys + scope gating (basic)** | Implemented |
+| **Taxonomy UI + model columns** | Not started |
+| **Engine/platform parity** | Gaps (hover, search, AEP probes) |
+| **Instance-agnostic results display** | P0 gap (`deriveInteractionType` fallback) |
 
 ---
 
@@ -885,6 +1381,7 @@ Scoped audits should default to **light + medium** unless user explicitly select
 | 404 | `page404_tracking_engine.py` |
 | Infrastructure filter | `audit_infrastructure_scenarios.py` |
 | Frontend taxonomy | `audit-interaction-filter-config.ts`, `interaction-scope-picker.tsx` |
+| Frontend results / display fallback | `audit-interaction-utils.ts` (`deriveInteractionType`, `enrichAuditRow`) |
 | Frontend results | `audit-results-filters.ts`, `audit-results-real.tsx` |
 
 ---
@@ -900,4 +1397,4 @@ Scoped audits should default to **light + medium** unless user explicitly select
 
 ---
 
-*Complements [diagnose-modular-architecture.md](./diagnose-modular-architecture.md) Modules 5–6 and 8.1–8.9. Last updated: 2026-06-22.*
+*Complements [diagnose-modular-architecture.md](./diagnose-modular-architecture.md) Modules 5–6 and 8.1–8.9. Last updated: 2026-06-23.*
