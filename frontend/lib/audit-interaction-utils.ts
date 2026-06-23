@@ -9,7 +9,7 @@ import {
   healRowMatchesMetricSpec,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
-import { getFilterKeyLabelSync } from "@/lib/audit-interaction-filter-taxonomy"
+import { getFilterKeyLabelSync, resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
 
 export type GoalMetricSpec = {
   goalName: string
@@ -37,6 +37,7 @@ export type AuditRowContext = {
   recommendation?: string
   source_url?: string
   interaction_filter_key?: string | null
+  element_metadata?: Record<string, unknown> | null
 }
 
 export type EnrichedAuditRow = {
@@ -785,8 +786,12 @@ export function enrichAuditRow(
     row.category,
     row.scenario_title
   )
-  const filterKey = String(row.interaction_filter_key || "").trim()
-  const interactionType = filterKey ? getFilterKeyLabelSync(filterKey) : derivedInteractionType
+  const storedKey = String(row.interaction_filter_key || "").trim()
+  const resolvedKey =
+    storedKey ||
+    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) ||
+    ""
+  const interactionType = resolvedKey ? getFilterKeyLabelSync(resolvedKey) : "Unclassified"
   let interaction = parseInteractionLabel(
     row.ui_details || row.details,
     row.evidence,
@@ -800,7 +805,9 @@ export function enrichAuditRow(
       "Issue"
   }
   const metadata =
-    derivedInteractionType === "Click" || filterKey === "cta" || filterKey === "hero_banner"
+    derivedInteractionType === "Click" ||
+    resolvedKey === "cta" ||
+    resolvedKey === "hero_banner"
       ? buildClickMetadataSummary(row)
       : "Not Applicable"
   const isGtm =
@@ -811,10 +818,10 @@ export function enrichAuditRow(
   if (shouldShowTechnicalFix(row.status)) {
     const metric =
       findMatchingGoalMetricForHeal(goalMetrics, row) ??
-      findGoalMetricByInteractionType(goalMetrics, interactionType)
+      findGoalMetricByInteractionType(goalMetrics, derivedInteractionType)
     const built = buildTechnicalFixSnippet(metric, {
       isGtm,
-      interactionType,
+      interactionType: derivedInteractionType,
       scenarioId: row.scenario_id,
       scenarioTitle: row.scenario_title,
       category: row.category,

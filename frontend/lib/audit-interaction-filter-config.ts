@@ -5,6 +5,10 @@ export type AuditInteractionFilterKeySpec = {
   label: string
   description?: string | null
   engine_gate?: string | null
+  taxonomy_category_key?: string | null
+  taxonomy_category_label?: string | null
+  taxonomy_category_sort_order?: number
+  execution_profile?: string | null
   is_active: boolean
   sort_order: number
   heal_issue_types?: readonly string[]
@@ -45,6 +49,10 @@ function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditI
         label: String(item.label || item.key || "").trim(),
         description: item.description ?? null,
         engine_gate: item.engine_gate ?? null,
+        taxonomy_category_key: item.taxonomy_category_key ?? null,
+        taxonomy_category_label: item.taxonomy_category_label ?? null,
+        taxonomy_category_sort_order: Number(item.taxonomy_category_sort_order || 0),
+        execution_profile: item.execution_profile ?? null,
         is_active: item.is_active !== false,
         sort_order: Number(item.sort_order || 0),
         heal_issue_types: item.heal_issue_types || [],
@@ -144,6 +152,10 @@ export function auditInteractionFiltersStateToApiPayload(
       label: item.label,
       description: item.description,
       engine_gate: item.engine_gate,
+      taxonomy_category_key: item.taxonomy_category_key,
+      taxonomy_category_label: item.taxonomy_category_label,
+      taxonomy_category_sort_order: item.taxonomy_category_sort_order ?? 0,
+      execution_profile: item.execution_profile,
       is_active: item.is_active,
       sort_order: item.sort_order,
       heal_issue_types: [...(item.heal_issue_types || [])],

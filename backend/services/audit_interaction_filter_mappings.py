@@ -23,6 +23,10 @@ class AuditInteractionFilterKey:
     label: str
     description: Optional[str] = None
     engine_gate: Optional[str] = None
+    taxonomy_category_key: Optional[str] = None
+    taxonomy_category_label: Optional[str] = None
+    taxonomy_category_sort_order: int = 0
+    execution_profile: Optional[str] = None
     is_active: bool = True
     sort_order: int = 0
     heal_issue_types: List[str] = field(default_factory=list)
@@ -40,6 +44,35 @@ class AuditInteractionFilters:
     default_click_filter_key: Optional[str] = None
     filter_key_to_issue_types: Dict[str, List[str]] = field(default_factory=dict)
 
+    def to_taxonomy_groups(self) -> List[Dict[str, Any]]:
+        """Build category → interactions[] for optional API field."""
+        groups: Dict[str, Dict[str, Any]] = {}
+        for item in self.filter_keys:
+            if not item.is_active:
+                continue
+            cat = item.taxonomy_category_key or "_uncategorized"
+            if cat not in groups:
+                groups[cat] = {
+                    "category_key": cat,
+                    "category_label": item.taxonomy_category_label or cat,
+                    "sort_order": item.taxonomy_category_sort_order,
+                    "interactions": [],
+                }
+            groups[cat]["interactions"].append(
+                {
+                    "key": item.key,
+                    "label": item.label,
+                    "engine_gate": item.engine_gate,
+                    "execution_profile": item.execution_profile,
+                    "is_active": item.is_active,
+                    "sort_order": item.sort_order,
+                }
+            )
+        return sorted(
+            groups.values(),
+            key=lambda group: (group["sort_order"], group["category_key"]),
+        )
+
     def to_api_dict(self) -> Dict[str, Any]:
         return {
             "filter_keys": [
@@ -48,12 +81,17 @@ class AuditInteractionFilters:
                     "label": item.label,
                     "description": item.description,
                     "engine_gate": item.engine_gate,
+                    "taxonomy_category_key": item.taxonomy_category_key,
+                    "taxonomy_category_label": item.taxonomy_category_label,
+                    "taxonomy_category_sort_order": item.taxonomy_category_sort_order,
+                    "execution_profile": item.execution_profile,
                     "is_active": item.is_active,
                     "sort_order": item.sort_order,
                     "heal_issue_types": list(item.heal_issue_types),
                 }
                 for item in sorted(self.filter_keys, key=lambda row: (row.sort_order, row.key))
             ],
+            "taxonomy": self.to_taxonomy_groups(),
             "scenario_filter_key": dict(sorted(self.scenario_filter_key.items())),
             "scenario_filter_key_prefix": dict(sorted(self.scenario_filter_key_prefix.items())),
             "link_kind_filter_key": dict(sorted(self.link_kind_filter_key.items())),
@@ -119,6 +157,12 @@ class AuditInteractionFilters:
                     label=str(getattr(row, "label", "") or key),
                     description=getattr(row, "description", None),
                     engine_gate=getattr(row, "engine_gate", None),
+                    taxonomy_category_key=getattr(row, "taxonomy_category_key", None),
+                    taxonomy_category_label=getattr(row, "taxonomy_category_label", None),
+                    taxonomy_category_sort_order=int(
+                        getattr(row, "taxonomy_category_sort_order", 0) or 0
+                    ),
+                    execution_profile=getattr(row, "execution_profile", None),
                     is_active=bool(getattr(row, "is_active", True)),
                     sort_order=int(getattr(row, "sort_order", 0) or 0),
                     heal_issue_types=list(issue_types_by_key.get(key, [])),
@@ -141,6 +185,12 @@ class AuditInteractionFilters:
                     label=str(item.get("label") or key),
                     description=item.get("description"),
                     engine_gate=item.get("engine_gate"),
+                    taxonomy_category_key=item.get("taxonomy_category_key"),
+                    taxonomy_category_label=item.get("taxonomy_category_label"),
+                    taxonomy_category_sort_order=int(
+                        item.get("taxonomy_category_sort_order") or 0
+                    ),
+                    execution_profile=item.get("execution_profile"),
                     is_active=bool(item.get("is_active", True)),
                     sort_order=int(item.get("sort_order") or 0),
                     heal_issue_types=[

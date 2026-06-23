@@ -4,6 +4,7 @@ import {
   getMistrackedDetailDisplay,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
+import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
 import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
   formatActorLabel,
@@ -150,6 +151,13 @@ export function buildUrlGroupTableRows(
           it.interaction_filter_key === null || it.interaction_filter_key === undefined
             ? null
             : String(it.interaction_filter_key).trim() || null
+        const elementMetadata =
+          it.element_metadata && typeof it.element_metadata === "object"
+            ? (it.element_metadata as Record<string, unknown>)
+            : undefined
+        const resolvedFilterKey =
+          interactionFilterKey ||
+          resolveInteractionFilterKeySync(scenarioId, elementMetadata)
         const enriched = enrichAuditRow(
           {
             scenario_id: scenarioId,
@@ -161,7 +169,8 @@ export function buildUrlGroupTableRows(
             evidence: Array.isArray(it.evidence) ? it.evidence : [],
             recommendation: String(it.recommendation || ""),
             source_url: url,
-            interaction_filter_key: interactionFilterKey ?? undefined,
+            interaction_filter_key: resolvedFilterKey ?? undefined,
+            element_metadata: elementMetadata,
           },
           url,
           goalMetrics,
@@ -187,7 +196,7 @@ export function buildUrlGroupTableRows(
           evidence: Array.isArray(it.evidence) ? it.evidence : [],
           recommendation: String(it.recommendation || ""),
           interactionType: enriched.interactionType,
-          interactionFilterKey: interactionFilterKey,
+          interactionFilterKey: resolvedFilterKey,
           issueTypeLabel: enriched.issueType,
           interaction: enriched.interaction,
           metadata: enriched.metadata,

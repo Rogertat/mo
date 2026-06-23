@@ -35,6 +35,10 @@ class FilterKeyPayload(BaseModel):
     label: str
     description: Optional[str] = None
     engine_gate: Optional[str] = None
+    taxonomy_category_key: Optional[str] = None
+    taxonomy_category_label: Optional[str] = None
+    taxonomy_category_sort_order: int = 0
+    execution_profile: Optional[str] = None
     is_active: bool = True
     sort_order: int = 0
 
@@ -43,6 +47,10 @@ class FilterKeyPatchPayload(BaseModel):
     label: Optional[str] = None
     description: Optional[str] = None
     engine_gate: Optional[str] = None
+    taxonomy_category_key: Optional[str] = None
+    taxonomy_category_label: Optional[str] = None
+    taxonomy_category_sort_order: Optional[int] = None
+    execution_profile: Optional[str] = None
     is_active: Optional[bool] = None
     sort_order: Optional[int] = None
 
@@ -86,17 +94,27 @@ def read_audit_interaction_filters(db: Session = Depends(get_db)) -> Dict[str, A
         raise HTTPException(status_code=500, detail=str(exc)) from exc
 
 
+def _filter_key_response(row, heal_issue_types: Optional[List[str]] = None) -> Dict[str, Any]:
+    return {
+        "key": row.key,
+        "label": row.label,
+        "description": row.description,
+        "engine_gate": row.engine_gate,
+        "taxonomy_category_key": row.taxonomy_category_key,
+        "taxonomy_category_label": row.taxonomy_category_label,
+        "taxonomy_category_sort_order": row.taxonomy_category_sort_order,
+        "execution_profile": row.execution_profile,
+        "is_active": row.is_active,
+        "sort_order": row.sort_order,
+        "heal_issue_types": heal_issue_types or [],
+    }
+
+
 @router.get("/interaction-filters/keys", response_model=List[Dict[str, Any]])
 def read_active_filter_keys(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
     filters = refresh_audit_interaction_filters(db)
     return [
-        {
-            "key": item.key,
-            "label": item.label,
-            "description": item.description,
-            "engine_gate": item.engine_gate,
-            "sort_order": item.sort_order,
-        }
+        _filter_key_response(item)
         for item in filters.filter_keys
         if item.is_active
     ]
@@ -108,15 +126,10 @@ def read_filter_key(key: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     if not row:
         raise HTTPException(status_code=404, detail=f"Filter key '{key}' not found")
     filters = get_audit_interaction_filters(db)
-    return {
-        "key": row.key,
-        "label": row.label,
-        "description": row.description,
-        "engine_gate": row.engine_gate,
-        "is_active": row.is_active,
-        "sort_order": row.sort_order,
-        "heal_issue_types": filters.filter_key_to_issue_types.get(row.key, []),
-    }
+    return _filter_key_response(
+        row,
+        heal_issue_types=filters.filter_key_to_issue_types.get(row.key, []),
+    )
 
 
 @router.put("/interaction-filters", response_model=Dict[str, Any])
@@ -137,14 +150,7 @@ def create_filter_key(payload: FilterKeyPayload, db: Session = Depends(get_db)) 
         raise HTTPException(status_code=409, detail=f"Filter key '{payload.key}' already exists")
     row = create_filter_key_row(db, payload.model_dump())
     invalidate_audit_interaction_filters_cache()
-    return {
-        "key": row.key,
-        "label": row.label,
-        "description": row.description,
-        "engine_gate": row.engine_gate,
-        "is_active": row.is_active,
-        "sort_order": row.sort_order,
-    }
+    return _filter_key_response(row)
 
 
 @router.patch("/interaction-filters/keys/{key}", response_model=Dict[str, Any])
@@ -157,14 +163,7 @@ def patch_filter_key(
     if not row:
         raise HTTPException(status_code=404, detail=f"Filter key '{key}' not found")
     invalidate_audit_interaction_filters_cache()
-    return {
-        "key": row.key,
-        "label": row.label,
-        "description": row.description,
-        "engine_gate": row.engine_gate,
-        "is_active": row.is_active,
-        "sort_order": row.sort_order,
-    }
+    return _filter_key_response(row)
 
 
 @router.delete("/interaction-filters/keys/{key}")

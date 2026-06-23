@@ -30,6 +30,7 @@ from schemas import (
 )
 from auth import create_user, authenticate_user, get_users, get_password_hash, verify_password
 from jwt_auth import create_access_token, get_current_user
+from services.project_uniqueness import find_conflicting_project, duplicate_project_detail
 from services.activity_log_service import log_activity, log_activity_for_actor, safe_json_string
 from services.comprehensive_audit_service import ComprehensiveAuditService
 import json
@@ -66,6 +67,26 @@ KPI_NOT_FOUND = "KPI not found"
 EMAIL_REGEX = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
 MOBILE_REGEX = r"^\+?[0-9]{10,15}$"
 DOMAIN_REGEX = r"^(?:[a-zA-Z0-9-]+\.)+[a-zA-Z]{2,}$"
+
+def _purge_deploy_requests_for_project(db: Session, project_id: int) -> None:
+    """Remove deploy approval rows before deleting autotag_configure (FK deploy_requests.config_id)."""
+    # FK is on config_id -> autotag_configure.id; join covers mismatched deploy_requests.project_id.
+    db.execute(
+        text(
+            """
+            DELETE dr FROM deploy_requests dr
+            INNER JOIN autotag_configure ac ON dr.config_id = ac.id
+            WHERE ac.project_id = :project_id
+            """
+        ),
+        {"project_id": project_id},
+    )
+    db.execute(
+        text("DELETE FROM deploy_requests WHERE project_id = :project_id"),
+        {"project_id": project_id},
+    )
+    db.flush()
+
 DISALLOWED_FREE_EMAIL_DOMAINS = {
     "gmail.com",
     "yahoomail.com",
@@ -1170,21 +1191,18 @@ def create_project(
                 ),
             )
 
-    # Enforce uniqueness by production domain URL (canonical host)
-    # Note: normalize_url strips scheme + leading www; we additionally compare only by stored canonical value.
-    if domain_url:
-        existing = db.query(ProjectDB).filter(
-            ProjectDB.project_domain_url == domain_url,
-            func.lower(func.trim(ProjectDB.owner)) == owner_value.strip().lower(),
-            ProjectDB.is_active == True
-        ).first()
+    # Uniqueness: same owner + URL + analytics tool (tool may be set after smart scan).
+    if domain_url and project.project_analytics_tool:
+        existing = find_conflicting_project(
+            db,
+            owner=owner_value,
+            domain_url=domain_url,
+            analytics_tool=project.project_analytics_tool,
+        )
         if existing is not None:
             raise HTTPException(
                 status_code=409,
-                detail=(
-                    f"A project with this URL already exists for owner '{owner_value}' "
-                    f"(project_id={existing.id})."
-                ),
+                detail=duplicate_project_detail(existing, owner_value),
             )
     
     # Debug logging after normalization
@@ -1337,6 +1355,43 @@ def update_project(
                     detail=f"Only domain '{allowed_domain}' is allowed for your account",
                 )
 
+    try:
+        update_payload = project_update.model_dump(exclude_unset=True)
+    except Exception:
+        update_payload = project_update.dict(exclude_unset=True)
+
+    resolved_domain = db_project.project_domain_url
+    if "project_domain_url" in update_payload and update_payload.get("project_domain_url") is not None:
+        url = str(update_payload["project_domain_url"]).strip()
+        if url.startswith("http://"):
+            url = url[7:]
+        elif url.startswith("https://"):
+            url = url[8:]
+        if url.startswith("www."):
+            url = url[4:]
+        resolved_domain = url or None
+
+    resolved_tool = (
+        update_payload["project_analytics_tool"]
+        if "project_analytics_tool" in update_payload
+        else db_project.project_analytics_tool
+    )
+
+    if resolved_domain and resolved_tool:
+        owner_value = str(db_project.owner or "").strip()
+        existing = find_conflicting_project(
+            db,
+            owner=owner_value,
+            domain_url=resolved_domain,
+            analytics_tool=resolved_tool,
+            exclude_project_id=db_project.id,
+        )
+        if existing is not None:
+            raise HTTPException(
+                status_code=409,
+                detail=duplicate_project_detail(existing, owner_value),
+            )
+
     # Update fields using helper function
     update_project_fields(db_project, project_update)
     
@@ -1404,6 +1459,7 @@ def delete_project(
 
         # Step 2: Remove records that do not support soft delete
         db.exec(delete(KpiStructuredDetailsDB).where(KpiStructuredDetailsDB.project_id == project_id))
+        _purge_deploy_requests_for_project(db, project_id)
         db.exec(delete(AutotagConfigureDB).where(AutotagConfigureDB.project_id == project_id))
         db.exec(delete(AuditDB).where(AuditDB.project_id == project_id))
         db.exec(delete(AuditLogDB).where(AuditLogDB.project_id == project_id))
@@ -4487,7 +4543,21 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     # groups duplicate IDs (one row per URL in multi-URL AEP) and breaks URL mapping.
     statement = select(AnalyticsPresenceScenarioDB).where(AnalyticsPresenceScenarioDB.audit_id == audit_id).order_by(AnalyticsPresenceScenarioDB.id)
     scenarios = db.exec(statement).all()
-    
+
+    from services.audit_interaction_filter_service import get_audit_interaction_filters
+
+    filters = get_audit_interaction_filters(db)
+    for scenario in scenarios:
+        if scenario.interaction_filter_key:
+            continue
+        element_metadata = scenario.element_metadata if isinstance(scenario.element_metadata, dict) else {}
+        resolved = filters.resolve_filter_key(
+            scenario_id=str(scenario.scenario_id or ""),
+            element_metadata=element_metadata,
+        )
+        if resolved:
+            scenario.interaction_filter_key = resolved
+
     return scenarios
 
 

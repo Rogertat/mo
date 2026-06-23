@@ -103,11 +103,11 @@ const getSSOUrlInline = (): string => {
   if (ssoUrl) return ssoUrl.endsWith('/') ? ssoUrl : `${ssoUrl}/`;
   
   const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
-  if (hostname.includes('test')) return 'https://autoanalyticstestsso.example.com/';
+  if (hostname.includes('test')) return 'https://truemeasuretestsso.example.com/';
   if (hostname.includes('demo') || hostname.includes('prod') || hostname.includes('live')) {
-    return 'https://autoanalyticsdemosso.example.com/';
+    return 'https://truemeasuredemosso.example.com/';
   }
-  return 'https://autoanalyticsdevsso.example.com/';
+  return 'https://truemeasuredevsso.example.com/';
 };
 
 // Style constants

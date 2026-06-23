@@ -5,6 +5,11 @@ import { Button } from "@/components/ui/button"
 import { Label } from "@/components/ui/label"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
+import { groupFilterKeysByCategory } from "@/lib/audit-interaction-filter-taxonomy"
+import {
+  applyCapabilitySupport,
+  fetchDiagnosisCapabilities,
+} from "@/lib/diagnosis-capabilities"
 
 interface InteractionScopePickerProps {
   readonly value: string[]
@@ -12,6 +17,8 @@ interface InteractionScopePickerProps {
   readonly className?: string
   readonly label?: string
   readonly showActions?: boolean
+  /** When set, loads platform capabilities and hides unsupported subtype keys. */
+  readonly auditType?: string
 }
 
 export function InteractionScopePicker({
@@ -20,6 +27,7 @@ export function InteractionScopePicker({
   className,
   label = "Interaction types to diagnose",
   showActions = true,
+  auditType,
 }: InteractionScopePickerProps) {
   const [filterOptions, setFilterOptions] = useState<AuditInteractionFilterKeySpec[]>([])
   const [filtersLoading, setFiltersLoading] = useState(false)
@@ -31,7 +39,15 @@ export function InteractionScopePicker({
       try {
         await ensureAuditInteractionFiltersLoaded()
         const { getActiveFilterKeysSync } = await import("@/lib/audit-interaction-filter-taxonomy")
-        const keys = getActiveFilterKeysSync()
+        let keys = getActiveFilterKeysSync()
+        if (auditType?.trim()) {
+          try {
+            const caps = await fetchDiagnosisCapabilities(auditType.trim())
+            keys = applyCapabilitySupport(keys, caps.supported_interaction_keys)
+          } catch (error) {
+            console.warn("Failed to load diagnosis capabilities", error)
+          }
+        }
         if (cancelled) return
         setFilterOptions(keys)
       } catch (error) {
@@ -43,7 +59,7 @@ export function InteractionScopePicker({
     return () => {
       cancelled = true
     }
-  }, [])
+  }, [auditType])
 
   const toggleInteraction = (key: string) => {
     onChange(value.includes(key) ? value.filter((item) => item !== key) : [...value, key])
@@ -52,6 +68,13 @@ export function InteractionScopePicker({
   const selectAll = () => {
     onChange(filterOptions.map((item) => item.key))
   }
+
+  const selectGroup = (keys: string[]) => {
+    const merged = new Set([...value, ...keys])
+    onChange([...merged])
+  }
+
+  const taxonomyGroups = groupFilterKeysByCategory(filterOptions)
 
   return (
     <div className={className}>
@@ -77,26 +100,46 @@ export function InteractionScopePicker({
       {filtersLoading ? (
         <p className="text-sm text-gray-500">Loading interaction types…</p>
       ) : (
-        <div className="flex flex-wrap gap-2">
-          {filterOptions.map((option) => {
-            const selected = value.includes(option.key)
-            return (
-              <Button
-                key={option.key}
-                type="button"
-                size="sm"
-                variant={selected ? "default" : "outline"}
-                className={
-                  selected
-                    ? "h-8 bg-primary text-white"
-                    : "h-8 border-gray-300 bg-white text-gray-800"
-                }
-                onClick={() => toggleInteraction(option.key)}
-              >
-                {option.label}
-              </Button>
-            )
-          })}
+        <div className="space-y-3">
+          {taxonomyGroups.map((group) => (
+            <div key={group.categoryKey}>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <p className="text-xs font-semibold text-gray-600">{group.categoryLabel}</p>
+                {showActions ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 text-xs px-2"
+                    onClick={() => selectGroup(group.interactions.map((item) => item.key))}
+                  >
+                    Select group
+                  </Button>
+                ) : null}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {group.interactions.map((option) => {
+                  const selected = value.includes(option.key)
+                  return (
+                    <Button
+                      key={option.key}
+                      type="button"
+                      size="sm"
+                      variant={selected ? "default" : "outline"}
+                      className={
+                        selected
+                          ? "h-8 bg-primary text-white"
+                          : "h-8 border-gray-300 bg-white text-gray-800"
+                      }
+                      onClick={() => toggleInteraction(option.key)}
+                    >
+                      {option.label}
+                    </Button>
+                  )
+                })}
+              </div>
+            </div>
+          ))}
         </div>
       )}
       {value.length === 0 ? (
