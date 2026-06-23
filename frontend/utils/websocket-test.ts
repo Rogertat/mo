@@ -130,7 +130,7 @@ export class WebSocketTest {
               },
               readyState: this.socket?.readyState,
               auditSessionId,
-              apiKey: apiKey ? 'present' : 'missing'
+              authToken: authToken ? 'present' : 'missing'
             }
           });
         };
