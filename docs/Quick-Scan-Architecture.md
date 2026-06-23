@@ -2,7 +2,7 @@
 
 > **Document status:** Authoritative reference for the **Quick Analytics Scan** feature — purpose, API, workflow, detection logic, and planned modular layout.  
 > **Parent document:** [diagnose-modular-architecture.md](./diagnose-modular-architecture.md) (full Diagnose workflow; Quick Scan is the first lightweight probe in project onboarding).  
-> **Related:** [Quick-Scan-Performance-Plan.md](./Quick-Scan-Performance-Plan.md) (timing analysis and optimization roadmap).  
+> **Related:** [Quick-Scan-Technical-Improvement-Plan.md](./Quick-Scan-Technical-Improvement-Plan.md) (regression-safe improvement plan), [Quick-Scan-Performance-Plan.md](./Quick-Scan-Performance-Plan.md) (timing analysis and optimization roadmap).  
 > **Audience:** Engineers implementing or extending quick tag-presence detection.  
 > **Code review baseline:** 2026-06-22 (current monolithic implementation in `services/quick_analytics_scan_service.py`).
 
@@ -20,6 +20,7 @@
 | 6 | [Scan workflow (phases)](#6-scan-workflow-phases) |
 | 7 | [Detection logic](#7-detection-logic) |
 | 8 | [Progress & session storage](#8-progress--session-storage) |
+| 8.1 | [Duration column (`scan_duration_seconds`)](#81-duration-column-scan_duration_seconds) |
 | 9 | [Error handling](#9-error-handling) |
 | 10 | [Relationship to full audit](#10-relationship-to-full-audit) |
 | A | [Appendix: current file map](#appendix-current-file-map) |
@@ -342,10 +343,65 @@ Managed by `QuickScanStatusManager` (singleton).
 | `status` | `RUNNING` \| `COMPLETED` \| `FAILED` |
 | `progress_percentage` | 0–100 |
 | `current_phase` / `current_activity` | UI progress text |
+| `error` | Top-level failure message (when applicable) |
 | `results_json` | Full scan result dict on completion |
-| `start_time` / `completed_time` / `last_update` | Timestamps (UTC naive) |
+| **`scan_duration_seconds`** | **Queryable total scan time (seconds)** — denormalized from scanner; see [§8.1](#81-duration-column-scan_duration_seconds) |
+| `start_time` | Session created (UTC naive) |
+| `completed_time` | Session finished (UTC naive) |
+| `last_update` | Last progress or complete update; used by `cleanup_old_sessions()` |
+| `created_at` / `updated_at` | DB audit columns (if present); not written by application code today |
 
-`cleanup_old_sessions(max_age_hours=24)` removes stale rows.
+`cleanup_old_sessions(max_age_hours=24)` removes stale rows by `last_update` (method exists; **not yet wired** to a scheduler).
+
+### 8.1 Duration column (`scan_duration_seconds`)
+
+**Planned column** on `quick_scan_sessions` for reporting and performance tracking without parsing `results_json`.
+
+| Aspect | Detail |
+|--------|--------|
+| **Type** | `DOUBLE NULL` (MySQL) / `REAL NULL` (SQLite) |
+| **Source** | Copied from `results.scan_duration_seconds` when `complete_scan()` or `fail_scan()` runs |
+| **Meaning** | Playwright scan wall time (`scanner.scan()` start → end), same as API `scan_duration_seconds` |
+| **Not the same as** | `completed_time - start_time` (includes thread scheduling and DB overhead) |
+
+**Population:**
+
+```text
+create_scan_session()     → scan_duration_seconds = NULL
+update_progress()         → unchanged
+complete_scan(results)    → scan_duration_seconds = results["scan_duration_seconds"]
+fail_scan() + error path  → scan_duration_seconds from partial results when available
+```
+
+**Migration:** `backend/migrations/add_quick_scan_duration_column.py` — `ALTER TABLE` + optional backfill from `results_json`.
+
+**Example queries:**
+
+```sql
+-- Average duration (completed scans)
+SELECT AVG(scan_duration_seconds)
+FROM quick_scan_sessions
+WHERE status = 'COMPLETED' AND scan_duration_seconds IS NOT NULL;
+
+-- Slow scans (> 20s)
+SELECT scan_session_id, project_id, url, scan_duration_seconds, completed_time
+FROM quick_scan_sessions
+WHERE scan_duration_seconds > 20
+ORDER BY completed_time DESC;
+```
+
+**API exposure (planned):** Optional field on `GET .../status` when `COMPLETED`; already on `GET .../results` via `results_json`.
+
+#### Timestamp columns — current usage
+
+| Column | Written | Returned by status API | Used by app today |
+|--------|---------|------------------------|-------------------|
+| `start_time` | Yes | No | Stored only |
+| `completed_time` | Yes | No | Stored only |
+| `last_update` | Yes | No | Intended for retention cleanup (cleanup not scheduled) |
+| `created_at` / `updated_at` | DB defaults | No | Not referenced in Quick Scan code |
+
+Duration for product/ops use should prefer **`scan_duration_seconds`** (column or `results_json`) over session timestamp deltas.
 
 ---
 

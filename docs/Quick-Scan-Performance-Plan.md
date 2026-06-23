@@ -2,6 +2,7 @@
 
 > **Document status:** Timing analysis and optimization roadmap for Quick Scan.  
 > **Parent document:** [Quick-Scan-Architecture.md](./Quick-Scan-Architecture.md).  
+> **Improvement plan:** [Quick-Scan-Technical-Improvement-Plan.md](./Quick-Scan-Technical-Improvement-Plan.md) (non-regression constraints, phased delivery, validation).  
 > **Baseline measurement:** `xerabank.xerago.com` — **30.3s** (`application_20260622_180413.log`, 2026-06-22).  
 > **Target:** **10–15s** typical runtime without reducing detection accuracy for tag presence.
 
@@ -282,6 +283,9 @@ After enabling blocking, re-run quick scan on:
 
 | Task | File(s) |
 |------|---------|
+| Add `scan_duration_seconds` column + migration | `migrations/add_quick_scan_duration_column.py`, `quick_scan_status_manager.py` |
+| Persist duration on complete/fail | `status_manager.complete_scan()`, `fail_scan()` |
+| Optional backfill from `results_json` | Same migration script |
 | Create `services/quick_scan/` package | `config`, `detection`, `browser`, `cookies`, `scanner`, `runner`, `status_manager` |
 | Extract router | `routers/quick_scan_routes.py` |
 | Wire `main.py` | `include_router(quick_scan_routes.router)` |
@@ -304,7 +308,9 @@ After enabling blocking, re-run quick scan on:
 | Task | Notes |
 |------|-------|
 | Sub-phase timing in results | `timing_breakdown` JSON field |
-| Dashboard / log aggregation | Compare p50/p95 across sites |
+| Dashboard / log aggregation | Compare p50/p95 via `scan_duration_seconds` column |
+| Expose duration on status API | `GET .../status` when `COMPLETED` (optional) |
+| Wire `cleanup_old_sessions()` | Prune by `last_update`; column retention independent of JSON |
 
 ---
 
@@ -328,6 +334,20 @@ After enabling blocking, re-run quick scan on:
 - [ ] Windows thread runner still works (`run_quick_scan_in_thread`)
 - [ ] API poll flow unchanged for frontend
 - [ ] No duplicate routes after router extraction
+- [ ] `scan_duration_seconds` column equals `results_json.scan_duration_seconds` on complete
+
+---
+
+## 10. Duration storage reference
+
+| Location | Field | Queryable without JSON? | Meaning |
+|----------|-------|-------------------------|---------|
+| `results_json` | `scan_duration_seconds` | No | Scanner source of truth (today) |
+| `quick_scan_sessions` | **`scan_duration_seconds`** (planned) | **Yes** | Denormalized copy for SQL/ops |
+| `results_json` | `scan_start_time` / `scan_end_time` | No | ISO timestamps from scanner |
+| Session row | `start_time` / `completed_time` | Yes | API session wall clock (not scan-only) |
+
+Use the **column** for performance dashboards; use **`results_json`** for full evidence and formatted duration (`scan_duration_formatted`).
 
 ---
 
