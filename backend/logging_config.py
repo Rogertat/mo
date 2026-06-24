@@ -51,6 +51,27 @@ def _suppress_noisy_loggers() -> None:
         logging.getLogger("uvicorn.access").setLevel(logging.WARNING)
 
 
+def _configure_heal_validation_logging() -> None:
+    """Emit heal validation lines to console and application log file."""
+    heal_logger = logging.getLogger("heal.validation")
+    heal_logger.setLevel(logging.INFO)
+    if is_logs_enabled():
+        heal_logger.propagate = True
+        return
+    heal_logger.propagate = False
+    if heal_logger.handlers:
+        return
+    handler = logging.StreamHandler()
+    handler.setLevel(logging.INFO)
+    handler.setFormatter(
+        logging.Formatter(
+            "%(asctime)s - HEAL - %(levelname)s - %(message)s",
+            datefmt="%Y-%m-%d %H:%M:%S",
+        )
+    )
+    heal_logger.addHandler(handler)
+
+
 def _configure_api_access_logging() -> None:
     """
     Always emit one-line API access logs to the console for /api/* routes,
@@ -150,6 +171,7 @@ def _configure_root_logging(
         root_logger.setLevel(logging.ERROR)
         _current_run_log_path = None
         _configure_api_access_logging()
+        _configure_heal_validation_logging()
         _suppress_noisy_loggers()
         return
 
@@ -180,6 +202,7 @@ def _configure_root_logging(
 
     _suppress_noisy_loggers()
     _configure_api_access_logging()
+    _configure_heal_validation_logging()
 
 
 def setup_application_logging() -> None:

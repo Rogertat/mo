@@ -26,6 +26,7 @@ import {
 import { selectAdobeHealAutotagConfiguration } from "@/lib/adobe-launch-setup"
 import type { AdobeLaunchEmbedEnvironment } from "@/lib/adobe-launch-setup"
 import { selectGtmHealAutotagConfiguration } from "@/lib/audit-gtm-connection"
+import type { AdobeHealValidationResult } from "@/lib/audit-adobe-heal-validation"
 
 type KpiRelationshipData = {
   kpis: Array<{ kpi_id: number; kpi_name: string }>
@@ -634,5 +635,42 @@ export async function persistAdobeHealVerification(input: {
     afterCategoryScores: data.after_category_scores,
     scenarioCount: data.scenario_count,
     originalAuditUpdated: data.original_audit_updated,
+  }
+}
+
+/** Best-effort: write Auto Heal prerequisite validation to backend application logs. */
+export async function logAdobeHealValidationToBackend(input: {
+  projectId: number
+  originalAuditId?: number
+  auditSessionId?: string
+  healUrl?: string
+  scenarioIds?: string[]
+  goalsLoaded?: boolean
+  goalsConfigured?: boolean
+  goalsAutoSelectable?: boolean
+  validation: AdobeHealValidationResult
+}): Promise<void> {
+  try {
+    const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/adobe/heal/validation-log`, {
+      method: "POST",
+      headers: getAuthRequestHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({
+        project_id: input.projectId,
+        original_audit_id: input.originalAuditId,
+        audit_session_id: input.auditSessionId,
+        heal_url: input.healUrl,
+        scenario_ids: input.scenarioIds || [],
+        goals_loaded: input.goalsLoaded,
+        goals_configured: input.goalsConfigured,
+        goals_auto_selectable: input.goalsAutoSelectable,
+        checks: input.validation.checks,
+      }),
+    })
+    if (!response.ok) {
+      const detail = await response.text().catch(() => "")
+      console.warn("Failed to log heal validation to backend:", detail || response.status)
+    }
+  } catch (error) {
+    console.warn("Failed to log heal validation to backend:", error)
   }
 }

@@ -114,6 +114,7 @@ import {
   rollbackGtmAutoHealDeploy,
   runAuditAutoHealDeploy,
   persistAdobeHealVerification,
+  logAdobeHealValidationToBackend,
 } from "@/lib/audit-auto-heal-service"
 import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audit-heal-status-cell"
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
@@ -2602,6 +2603,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             goalsAutoSelectable,
           })
           setAdobeHealValidation(validation)
+          void logAdobeHealValidationToBackend({
+            projectId: effectiveProjectId,
+            originalAuditId: auditData?.id,
+            auditSessionId: auditSessionId || auditData?.audit_session_id,
+            healUrl: url,
+            scenarioIds,
+            goalsLoaded: definedSignals.loaded,
+            goalsConfigured: definedSignals.goalsConfigured,
+            goalsAutoSelectable,
+            validation,
+          })
           if (validation.hasBlockers) {
             const rowKeys =
               options?.rowKeys && options.rowKeys.length > 0
@@ -2649,6 +2661,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }
     },
     [
+      auditData?.audit_session_id,
+      auditData?.id,
+      auditSessionId,
       deployPlatform,
       definedSignals.loaded,
       definedSignals.goalsConfigured,
