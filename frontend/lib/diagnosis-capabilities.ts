@@ -5,9 +5,13 @@ export type DiagnosisCapabilitiesResponse = {
   filter_keys: Array<
     AuditInteractionFilterKeySpec & {
       supported?: boolean
+      diagnosis_supported?: boolean
+      heal_supported?: boolean
+      notes?: string
     }
   >
   supported_interaction_keys: string[]
+  heal_supported_interaction_keys?: string[]
   taxonomy?: Array<{
     category_key: string
     category_label: string
@@ -20,6 +24,9 @@ export type DiagnosisCapabilitiesResponse = {
       is_active: boolean
       sort_order: number
       supported?: boolean
+      diagnosis_supported?: boolean
+      heal_supported?: boolean
+      notes?: string
     }>
   }>
 }
@@ -46,4 +53,18 @@ export function applyCapabilitySupport(
   if (!supportedKeys?.length) return keys
   const allowed = new Set(supportedKeys)
   return keys.filter((item) => allowed.has(item.key))
+}
+
+/** Filter keys by diagnosis support (falls back to legacy `supported` list). */
+export function applyDiagnosisCapabilitySupport(
+  keys: AuditInteractionFilterKeySpec[],
+  caps: Pick<DiagnosisCapabilitiesResponse, "filter_keys" | "supported_interaction_keys">
+): AuditInteractionFilterKeySpec[] {
+  const diagnosisKeys = caps.filter_keys
+    ?.filter((row) => row.diagnosis_supported ?? row.supported)
+    .map((row) => row.key)
+  if (diagnosisKeys?.length) {
+    return applyCapabilitySupport(keys, diagnosisKeys)
+  }
+  return applyCapabilitySupport(keys, caps.supported_interaction_keys)
 }

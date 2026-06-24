@@ -8,7 +8,7 @@ import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-fil
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
 import { groupFilterKeysByCategory } from "@/lib/audit-interaction-filter-taxonomy"
 import {
-  applyCapabilitySupport,
+  applyDiagnosisCapabilitySupport,
   fetchDiagnosisCapabilities,
 } from "@/lib/diagnosis-capabilities"
 import { PAGE_LOAD_INTERACTION_KEY } from "@/lib/audit-validation-scope"
@@ -50,7 +50,7 @@ export function InteractionScopePicker({
         if (auditType?.trim()) {
           try {
             const caps = await fetchDiagnosisCapabilities(auditType.trim())
-            keys = applyCapabilitySupport(keys, caps.supported_interaction_keys)
+            keys = applyDiagnosisCapabilitySupport(keys, caps)
           } catch (error) {
             console.warn("Failed to load diagnosis capabilities", error)
           }

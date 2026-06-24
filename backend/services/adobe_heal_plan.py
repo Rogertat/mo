@@ -18,6 +18,7 @@ from services.adobe_heal_scenario_registry import (
     collect_heal_issue_types,
     heal_rows_from_context,
     heal_selection_requires_tracking_rules,
+    launch_infrastructure_scenario_ids,
     parse_form_tracking_scenario,
     scenario_to_issue_types,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "count_heal_ready_rules",
     "count_metrics_in_goals",
     "heal_selection_requires_tracking_rules",
+    "infrastructure_heal_requires_pageload_metric",
     "parse_form_tracking_scenario",
     "resolve_scoped_project_data_for_heal",
     "scenario_to_issue_types",
@@ -109,6 +111,51 @@ def scope_project_data_for_heal(
     return scoped
 
 
+def infrastructure_heal_requires_pageload_metric(
+    heal_context: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """True when any selected scenario is an infrastructure / page_load audit row."""
+    heal_context = heal_context or {}
+    infrastructure = launch_infrastructure_scenario_ids()
+    rows = heal_rows_from_context(heal_context)
+    if rows:
+        for row in rows:
+            scenario_id = str(row.get("scenario_id") or "").strip().lower()
+            if scenario_id in infrastructure:
+                return True
+        return False
+    scenario_ids = [
+        str(s).strip().lower()
+        for s in (heal_context.get("scenario_ids") or [])
+        if str(s).strip()
+    ]
+    return any(scenario_id in infrastructure for scenario_id in scenario_ids)
+
+
+def _goals_have_pageload_metric(goals: List[Any]) -> bool:
+    """Return True when scoped goals include at least one pageload metric with an event."""
+    for goal in goals:
+        if not isinstance(goal, dict):
+            continue
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                for metric in kpi.get("metrics") or []:
+                    if not isinstance(metric, dict):
+                        continue
+                    for event in metric.get("events") or []:
+                        if not isinstance(event, dict):
+                            continue
+                        trigger = str(event.get("event_trigger_type") or "").strip().lower()
+                        if trigger in {"pageload", "page load", "page_load"}:
+                            if str(event.get("datalayer_event_name") or "").strip():
+                                return True
+    return False
+
+
 def _goals_have_dimensions_without_metrics(goals: List[Any]) -> bool:
     for goal in goals:
         if not isinstance(goal, dict):
@@ -151,6 +198,28 @@ def validate_heal_deploy_project_data(
         )
 
     if not heal_selection_requires_tracking_rules(heal_context):
+        if infrastructure_heal_requires_pageload_metric(heal_context):
+            if not _goals_have_pageload_metric(goals):
+                return (
+                    "No pageload metric found for infrastructure heal. "
+                    "Add a Page View (or similar) metric with Pageload trigger and "
+                    "datalayer_event_name in Define Goals before healing page_load issues."
+                )
+            if count_deployable_rules(goals) == 0:
+                return (
+                    "Define Goals has dimensions but no pageload metric events for the selected "
+                    "infrastructure issues. Add a pageload metric with datalayer_event_name."
+                )
+            if count_heal_ready_rules(goals) == 0:
+                return (
+                    "Selected pageload metrics are missing datalayer_event_name on their events. "
+                    "Open Define Goals and save explicit event names before Auto Heal."
+                )
+            if isinstance(goals, list):
+                normalize_goals_missing_event_trigger_types(goals)
+            trigger_error = validate_goals_event_trigger_types(goals)
+            if trigger_error:
+                return trigger_error
         return None
 
     if count_deployable_rules(goals) == 0:

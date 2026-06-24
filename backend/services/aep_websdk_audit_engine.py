@@ -362,6 +362,7 @@ class AepWebSdkAuditEngine:
                 full_cta_tracking_enabled,
                 infrastructure_enabled,
                 interaction_probes_enabled,
+                internal_search_enabled,
                 scroll_depth_enabled,
             )
             from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
@@ -387,6 +388,11 @@ class AepWebSdkAuditEngine:
             probe_scenarios = (
                 await self._run_interaction_probes(url)
                 if interaction_probes_enabled(scope_runner, audit_logger)
+                else []
+            )
+            search_scenarios = (
+                await self._run_internal_search_probe(url)
+                if internal_search_enabled(scope_runner, audit_logger)
                 else []
             )
 
@@ -422,6 +428,9 @@ class AepWebSdkAuditEngine:
 
             if probe_scenarios:
                 scenario_results.extend(probe_scenarios)
+
+            if search_scenarios:
+                scenario_results.extend(search_scenarios)
 
             from services.audit_interaction_taxonomy import apply_interaction_filter_keys
 
@@ -1270,6 +1279,23 @@ class AepWebSdkAuditEngine:
         except Exception as exc:
             self.audit_logger.warning(f"AEP interaction probes failed: {exc}")
             logger.warning("AEP interaction probes failed for %s: %s", url, exc)
+            return []
+
+    async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:
+        """Run internal site search probe for AEP audits (parity with Launch/GTM)."""
+        try:
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_probes.internal_search_probe import run_internal_search_probe
+
+            scenarios = await run_internal_search_probe(
+                self.page,
+                audit_logger=self.audit_logger,
+                audit_type="aep_websdk",
+            )
+            return apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"AEP internal search probe failed: {exc}")
+            logger.warning("AEP internal search probe failed for %s: %s", url, exc)
             return []
 
     async def _run_404_tracking_analysis(self, base_url: str) -> Optional[Dict]:

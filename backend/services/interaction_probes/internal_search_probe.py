@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
-from typing import Any, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from services.interaction_probes.beacon_capture import count_tracking_during
 from services.interaction_probes.probe_common import build_probe_scenario
 
 logger = logging.getLogger(__name__)
+
+AEP_TRACKING_PATH_MARKERS = ("/interact", "/ee/", "/ee")
 
 SEARCH_SELECTORS = [
     "input[type='search']",
@@ -76,6 +80,89 @@ def count_search_ga4_hits(ga4_hits: List[Dict[str, Any]], *, after_index: int = 
     )
 
 
+def _dig(d: Any, path: List[str]) -> Any:
+    cur = d
+    for key in path:
+        if not isinstance(cur, dict):
+            return None
+        cur = cur.get(key)
+    return cur
+
+
+def aep_payload_looks_like_search(payload: Dict[str, Any]) -> bool:
+    """True when an /ee or /interact payload contains search-shaped XDM."""
+    events = payload.get("events")
+    if not isinstance(events, list):
+        return False
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        xdm = event.get("xdm")
+        if not isinstance(xdm, dict):
+            continue
+        et = str(xdm.get("eventType") or "").lower()
+        web_interaction = _dig(xdm, ["web", "webInteraction"])
+        if "search" in et:
+            return True
+        if _dig(xdm, ["siteSearch"]) is not None:
+            return True
+        if isinstance(web_interaction, dict):
+            name = str(web_interaction.get("name") or "").lower()
+            url = str(web_interaction.get("URL") or web_interaction.get("url") or "").lower()
+            if "search" in name or "search" in url or "q=" in url or "query=" in url:
+                return True
+    return False
+
+
+def count_search_aep_ee_hits(payloads: List[Dict[str, Any]], *, after_index: int = 0) -> int:
+    return sum(
+        1
+        for payload in (payloads or [])[after_index:]
+        if isinstance(payload, dict) and aep_payload_looks_like_search(payload)
+    )
+
+
+def _is_aep_tracking_url(url: str) -> bool:
+    return any(marker in str(url or "") for marker in AEP_TRACKING_PATH_MARKERS)
+
+
+async def count_aep_search_hits_during(
+    page,
+    action: Callable,
+    *,
+    settle_seconds: float = 1.5,
+) -> int:
+    """Count search-shaped /ee or /interact payloads fired during an interaction."""
+    payloads: List[Dict[str, Any]] = []
+
+    async def on_response(response) -> None:
+        url = str(getattr(response, "url", "") or "")
+        if not _is_aep_tracking_url(url):
+            return
+        try:
+            if str(getattr(response.request, "method", "") or "").upper() != "POST":
+                return
+            body = await response.body()
+            if not body:
+                return
+            parsed = json.loads(body.decode("utf-8", errors="ignore"))
+            if isinstance(parsed, dict):
+                payloads.append(parsed)
+        except Exception:
+            return
+
+    page.on("response", on_response)
+    try:
+        await action()
+        await asyncio.sleep(settle_seconds)
+    finally:
+        try:
+            page.remove_listener("response", on_response)
+        except Exception:
+            pass
+    return count_search_aep_ee_hits(payloads)
+
+
 async def run_internal_search_probe(
     page,
     *,
@@ -94,6 +181,13 @@ async def run_internal_search_probe(
     if audit == "gtm" and ga4_hits is not None:
         attempted = await try_internal_search(page)
         tracking_count = count_search_ga4_hits(ga4_hits, after_index=int(ga4_hits_before or 0))
+    elif audit == "aep_websdk":
+
+        async def _search() -> None:
+            nonlocal attempted
+            attempted = await try_internal_search(page)
+
+        tracking_count = await count_aep_search_hits_during(page, _search)
     else:
 
         async def _search() -> None:

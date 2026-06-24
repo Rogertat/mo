@@ -105,6 +105,25 @@ def test_location_scope_drops_unkeyed_click_and_scroll_placeholders():
     assert filtered[0]["interaction_filter_key"] == "location"
 
 
+def test_search_scope_keeps_internal_search_probe_row():
+    runner = InteractionScopeRunner(interaction_scope=["search"])
+    scenarios = [
+        {
+            "scenario_id": "internal_search_tracking",
+            "status": "FAIL",
+            "interaction_filter_key": "search",
+        },
+        {
+            "scenario_id": "button_click_tracking",
+            "status": "WARN",
+            "interaction_filter_key": "cta",
+        },
+    ]
+    filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
+    ids = {s["scenario_id"] for s in filtered}
+    assert ids == {"internal_search_tracking"}
+
+
 def test_gtm_and_aep_scenario_ids_are_classified():
     assert is_click_tracking_scenario_id("gtm_cta_tracking")
     assert is_click_tracking_scenario_id("aep_click_tracking_classified")

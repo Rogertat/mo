@@ -7,6 +7,7 @@ from services.adobe_heal_metrics import (
     prune_goals_to_selection_keys,
 )
 from services.adobe_heal_plan import (
+    infrastructure_heal_requires_pageload_metric,
     scope_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
@@ -345,3 +346,78 @@ def test_prune_goals_to_selection_keys_by_metric_name():
     assert metrics[0]["metric_name"] == "Form Start"
     assert count_deployable_rules(pruned) == 1
     assert count_heal_ready_rules(pruned) == 1
+
+
+def test_infrastructure_heal_requires_pageload_metric_detects_pagename():
+    heal_context = {"scenario_ids": ["pagename_detection"], "issue_types": ["Library validation"]}
+    assert infrastructure_heal_requires_pageload_metric(heal_context) is True
+    assert infrastructure_heal_requires_pageload_metric({"scenario_ids": ["form_tracking_1_formStart"]}) is False
+
+
+def test_validate_infrastructure_heal_fails_without_pageload_metric():
+    goals_only_form = [
+        {
+            "goal_name": "Conversion",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Form",
+                    "kpis": [
+                        {
+                            "kpi_name": "Form KPI",
+                            "metrics": [
+                                {
+                                    "metric_name": "Form Start",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "formStart",
+                                            "event_trigger_type": "Click",
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    heal_context = {"scenario_ids": ["pagename_detection"], "issue_types": ["Library validation"]}
+    message = validate_heal_deploy_project_data({"goals": goals_only_form}, heal_context)
+    assert message is not None
+    assert "pageload metric" in message.lower()
+
+
+def test_validate_infrastructure_heal_passes_with_pageload_metric():
+    project_data = {
+        "goals": [
+            {
+                "goal_name": "Conversion",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Page",
+                        "kpis": [
+                            {
+                                "kpi_name": "Page KPI",
+                                "metrics": [
+                                    {
+                                        "metric_name": "Page View",
+                                        "events": [
+                                            {
+                                                "datalayer_event_name": "pageLoad",
+                                                "datalayer_path": ["page.pageName"],
+                                                "event_trigger_type": "Pageload",
+                                            }
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    heal_context = {"scenario_ids": ["pagename_detection"], "issue_types": ["Library validation"]}
+    scoped = scope_project_data_for_heal(project_data, heal_context)
+    message = validate_heal_deploy_project_data(scoped, heal_context)
+    assert message is None
