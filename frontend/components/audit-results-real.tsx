@@ -80,6 +80,7 @@ import {
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
+import { resolveShowInfrastructureIssues } from "@/lib/audit-validation-scope"
 import {
   getGtmAuditImpact,
   getGtmAuditRecommendation,
@@ -676,12 +677,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   )
 
   const showInfrastructureIssues = React.useMemo(() => {
-    const toggleOn = auditData?.show_infrastructure_issues !== false
     const scope = auditData?.interaction_scope
-    if (Array.isArray(scope) && scope.length > 0) {
-      return toggleOn && scope.includes("page_load")
-    }
-    return toggleOn
+    const scopeList = Array.isArray(scope) ? scope : undefined
+    return resolveShowInfrastructureIssues(
+      scopeList,
+      auditData?.show_infrastructure_issues !== false
+    )
   }, [auditData?.show_infrastructure_issues, auditData?.interaction_scope])
 
   const activeInteractionScope = React.useMemo(() => {

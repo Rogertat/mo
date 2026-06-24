@@ -4112,6 +4112,11 @@ async def run_analytics_presence_audit(
     show_infrastructure_issues = bool(
         getattr(request, "show_infrastructure_issues", True)
     )
+    if interaction_scope is not None:
+        from services.audit_interaction_scope import KEY_PAGE_LOAD
+
+        if KEY_PAGE_LOAD not in interaction_scope:
+            show_infrastructure_issues = False
 
     try:
         logger.info("=" * 60)
