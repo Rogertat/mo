@@ -1,4 +1,4 @@
-import { ApiClient, ApiResponse } from '../api-config';
+import { ApiClient, ApiResponse, API_TIMEOUT_PROFILES } from '../api-config';
 
 // Project types based on your backend structure
 export interface Project {
@@ -68,13 +68,19 @@ export interface DashboardCounts {
 export class ProjectsApi {
   // Fetch all projects
   static async getProjects(owner?: string): Promise<Project[]> {
-    const response = await ApiClient.get<ProjectsApiResponse>('/projects', owner ? { owner } : undefined);
+    const response = await ApiClient.get<ProjectsApiResponse>(
+      '/projects',
+      owner ? { owner } : undefined,
+      { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
+    );
     return response.projects || [];
   }
 
   // Fetch single project by ID
   static async getProjectById(id: number): Promise<Project> {
-    const response = await ApiClient.get<Project>(`/projects/${id}`);
+    const response = await ApiClient.get<Project>(`/projects/${id}`, undefined, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectRead,
+    });
     return response;
   }
 
@@ -123,7 +129,9 @@ export class ProjectsApi {
       formattedData.project_analytics_tool = projectData.analyticsTool
     }
     
-    const response = await ApiClient.post<Project>('/projects', formattedData);
+    const response = await ApiClient.post<Project>('/projects', formattedData, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectWrite,
+    });
     return response;
   }
 
@@ -162,7 +170,9 @@ export class ProjectsApi {
       formattedData.project_industry = projectData.industry
     }
 
-    const response = await ApiClient.put<Project>(`/projects/${id}`, formattedData);
+    const response = await ApiClient.put<Project>(`/projects/${id}`, formattedData, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectWrite,
+    });
     return {
       ...response,
       id: response.id || id,
@@ -174,7 +184,9 @@ export class ProjectsApi {
   // Delete project
   static async deleteProject(id: number): Promise<{ success: boolean; id: number }> {
     try {
-      const response = await ApiClient.delete<{ success: boolean }>(`/projects/${id}`);
+      const response = await ApiClient.delete<{ success: boolean }>(`/projects/${id}`, {
+        timeoutMs: API_TIMEOUT_PROFILES.projectWrite,
+      });
       return { success: response.success, id };
     } catch (error) {
       return { success: false, id };

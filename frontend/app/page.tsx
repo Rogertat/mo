@@ -490,6 +490,7 @@ export default function Dashboard() {
     setScanResults(null);
     setContainerStep(1);
     setIsCreatingProject(true);
+    console.info("[diagnose] Starting smart scan for URL:", url);
     try {
       // Generate suggested project name
       const suggestedName = generateProjectName(url);
@@ -520,6 +521,10 @@ export default function Dashboard() {
         industry: industryName,
         industryId: industryId,
       });
+      console.info("[diagnose] Project created:", {
+        projectId: project.id,
+        domain: project.project_domain_url || url,
+      });
 
       setCreatedProject({
         id: project.id,
@@ -531,8 +536,8 @@ export default function Dashboard() {
         detectedTools: project.project_detected_tools,
       });
 
-      // Refresh projects list
-      await refreshProjectsList();
+      // Refresh list in background — do not block diagnose on slow remote DB
+      void refreshProjectsList().catch(() => {});
 
       // Start scanning immediately
       setIsScanning(true);
@@ -542,7 +547,7 @@ export default function Dashboard() {
       // Start the scan
       startSmartScan(project.id, project.project_domain_url || url);
     } catch (error: any) {
-      console.error("Failed to create project:", error);
+      console.error("[diagnose] Failed to create project:", error);
       toast({
         title: "Error",
         description: error?.message || "Failed to create project. Please try again.",
@@ -610,11 +615,25 @@ export default function Dashboard() {
             
             setScanResults(results);
             persistDetectedAuditTypes(projectId, results);
-            const isWebSdk = !!results?.websdk_detected;
-            const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
-            const hasAnyAnalytics = isWebSdk || hasAdobe || !!results?.tealium_detected;
 
             const detectedTools = getDetectedTools(results);
+            const hasAnyAnalytics = detectedTools.count > 0;
+            console.info("[diagnose] Quick scan completed:", {
+              projectId,
+              url: scanUrl,
+              detectedToolCount: detectedTools.count,
+              detectedTools: detectedTools.tools.map((t) => t.value),
+              raw: {
+                gtm: results?.gtm_detected,
+                ga: results?.ga_detected,
+                launch: results?.launch_container_detected,
+                websdk: results?.websdk_detected,
+                tealium: results?.tealium_detected,
+                beacons: results?.beacon_count,
+              },
+            });
+            const isWebSdk = !!results?.websdk_detected;
+            const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
             const resolvedDetectedTools = detectedTools.count > 0
               ? detectedTools.tools.map((tool) => tool.value).join(", ")
               : "No analytics implemented";
@@ -675,6 +694,9 @@ export default function Dashboard() {
             }
 
             if (!hasAnyAnalytics) {
+              console.info(
+                "[diagnose] No analytics tools detected — UI will show diagnostic message and disable Audit/Download.",
+              );
               toast({
                 title: "No analytics detected",
                 description:

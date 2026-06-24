@@ -33,6 +33,13 @@ export function normalizePythonApiRoot(apiBase: string): string {
   return normalizeApiBaseUrl(apiBase).replace(/\/api$/, '');
 }
 
+/** Per-operation timeouts — remote DB can exceed the default 10s client limit. */
+export const API_TIMEOUT_PROFILES = {
+  default: 10_000,
+  projectRead: 60_000,
+  projectWrite: 45_000,
+} as const;
+
 /** Join API base (`.../api`) with a path segment (`/projects` or `/public/...`). */
 export function joinApiPath(apiBase: string, path: string): string {
   const base = normalizeApiBaseUrl(apiBase);

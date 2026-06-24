@@ -1113,10 +1113,13 @@ def get_projects(
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
     is_active: Optional[bool] = True,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_readonly),
     current_user: UserDB = Depends(get_current_user),
 ):
     """Get all projects or filter by query parameters - refactored to reduce complexity"""
+    import time as _time
+
+    started = _time.perf_counter()
     try:
         # Build query with filters
         effective_owner = _get_effective_owner_filter(owner, current_user)
@@ -1140,6 +1143,14 @@ def get_projects(
             
             project_dict = format_project_dict(project, industry_name)
             result.append(project_dict)
+
+        elapsed_ms = round((_time.perf_counter() - started) * 1000, 1)
+        logger.info(
+            "PROJECT_LIST_OK count=%s owner_filter=%s duration_ms=%s",
+            len(result),
+            effective_owner or "(all)",
+            elapsed_ms,
+        )
         
         return {
             'count': len(result),
@@ -1147,13 +1158,18 @@ def get_projects(
         }
         
     except Exception as e:
-        logger.error(f"Error in get_projects: {str(e)}")
+        elapsed_ms = round((_time.perf_counter() - started) * 1000, 1)
+        logger.error(
+            "PROJECT_LIST_FAIL duration_ms=%s error=%s",
+            elapsed_ms,
+            str(e),
+        )
         raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
 
 @router.get("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def get_project(
     project_id: int,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_readonly),
     current_user: UserDB = Depends(get_current_user),
 ):
     """Get a specific project by ID"""
@@ -1218,7 +1234,6 @@ def create_project(
         raise HTTPException(status_code=400, detail="Project owner could not be resolved")
 
     # Restrict viewer (demo) accounts to their approved domain.
-    _ensure_user_domain_schema(db)
     if _is_domain_restricted(current_user):
         allowed_domain = _normalize_domain_like_input(getattr(current_user, "allowed_domain", None))
         requested_domain = _normalize_domain_like_input(domain_url)
@@ -1291,6 +1306,14 @@ def create_project(
     db.add(db_project)
     db.commit()
     db.refresh(db_project)
+
+    logger.info(
+        "PROJECT_CREATE_OK id=%s owner=%s domain=%s name=%s",
+        db_project.id,
+        db_project.owner,
+        db_project.project_domain_url,
+        db_project.project_name or db_project.title,
+    )
 
     log_activity(
         db,
@@ -1392,7 +1415,6 @@ def update_project(
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
     # Restrict viewer accounts from changing project domain outside allowed domain.
-    _ensure_user_domain_schema(db)
     if _is_domain_restricted(current_user):
         try:
             payload = project_update.model_dump(exclude_unset=True)

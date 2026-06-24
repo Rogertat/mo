@@ -275,8 +275,14 @@ class QuickAnalyticsScanService:
             and state.has_presence_signal()
             and not QUICK_SCAN_LEGACY_MODE
         )
-        if not skip_cookies:
+        cookies_attempted = not skip_cookies
+        if cookies_attempted:
             await handle_cookies(self.page)
+        else:
+            logger.info(
+                "Quick scan skipped cookie consent for %s (analytics signal already present)",
+                url,
+            )
         self._mark("cookies_ms", t_cookies)
 
         if QUICK_SCAN_LEGACY_MODE:
@@ -364,6 +370,22 @@ class QuickAnalyticsScanService:
         t_js = time.time()
         js_check = await self._check_javascript_objects(scan_session_id)
         self._mark("js_check_ms", t_js)
+
+        try:
+            final_url = self.page.url
+            dom_script_count = len(await self.page.evaluate(DOM_SCRIPT_SOURCES_EVAL))
+        except Exception:
+            final_url = url
+            dom_script_count = -1
+        logger.info(
+            "Quick scan detection context url=%s final_url=%s dom_script_count=%s "
+            "cookies_attempted=%s network_requests=%s",
+            url,
+            final_url,
+            dom_script_count,
+            cookies_attempted,
+            len(state.all_requests),
+        )
 
         return compile_results(state, url, js_check)
 

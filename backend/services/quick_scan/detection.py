@@ -273,7 +273,7 @@ def compile_results(
         "AEP Web SDK scan result: launch_or_alloy=%s "
         "(Launch=%s, _satellite=%s, window.alloy=%s), "
         "interact_ee=%s (count=%s), websdk_detected=%s, "
-        "GTM detected=%s, GA detected=%s",
+        "GTM detected=%s, GA detected=%s, Tealium detected=%s",
         has_launch_or_alloy,
         len(state.launch_scripts),
         js_check.get("hasSatellite"),
@@ -283,7 +283,51 @@ def compile_results(
         websdk_detected,
         gtm_detected,
         ga_detected,
+        tealium_detected,
     )
+
+    any_detected = any(
+        [
+            launch_detected,
+            websdk_detected,
+            tealium_detected,
+            gtm_detected,
+            ga_detected,
+            len(state.beacon_urls) > 0,
+        ]
+    )
+    if not any_detected:
+        logger.info(
+            "QUICK_SCAN_PRESENCE_NONE url=%s reasons=no_launch_scripts "
+            "no_satellite=%s no_alloy=%s no_gtm_network=%s no_ga_network=%s "
+            "no_datalayer=%s no_gtm_global=%s no_gtag=%s no_utag=%s "
+            "beacon_count=%s edge_request_count=%s",
+            url,
+            not js_check.get("hasSatellite"),
+            not js_check.get("hasAlloy", False),
+            not state.gtm_seen,
+            not state.ga_seen,
+            not js_check.get("hasDataLayer", False),
+            not js_check.get("hasGoogleTagManager", False),
+            not js_check.get("hasGtag", False),
+            not js_check.get("hasUtag", False),
+            len(state.beacon_urls),
+            len(state.websdk_edge_requests),
+        )
+    else:
+        detected = [
+            name
+            for name, flag in (
+                ("adobe_launch", launch_detected),
+                ("aep_websdk", websdk_detected),
+                ("tealium", tealium_detected),
+                ("gtm", gtm_detected),
+                ("ga", ga_detected),
+                ("adobe_beacon", len(state.beacon_urls) > 0),
+            )
+            if flag
+        ]
+        logger.info("QUICK_SCAN_PRESENCE_DETECTED url=%s tools=%s", url, ",".join(detected))
 
     return {
         "success": True,
