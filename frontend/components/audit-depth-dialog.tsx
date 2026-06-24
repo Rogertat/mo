@@ -46,6 +46,8 @@ interface AuditDepthDialogProps {
   readonly initialInteractionScope?: string[]
   /** When platform and/or interactions were chosen earlier (e.g. diagnostic dashboard), skip ahead. */
   readonly startStep?: 1 | 2 | 3 | 4 | 5
+  /** When true, the final Review / Validation plan step is omitted. */
+  readonly skipReviewStep?: boolean
   readonly baseUrl?: string
   readonly allowAnyDomain?: boolean
   readonly maxManualUrls?: number
@@ -76,6 +78,7 @@ export function AuditDepthDialog({
   allowedAuditTypes,
   initialInteractionScope,
   startStep = 1,
+  skipReviewStep = false,
   baseUrl = "",
   allowAnyDomain = false,
   maxManualUrls = 100,
@@ -90,9 +93,14 @@ export function AuditDepthDialog({
   const [manualUrlError, setManualUrlError] = useState("")
 
   const isManualEntry = selectedDepth === "manual_entry"
-  const totalSteps = isManualEntry ? 5 : 4
-  const stepLabels = isManualEntry ? STEP_LABELS_MANUAL : STEP_LABELS_STANDARD
-  const isReviewStep = isManualEntry ? step === 5 : step === 4
+  const fullStepCount = isManualEntry ? 5 : 4
+  const totalSteps = skipReviewStep ? fullStepCount - 1 : fullStepCount
+  const stepLabels = (isManualEntry ? STEP_LABELS_MANUAL : STEP_LABELS_STANDARD).slice(
+    0,
+    totalSteps
+  )
+  const isReviewStep =
+    !skipReviewStep && (isManualEntry ? step === 5 : step === 4)
   const isUrlStep = isManualEntry && step === 4
 
   const resolvedAllowedAuditTypes = useMemo(

@@ -1793,6 +1793,7 @@ export default function Dashboard() {
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
+        skipReviewStep
         baseUrl={createdProject?.url || domainUrl}
         allowAnyDomain={canAuditAnySiteUser}
         maxManualUrls={100}
