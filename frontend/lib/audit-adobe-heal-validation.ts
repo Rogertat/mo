@@ -212,12 +212,16 @@ function checkDataLayerValuesDefined(
   }
 
   if (!goalsAvailable) {
+    const hasErrorPageHeal = rows.some(
+      (row) => String(row.scenario_id || "").trim().toLowerCase() === "page404_error_tagging"
+    )
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
       passed: false,
-      message:
-        "No Define Goals are available for this project. Link the audit to a project with an industry, then open Define Goals or retry Auto Heal to auto-select KPIs for the selected scenarios.",
+      message: hasErrorPageHeal
+        ? "No industry Page Load metric is available for Error page heals. Add a 404 Page View KPI with page.* paths and pageload trigger in Define Goals, or configure it on the project industry template."
+        : "No Define Goals are available for this project. Link the audit to a project with an industry, then open Define Goals or retry Auto Heal to auto-select KPIs for the selected scenarios.",
     }
   }
 

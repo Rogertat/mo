@@ -15,7 +15,6 @@ import {
 } from "@/lib/define-goals-contract"
 import {
   collectAllowedHealMetricIds,
-  findMatchingGoalMetricForHeal,
   healRowsCoveredByMetrics,
   healRowsFromScenarioIds,
   ensureHealInteractionMappingsLoaded,
@@ -273,15 +272,7 @@ export async function resolveGoalMetricsForHealValidation(input: {
     const mergedReady = listHealReadyGoalMetrics(merged)
     const covered = healRowsCoveredByMetrics(mergedReady, healRows, input.scenarioIds)
     const industryAutoSelectable =
-      covered ||
-      industryReady.length > 0 ||
-      (await canAutoSelectGoalsForHeal({
-        projectId: input.projectId,
-        auditCategories: [],
-        scenarioIds: input.scenarioIds,
-        rows: healRows,
-        deployAllGoals,
-      }))
+      covered || healRowsCoveredByMetrics(industryReady, healRows, input.scenarioIds)
 
     return {
       metrics: merged,
@@ -289,13 +280,7 @@ export async function resolveGoalMetricsForHealValidation(input: {
       industryAutoSelectable,
     }
   } catch {
-    const industryAutoSelectable = await canAutoSelectGoalsForHeal({
-      projectId: input.projectId,
-      auditCategories: [],
-      scenarioIds: input.scenarioIds,
-      rows: healRows,
-      deployAllGoals,
-    })
+    const industryAutoSelectable = false
     return {
       metrics: input.savedMetrics,
       supplementedFromIndustry: false,
@@ -453,12 +438,13 @@ export async function canAutoSelectGoalsForHeal(input: {
   try {
     const healRows =
       input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
-    const goalDetails = await buildIndustryGoalDetails({
+    const industrySpecs = await loadIndustryGoalMetricSpecs({
       projectId: input.projectId,
       healRows,
       deployAllGoals: input.deployAllGoals === true,
     })
-    return goalDetails.length > 0
+    const industryReady = listHealReadyGoalMetrics(industrySpecs)
+    return healRowsCoveredByMetrics(industryReady, healRows, input.scenarioIds)
   } catch {
     return false
   }

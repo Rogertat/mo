@@ -130,6 +130,29 @@ describe("audit-adobe-heal-validation", () => {
     expect(dataLayer?.message).toContain("No Define Goals are available")
   })
 
+  it("flags error page heals with a Page Load KPI hint when goals cannot be auto-selected", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/missing",
+      rows: [{ scenario_id: "page404_error_tagging", category: "Error Detection", status: "FAIL" }],
+      scenarioIds: ["page404_error_tagging"],
+      urlGroups: [
+        {
+          url: "https://example.com/missing",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [],
+      goalsLoaded: true,
+      goalsConfigured: false,
+      goalsAutoSelectable: false,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(false)
+    expect(dataLayer?.message).toContain("404 Page View")
+    expect(dataLayer?.message).toContain("page.*")
+  })
+
   it("passes data layer check when goals can be auto-selected for Launch infrastructure", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",

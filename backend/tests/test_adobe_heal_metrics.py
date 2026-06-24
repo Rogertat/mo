@@ -121,6 +121,98 @@ def test_heal_row_matches_form_start_by_trigger_type():
     )
 
 
+def test_heal_row_matches_rsid_infrastructure_with_cta_pageload_metric():
+    goals = [
+        {
+            "goal_name": "Engagement",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Traffic and Engagement",
+                    "kpis": [
+                        {
+                            "kpi_name": "CTR",
+                            "metrics": [
+                                {
+                                    "metric_name": "Internal Campaign Click",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "internalcampaignClick",
+                                            "event_trigger_type": "Pageload",
+                                        }
+                                    ],
+                                }
+                            ],
+                            "dimensions": [
+                                {
+                                    "dimension_name": "Internal Campaign CTA Text",
+                                    "evars": [
+                                        {
+                                            "evar_name": "eVar22",
+                                            "data_layer_path": ["internalCampaign.ctatext"],
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    specs = list_metric_specs_from_goals(goals)
+    cta_metric = next(spec for spec in specs if spec["metric_name"] == "Internal Campaign Click")
+    assert heal_row_matches_metric(
+        cta_metric,
+        {"scenario_id": "rsid_detection", "category": "Library validation"},
+    )
+
+
+def test_heal_row_does_not_match_page404_with_cta_pageload_metric():
+    goals = [
+        {
+            "goal_name": "Engagement",
+            "kpi_categories": [
+                {
+                    "kpi_category_name": "Traffic and Engagement",
+                    "kpis": [
+                        {
+                            "kpi_name": "CTR",
+                            "metrics": [
+                                {
+                                    "metric_name": "Internal Campaign Click",
+                                    "events": [
+                                        {
+                                            "datalayer_event_name": "internalcampaignClick",
+                                            "event_trigger_type": "Pageload",
+                                        }
+                                    ],
+                                }
+                            ],
+                            "dimensions": [
+                                {
+                                    "dimension_name": "Internal Campaign CTA Text",
+                                    "evars": [
+                                        {
+                                            "evar_name": "eVar22",
+                                            "data_layer_path": ["internalCampaign.ctatext"],
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    ],
+                }
+            ],
+        }
+    ]
+    specs = list_metric_specs_from_goals(goals)
+    cta_metric = next(spec for spec in specs if spec["metric_name"] == "Internal Campaign Click")
+    assert not heal_row_matches_metric(
+        cta_metric,
+        {"scenario_id": "page404_error_tagging", "category": "Error Detection"},
+    )
+
+
 def test_scope_project_data_for_heal_filters_form_phase():
     scoped = scope_project_data_for_heal(
         _sample_project_data(),
