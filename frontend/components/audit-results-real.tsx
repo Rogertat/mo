@@ -116,8 +116,8 @@ import {
 } from "@/lib/audit-auto-heal-service"
 import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audit-heal-status-cell"
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
-import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
+  applyAuditRowVisibility,
   buildUrlGroupTableRows,
   collectHealUsers,
   collectHealableIssueEntries,
@@ -683,6 +683,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
     return toggleOn
   }, [auditData?.show_infrastructure_issues, auditData?.interaction_scope])
+
+  const activeInteractionScope = React.useMemo(() => {
+    const scopeFromAudit =
+      auditData?.interaction_scope ||
+      (auditData?.technical_details?.interaction_scope as string[] | undefined)
+    const keys = (Array.isArray(scopeFromAudit) ? scopeFromAudit : [])
+      .map((key) => String(key || "").trim())
+      .filter(Boolean)
+    return keys.length > 0 ? keys : undefined
+  }, [auditData?.interaction_scope, auditData?.technical_details])
 
   const deployPlatform = React.useMemo(
     () => normalizeDeployAuditType(resolvedAuditType),
@@ -2229,9 +2239,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         healRecords,
         goalMetrics,
         resolvedAuditType,
-        showInfrastructureIssues
+        showInfrastructureIssues,
+        activeInteractionScope
       ),
-    [urlGroups, johariFilter, rowFilters, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues]
+    [urlGroups, johariFilter, rowFilters, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues, activeInteractionScope]
   )
 
   const selectableForAutoHealEntries = React.useMemo(
@@ -2270,9 +2281,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         healRecords,
         goalMetrics,
         resolvedAuditType,
-        showInfrastructureIssues
+        showInfrastructureIssues,
+        activeInteractionScope
       ),
-    [urlGroups, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues]
+    [urlGroups, healRecords, goalMetrics, resolvedAuditType, showInfrastructureIssues, activeInteractionScope]
   )
 
   const allHealableRowsSelected = React.useMemo(() => {
@@ -3239,14 +3251,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     urlGroups.forEach((ug) => {
       const url = String(ug.url || "")
-      const allRows = applyInfrastructureVisibility(
+      const allRows = applyAuditRowVisibility(
         buildUrlGroupTableRows(
           ug,
           johariFilter,
           goalMetrics,
           resolvedAuditType
         ),
-        showInfrastructureIssues
+        { showInfrastructureIssues, interactionScope: activeInteractionScope }
       )
       allRows.forEach((row) => {
         issueTypes.add(row.issueTypeLabel)
@@ -3265,21 +3277,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       healUsers: collectHealUsers(healRecords),
       summary: { total, showing, active, rolledBack, healed },
     }
-  }, [urlGroups, johariFilter, goalMetrics, resolvedAuditType, rowFilters, healRecords, showInfrastructureIssues])
+  }, [urlGroups, johariFilter, goalMetrics, resolvedAuditType, rowFilters, healRecords, showInfrastructureIssues, activeInteractionScope])
 
   const diagnosisScopeBanner = React.useMemo(() => {
-    const scopeFromAudit =
-      auditData?.interaction_scope ||
-      (auditData?.technical_details?.interaction_scope as string[] | undefined)
-    const keys = (Array.isArray(scopeFromAudit) ? scopeFromAudit : [])
-      .map((key) => String(key || "").trim())
-      .filter(Boolean)
+    const keys = activeInteractionScope || []
     if (keys.length === 0) return null
     if (areAuditInteractionFiltersReady()) {
       return summarizeInteractionScopeLabels(keys, getActiveFilterKeysSync())
     }
     return keys.map((key) => getFilterKeyLabelSync(key)).join(", ")
-  }, [auditData?.interaction_scope, auditData?.technical_details])
+  }, [activeInteractionScope])
 
   // Reset pagination when urlGroups changes (new audit data loaded)
   useEffect(() => {
@@ -4488,14 +4495,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                 {(() => {
                   const url = String(ug.url || "")
                   const allRows = filterAuditTableRows(
-                    applyInfrastructureVisibility(
+                    applyAuditRowVisibility(
                       buildUrlGroupTableRows(
                         ug,
                         johariFilter,
                         goalMetrics,
                         resolvedAuditType
                       ),
-                      showInfrastructureIssues
+                      { showInfrastructureIssues, interactionScope: activeInteractionScope }
                     ),
                     rowFilters,
                     healRecords,
@@ -4568,14 +4575,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         <tbody>
                           {(() => {
                             const url = String(ug.url || "")
-                            const allRowsUnfiltered = applyInfrastructureVisibility(
+                            const allRowsUnfiltered = applyAuditRowVisibility(
                               buildUrlGroupTableRows(
                                 ug,
                                 johariFilter,
                                 goalMetrics,
                                 resolvedAuditType
                               ),
-                              showInfrastructureIssues
+                              { showInfrastructureIssues, interactionScope: activeInteractionScope }
                             )
                             const allRows = filterAuditTableRows(
                               allRowsUnfiltered,

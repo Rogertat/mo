@@ -27,6 +27,8 @@ from services.audit_interaction_scope import (
     internal_search_enabled,
     scope_includes_key,
     scroll_depth_enabled,
+    should_emit_click_tracking_scenario,
+    should_emit_scroll_tracking_scenario,
 )
 from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
 from services.adobe_analytics_beacon import (
@@ -1033,6 +1035,9 @@ class AdvancedAnalyticsAuditEngine:
                             "source_url": effective_base_url,
                         }
                     )
+                from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+
+                scenario_results = apply_interaction_filter_keys(scenario_results)
                 scenario_results = filter_out_of_scope_interaction_scenarios(
                     scenario_results,
                     scope_runner,
@@ -1310,6 +1315,9 @@ class AdvancedAnalyticsAuditEngine:
                     }
                 )
 
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+
+            scenario_results = apply_interaction_filter_keys(scenario_results)
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,
@@ -5118,17 +5126,21 @@ class AdvancedAnalyticsAuditEngine:
                 "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
             })
         else:
-            scenarios.append({
-                "scenario_id": "button_click_tracking",
-                "scenario_title": "Button Click Tracking",
-                "status": "WARN",
-                "evidence": ["CTA tracking analysis returned no results (engine did not run or failed silently)"],
-                "details": "CTA tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
-                "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate link/click tracking manually for this page."
-            })
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            if should_emit_click_tracking_scenario(scope_runner):
+                scenarios.append({
+                    "scenario_id": "button_click_tracking",
+                    "scenario_title": "Button Click Tracking",
+                    "status": "WARN",
+                    "evidence": ["CTA tracking analysis returned no results (engine did not run or failed silently)"],
+                    "details": "CTA tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
+                    "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate link/click tracking manually for this page."
+                })
         
         # Scroll Depth Tracking
-        scenarios.append(self._build_scroll_depth_scenario(scroll_results))
+        scope_runner = getattr(self, "interaction_scope_runner", None)
+        if scroll_results or should_emit_scroll_tracking_scenario(scope_runner):
+            scenarios.append(self._build_scroll_depth_scenario(scroll_results))
         
         return scenarios
 

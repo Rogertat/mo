@@ -368,9 +368,64 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
         _analytics_presence_index_checked = True
 
 
-def _serialize_analytics_presence_audit_summary(audit: AnalyticsPresenceAuditDB) -> Dict[str, Any]:
+def _scenario_rows_by_audit_id_for_scoped_audits(
+    db: Session,
+    audits: List[AnalyticsPresenceAuditDB],
+) -> Dict[int, List[AnalyticsPresenceScenarioDB]]:
+    """Batch-load scenario rows for audits that have a narrowed interaction scope."""
+    from collections import defaultdict
+    from services.audit_weighted_scoring import audit_interaction_scope
+
+    scoped_audit_ids = [
+        audit.id
+        for audit in audits
+        if audit.id is not None and audit_interaction_scope(audit)
+    ]
+    scenarios_by_audit_id: Dict[int, List[AnalyticsPresenceScenarioDB]] = defaultdict(list)
+    if not scoped_audit_ids:
+        return scenarios_by_audit_id
+
+    scoped_rows = list(
+        db.exec(
+            select(AnalyticsPresenceScenarioDB).where(
+                AnalyticsPresenceScenarioDB.audit_id.in_(scoped_audit_ids)
+            )
+        ).all()
+    )
+    for row in scoped_rows:
+        if row.audit_id is not None:
+            scenarios_by_audit_id[row.audit_id].append(row)
+    return scenarios_by_audit_id
+
+
+def _serialize_analytics_presence_audit_summary(
+    audit: AnalyticsPresenceAuditDB,
+    scenario_rows: Optional[List[Any]] = None,
+) -> Dict[str, Any]:
     """Serialize audit list rows returned by dashboard and per-project endpoints."""
+    from services.audit_weighted_scoring import audit_interaction_scope, build_weighted_audit_snapshot
+
     created = audit.created_date
+    interaction_scope = audit_interaction_scope(audit)
+
+    if interaction_scope is not None and scenario_rows is not None:
+        snapshot = build_weighted_audit_snapshot(audit, scenario_rows)
+        return {
+            "id": audit.id,
+            "audit_session_id": audit.audit_session_id,
+            "url": audit.url,
+            "overall_status": snapshot["overall_status"],
+            "health_score": snapshot["health_score"],
+            "total_scenarios": snapshot["total_scenarios"],
+            "passed_scenarios": snapshot["passed_scenarios"],
+            "failed_scenarios": snapshot["failed_scenarios"],
+            "warning_scenarios": snapshot["warning_scenarios"],
+            "created_date": created.isoformat() if created else None,
+            "recommendations": audit.recommendations or [],
+            "technical_details": snapshot["technical_details"],
+            "interaction_scope": interaction_scope,
+        }
+
     return {
         "id": audit.id,
         "audit_session_id": audit.audit_session_id,
@@ -384,6 +439,7 @@ def _serialize_analytics_presence_audit_summary(audit: AnalyticsPresenceAuditDB)
         "created_date": created.isoformat() if created else None,
         "recommendations": audit.recommendations or [],
         "technical_details": audit.technical_details or {},
+        "interaction_scope": interaction_scope,
     }
 
 
@@ -4401,6 +4457,14 @@ def get_analytics_presence_audit_dashboard(
         per_project_limit,
     )
 
+    all_dashboard_audits = [
+        audit for audits in audits_by_project.values() for audit in audits
+    ]
+    scenarios_by_audit_id = _scenario_rows_by_audit_id_for_scoped_audits(
+        db,
+        all_dashboard_audits,
+    )
+
     result_projects: List[Dict[str, Any]] = []
     for project in projects:
         industry_name = None
@@ -4410,7 +4474,11 @@ def get_analytics_presence_audit_dashboard(
         project_audits = audits_by_project.get(project.id, [])
         project_dict = format_project_dict(project, industry_name)
         project_dict["audits"] = [
-            _serialize_analytics_presence_audit_summary(audit) for audit in project_audits
+            _serialize_analytics_presence_audit_summary(
+                audit,
+                scenarios_by_audit_id.get(audit.id) if audit.id is not None else None,
+            )
+            for audit in project_audits
         ]
         project_dict["audit_count"] = len(project_audits)
         result_projects.append(project_dict)
@@ -4442,7 +4510,10 @@ def _analytics_presence_audit_response(
     """Build API audit payload with PRD weighted scores derived from scenario rows."""
     from sqlmodel import select
     from models import AnalyticsPresenceScenarioDB
-    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+    from services.audit_weighted_scoring import (
+        audit_interaction_scope,
+        build_weighted_audit_snapshot,
+    )
 
     scenario_rows = list(
         db.exec(
@@ -4467,6 +4538,8 @@ def _analytics_presence_audit_response(
         recommendations=audit.recommendations or [],
         technical_details=snapshot["technical_details"],
         created_date=audit.created_date.isoformat(),
+        interaction_scope=getattr(audit, "interaction_scope", None) or audit_interaction_scope(audit),
+        show_infrastructure_issues=bool(getattr(audit, "show_infrastructure_issues", True)),
     )
 
 @router.get("/api/analytics-presence-audit/by-id/{audit_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
@@ -4524,11 +4597,19 @@ def get_project_analytics_presence_audits(
         )
     ).all()
     
+    scenarios_by_audit_id = _scenario_rows_by_audit_id_for_scoped_audits(db, list(audits))
+
     return {
         "project_id": project_id,
         "project_name": project.title,
         "count": len(audits),
-        "audits": [_serialize_analytics_presence_audit_summary(audit) for audit in audits],
+        "audits": [
+            _serialize_analytics_presence_audit_summary(
+                audit,
+                scenarios_by_audit_id.get(audit.id) if audit.id is not None else None,
+            )
+            for audit in audits
+        ],
     }
 
 @router.get("/api/analytics-presence-audit/{audit_id}/scenarios", response_model=List[AnalyticsPresenceScenario], tags=["AnalyticsPresenceAudit"])

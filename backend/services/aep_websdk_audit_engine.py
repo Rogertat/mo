@@ -423,6 +423,9 @@ class AepWebSdkAuditEngine:
             if probe_scenarios:
                 scenario_results.extend(probe_scenarios)
 
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+
+            scenario_results = apply_interaction_filter_keys(scenario_results)
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,

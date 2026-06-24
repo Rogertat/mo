@@ -6,7 +6,52 @@ use the same business-criticality formula.
 """
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+
+
+def audit_interaction_scope(audit: Any) -> Optional[List[str]]:
+    """Return normalized interaction_scope from audit row or technical_details."""
+    scope = getattr(audit, "interaction_scope", None)
+    if isinstance(scope, list) and scope:
+        normalized = [str(key).strip() for key in scope if str(key).strip()]
+        if normalized:
+            return normalized
+
+    technical_details = getattr(audit, "technical_details", None) or {}
+    if isinstance(technical_details, dict):
+        td_scope = technical_details.get("interaction_scope")
+        if isinstance(td_scope, list) and td_scope:
+            normalized = [str(key).strip() for key in td_scope if str(key).strip()]
+            if normalized:
+                return normalized
+    return None
+
+
+def filter_db_scenario_rows_for_interaction_scope(
+    scenario_rows: List[Any],
+    interaction_scope: List[str],
+    session=None,
+) -> List[Any]:
+    """Keep only persisted scenario rows that match the audit interaction scope."""
+    from services.audit_interaction_filter_service import get_audit_interaction_filters
+
+    allowed = set(interaction_scope)
+    filters = get_audit_interaction_filters(session)
+    filtered: List[Any] = []
+    for row in scenario_rows:
+        key = str(getattr(row, "interaction_filter_key", "") or "").strip()
+        if not key:
+            element_metadata = getattr(row, "element_metadata", None)
+            if not isinstance(element_metadata, dict):
+                element_metadata = {}
+            resolved = filters.resolve_filter_key(
+                scenario_id=str(getattr(row, "scenario_id", "") or ""),
+                element_metadata=element_metadata,
+            )
+            key = str(resolved or "").strip()
+        if key and key in allowed:
+            filtered.append(row)
+    return filtered
 
 
 def calculate_weighted_health_score(
@@ -98,6 +143,13 @@ def build_weighted_audit_snapshot(
             "failed_scenarios": int(getattr(audit, "failed_scenarios", 0) or 0),
             "warning_scenarios": int(getattr(audit, "warning_scenarios", 0) or 0),
         }
+
+    interaction_scope = audit_interaction_scope(audit)
+    if interaction_scope:
+        scenario_rows = filter_db_scenario_rows_for_interaction_scope(
+            scenario_rows,
+            interaction_scope,
+        )
 
     scenarios = scenarios_dicts_from_db_rows(scenario_rows)
     weighted = calculate_weighted_health_score(scenarios)

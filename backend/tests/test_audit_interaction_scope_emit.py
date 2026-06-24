@@ -77,7 +77,7 @@ def test_no_runner_keeps_all_rows():
     assert len(filtered) == 4
 
 
-def test_unclassified_rows_are_kept_when_scoped():
+def test_unclassified_rows_are_dropped_when_scoped():
     runner = InteractionScopeRunner(interaction_scope=["cta"])
     scenarios = [
         {"scenario_id": "unknown_scenario", "status": "WARN"},
@@ -85,7 +85,24 @@ def test_unclassified_rows_are_kept_when_scoped():
     ]
     filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
     ids = {s["scenario_id"] for s in filtered}
-    assert ids == {"unknown_scenario", "button_click_tracking"}
+    assert ids == {"button_click_tracking"}
+
+
+def test_location_scope_drops_unkeyed_click_and_scroll_placeholders():
+    runner = InteractionScopeRunner(interaction_scope=["location"])
+    scenarios = [
+        {"scenario_id": "button_click_tracking", "status": "WARN"},
+        {"scenario_id": "scroll_depth_tracking", "status": "WARN"},
+        {
+            "scenario_id": "location_interaction_tracking",
+            "status": "FAIL",
+            "element_metadata": {"interaction_kind": "location"},
+        },
+    ]
+    filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
+    ids = {s["scenario_id"] for s in filtered}
+    assert ids == {"location_interaction_tracking"}
+    assert filtered[0]["interaction_filter_key"] == "location"
 
 
 def test_gtm_and_aep_scenario_ids_are_classified():
