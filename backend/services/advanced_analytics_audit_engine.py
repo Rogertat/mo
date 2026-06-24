@@ -884,6 +884,7 @@ class AdvancedAnalyticsAuditEngine:
         # Persist base URL so CTA flows can apply "first page only" behavior.
         self.base_url = base_url or url
         self._reset_audit_data_layer_pushes()
+        audit_logger.set_current_url(url)
         mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
         audit_logger.info(f"Starting {mode_label} audit for {url}")
         
@@ -914,9 +915,21 @@ class AdvancedAnalyticsAuditEngine:
                 self.gtm_console_issues = []
                 await self._collect_ga4_hits_only(url)
                 await self._merge_data_layer_pushes_from_page()
+                self._log_page_load_step(
+                    audit_logger,
+                    url,
+                    success=True,
+                    final_url=getattr(self.page, "url", None) if self.page else url,
+                )
                 # Snapshot initial navigation hits only — scroll analysis reloads the page
                 # and would otherwise produce a second page_view on the same URL.
                 self._page_load_ga4_hits = list(self.ga4_hits)
+                self._log_beacon_capture_step(
+                    audit_logger,
+                    url,
+                    ga4_hits=self._page_load_ga4_hits,
+                    beacon_urls=[h.get("url") for h in self._page_load_ga4_hits if isinstance(h, dict) and h.get("url")],
+                )
                 scope_runner = getattr(self, "interaction_scope_runner", None)
                 run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
                 # Validate GTM presence/runtime immediately after initial page load.
@@ -989,6 +1002,16 @@ class AdvancedAnalyticsAuditEngine:
                 )
                 if search_scenarios:
                     scenario_results.extend(search_scenarios)
+
+                self._log_interaction_detection_step(
+                    audit_logger,
+                    url,
+                    form_results={"forms_found": len([s for s in form_scenarios if s])} if form_scenarios else None,
+                    cta_results={"total_interactions": len(cta_scenarios)} if cta_scenarios else None,
+                    probe_scenarios=probe_scenarios,
+                    scroll_results=scroll_results,
+                    search_scenarios=search_scenarios,
+                )
 
                 # Check for cancellation after scroll depth analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1102,6 +1125,17 @@ class AdvancedAnalyticsAuditEngine:
                         recommendations.append(rec)
 
                 await self._merge_data_layer_pushes_from_page()
+                self._log_data_layer_capture_step(audit_logger, url)
+                self._log_validation_step(
+                    audit_logger,
+                    url,
+                    health_score=health_score,
+                    total_scenarios=total_scenarios,
+                    passed_scenarios=passed_scenarios,
+                    failed_scenarios=failed_scenarios,
+                    warning_scenarios=warning_scenarios,
+                    overall_status=overall_status,
+                )
                 self._log_data_layer_details_for_scenarios(audit_logger, scenario_results)
 
                 return {
@@ -1122,6 +1156,22 @@ class AdvancedAnalyticsAuditEngine:
             # Run Adobe Analytics detection
             detection_results = await self._detect_adobe_analytics(url)
             await self._merge_data_layer_pushes_from_page()
+            self._log_page_load_step(
+                audit_logger,
+                url,
+                success=not detection_results.get("challenge_detected", False),
+                reason=detection_results.get("challenge_reason"),
+                final_url=detection_results.get("final_url"),
+                page_title=detection_results.get("page_title"),
+                challenge_detected=bool(detection_results.get("challenge_detected")),
+            )
+            self._log_beacon_capture_step(
+                audit_logger,
+                url,
+                beacon_urls=detection_results.get("beacon_urls") or [],
+                success=bool(detection_results.get("adobe_analytics_beacons")),
+                reason=None if detection_results.get("adobe_analytics_beacons") else "No Adobe Analytics or Web SDK beacons observed",
+            )
 
             # Retry once if we likely hit anti-bot/interstitial content.
             # This reduces false FAIL classifications when the first pass is challenged.
@@ -1216,6 +1266,16 @@ class AdvancedAnalyticsAuditEngine:
                 await self._run_internal_search_probe(url)
                 if internal_search_enabled(scope_runner, audit_logger)
                 else []
+            )
+
+            self._log_interaction_detection_step(
+                audit_logger,
+                url,
+                cta_results=cta_results,
+                form_results=form_results,
+                probe_scenarios=probe_scenarios,
+                scroll_results=scroll_results,
+                search_scenarios=search_scenarios,
             )
             
             # Check for cancellation after scroll depth analysis
@@ -1456,6 +1516,17 @@ class AdvancedAnalyticsAuditEngine:
             audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
 
             await self._merge_data_layer_pushes_from_page()
+            self._log_data_layer_capture_step(audit_logger, url)
+            self._log_validation_step(
+                audit_logger,
+                url,
+                health_score=health_score,
+                total_scenarios=total_scenarios,
+                passed_scenarios=passed_scenarios,
+                failed_scenarios=failed_scenarios,
+                warning_scenarios=warning_scenarios,
+                overall_status=overall_status,
+            )
             self._log_data_layer_details_for_scenarios(audit_logger, scenario_results)
             
             return {
@@ -1475,6 +1546,15 @@ class AdvancedAnalyticsAuditEngine:
             
         except Exception as e:
             mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
+            from services.audit_step_tracker import STEP_VALIDATION
+
+            failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+            audit_logger.log_flow_failure(
+                failing_step,
+                reason=f"{mode_label} audit failed: {str(e)}",
+                evidence={"exception_type": type(e).__name__},
+                url=url,
+            )
             audit_logger.error(f"{mode_label} audit failed: {str(e)}")
             raise
         finally:
@@ -1553,6 +1633,26 @@ class AdvancedAnalyticsAuditEngine:
             self._audit_data_layer_pushes,
             goals,
         )
+
+    def _log_page_load_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_page_load_step
+        log_page_load_step(audit_logger, url, **kwargs)
+
+    def _log_beacon_capture_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_beacon_capture_step
+        log_beacon_capture_step(audit_logger, url, **kwargs)
+
+    def _log_interaction_detection_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_interaction_detection_step
+        log_interaction_detection_step(audit_logger, url, **kwargs)
+
+    def _log_data_layer_capture_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_data_layer_capture_step
+        log_data_layer_capture_step(audit_logger, url, self._audit_data_layer_pushes, **kwargs)
+
+    def _log_validation_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_validation_step
+        log_validation_step(audit_logger, url, **kwargs)
 
     async def _collect_ga4_hits_only(self, url: str) -> None:
         """Navigate and capture GA4 /g/collect hits (GTM audit mode)."""

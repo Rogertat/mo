@@ -1584,13 +1584,42 @@ def delete_project(
 
         db.commit()
 
+        project_name = db_project.project_name or db_project.title or f"Project {db_project.id}"
+        actor_id = getattr(current_user, "id", None)
+        actor_email = getattr(current_user, "email", None)
+        purge_summary = {
+            "project_id": project_id,
+            "project_name": project_name,
+            "analytics_audits_removed": len(analytics_audit_ids or []),
+            "complete_details_soft_deleted": len(project_complete_details),
+            "autotag_soft_deleted": len(autotag_configs),
+            "audit_schedules_deactivated": len(audit_schedules),
+        }
+
+        logging.getLogger("api.access").info(
+            "PROJECT_DELETE project_id=%s name=%r actor_id=%s actor_email=%s summary=%s",
+            project_id,
+            project_name,
+            actor_id,
+            actor_email,
+            purge_summary,
+        )
+        logger.info(
+            "PROJECT_DELETE completed: project_id=%s name=%r actor_id=%s actor_email=%s summary=%s",
+            project_id,
+            project_name,
+            actor_id,
+            actor_email,
+            purge_summary,
+        )
+
         log_activity(
             db,
             actor=current_user,
             category="project",
             action="PROJECT_DELETE",
-            description=f"Deleted project: {db_project.project_name or db_project.title or f'Project {db_project.id}'}",
-            details={"project_id": project_id, "name": db_project.project_name or db_project.title},
+            description=f"Deleted project: {project_name}",
+            details=purge_summary,
         )
 
         return {"message": f"Project ID {project_id} and related workflow data were removed successfully."}

@@ -262,6 +262,7 @@ class AdobeHealRuntimeProofRequest(BaseModel):
     project_data: Dict[str, Any] = Field(default_factory=dict)
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     library_build_skipped: bool = False
+    original_audit_id: Optional[int] = None
 
 
 class AdobeSendBeaconPreviewRequest(BaseModel):
@@ -5598,6 +5599,36 @@ async def trigger_adobe_implementation(
             project_data, heal_context
         )
         validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
+        from services.audit_step_tracker import (
+            STEP_VALIDATION,
+            log_auto_heal_step,
+            resolve_audit_logger_for_original_audit,
+        )
+
+        heal_audit_logger = resolve_audit_logger_for_original_audit(
+            request.original_audit_id,
+            project_id=request.project_id,
+        )
+        if heal_audit_logger:
+            if validation_error:
+                heal_audit_logger.log_audit_step(
+                    STEP_VALIDATION,
+                    status="failure",
+                    reason=validation_error,
+                    payload_samples={
+                        "scenario_ids": heal_context.get("scenario_ids"),
+                        "issue_types": heal_context.get("issue_types"),
+                    },
+                )
+            else:
+                heal_audit_logger.log_audit_step(
+                    STEP_VALIDATION,
+                    status="success",
+                    payload_samples={
+                        "scenario_ids": heal_context.get("scenario_ids"),
+                        "issue_types": heal_context.get("issue_types"),
+                    },
+                )
         if validation_error:
             raise HTTPException(status_code=400, detail=validation_error)
 
@@ -5690,6 +5721,17 @@ async def trigger_adobe_implementation(
                 },
             )
 
+            if heal_audit_logger:
+                log_auto_heal_step(
+                    heal_audit_logger,
+                    success=True,
+                    payload_samples={
+                        "implementation_id": implementation_id,
+                        "property_id": property_id,
+                        "scenario_ids": heal_context.get("scenario_ids") or [],
+                    },
+                )
+
             background_tasks.add_task(
                 execute_autotag_implementation_with_db_update,
                 implementation_id,
@@ -5735,12 +5777,47 @@ async def run_adobe_heal_runtime_proof(
     """
     try:
         from services.adobe_heal_runtime_proof import run_heal_runtime_proof
+        from services.audit_step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
 
         result = await run_heal_runtime_proof(
             request.project_data,
             list(request.heal_rows or []),
             library_build_skipped=bool(request.library_build_skipped),
         )
+        verify_logger = resolve_audit_logger_for_original_audit(
+            request.original_audit_id,
+            project_id=request.project_id,
+        )
+        if verify_logger:
+            row_results = result.get("row_results") or {}
+            verified = sum(
+                1
+                for row in row_results.values()
+                if isinstance(row, dict) and str(row.get("verification_status") or "").lower() == "verified"
+            )
+            failed = sum(
+                1
+                for row in row_results.values()
+                if isinstance(row, dict) and str(row.get("verification_status") or "").lower() == "failed"
+            )
+            log_verification_step(
+                verify_logger,
+                success=not result.get("skipped") and failed == 0 and bool(row_results),
+                reason=str(result.get("reason") or "") or (
+                    None
+                    if not result.get("skipped")
+                    else f"Verification skipped: {result.get('reason')}"
+                ),
+                payload_samples={
+                    "skipped": bool(result.get("skipped")),
+                    "row_count": len(row_results),
+                    "verified_count": verified,
+                    "failed_count": failed,
+                },
+                evidence={
+                    "sample_rows": list(row_results.values())[:3],
+                },
+            )
         return result
     except HTTPException:
         raise

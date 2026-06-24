@@ -321,6 +321,7 @@ class AepWebSdkAuditEngine:
         self.audit_logger = audit_logger
         self.audit_session_id = audit_session_id
         self.base_url = base_url or url
+        audit_logger.set_current_url(url)
 
         audit_logger.info(f"Starting AEP Web SDK audit for {url}")
 
@@ -337,6 +338,14 @@ class AepWebSdkAuditEngine:
                 return self._create_cancelled_result(url)
 
             detection_results = await self._detect_aep_websdk(url)
+            from services.audit_step_tracker import (
+                log_beacon_capture_step,
+                log_interaction_detection_step,
+                log_page_load_step,
+                log_validation_step,
+                STEP_VALIDATION,
+            )
+
             requested_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
             try:
                 landed_url_after_detection = self.page.url or ""
@@ -344,6 +353,21 @@ class AepWebSdkAuditEngine:
                 landed_url_after_detection = ""
             requested_url_matched_landed_url = (
                 _normalize_origin_path(requested_url) == _normalize_origin_path(landed_url_after_detection)
+            )
+            log_page_load_step(
+                audit_logger,
+                url,
+                success=requested_url_matched_landed_url,
+                reason=None if requested_url_matched_landed_url else "Requested URL did not match landed URL",
+                final_url=landed_url_after_detection or url,
+            )
+            interact_urls = detection_results.get("interact_ee_requests") or []
+            log_beacon_capture_step(
+                audit_logger,
+                url,
+                beacon_urls=[str(item.get("url") or item) for item in interact_urls if item],
+                success=bool(interact_urls),
+                reason=None if interact_urls else "No AEP /interact or /ee requests captured",
             )
             if not requested_url_matched_landed_url:
                 audit_logger.warning(
@@ -431,6 +455,16 @@ class AepWebSdkAuditEngine:
 
             if search_scenarios:
                 scenario_results.extend(search_scenarios)
+
+            log_interaction_detection_step(
+                audit_logger,
+                url,
+                cta_results=cta_results,
+                form_results=form_results,
+                probe_scenarios=probe_scenarios,
+                scroll_results=scroll_results,
+                search_scenarios=search_scenarios,
+            )
 
             from services.audit_interaction_taxonomy import apply_interaction_filter_keys
 
@@ -521,6 +555,17 @@ class AepWebSdkAuditEngine:
                     "Requested URL did not match the landed URL during detection; verify redirects/canonical routing before treating this page audit as final."
                 )
 
+            log_validation_step(
+                audit_logger,
+                url,
+                health_score=health_score,
+                total_scenarios=total_scenarios,
+                passed_scenarios=passed_scenarios,
+                failed_scenarios=failed_scenarios,
+                warning_scenarios=warning_scenarios,
+                overall_status=overall_status,
+            )
+
             return {
                 "audit_session_id": audit_session_id,
                 "url": url,
@@ -537,6 +582,15 @@ class AepWebSdkAuditEngine:
             }
 
         except Exception as e:
+            from services.audit_step_tracker import STEP_VALIDATION
+
+            failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+            audit_logger.log_flow_failure(
+                failing_step,
+                reason=f"AEP Web SDK audit failed: {str(e)}",
+                evidence={"exception_type": type(e).__name__},
+                url=url,
+            )
             audit_logger.error(f"AEP Web SDK audit failed: {str(e)}")
             logger.exception(f"AEP Web SDK audit failed for {url}")
             raise
