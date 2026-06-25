@@ -8,6 +8,7 @@ import logging
 from typing import Any, Callable, Dict, List, Optional
 
 from services.interaction_probes.beacon_capture import count_tracking_during
+from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
 from services.interaction_probes.probe_common import build_probe_scenario
 
 logger = logging.getLogger(__name__)
@@ -170,6 +171,9 @@ async def run_internal_search_probe(
     audit_type: Optional[str] = None,
     ga4_hits: Optional[List[Dict[str, Any]]] = None,
     ga4_hits_before: int = 0,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
@@ -208,6 +212,30 @@ async def run_internal_search_probe(
         "Search interaction attempted (query: test)",
         f"Search-related analytics events: {tracking_count}",
     ]
+
+    if prescriptive_mode and audit not in ("gtm",):
+
+        async def _search() -> None:
+            await try_internal_search(page)
+
+        scenario = await evaluate_probe_interaction(
+            page,
+            _search,
+            scenario_id="internal_search_tracking",
+            scenario_title="Internal Search Tracking",
+            interaction_filter_key="search",
+            element={"text": "test", "control_label": "Site search"},
+            prescriptive_mode=True,
+            platform=platform,
+            session=session,
+            interaction_kind="search",
+            control_label="Site search",
+            evidence_lines=evidence,
+            audit_logger=audit_logger,
+            log_label="Site search",
+        )
+        return [scenario]
+
     status = "PASS" if tracking_count > 0 else "FAIL"
     recommendation = (
         "Internal search tracking is firing"

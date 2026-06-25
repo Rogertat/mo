@@ -4,7 +4,7 @@ from playwright.async_api import async_playwright
 import re
 import random
 from urllib.parse import urlparse, parse_qs, unquote
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional, List, Dict, Any, Tuple
 import time
 import logging
@@ -41,6 +41,7 @@ class WorkerResult:
     navigation_occurred: bool
     popup_detected: bool
     timeout_occurred: bool
+    link_beacons: List[Dict[str, str]] = field(default_factory=list)
 
 @dataclass
 class AggregatedResults:
@@ -774,6 +775,14 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                             link_type = call_link_type
                             break
 
+                    link_beacons = [
+                        {
+                            "url": str(call.get("url") or ""),
+                            "post_data": str(call.get("post_data") or ""),
+                        }
+                        for call in link_calls
+                    ]
+
                     # Create result
                     result = WorkerResult(
                         worker_id=worker_id,
@@ -786,7 +795,8 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                         error=error_msg,
                         navigation_occurred=navigation_occurred,
                         popup_detected=popup_detected,
-                        timeout_occurred=timeout_occurred
+                        timeout_occurred=timeout_occurred,
+                        link_beacons=link_beacons,
                     )
 
                     await result_queue.put(result)
@@ -974,6 +984,9 @@ async def run_cta_tracking_analysis(
     *,
     emit_interaction_scenarios_on_zero_success: bool = False,
     include_nav_ctas: bool = False,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
 ) -> Dict[str, Any]:
     """
     Integration function for CTA tracking analysis
@@ -1073,7 +1086,12 @@ async def run_cta_tracking_analysis(
                 audit_logger.info("CTA tracking analysis captured no tracking calls; returning summary only")
             cta_scenarios = fail_scenario
         else:
-            cta_scenarios = _generate_cta_scenarios(results)
+            cta_scenarios = _generate_cta_scenarios(
+                results,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                session=session,
+            )
         
         if audit_logger:
             audit_logger.info(f"CTA tracking analysis completed: {results.successful_interactions} successful interactions")
@@ -1731,8 +1749,16 @@ def _extract_button_name(button_info: str) -> str:
         # If parsing fails, return the original string
         return button_info
 
-def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
+def _generate_cta_scenarios(
+    results: AggregatedResults,
+    *,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
+) -> List[Dict[str, Any]]:
     """Generate individual CTA tracking scenarios for audit engine"""
+    from services.interaction_probes.prescriptive_probe import enrich_cta_scenario_prescriptive
+
     scenarios = []
     
     # Generate individual button click scenarios based on actual worker results
@@ -1808,7 +1834,7 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
         # Create single comprehensive scenario per interaction
         scenario_dict = {
             "scenario_id": f"{interaction_id}",
-            "scenario_title": f"Button Click - Interaction {i+1}",
+            "scenario_title": button_name or f"Button Click - Interaction {i+1}",
             "status": status,
             "category": "Button Click Tracking",
             "evidence": [
@@ -1825,6 +1851,15 @@ def _generate_cta_scenarios(results: AggregatedResults) -> List[Dict[str, Any]]:
         # Add simplified UI details for FAIL/WARN scenarios only
         if ui_details and status in ["FAIL", "WARN"]:
             scenario_dict["ui_details"] = ui_details
+
+        if prescriptive_mode:
+            scenario_dict = enrich_cta_scenario_prescriptive(
+                scenario_dict,
+                worker_result=worker_result,
+                platform=platform,
+                session=session,
+                link_beacons=worker_result.link_beacons,
+            )
         
         scenarios.append(scenario_dict)
     

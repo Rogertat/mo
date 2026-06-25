@@ -129,6 +129,27 @@ def get_diagnosis_capabilities(
         "heal_supported_interaction_keys": [
             row["key"] for row in filter_keys if row.get("heal_supported")
         ],
+        "discovery_modes": [
+            {
+                "id": "off",
+                "label": "Legacy",
+                "description": "Standard audit checks; no contract comparison.",
+            },
+            {
+                "id": "inventory_only",
+                "label": "Discovery inventory",
+                "description": "Discover interactions and attach expected contracts.",
+            },
+            {
+                "id": "prescriptive",
+                "label": "Prescriptive audit",
+                "description": (
+                    "Compare observed tracking to blueprint contracts "
+                    "(phone/WhatsApp MVP on Launch)."
+                ),
+                "supported": normalized == "launch",
+            },
+        ],
         "taxonomy": _taxonomy_with_support(filters, supported_keys, normalized),
     }
 

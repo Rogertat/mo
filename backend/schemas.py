@@ -952,6 +952,10 @@ class AnalyticsPresenceScenarioBase(BaseModel):
     category: Optional[str] = Field(default=None, max_length=128)
     ui_details: Optional[str] = Field(default=None)
     element_metadata: Optional[Dict[str, Any]] = Field(default=None)
+    gap_code: Optional[str] = Field(default=None, max_length=64)
+    expected_contract: Optional[Dict[str, Any]] = Field(default=None)
+    observed_contract: Optional[Dict[str, Any]] = Field(default=None)
+    prescriptive_mode: Optional[bool] = Field(default=None)
 
 class AnalyticsPresenceScenarioCreate(AnalyticsPresenceScenarioBase):
     audit_id: int = Field(..., description="Parent audit ID")

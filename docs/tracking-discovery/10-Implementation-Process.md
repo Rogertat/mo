@@ -163,8 +163,8 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 
 - [x] FAIL rows include `expected_contract` and `gap_code: missing_tracking` (phone/WhatsApp probes)
 - [x] False PASS eliminated for wrong beacon type on MVP probes
-- [ ] `discovery_mode: prescriptive` documented in capabilities API
-- [ ] Frontend gap_code display (Phase 5)
+- [x] `discovery_mode: prescriptive` documented in capabilities API
+- [x] Frontend gap_code display (audit results table)
 
 ### QA test cases
 
@@ -220,21 +220,22 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 ## 7. Phase 5 — Full 15-key rollout
 
 **Duration:** 3–4 weeks  
-**Owner:** Backend + interaction team
+**Owner:** Backend + interaction team  
+**Status:** **Backend implemented (2026-06-25)** — all scoped probes + CTA prescriptive comparator on Adobe Launch
 
 ### Tasks
 
-1. Seed all blueprint rows
-2. Extend comparator to CTA engine, form, scroll, search
-3. Deprecate `buildDefaultTechnicalFixDataLayerObject` hardcoded paths
-4. Admin UI for blueprint edit (optional)
-5. Capabilities matrix update
+1. Seed all blueprint rows — **done** (`tracking_blueprint_defaults.py`, 15 keys)
+2. Extend comparator to CTA engine, form, scroll, search — **done** (CTA + internal search + all P3 probes; form/scroll remain legacy until Phase 6 AEP/GTM rules)
+3. Deprecate `buildDefaultTechnicalFixDataLayerObject` hardcoded paths — deferred (heal uses `expected_contract` when present)
+4. Admin UI for blueprint edit (optional) — deferred
+5. Capabilities matrix update — **done** (`discovery_modes` in capabilities API)
 
 ### Exit criteria
 
-- [ ] All 15 `interaction_filter_key` values have `adobe_launch` blueprints
-- [ ] Prescriptive mode covers all scoped probe types
-- [ ] Documentation updated with implementation status
+- [x] All 15 `interaction_filter_key` values have `adobe_launch` blueprints
+- [x] Prescriptive mode covers all scoped probe types (phone, WhatsApp, dropdown, location, click-to-top, hover, search, CTA)
+- [x] Documentation updated with implementation status
 
 ---
 

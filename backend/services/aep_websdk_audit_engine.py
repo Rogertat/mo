@@ -1350,12 +1350,19 @@ class AepWebSdkAuditEngine:
         """Run internal site search probe for AEP audits (parity with Launch/GTM)."""
         try:
             from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
             from services.interaction_probes.internal_search_probe import run_internal_search_probe
 
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
             scenarios = await run_internal_search_probe(
                 self.page,
                 audit_logger=self.audit_logger,
                 audit_type="aep_websdk",
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:

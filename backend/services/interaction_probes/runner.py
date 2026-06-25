@@ -21,6 +21,12 @@ from services.interaction_probes.phone_whatsapp_probe import run_phone_whatsapp_
 
 logger = logging.getLogger(__name__)
 
+_PROBE_KWARGS = (
+    "prescriptive_mode",
+    "platform",
+    "session",
+)
+
 
 def _scoped_keys(runner: Optional[InteractionScopeRunner]) -> Optional[Set[str]]:
     if not runner or not runner.is_scoped:
@@ -42,6 +48,23 @@ def _should_run_whatsapp_probe(runner: Optional[InteractionScopeRunner]) -> bool
     return "click_whatsapp" in scope
 
 
+def _probe_context(
+    *,
+    prescriptive_mode: bool,
+    platform: str,
+    session=None,
+    audit_type: Optional[str] = None,
+) -> Dict[str, Any]:
+    ctx: Dict[str, Any] = {
+        "prescriptive_mode": prescriptive_mode,
+        "platform": platform,
+        "session": session,
+    }
+    if audit_type:
+        ctx["audit_type"] = audit_type
+    return ctx
+
+
 async def run_interaction_probes(
     page,
     *,
@@ -57,15 +80,15 @@ async def run_interaction_probes(
 
     scenarios: List[Dict[str, Any]] = []
 
-    from services.interaction_discovery.discovery_engine import normalize_discovery_mode
-    from services.interaction_discovery.platform_utils import audit_type_to_platform
+    from services.interaction_discovery.platform_utils import prescriptive_probe_context
 
-    try:
-        normalized_mode = normalize_discovery_mode(discovery_mode)
-    except ValueError:
-        normalized_mode = "off"
-    prescriptive_mode = normalized_mode == "prescriptive"
-    platform = audit_type_to_platform(audit_type or "launch")
+    prescriptive_mode, platform = prescriptive_probe_context(discovery_mode, audit_type or "launch")
+    probe_ctx = _probe_context(
+        prescriptive_mode=prescriptive_mode,
+        platform=platform,
+        session=session,
+        audit_type=audit_type,
+    )
 
     run_phone = _should_run_phone_probe(scope_runner)
     run_whatsapp = _should_run_whatsapp_probe(scope_runner)
@@ -83,9 +106,7 @@ async def run_interaction_probes(
                     project_config=project_config,
                     run_phone=run_phone,
                     run_whatsapp=run_whatsapp,
-                    prescriptive_mode=prescriptive_mode,
-                    platform=platform,
-                    session=session,
+                    **{k: probe_ctx[k] for k in _PROBE_KWARGS},
                 )
             )
         except Exception as exc:
@@ -95,7 +116,9 @@ async def run_interaction_probes(
 
     if gate_enabled(scope_runner, GATE_DROPDOWN_PROBE, audit_logger):
         try:
-            scenarios.extend(await run_dropdown_probe(page, audit_logger=audit_logger))
+            scenarios.extend(
+                await run_dropdown_probe(page, audit_logger=audit_logger, **probe_ctx)
+            )
         except Exception as exc:
             logger.warning("Dropdown probe failed: %s", exc)
             if audit_logger:
@@ -108,6 +131,7 @@ async def run_interaction_probes(
                     page,
                     audit_logger=audit_logger,
                     project_config=project_config,
+                    **probe_ctx,
                 )
             )
         except Exception as exc:
@@ -122,6 +146,7 @@ async def run_interaction_probes(
                     page,
                     audit_logger=audit_logger,
                     project_config=project_config,
+                    **probe_ctx,
                 )
             )
         except Exception as exc:
@@ -135,7 +160,7 @@ async def run_interaction_probes(
                 await run_hover_probe(
                     page,
                     audit_logger=audit_logger,
-                    audit_type=audit_type,
+                    **probe_ctx,
                 )
             )
         except Exception as exc:

@@ -4746,18 +4746,25 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     from services.audit_interaction_filter_service import get_audit_interaction_filters
 
     filters = get_audit_interaction_filters(db)
+    from services.prescriptive_audit_fields import enrich_scenario_api_dict
+
+    enriched: List[AnalyticsPresenceScenario] = []
     for scenario in scenarios:
         if scenario.interaction_filter_key:
-            continue
-        element_metadata = scenario.element_metadata if isinstance(scenario.element_metadata, dict) else {}
-        resolved = filters.resolve_filter_key(
-            scenario_id=str(scenario.scenario_id or ""),
-            element_metadata=element_metadata,
-        )
-        if resolved:
-            scenario.interaction_filter_key = resolved
+            pass
+        else:
+            element_metadata = scenario.element_metadata if isinstance(scenario.element_metadata, dict) else {}
+            resolved = filters.resolve_filter_key(
+                scenario_id=str(scenario.scenario_id or ""),
+                element_metadata=element_metadata,
+            )
+            if resolved:
+                scenario.interaction_filter_key = resolved
 
-    return scenarios
+        payload = enrich_scenario_api_dict(scenario.model_dump())
+        enriched.append(AnalyticsPresenceScenario.model_validate(payload))
+
+    return enriched
 
 
 @router.get(

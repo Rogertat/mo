@@ -1351,6 +1351,18 @@ class ComprehensiveAuditService:
                         if len(recommendation) > 1000:
                             recommendation = recommendation[:997] + "..."
                         
+                        element_metadata = None
+                        try:
+                            from services.prescriptive_audit_fields import (
+                                merge_prescriptive_element_metadata,
+                            )
+
+                            merged_meta = merge_prescriptive_element_metadata(scenario_data)
+                            element_metadata = merged_meta or None
+                        except Exception:
+                            raw_meta = scenario_data.get("element_metadata")
+                            element_metadata = raw_meta if isinstance(raw_meta, dict) else None
+
                         scenario = AnalyticsPresenceScenarioDB(
                             audit_id=audit.id,
                             scenario_id=scenario_data["scenario_id"],
@@ -1359,7 +1371,11 @@ class ComprehensiveAuditService:
                             evidence=truncated_evidence,
                             details=details,
                             recommendation=recommendation,
-                            source_url=source_url or None
+                            source_url=source_url or None,
+                            interaction_filter_key=scenario_data.get("interaction_filter_key"),
+                            category=scenario_data.get("category"),
+                            ui_details=scenario_data.get("ui_details"),
+                            element_metadata=element_metadata,
                         )
                         audit_db.add(scenario)
                     

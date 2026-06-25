@@ -13,6 +13,34 @@ import {
   type HealStatusEvent,
 } from "@/lib/audit-heal-records"
 import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
+import { readExpectedContract, type TrackingContract } from "@/lib/tracking-contract"
+
+export type DiscoveryMode = "off" | "inventory_only" | "prescriptive"
+
+export function readPrescriptiveField<T = unknown>(
+  row: Record<string, unknown>,
+  field: "gap_code" | "expected_contract" | "observed_contract" | "prescriptive_mode"
+): T | null {
+  const topLevel = row[field]
+  if (topLevel !== undefined && topLevel !== null) {
+    return topLevel as T
+  }
+  const meta = row.element_metadata
+  if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+    const nested = (meta as Record<string, unknown>)[field]
+    if (nested !== undefined && nested !== null) {
+      return nested as T
+    }
+  }
+  return null
+}
+
+export function formatGapCodeLabel(gapCode: string): string {
+  return gapCode
+    .split("_")
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ")
+}
 
 export type JohariFilter =
   | "all"
@@ -46,6 +74,9 @@ export type AuditTableRow = {
   issueTypeLabel: string
   interaction: string
   metadata: string
+  gap_code?: string | null
+  expected_contract?: TrackingContract | null
+  prescriptive_mode?: boolean
 }
 
 export type RowHealState = "none" | "active" | "rolled_back"
@@ -155,6 +186,20 @@ export function buildUrlGroupTableRows(
           it.element_metadata && typeof it.element_metadata === "object"
             ? (it.element_metadata as Record<string, unknown>)
             : undefined
+        const gapCode =
+          (it.gap_code as string | undefined) ||
+          (elementMetadata?.gap_code as string | undefined) ||
+          null
+        const expectedContract =
+          readExpectedContract({
+            expected_contract:
+              (it.expected_contract as Record<string, unknown> | undefined) ||
+              (elementMetadata?.expected_contract as Record<string, unknown> | undefined),
+            interaction_filter_key: it.interaction_filter_key as string | undefined,
+          }) || null
+        const prescriptiveMode = Boolean(
+          it.prescriptive_mode ?? elementMetadata?.prescriptive_mode ?? false
+        )
         const resolvedFilterKey =
           interactionFilterKey ||
           resolveInteractionFilterKeySync(scenarioId, elementMetadata)
@@ -171,6 +216,8 @@ export function buildUrlGroupTableRows(
             source_url: url,
             interaction_filter_key: resolvedFilterKey ?? undefined,
             element_metadata: elementMetadata,
+            expected_contract: expectedContract ?? undefined,
+            prescriptive_mode: prescriptiveMode,
           },
           url,
           goalMetrics,
@@ -200,6 +247,9 @@ export function buildUrlGroupTableRows(
           issueTypeLabel: enriched.issueType,
           interaction: enriched.interaction,
           metadata: enriched.metadata,
+          gap_code: gapCode,
+          expected_contract: expectedContract,
+          prescriptive_mode: prescriptiveMode,
         })
       })
     }

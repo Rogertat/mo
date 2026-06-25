@@ -33,7 +33,13 @@ export function readExpectedContract(
   row: HealRowWithContract | Record<string, unknown>
 ): TrackingContract | null {
   const record = row as Record<string, unknown>
-  const raw = record.expected_contract
+  let raw = record.expected_contract
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    const meta = record.element_metadata
+    if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+      raw = (meta as Record<string, unknown>).expected_contract
+    }
+  }
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
     return null
   }

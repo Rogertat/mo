@@ -125,6 +125,7 @@ import {
   collectHealableIssueEntries,
   defaultAuditResultsRowFilters,
   filterAuditTableRows,
+  formatGapCodeLabel,
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
@@ -420,12 +421,20 @@ type ScenarioIterationRow = {
   interaction_filter_key?: string | null
   category?: string
   element_metadata?: Record<string, unknown>
+  gap_code?: string | null
+  expected_contract?: Record<string, unknown> | null
+  observed_contract?: Record<string, unknown> | null
+  prescriptive_mode?: boolean
 }
 
 function scenarioToIterationRow(
   scenario: AnalyticsPresenceScenario,
   overrides: Partial<ScenarioIterationRow> = {}
 ): ScenarioIterationRow {
+  const meta =
+    scenario.element_metadata && typeof scenario.element_metadata === "object"
+      ? scenario.element_metadata
+      : {}
   return {
     scenario_id: scenario.scenario_id,
     scenario_title: scenario.scenario_title,
@@ -437,10 +446,17 @@ function scenarioToIterationRow(
     recommendation: scenario.recommendation,
     interaction_filter_key: scenario.interaction_filter_key ?? null,
     category: scenario.category,
-    element_metadata:
-      scenario.element_metadata && typeof scenario.element_metadata === "object"
-        ? scenario.element_metadata
-        : undefined,
+    element_metadata: meta,
+    gap_code: scenario.gap_code ?? (meta.gap_code as string | undefined) ?? null,
+    expected_contract:
+      scenario.expected_contract ??
+      (meta.expected_contract as Record<string, unknown> | undefined) ??
+      null,
+    observed_contract:
+      scenario.observed_contract ??
+      (meta.observed_contract as Record<string, unknown> | undefined) ??
+      null,
+    prescriptive_mode: Boolean(scenario.prescriptive_mode ?? meta.prescriptive_mode ?? false),
     ...overrides,
   }
 }
@@ -503,9 +519,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     status?: string
     evidence?: string[]
     recommendation?: string
+    expected_contract?: Record<string, unknown> | null
+    gap_code?: string | null
+    prescriptive_mode?: boolean
+    element_metadata?: Record<string, unknown>
   }
   const [selectedIssuesByUrl, setSelectedIssuesByUrl] = useState<Record<string, Record<string, SelectedIssueRow>>>({})
   const [healConfirmOpen, setHealConfirmOpen] = useState(false)
+  const [healGoalsSource, setHealGoalsSource] = useState<{
+    fromBlueprint?: boolean
+    fromIndustry?: boolean
+  } | null>(null)
   const [pendingHeal, setPendingHeal] = useState<null | {
     categories: string[]
     issueTypes: string[]
@@ -2575,6 +2599,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               deployAllGoals: options?.deployAllGoals === true,
             })
             validationGoalMetrics = resolvedGoals.metrics
+            setHealGoalsSource({
+              fromBlueprint: resolvedGoals.supplementedFromBlueprint,
+              fromIndustry: resolvedGoals.supplementedFromIndustry,
+            })
             if (resolvedGoals.industryAutoSelectable || resolvedGoals.blueprintAutoSelectable) {
               goalsAutoSelectable = true
             }
@@ -3830,6 +3858,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             setShowHealTechnicalFix(false)
             setHealDeployError(null)
             setAdobeHealValidation(null)
+            setHealGoalsSource(null)
           }
         }}
       >
@@ -3859,7 +3888,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         : "We will auto-select the related goals and start GTM deploy for the selected issue."
                       : pendingHeal?.deployAllGoals
                         ? "We will deploy Adobe Launch rules and data elements mapped to your selected issues."
-                        : "We will auto-select related goals and deploy Adobe Launch configuration for the selected issue."}
+                        : healGoalsSource?.fromBlueprint
+                          ? "Define Goals are not saved yet. Auto Heal will create metrics from the audit tracking contracts (blueprint-generated), save them to the project, then deploy Adobe Launch rules."
+                          : healGoalsSource?.fromIndustry
+                            ? "We will auto-select industry KPI metrics for the selected issues, then deploy Adobe Launch configuration."
+                            : "We will auto-select related goals and deploy Adobe Launch configuration for the selected issue."}
                   </div>
                   {deployPlatform === "adobe_launch" && adobeHealValidation?.checks?.length ? (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
@@ -4685,6 +4718,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   recommendation: row.recommendation,
                                   source_url: ug.url,
                                   interaction_filter_key: row.interactionFilterKey ?? undefined,
+                                  expected_contract: row.expected_contract ?? undefined,
+                                  prescriptive_mode: row.prescriptive_mode,
+                                  element_metadata: row.gap_code
+                                    ? {
+                                        gap_code: row.gap_code,
+                                        ...(row.expected_contract
+                                          ? { expected_contract: row.expected_contract }
+                                          : {}),
+                                      }
+                                    : undefined,
                                 },
                                 ug.url,
                                 goalMetrics,
@@ -4740,9 +4783,20 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     </TooltipProvider>
                                   </td>
                                   <td className="px-2 py-3 align-top">
-                                    <span className={`${statusClass} text-[0.65rem] font-semibold whitespace-nowrap`}>
-                                      {row.issueTypeLabel}
-                                    </span>
+                                    <div className="flex flex-col gap-1">
+                                      <span className={`${statusClass} text-[0.65rem] font-semibold whitespace-nowrap`}>
+                                        {row.issueTypeLabel}
+                                      </span>
+                                      {row.gap_code ? (
+                                        <Badge
+                                          variant="outline"
+                                          className="w-fit text-[0.6rem] font-medium text-red-700 border-red-200 bg-red-50"
+                                          title={`Prescriptive gap: ${row.gap_code}`}
+                                        >
+                                          {formatGapCodeLabel(row.gap_code)}
+                                        </Badge>
+                                      ) : null}
+                                    </div>
                                   </td>
                                   <td className="px-4 py-3 align-top">
                                     <TooltipProvider>
@@ -4840,6 +4894,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 status: row.status,
                                                 evidence: row.evidence,
                                                 recommendation: row.recommendation,
+                                                expected_contract: row.expected_contract ?? null,
+                                                gap_code: row.gap_code ?? null,
+                                                prescriptive_mode: row.prescriptive_mode,
                                               }
                                             }
                                             return { ...prev, [url]: perUrl }

@@ -32,8 +32,11 @@ export type AuditDepthConfirmPayload = {
   auditType: string
   interactionScope: string[]
   showInfrastructureIssues: boolean
+  discoveryMode?: DiscoveryMode
   urls?: string[]
 }
+
+export type DiscoveryMode = "off" | "inventory_only" | "prescriptive"
 
 interface AuditDepthDialogProps {
   readonly open: boolean
@@ -91,6 +94,7 @@ export function AuditDepthDialog({
   const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
   const [manualUrls, setManualUrls] = useState<string[]>([""])
   const [manualUrlError, setManualUrlError] = useState("")
+  const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("off")
 
   const isManualEntry = selectedDepth === "manual_entry"
   const fullStepCount = isManualEntry ? 5 : 4
@@ -121,6 +125,7 @@ export function AuditDepthDialog({
     setInteractionScope([])
     setManualUrls([""])
     setManualUrlError("")
+    setDiscoveryMode("off")
     if (defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)) {
       setAuditType(defaultAuditType)
     } else {
@@ -201,6 +206,7 @@ export function AuditDepthDialog({
         interactionScope,
         showInfrastructureIssues
       ),
+      discoveryMode,
       urls,
     })
     onClose()
@@ -338,6 +344,46 @@ export function AuditDepthDialog({
                   </div>
                 ))}
               </RadioGroup>
+              {(auditType === "adobe_launch" || auditType === "gtm") && (
+                <div className="mt-4 rounded-lg border border-gray-200 p-3">
+                  <Label className="text-sm font-medium mb-2 block">
+                    Tracking prescription
+                  </Label>
+                  <RadioGroup
+                    value={discoveryMode}
+                    onValueChange={(value) => setDiscoveryMode(value as DiscoveryMode)}
+                    className="space-y-2"
+                  >
+                    <div className="flex items-start space-x-2">
+                      <RadioGroupItem value="off" id="discovery-off" className="mt-0.5" />
+                      <Label htmlFor="discovery-off" className="flex-1 cursor-pointer text-sm">
+                        <div className="font-medium">Legacy</div>
+                        <div className="text-xs text-gray-500">
+                          Standard audit checks only (no contract comparison).
+                        </div>
+                      </Label>
+                    </div>
+                    <div className="flex items-start space-x-2">
+                      <RadioGroupItem value="inventory_only" id="discovery-inventory" className="mt-0.5" />
+                      <Label htmlFor="discovery-inventory" className="flex-1 cursor-pointer text-sm">
+                        <div className="font-medium">Discovery inventory</div>
+                        <div className="text-xs text-gray-500">
+                          Discover interactions and attach expected contracts without changing PASS/FAIL.
+                        </div>
+                      </Label>
+                    </div>
+                    <div className="flex items-start space-x-2">
+                      <RadioGroupItem value="prescriptive" id="discovery-prescriptive" className="mt-0.5" />
+                      <Label htmlFor="discovery-prescriptive" className="flex-1 cursor-pointer text-sm">
+                        <div className="font-medium">Prescriptive audit</div>
+                        <div className="text-xs text-gray-500">
+                          Compare observed tracking to blueprint contracts (phone/WhatsApp MVP).
+                        </div>
+                      </Label>
+                    </div>
+                  </RadioGroup>
+                </div>
+              )}
             </div>
           )}
 

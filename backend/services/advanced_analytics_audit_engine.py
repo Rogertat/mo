@@ -5566,16 +5566,23 @@ class AdvancedAnalyticsAuditEngine:
         """Run internal site search probe for GTM and Launch audits."""
         try:
             from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
             from services.interaction_probes.internal_search_probe import run_internal_search_probe
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             ga4_before = len(self.ga4_hits) if self.audit_type == "gtm" else 0
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                self.audit_type or "launch",
+            )
             scenarios = await run_internal_search_probe(
                 self.page,
                 audit_logger=self.audit_logger,
                 audit_type=self.audit_type or "launch",
                 ga4_hits=self.ga4_hits if self.audit_type == "gtm" else None,
                 ga4_hits_before=ga4_before,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:
@@ -5589,16 +5596,23 @@ class AdvancedAnalyticsAuditEngine:
             self.audit_logger.info("Starting CTA tracking analysis...")
             
             # Import CTA tracking engine
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
             from .cta_tracking_engine import run_cta_tracking_analysis
             
             # Run CTA tracking analysis
             normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
             include_nav_ctas = normalize(url) == normalize(self.base_url or url)
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                self.audit_type or "launch",
+            )
             cta_results = await run_cta_tracking_analysis(
                 url,
                 self.audit_logger,
                 self.audit_session_id,
                 include_nav_ctas=include_nav_ctas,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
             )
             
             self.audit_logger.info(f"CTA tracking analysis completed: {cta_results['successful_interactions']} successful interactions")

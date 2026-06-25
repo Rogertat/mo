@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from services.interaction_probes.beacon_capture import count_tracking_during
-from services.interaction_probes.probe_common import build_probe_scenario
+from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +28,9 @@ async def run_hover_probe(
     *,
     audit_logger=None,
     audit_type: Optional[str] = None,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
@@ -57,25 +59,29 @@ async def run_hover_probe(
                 await target.scroll_into_view_if_needed(timeout=3000)
                 await target.hover(timeout=3000)
 
-            tracking_count = await count_tracking_during(page, _hover)
-            evidence = [
-                f"Control: {control_label}",
-                f"Interaction: hover",
-                f"Analytics events after hover: {tracking_count}",
-            ]
             scenarios.append(
-                build_probe_scenario(
-                    scenario_id,
-                    "Hover Interaction Tracking",
+                await evaluate_probe_interaction(
+                    page,
+                    _hover,
+                    scenario_id=scenario_id,
+                    scenario_title="Hover Interaction Tracking",
+                    interaction_filter_key="hover",
+                    element={
+                        "text": control_label,
+                        "control_label": control_label,
+                        "aria_label": aria,
+                    },
+                    prescriptive_mode=prescriptive_mode,
+                    platform=platform,
+                    session=session,
                     interaction_kind="hover",
                     control_label=control_label,
-                    evidence=evidence,
-                    tracking_count=tracking_count,
+                    evidence_lines=[f"Control: {control_label}", "Interaction: hover"],
+                    audit_logger=audit_logger,
+                    log_label=control_label,
                 )
             )
             tested += 1
-            if audit_logger:
-                audit_logger.info(f"Hover probe: {control_label} — tracking calls={tracking_count}")
         except Exception as exc:
             logger.debug("Hover probe failed: %s", exc)
             continue
