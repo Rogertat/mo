@@ -48,19 +48,22 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 ## 3. Phase 1 — Registry + generator
 
 **Duration:** 1–2 weeks  
-**Owner:** Backend
+**Owner:** Backend  
+**Status:** **Implemented (2026-06-25)** — audit wire deferred to Phase 2+
 
 ### Deliverables
 
-| Item | Path |
-|------|------|
-| DB model | `models.TrackingBlueprintDB` |
-| Seed defaults | `tracking_blueprint_defaults.py` |
-| Registry service | `tracking_blueprint_registry.py` |
-| Generator | `tracking_contract_generator.py` |
-| Router | `tracking_blueprint_routes.py` |
-| Bootstrap | `main.py` |
-| Tests | `test_tracking_blueprint_registry.py`, `test_tracking_contract_generator.py` |
+| Item | Path | Status |
+|------|------|--------|
+| DB model | `models.TrackingBlueprintDB` | Done |
+| Seed defaults | `tracking_blueprint_defaults.py` | Done (15 × `adobe_launch`) |
+| Registry service | `tracking_blueprint_service.py` | Done |
+| In-memory models | `tracking_blueprint_models.py` | Done |
+| Repository | `repositories/tracking_blueprint_repository.py` | Done |
+| Generator | `tracking_contract_generator.py` | Done |
+| Router | `tracking_blueprint_routes.py` | Done |
+| Bootstrap | `main.py` | Done |
+| Tests | `test_tracking_blueprint_registry.py`, `test_tracking_contract_generator.py` | Done (10 tests) |
 
 ### Tasks
 
@@ -72,9 +75,9 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 
 ### Exit criteria
 
-- [ ] Preview API returns correct `internalcampaignClick` for `click_phone`
-- [ ] No audit/heal code paths changed yet
-- [ ] `discovery_mode` still defaults to `off`
+- [x] Preview API returns correct `internalcampaignClick` for `click_phone`
+- [x] No audit/heal code paths changed yet
+- [x] `discovery_mode` still defaults to `off` (not wired)
 
 ### QA
 
