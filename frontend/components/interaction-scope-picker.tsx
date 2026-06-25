@@ -2,14 +2,16 @@
 
 import { useEffect, useState } from "react"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
 import { groupFilterKeysByCategory } from "@/lib/audit-interaction-filter-taxonomy"
 import {
-  applyCapabilitySupport,
+  applyDiagnosisCapabilitySupport,
   fetchDiagnosisCapabilities,
 } from "@/lib/diagnosis-capabilities"
+import { PAGE_LOAD_INTERACTION_KEY } from "@/lib/audit-validation-scope"
 
 interface InteractionScopePickerProps {
   readonly value: string[]
@@ -19,6 +21,9 @@ interface InteractionScopePickerProps {
   readonly showActions?: boolean
   /** When set, loads platform capabilities and hides unsupported subtype keys. */
   readonly auditType?: string
+  /** When Page Load is selected — show infrastructure rows in audit results. */
+  readonly showInfrastructureIssues?: boolean
+  readonly onShowInfrastructureIssuesChange?: (show: boolean) => void
 }
 
 export function InteractionScopePicker({
@@ -28,6 +33,8 @@ export function InteractionScopePicker({
   label = "Interaction types to diagnose",
   showActions = true,
   auditType,
+  showInfrastructureIssues = true,
+  onShowInfrastructureIssuesChange,
 }: InteractionScopePickerProps) {
   const [filterOptions, setFilterOptions] = useState<AuditInteractionFilterKeySpec[]>([])
   const [filtersLoading, setFiltersLoading] = useState(false)
@@ -43,7 +50,7 @@ export function InteractionScopePicker({
         if (auditType?.trim()) {
           try {
             const caps = await fetchDiagnosisCapabilities(auditType.trim())
-            keys = applyCapabilitySupport(keys, caps.supported_interaction_keys)
+            keys = applyDiagnosisCapabilitySupport(keys, caps)
           } catch (error) {
             console.warn("Failed to load diagnosis capabilities", error)
           }
@@ -61,23 +68,45 @@ export function InteractionScopePicker({
     }
   }, [auditType])
 
+  const syncInfrastructureToggle = (nextScope: string[], prevScope: string[]) => {
+    if (!onShowInfrastructureIssuesChange) return
+    const hadPageLoad = prevScope.includes(PAGE_LOAD_INTERACTION_KEY)
+    const hasPageLoad = nextScope.includes(PAGE_LOAD_INTERACTION_KEY)
+    if (hasPageLoad && !hadPageLoad) {
+      onShowInfrastructureIssuesChange(true)
+    } else if (!hasPageLoad && hadPageLoad) {
+      onShowInfrastructureIssuesChange(false)
+    }
+  }
+
+  const applyScope = (nextScope: string[]) => {
+    syncInfrastructureToggle(nextScope, value)
+    onChange(nextScope)
+  }
+
   const toggleInteraction = (key: string) => {
-    onChange(value.includes(key) ? value.filter((item) => item !== key) : [...value, key])
+    applyScope(value.includes(key) ? value.filter((item) => item !== key) : [...value, key])
   }
 
   const selectAll = () => {
-    onChange(filterOptions.map((item) => item.key))
+    applyScope(filterOptions.map((item) => item.key))
   }
 
   const selectGroup = (keys: string[]) => {
     const merged = new Set([...value, ...keys])
-    onChange([...merged])
+    applyScope([...merged])
   }
+
+  const pageLoadSelected = value.includes(PAGE_LOAD_INTERACTION_KEY)
 
   const taxonomyGroups = groupFilterKeysByCategory(filterOptions)
 
   return (
     <div className={className}>
+      <p className="text-xs text-gray-600 mb-2">
+        Each selected interaction is validated on your chosen <strong>platform</strong> across your
+        chosen <strong>depth</strong> (pages). Select only the interaction types you want diagnosed.
+      </p>
       <div className="flex items-center justify-between gap-2 mb-2">
         <Label className="text-sm font-medium">{label}</Label>
         {showActions ? (
@@ -90,7 +119,10 @@ export function InteractionScopePicker({
               variant="ghost"
               size="sm"
               className="h-7 text-xs"
-              onClick={() => onChange([])}
+              onClick={() => {
+                onShowInfrastructureIssuesChange?.(false)
+                onChange([])
+              }}
             >
               Clear
             </Button>
@@ -138,6 +170,30 @@ export function InteractionScopePicker({
                   )
                 })}
               </div>
+              {group.categoryKey === "page_lifecycle" &&
+              pageLoadSelected &&
+              onShowInfrastructureIssuesChange ? (
+                <label className="mt-2 flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 p-2.5 text-xs text-gray-700">
+                  <Checkbox
+                    id="show-page-load-infrastructure"
+                    className="mt-0.5"
+                    checked={showInfrastructureIssues}
+                    onCheckedChange={(checked) =>
+                      onShowInfrastructureIssuesChange(checked === true)
+                    }
+                  />
+                  <span>
+                    <span className="font-medium text-gray-900">
+                      Show infrastructure / Page Load issues in results
+                    </span>
+                    <span className="mt-0.5 block text-gray-600">
+                      Runs platform checks (tag presence, library, RSID, page-view beacons, etc.) on
+                      each page at the selected depth. Uncheck to run Page Load checks but hide those
+                      rows in results.
+                    </span>
+                  </span>
+                </label>
+              ) : null}
             </div>
           ))}
         </div>

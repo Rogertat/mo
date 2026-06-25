@@ -789,8 +789,12 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS", "PATCH"],
     # Cache-Control and Pragma are sent by polling requests; must be allowed or preflight returns 400.
     allow_headers=["Content-Type", "Authorization", "Cache-Control", "Pragma", "X-Requested-With"],
-    expose_headers=["Content-Type", "Authorization"],
+    expose_headers=["Content-Type", "Authorization", "X-Request-ID"],
 )
+
+from middleware.request_logging import ApiRequestLoggingMiddleware
+
+app.add_middleware(ApiRequestLoggingMiddleware)
 
 # Add Session middleware (required for SQLAdmin authentication)
 app.add_middleware(

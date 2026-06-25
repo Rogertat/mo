@@ -17,7 +17,11 @@ def test_default_seed_builds_interaction_trigger_types():
     assert "click" in mappings.interaction_trigger_types["Click"]
     assert "interaction" in mappings.interaction_trigger_types["Click"]
     assert mappings.issue_type_to_interaction["Button / CTA"] == "Click"
+    assert mappings.issue_type_to_interaction["Hover"] == "Hover"
     assert "adobe_analytics_beacons" in mappings.launch_infrastructure_scenario_ids
+    assert "page404_error_tagging" not in mappings.launch_infrastructure_scenario_ids
+    assert mappings.scenario_issue_types["internal_search_tracking"] == ["Internal search"]
+    assert mappings.scenario_issue_types["gtm_hover_tracking"] == ["Hover"]
 
 
 def test_mappings_round_trip_api_dict():

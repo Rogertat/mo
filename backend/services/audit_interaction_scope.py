@@ -404,17 +404,31 @@ def should_emit_scroll_tracking_scenario(
 def filter_out_of_scope_interaction_scenarios(
     scenarios: Sequence[Dict[str, Any]],
     runner: Optional[InteractionScopeRunner],
+    session=None,
 ) -> List[Dict[str, Any]]:
     """Drop scenario rows whose interaction_filter_key is not in the current scope."""
     if not runner or not runner.is_scoped:
         return list(scenarios)
 
+    from services.audit_interaction_filter_service import get_audit_interaction_filters
+
     allowed = set(runner.interaction_scope or [])
+    filters = get_audit_interaction_filters(session)
     filtered: List[Dict[str, Any]] = []
     for scenario in scenarios:
         key = str(scenario.get("interaction_filter_key") or "").strip()
         if not key:
-            filtered.append(scenario)
+            element_metadata = scenario.get("element_metadata")
+            if not isinstance(element_metadata, dict):
+                element_metadata = {}
+            resolved = filters.resolve_filter_key(
+                scenario_id=str(scenario.get("scenario_id") or ""),
+                element_metadata=element_metadata,
+            )
+            if resolved:
+                key = resolved
+                scenario["interaction_filter_key"] = resolved
+        if not key:
             continue
         if key in allowed:
             filtered.append(scenario)

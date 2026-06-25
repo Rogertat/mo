@@ -199,10 +199,32 @@ async def quick_analytics_scan(
                                 "project_id": request.project_id,
                                 "url": scan_url,
                                 "scan_session_id": scan_session_id,
+                                "gtm_detected": results.get("gtm_detected"),
+                                "ga_detected": results.get("ga_detected"),
+                                "launch_detected": results.get("launch_container_detected"),
+                                "websdk_detected": results.get("websdk_detected"),
+                                "tealium_detected": results.get("tealium_detected"),
+                                "beacon_count": results.get("beacon_count", 0),
+                                "scan_duration_seconds": results.get("scan_duration_seconds"),
+                                "from_cache": results.get("from_cache", False),
                             },
                         )
                 except Exception:
                     pass
+                logger.info(
+                    "QUICK_SCAN_COMPLETE project_id=%s url=%s session=%s "
+                    "gtm=%s ga=%s launch=%s websdk=%s tealium=%s beacons=%s duration_s=%s",
+                    request.project_id,
+                    scan_url,
+                    scan_session_id,
+                    results.get("gtm_detected"),
+                    results.get("ga_detected"),
+                    results.get("launch_container_detected"),
+                    results.get("websdk_detected"),
+                    results.get("tealium_detected"),
+                    results.get("beacon_count", 0),
+                    results.get("scan_duration_seconds"),
+                )
             except Exception as exc:
                 logger.error("Background scan failed: %s", exc)
                 scan_status_manager.fail_scan(scan_session_id, str(exc))

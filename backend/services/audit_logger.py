@@ -12,6 +12,13 @@ from typing import Dict, List, Any, Optional
 from pathlib import Path
 import os
 
+from services.audit_step_tracker import (
+    AuditStepTracker,
+    STATUS_FAILURE,
+    STATUS_SKIPPED,
+    STATUS_SUCCESS,
+)
+
 class AuditLogger:
     """Structured logger for audit operations"""
     
@@ -22,6 +29,7 @@ class AuditLogger:
         self.logs: List[Dict[str, Any]] = []
         self.start_time = datetime.now(timezone.utc)
         self.current_url = None
+        self.step_tracker = AuditStepTracker()
         
         # Setup file logging
         self.setup_file_logging()
@@ -244,6 +252,100 @@ class AuditLogger:
     def success(self, message: str, data: Dict[str, Any] = None):
         """Log success message"""
         self.log("SUCCESS", message, data)
+
+    def set_current_url(self, url: Optional[str]) -> None:
+        """Set the active URL for structured step logs and DB rows."""
+        self.current_url = url
+        self.step_tracker.set_url(url)
+
+    def begin_audit_step(self, step: str, *, url: Optional[str] = None) -> None:
+        """Mark the start of a major audit pipeline step."""
+        if url:
+            self.set_current_url(url)
+        self.step_tracker.begin_step(step)
+
+    def log_audit_step(
+        self,
+        step: str,
+        *,
+        status: str,
+        url: Optional[str] = None,
+        reason: Optional[str] = None,
+        payload_samples: Optional[Dict[str, Any]] = None,
+        evidence: Optional[Any] = None,
+    ) -> Dict[str, Any]:
+        """Record a structured audit pipeline step (success, failure, or skipped)."""
+        if url:
+            self.set_current_url(url)
+        record = self.step_tracker.record_step(
+            step,
+            status=status,
+            reason=reason,
+            payload_samples=payload_samples,
+            evidence=evidence,
+            url=url or self.current_url,
+        )
+        message = self.step_tracker.format_step_message(record)
+        data = {
+            "audit_step": True,
+            "step": step,
+            "step_label": record.get("label"),
+            "status": status,
+            "url": record.get("url") or self.current_url,
+            "timestamp": record.get("timestamp"),
+            "reason": reason,
+            "payload_samples": record.get("payload_samples"),
+            "evidence": record.get("evidence"),
+            "step_manifest": self.step_tracker.build_manifest(),
+        }
+        if status == STATUS_SUCCESS:
+            self.success(message, data)
+        elif status == STATUS_FAILURE:
+            context = self.step_tracker.build_failure_context(
+                step,
+                reason=reason or "Step failed",
+                evidence=evidence,
+            )
+            data["failure_context"] = context
+            self.error(message, data)
+            self.error(self.step_tracker.format_failure_message(context), {
+                "audit_step_failure": True,
+                **context,
+            })
+        else:
+            self.info(message, data)
+        return record
+
+    def log_flow_failure(
+        self,
+        failing_step: str,
+        *,
+        reason: str,
+        evidence: Optional[Any] = None,
+        url: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Log a top-level flow failure with last-successful-step context."""
+        if url:
+            self.set_current_url(url)
+        self.step_tracker.record_step(
+            failing_step,
+            status=STATUS_FAILURE,
+            reason=reason,
+            evidence=evidence,
+            url=url or self.current_url,
+        )
+        context = self.step_tracker.build_failure_context(
+            failing_step,
+            reason=reason,
+            evidence=evidence,
+        )
+        message = self.step_tracker.format_failure_message(context)
+        self.error(message, {"audit_flow_failure": True, **context})
+        return context
+
+    def get_step_manifest(self) -> Dict[str, Any]:
+        """Return the structured step manifest for the current audit session."""
+        return self.step_tracker.build_manifest()
     
     def start_audit(self, url: str, project_id: int):
         """Log audit start"""

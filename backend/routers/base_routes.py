@@ -368,9 +368,64 @@ def _ensure_analytics_presence_indexes(db: Session, *, force: bool = False) -> N
         _analytics_presence_index_checked = True
 
 
-def _serialize_analytics_presence_audit_summary(audit: AnalyticsPresenceAuditDB) -> Dict[str, Any]:
+def _scenario_rows_by_audit_id_for_scoped_audits(
+    db: Session,
+    audits: List[AnalyticsPresenceAuditDB],
+) -> Dict[int, List[AnalyticsPresenceScenarioDB]]:
+    """Batch-load scenario rows for audits that have a narrowed interaction scope."""
+    from collections import defaultdict
+    from services.audit_weighted_scoring import audit_interaction_scope
+
+    scoped_audit_ids = [
+        audit.id
+        for audit in audits
+        if audit.id is not None and audit_interaction_scope(audit)
+    ]
+    scenarios_by_audit_id: Dict[int, List[AnalyticsPresenceScenarioDB]] = defaultdict(list)
+    if not scoped_audit_ids:
+        return scenarios_by_audit_id
+
+    scoped_rows = list(
+        db.exec(
+            select(AnalyticsPresenceScenarioDB).where(
+                AnalyticsPresenceScenarioDB.audit_id.in_(scoped_audit_ids)
+            )
+        ).all()
+    )
+    for row in scoped_rows:
+        if row.audit_id is not None:
+            scenarios_by_audit_id[row.audit_id].append(row)
+    return scenarios_by_audit_id
+
+
+def _serialize_analytics_presence_audit_summary(
+    audit: AnalyticsPresenceAuditDB,
+    scenario_rows: Optional[List[Any]] = None,
+) -> Dict[str, Any]:
     """Serialize audit list rows returned by dashboard and per-project endpoints."""
+    from services.audit_weighted_scoring import audit_interaction_scope, build_weighted_audit_snapshot
+
     created = audit.created_date
+    interaction_scope = audit_interaction_scope(audit)
+
+    if interaction_scope is not None and scenario_rows is not None:
+        snapshot = build_weighted_audit_snapshot(audit, scenario_rows)
+        return {
+            "id": audit.id,
+            "audit_session_id": audit.audit_session_id,
+            "url": audit.url,
+            "overall_status": snapshot["overall_status"],
+            "health_score": snapshot["health_score"],
+            "total_scenarios": snapshot["total_scenarios"],
+            "passed_scenarios": snapshot["passed_scenarios"],
+            "failed_scenarios": snapshot["failed_scenarios"],
+            "warning_scenarios": snapshot["warning_scenarios"],
+            "created_date": created.isoformat() if created else None,
+            "recommendations": audit.recommendations or [],
+            "technical_details": snapshot["technical_details"],
+            "interaction_scope": interaction_scope,
+        }
+
     return {
         "id": audit.id,
         "audit_session_id": audit.audit_session_id,
@@ -384,6 +439,7 @@ def _serialize_analytics_presence_audit_summary(audit: AnalyticsPresenceAuditDB)
         "created_date": created.isoformat() if created else None,
         "recommendations": audit.recommendations or [],
         "technical_details": audit.technical_details or {},
+        "interaction_scope": interaction_scope,
     }
 
 
@@ -1057,10 +1113,13 @@ def get_projects(
     environment: Optional[str] = None,
     analytics_tool: Optional[str] = None,
     is_active: Optional[bool] = True,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_readonly),
     current_user: UserDB = Depends(get_current_user),
 ):
     """Get all projects or filter by query parameters - refactored to reduce complexity"""
+    import time as _time
+
+    started = _time.perf_counter()
     try:
         # Build query with filters
         effective_owner = _get_effective_owner_filter(owner, current_user)
@@ -1084,6 +1143,14 @@ def get_projects(
             
             project_dict = format_project_dict(project, industry_name)
             result.append(project_dict)
+
+        elapsed_ms = round((_time.perf_counter() - started) * 1000, 1)
+        logger.info(
+            "PROJECT_LIST_OK count=%s owner_filter=%s duration_ms=%s",
+            len(result),
+            effective_owner or "(all)",
+            elapsed_ms,
+        )
         
         return {
             'count': len(result),
@@ -1091,13 +1158,18 @@ def get_projects(
         }
         
     except Exception as e:
-        logger.error(f"Error in get_projects: {str(e)}")
+        elapsed_ms = round((_time.perf_counter() - started) * 1000, 1)
+        logger.error(
+            "PROJECT_LIST_FAIL duration_ms=%s error=%s",
+            elapsed_ms,
+            str(e),
+        )
         raise HTTPException(status_code=500, detail=f"Error fetching projects: {str(e)}")
 
 @router.get("/api/projects/{project_id}", response_model=Dict, tags=["Projects"])
 def get_project(
     project_id: int,
-    db: Session = Depends(get_db),
+    db: Session = Depends(get_db_readonly),
     current_user: UserDB = Depends(get_current_user),
 ):
     """Get a specific project by ID"""
@@ -1162,7 +1234,6 @@ def create_project(
         raise HTTPException(status_code=400, detail="Project owner could not be resolved")
 
     # Restrict viewer (demo) accounts to their approved domain.
-    _ensure_user_domain_schema(db)
     if _is_domain_restricted(current_user):
         allowed_domain = _normalize_domain_like_input(getattr(current_user, "allowed_domain", None))
         requested_domain = _normalize_domain_like_input(domain_url)
@@ -1235,6 +1306,14 @@ def create_project(
     db.add(db_project)
     db.commit()
     db.refresh(db_project)
+
+    logger.info(
+        "PROJECT_CREATE_OK id=%s owner=%s domain=%s name=%s",
+        db_project.id,
+        db_project.owner,
+        db_project.project_domain_url,
+        db_project.project_name or db_project.title,
+    )
 
     log_activity(
         db,
@@ -1336,7 +1415,6 @@ def update_project(
         raise HTTPException(status_code=404, detail=PROJECT_NOT_FOUND)
     
     # Restrict viewer accounts from changing project domain outside allowed domain.
-    _ensure_user_domain_schema(db)
     if _is_domain_restricted(current_user):
         try:
             payload = project_update.model_dump(exclude_unset=True)
@@ -1506,13 +1584,42 @@ def delete_project(
 
         db.commit()
 
+        project_name = db_project.project_name or db_project.title or f"Project {db_project.id}"
+        actor_id = getattr(current_user, "id", None)
+        actor_email = getattr(current_user, "email", None)
+        purge_summary = {
+            "project_id": project_id,
+            "project_name": project_name,
+            "analytics_audits_removed": len(analytics_audit_ids or []),
+            "complete_details_soft_deleted": len(project_complete_details),
+            "autotag_soft_deleted": len(autotag_configs),
+            "audit_schedules_deactivated": len(audit_schedules),
+        }
+
+        logging.getLogger("api.access").info(
+            "PROJECT_DELETE project_id=%s name=%r actor_id=%s actor_email=%s summary=%s",
+            project_id,
+            project_name,
+            actor_id,
+            actor_email,
+            purge_summary,
+        )
+        logger.info(
+            "PROJECT_DELETE completed: project_id=%s name=%r actor_id=%s actor_email=%s summary=%s",
+            project_id,
+            project_name,
+            actor_id,
+            actor_email,
+            purge_summary,
+        )
+
         log_activity(
             db,
             actor=current_user,
             category="project",
             action="PROJECT_DELETE",
-            description=f"Deleted project: {db_project.project_name or db_project.title or f'Project {db_project.id}'}",
-            details={"project_id": project_id, "name": db_project.project_name or db_project.title},
+            description=f"Deleted project: {project_name}",
+            details=purge_summary,
         )
 
         return {"message": f"Project ID {project_id} and related workflow data were removed successfully."}
@@ -4056,6 +4163,11 @@ async def run_analytics_presence_audit(
     show_infrastructure_issues = bool(
         getattr(request, "show_infrastructure_issues", True)
     )
+    if interaction_scope is not None:
+        from services.audit_interaction_scope import KEY_PAGE_LOAD
+
+        if KEY_PAGE_LOAD not in interaction_scope:
+            show_infrastructure_issues = False
 
     try:
         logger.info("=" * 60)
@@ -4401,6 +4513,14 @@ def get_analytics_presence_audit_dashboard(
         per_project_limit,
     )
 
+    all_dashboard_audits = [
+        audit for audits in audits_by_project.values() for audit in audits
+    ]
+    scenarios_by_audit_id = _scenario_rows_by_audit_id_for_scoped_audits(
+        db,
+        all_dashboard_audits,
+    )
+
     result_projects: List[Dict[str, Any]] = []
     for project in projects:
         industry_name = None
@@ -4410,7 +4530,11 @@ def get_analytics_presence_audit_dashboard(
         project_audits = audits_by_project.get(project.id, [])
         project_dict = format_project_dict(project, industry_name)
         project_dict["audits"] = [
-            _serialize_analytics_presence_audit_summary(audit) for audit in project_audits
+            _serialize_analytics_presence_audit_summary(
+                audit,
+                scenarios_by_audit_id.get(audit.id) if audit.id is not None else None,
+            )
+            for audit in project_audits
         ]
         project_dict["audit_count"] = len(project_audits)
         result_projects.append(project_dict)
@@ -4442,7 +4566,10 @@ def _analytics_presence_audit_response(
     """Build API audit payload with PRD weighted scores derived from scenario rows."""
     from sqlmodel import select
     from models import AnalyticsPresenceScenarioDB
-    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+    from services.audit_weighted_scoring import (
+        audit_interaction_scope,
+        build_weighted_audit_snapshot,
+    )
 
     scenario_rows = list(
         db.exec(
@@ -4467,6 +4594,8 @@ def _analytics_presence_audit_response(
         recommendations=audit.recommendations or [],
         technical_details=snapshot["technical_details"],
         created_date=audit.created_date.isoformat(),
+        interaction_scope=getattr(audit, "interaction_scope", None) or audit_interaction_scope(audit),
+        show_infrastructure_issues=bool(getattr(audit, "show_infrastructure_issues", True)),
     )
 
 @router.get("/api/analytics-presence-audit/by-id/{audit_id}", response_model=AnalyticsPresenceAudit, tags=["AnalyticsPresenceAudit"])
@@ -4524,11 +4653,19 @@ def get_project_analytics_presence_audits(
         )
     ).all()
     
+    scenarios_by_audit_id = _scenario_rows_by_audit_id_for_scoped_audits(db, list(audits))
+
     return {
         "project_id": project_id,
         "project_name": project.title,
         "count": len(audits),
-        "audits": [_serialize_analytics_presence_audit_summary(audit) for audit in audits],
+        "audits": [
+            _serialize_analytics_presence_audit_summary(
+                audit,
+                scenarios_by_audit_id.get(audit.id) if audit.id is not None else None,
+            )
+            for audit in audits
+        ],
     }
 
 @router.get("/api/analytics-presence-audit/{audit_id}/scenarios", response_model=List[AnalyticsPresenceScenario], tags=["AnalyticsPresenceAudit"])
