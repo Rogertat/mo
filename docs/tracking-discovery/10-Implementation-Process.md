@@ -242,14 +242,23 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 ## 8. Phase 6 — GTM + AEP
 
 **Duration:** 2–3 weeks  
-**Owner:** Platform teams
+**Owner:** Platform teams  
+**Status:** **Backend MVP (2026-06-25)** — GTM + AEP blueprint seeds, platform comparator, prescriptive probes enabled
 
 ### Tasks
 
-1. GTM blueprint rows + comparator rules
-2. AEP XDM contract mapping
-3. GTM goal generator shape
-4. AEP prescriptive audit (heal out of scope per existing gaps)
+1. GTM blueprint rows + comparator rules — **done** (15 `gtm` rows, GA4 collect + dataLayer compare)
+2. AEP XDM contract mapping — **done** (15 `aep_websdk` rows, `/interact|/ee` XDM compare)
+3. GTM goal generator shape — **done** (`push_target: dataLayer` in generated metric metadata)
+4. AEP prescriptive audit (heal out of scope per existing gaps) — **audit only**; heal remains Launch/GTM paths
+5. GTM + AEP CTA prescriptive enrichment — **done** (`enrich_gtm_cta_scenario_prescriptive`, `enrich_aep_cta_scenario_prescriptive`)
+
+### Exit criteria
+
+- [x] GTM and AEP blueprint rows seeded (15 keys each)
+- [x] `compare()` dispatches by `platform` (Adobe Launch / GTM / AEP)
+- [x] Prescriptive mode enabled for GTM and AEP scoped probes
+- [x] Unit tests for GTM/AEP comparator paths
 
 ---
 

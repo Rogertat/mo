@@ -29,7 +29,4 @@ def prescriptive_probe_context(
         prescriptive = normalize_discovery_mode(discovery_mode) == "prescriptive"
     except ValueError:
         prescriptive = False
-    audit = str(audit_type or "launch").strip().lower()
-    if audit == "gtm":
-        prescriptive = False
     return prescriptive, audit_type_to_platform(audit_type)

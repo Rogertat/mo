@@ -1292,8 +1292,13 @@ async def run_cta_tracking_analysis_with_page(
     audit_logger=None,
     *,
     include_nav_ctas: bool = False,
+    prescriptive_mode: bool = False,
+    platform: str = "aep_websdk",
+    session=None,
 ) -> Dict[str, Any]:
     """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
+    from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+
     AEP_PATHS = ("/interact", "/ee")
     EXPECTED_EVENT_TYPE = "web.webinteraction.linkClicks"
     captured = []
@@ -1414,6 +1419,7 @@ async def run_cta_tracking_analysis_with_page(
         captured.append({
             "ts": time.time(),
             "url": req.url,
+            "post_data": post_data or "",
             "has_web_interaction": has_wi,
             "link_name": d_name or name,
             "link_url": d_url or link_url,
@@ -1635,7 +1641,7 @@ async def run_cta_tracking_analysis_with_page(
                     recommendation = (
                         "Confirm this page resolves to the intended route before validating CTA tracking."
                     )
-                scenarios.append({
+                scenario_row = {
                     "scenario_id": f"aep_cta_{i+1}",
                     "scenario_title": f"AEP Button Click - {btn_label}",
                     "status": status,
@@ -1648,7 +1654,17 @@ async def run_cta_tracking_analysis_with_page(
                         "matched_link_clicks_value_1": matched_link_clicks_value_1,
                         "has_web_interaction": has_wi,
                     },
-                })
+                }
+                if prescriptive_mode:
+                    scenario_row = enrich_aep_cta_scenario_prescriptive(
+                        scenario_row,
+                        label=btn_label,
+                        aep_hits=hits,
+                        href=str(ev.get("link_url") or ""),
+                        platform=platform,
+                        session=session,
+                    )
+                scenarios.append(scenario_row)
             except Exception as e:
                 logger.debug(f"AEP CTA click {i+1} failed: {e}")
                 if audit_logger:

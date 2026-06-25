@@ -213,7 +213,7 @@ async def run_internal_search_probe(
         f"Search-related analytics events: {tracking_count}",
     ]
 
-    if prescriptive_mode and audit not in ("gtm",):
+    if prescriptive_mode:
 
         async def _search() -> None:
             await try_internal_search(page)

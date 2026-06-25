@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 PLATFORM_ADOBE_LAUNCH = "adobe_launch"
 PLATFORM_GTM = "gtm"
@@ -54,7 +54,7 @@ def _internal_campaign_row(
 
 
 def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
-    """Return seed rows for tracking_blueprint_registry (Adobe Launch — 15 subtypes)."""
+    """Return seed rows for tracking_blueprint_registry (15 keys × Adobe Launch, GTM, AEP)."""
     rows: List[Dict[str, Any]] = [
         _internal_campaign_row(
             interaction_filter_key="cta",
@@ -240,4 +240,358 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
             "sort_order": 14,
         },
     ]
+    rows.extend(_gtm_tracking_blueprint_rows())
+    rows.extend(_aep_tracking_blueprint_rows())
+    return rows
+
+
+def _gtm_flat_click_row(
+    *,
+    interaction_filter_key: str,
+    label: str,
+    scenario_id: str,
+    sort_order: int,
+    event_name: str = "cta_click",
+    issue_types: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    return {
+        "interaction_filter_key": interaction_filter_key,
+        "platform": PLATFORM_GTM,
+        "label": label,
+        "coarse_interaction": "Click",
+        "datalayer_event_name": event_name,
+        "datalayer_root": "",
+        "event_trigger_type": "click",
+        "beacon_type": None,
+        "required_fields": ["link_text"],
+        "optional_fields": ["link_url"],
+        "field_bindings": {
+            "link_text": "element.text",
+            "link_url": "element.href",
+        },
+        "dimension_mappings": [
+            {"name": "Link Text", "data_layer_path": "link_text"},
+            {"name": "Link URL", "data_layer_path": "link_url"},
+        ],
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types or CLICK_ISSUE_TYPES),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _gtm_tracking_blueprint_rows() -> List[Dict[str, Any]]:
+    return [
+        _gtm_flat_click_row(
+            interaction_filter_key="cta",
+            label="CTA Click",
+            scenario_id="gtm_cta_tracking",
+            sort_order=0,
+        ),
+        _gtm_flat_click_row(
+            interaction_filter_key="text_link",
+            label="Text Link Click",
+            scenario_id="gtm_cta_tracking",
+            sort_order=1,
+        ),
+        _gtm_flat_click_row(
+            interaction_filter_key="logo_home",
+            label="Logo / Home Click",
+            scenario_id="gtm_cta_tracking",
+            sort_order=2,
+        ),
+        _gtm_flat_click_row(
+            interaction_filter_key="click_phone",
+            label="Click to Phone",
+            scenario_id="click_to_phone_tracking",
+            sort_order=3,
+        ),
+        _gtm_flat_click_row(
+            interaction_filter_key="click_whatsapp",
+            label="Click to WhatsApp",
+            scenario_id="click_to_whatsapp_tracking",
+            sort_order=4,
+        ),
+        _gtm_flat_click_row(
+            interaction_filter_key="click_to_top",
+            label="Click to Top",
+            scenario_id="click_to_top_tracking",
+            sort_order=5,
+        ),
+        _gtm_flat_click_row(
+            interaction_filter_key="hero_banner",
+            label="Hero Banner Click",
+            scenario_id="gtm_cta_tracking",
+            sort_order=6,
+        ),
+        _gtm_flat_click_row(
+            interaction_filter_key="popup",
+            label="Pop-up Open",
+            scenario_id="gtm_cta_tracking",
+            sort_order=7,
+        ),
+        _gtm_flat_click_row(
+            interaction_filter_key="dropdown",
+            label="Dropdown Menu",
+            scenario_id="dropdown_menu_tracking",
+            sort_order=8,
+        ),
+        _gtm_flat_click_row(
+            interaction_filter_key="location",
+            label="Location Click",
+            scenario_id="location_interaction_tracking",
+            sort_order=9,
+        ),
+        {
+            "interaction_filter_key": "form",
+            "platform": PLATFORM_GTM,
+            "label": "Form Interaction",
+            "coarse_interaction": "Form",
+            "datalayer_event_name": "form_start",
+            "datalayer_root": "",
+            "event_trigger_type": "focus",
+            "beacon_type": None,
+            "required_fields": ["form_id"],
+            "optional_fields": ["form_name"],
+            "field_bindings": {
+                "form_id": "literal:<Form Name>",
+                "form_name": "literal:<Form Name>",
+            },
+            "dimension_mappings": [
+                {"name": "Form ID", "data_layer_path": "form_id"},
+                {"name": "Form Name", "data_layer_path": "form_name"},
+            ],
+            "scenario_id": "gtm_form_start",
+            "issue_types": ["Form"],
+            "is_active": True,
+            "sort_order": 10,
+        },
+        {
+            "interaction_filter_key": "search",
+            "platform": PLATFORM_GTM,
+            "label": "Site Search",
+            "coarse_interaction": "Search",
+            "datalayer_event_name": "search",
+            "datalayer_root": "",
+            "event_trigger_type": "submit",
+            "beacon_type": None,
+            "required_fields": ["search_term"],
+            "optional_fields": [],
+            "field_bindings": {"search_term": "literal:<Search Keyword>"},
+            "dimension_mappings": [
+                {"name": "Search Term", "data_layer_path": "search_term"},
+            ],
+            "scenario_id": "internal_search_tracking",
+            "issue_types": ["Internal search"],
+            "is_active": True,
+            "sort_order": 11,
+        },
+        {
+            "interaction_filter_key": "scroll",
+            "platform": PLATFORM_GTM,
+            "label": "Scroll Depth",
+            "coarse_interaction": "Scroll",
+            "datalayer_event_name": "scroll",
+            "datalayer_root": "",
+            "event_trigger_type": "scroll",
+            "beacon_type": None,
+            "required_fields": ["percent_scrolled"],
+            "optional_fields": [],
+            "field_bindings": {"percent_scrolled": "literal:<Scroll Percent>"},
+            "dimension_mappings": [
+                {"name": "Scroll Percent", "data_layer_path": "percent_scrolled"},
+            ],
+            "scenario_id": "scroll_depth_tracking",
+            "issue_types": ["Scroll depth"],
+            "is_active": True,
+            "sort_order": 12,
+        },
+        _gtm_flat_click_row(
+            interaction_filter_key="hover",
+            label="Hover",
+            scenario_id="gtm_hover_tracking",
+            sort_order=13,
+            event_name="hover",
+            issue_types=["Hover"],
+        ),
+        {
+            "interaction_filter_key": "page_load",
+            "platform": PLATFORM_GTM,
+            "label": "Page Load",
+            "coarse_interaction": "Page Load",
+            "datalayer_event_name": "page_view",
+            "datalayer_root": "",
+            "event_trigger_type": "pageload",
+            "beacon_type": None,
+            "required_fields": ["page_location"],
+            "optional_fields": ["page_title"],
+            "field_bindings": {
+                "page_location": "literal:<Page URL>",
+                "page_title": "literal:<Page Title>",
+            },
+            "dimension_mappings": [
+                {"name": "Page Location", "data_layer_path": "page_location"},
+                {"name": "Page Title", "data_layer_path": "page_title"},
+            ],
+            "scenario_id": "gtm_tag_presence",
+            "issue_types": ["Tag presence"],
+            "is_active": True,
+            "sort_order": 14,
+        },
+    ]
+
+
+def _aep_interaction_row(
+    *,
+    interaction_filter_key: str,
+    label: str,
+    scenario_id: str,
+    sort_order: int,
+    event_type: str,
+    root: str,
+    required_fields: List[str],
+    field_bindings: Dict[str, str],
+    dimension_mappings: List[Dict[str, Any]],
+    coarse_interaction: str = "Click",
+    event_trigger_type: str = "click",
+    issue_types: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    return {
+        "interaction_filter_key": interaction_filter_key,
+        "platform": PLATFORM_AEP_WEBSDK,
+        "label": label,
+        "coarse_interaction": coarse_interaction,
+        "datalayer_event_name": event_type,
+        "datalayer_root": root,
+        "event_trigger_type": event_trigger_type,
+        "beacon_type": None,
+        "required_fields": required_fields,
+        "optional_fields": [],
+        "field_bindings": field_bindings,
+        "dimension_mappings": dimension_mappings,
+        "scenario_id": scenario_id,
+        "issue_types": list(issue_types or CLICK_ISSUE_TYPES),
+        "is_active": True,
+        "sort_order": sort_order,
+    }
+
+
+def _aep_click_bindings() -> Dict[str, str]:
+    return {
+        "name": "element.text",
+        "URL": "element.href",
+        "type": "literal:other",
+    }
+
+
+def _aep_click_dimensions() -> List[Dict[str, Any]]:
+    return [
+        {"name": "Link Name", "data_layer_path": "web.webInteraction.name"},
+        {"name": "Link URL", "data_layer_path": "web.webInteraction.URL"},
+    ]
+
+
+def _aep_tracking_blueprint_rows() -> List[Dict[str, Any]]:
+    click_event = "web.webinteraction.linkClicks"
+    click_root = "web.webInteraction"
+    click_bindings = _aep_click_bindings()
+    click_dims = _aep_click_dimensions()
+    click_keys = [
+        ("cta", "CTA Click", "button_click_tracking", 0),
+        ("text_link", "Text Link Click", "button_click_tracking", 1),
+        ("logo_home", "Logo / Home Click", "button_click_tracking", 2),
+        ("click_phone", "Click to Phone", "click_to_phone_tracking", 3),
+        ("click_whatsapp", "Click to WhatsApp", "click_to_whatsapp_tracking", 4),
+        ("click_to_top", "Click to Top", "click_to_top_tracking", 5),
+        ("hero_banner", "Hero Banner Click", "button_click_tracking", 6),
+        ("popup", "Pop-up Open", "button_click_tracking", 7),
+        ("dropdown", "Dropdown Menu", "dropdown_menu_tracking", 8),
+        ("location", "Location Click", "location_interaction_tracking", 9),
+        ("hover", "Hover", "hover_interaction_tracking", 13),
+    ]
+    rows = [
+        _aep_interaction_row(
+            interaction_filter_key=key,
+            label=label,
+            scenario_id=scenario_id,
+            sort_order=sort_order,
+            event_type=click_event,
+            root=click_root,
+            required_fields=["name"],
+            field_bindings=click_bindings,
+            dimension_mappings=click_dims,
+            issue_types=["Hover"] if key == "hover" else None,
+            event_trigger_type="mouseover" if key == "hover" else "click",
+            coarse_interaction="Hover" if key == "hover" else "Click",
+        )
+        for key, label, scenario_id, sort_order in click_keys
+    ]
+    rows.extend(
+        [
+            _aep_interaction_row(
+                interaction_filter_key="form",
+                label="Form Interaction",
+                scenario_id="form_tracking",
+                sort_order=10,
+                event_type="web.webinteraction.formStart",
+                root="web.webInteraction",
+                required_fields=["name"],
+                field_bindings={"name": "literal:<Form Name>", "type": "literal:other"},
+                dimension_mappings=[
+                    {"name": "Form Name", "data_layer_path": "web.webInteraction.name"},
+                ],
+                coarse_interaction="Form",
+                event_trigger_type="focus",
+                issue_types=["Form"],
+            ),
+            _aep_interaction_row(
+                interaction_filter_key="search",
+                label="Site Search",
+                scenario_id="internal_search_tracking",
+                sort_order=11,
+                event_type="search",
+                root="siteSearch",
+                required_fields=["term"],
+                field_bindings={"term": "literal:<Search Keyword>"},
+                dimension_mappings=[
+                    {"name": "Search Term", "data_layer_path": "siteSearch.term"},
+                ],
+                coarse_interaction="Search",
+                event_trigger_type="submit",
+                issue_types=["Internal search"],
+            ),
+            _aep_interaction_row(
+                interaction_filter_key="scroll",
+                label="Scroll Depth",
+                scenario_id="scroll_depth_tracking",
+                sort_order=12,
+                event_type="web.webinteraction.scroll",
+                root="web.webInteraction",
+                required_fields=["name"],
+                field_bindings={"name": "literal:<Scroll Percent>", "type": "literal:other"},
+                dimension_mappings=[
+                    {"name": "Scroll Milestone", "data_layer_path": "web.webInteraction.name"},
+                ],
+                coarse_interaction="Scroll",
+                event_trigger_type="scroll",
+                issue_types=["Scroll depth"],
+            ),
+            _aep_interaction_row(
+                interaction_filter_key="page_load",
+                label="Page Load",
+                scenario_id="aep_page_view",
+                sort_order=14,
+                event_type="web.webpagedetails.pageViews",
+                root="web.webPageDetails",
+                required_fields=["pageViews"],
+                field_bindings={"pageViews": "literal:1"},
+                dimension_mappings=[
+                    {"name": "Page Views", "data_layer_path": "web.webPageDetails.pageViews.value"},
+                ],
+                coarse_interaction="Page Load",
+                event_trigger_type="pageload",
+                issue_types=["Tag presence"],
+            ),
+        ]
+    )
     return rows

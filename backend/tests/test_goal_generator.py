@@ -20,7 +20,11 @@ class _Row:
 
 
 def _phone_contract():
-    rows = {row["interaction_filter_key"]: row for row in default_tracking_blueprint_rows()}
+    rows = {
+        row["interaction_filter_key"]: row
+        for row in default_tracking_blueprint_rows()
+        if row["platform"] == "adobe_launch"
+    }
     blueprint = TrackingBlueprint.from_row(_Row(rows["click_phone"]))
     return generate_contract_from_blueprint(
         blueprint,
@@ -61,7 +65,21 @@ def test_generated_goals_match_click_to_phone_row():
     )
 
 
-def test_validate_heal_deploy_accepts_generated_goals():
+def test_generate_gtm_metric_push_target():
+    from services.tracking_blueprint_defaults import default_tracking_blueprint_rows
+
+    rows = {
+        (row["platform"], row["interaction_filter_key"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    blueprint = TrackingBlueprint.from_row(_Row(rows[("gtm", "click_phone")]))
+    contract = generate_contract_from_blueprint(
+        blueprint,
+        {"text": "Call Us", "href": "tel:+18005551212"},
+    )
+    result = generate_from_contract_dicts([contract.to_api_dict()])
+    assert result["metrics"][0]["metadata"]["push_target"] == "dataLayer"
+    assert result["metrics"][0]["events"][0]["datalayer_event_name"] == "cta_click"
     contract = _phone_contract()
     goals = generate_goal_tree_from_contracts([contract])
     message = validate_heal_deploy_project_data(

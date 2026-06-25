@@ -20,7 +20,11 @@ class _Row:
 
 
 def _phone_contract() -> "TrackingContract":
-    rows = {row["interaction_filter_key"]: row for row in default_tracking_blueprint_rows()}
+    rows = {
+        row["interaction_filter_key"]: row
+        for row in default_tracking_blueprint_rows()
+        if row["platform"] == PLATFORM_ADOBE_LAUNCH
+    }
     blueprint = TrackingBlueprint.from_row(_Row(rows["click_phone"]))
     return generate_contract_from_blueprint(
         blueprint,

@@ -139,6 +139,139 @@ async def evaluate_probe_interaction(
     return scenario
 
 
+def enrich_gtm_cta_scenario_prescriptive(
+    scenario: Dict[str, Any],
+    *,
+    label: str,
+    ga4_events: Optional[List[Dict[str, Any]]] = None,
+    datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
+    href: str = "",
+    platform: str = "gtm",
+    session=None,
+) -> Dict[str, Any]:
+    """Apply GTM blueprint comparator results to a GA4 CTA scenario row."""
+    section = ""
+    placement = ""
+    for line in scenario.get("evidence") or []:
+        text = str(line)
+        if 'Section: "' in text:
+            section = text.split('Section: "', 1)[-1].rstrip('"')
+        if 'Placement: "' in text:
+            placement = text.split('Placement: "', 1)[-1].rstrip('"')
+
+    filter_key = _resolve_cta_filter_key(label, section, placement)
+    element = {
+        "text": label,
+        "control_label": label,
+        "href": href or "<Click URL>",
+        "placement_id": placement or section,
+        "nearest_heading": section,
+    }
+    expected = generate_contract(filter_key, platform, element, session=session)
+    if expected is None:
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = "no_blueprint"
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        return scenario
+
+    pushes: List[Dict[str, Any]] = list(datalayer_pushes or [])
+    beacons: List[Dict[str, str]] = []
+    for hit in ga4_events or []:
+        if not isinstance(hit, dict):
+            continue
+        event_name = str(hit.get("eventName") or hit.get("en") or "").strip()
+        row: Dict[str, Any] = {"event": event_name} if event_name else {}
+        params = hit.get("parameters") if isinstance(hit.get("parameters"), dict) else {}
+        for key, value in params.items():
+            if value is None:
+                continue
+            field = str(key)
+            row[field] = str(value)
+            if field.startswith("ep.") and field[3:] not in row:
+                row[field[3:]] = str(value)
+        if row:
+            pushes.append(row)
+        collect_url = str(hit.get("collectUrl") or hit.get("url") or "")
+        if collect_url:
+            beacons.append({"url": collect_url, "post_data": ""})
+
+    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    result = compare(expected, observed)
+    scenario = apply_comparison_to_scenario(
+        scenario,
+        expected=expected,
+        result=result,
+        prescriptive_mode=True,
+    )
+    scenario["interaction_filter_key"] = filter_key
+    scenario["element_metadata"] = {
+        "control_label": label,
+        "placement_id": placement,
+        "section_heading": section,
+        "href": href,
+    }
+    return scenario
+
+
+def enrich_aep_cta_scenario_prescriptive(
+    scenario: Dict[str, Any],
+    *,
+    label: str,
+    aep_hits: Optional[List[Dict[str, Any]]] = None,
+    href: str = "",
+    platform: str = "aep_websdk",
+    session=None,
+) -> Dict[str, Any]:
+    """Apply AEP XDM blueprint comparator results to a CTA scenario row."""
+    section = ""
+    placement = ""
+    for line in scenario.get("evidence") or []:
+        text = str(line)
+        if text.startswith("Section:"):
+            section = text.split(":", 1)[-1].strip().strip('"')
+
+    filter_key = _resolve_cta_filter_key(label, section, placement)
+    element = {
+        "text": label,
+        "control_label": label,
+        "href": href or "<Click URL>",
+        "placement_id": placement or section,
+        "nearest_heading": section,
+    }
+    expected = generate_contract(filter_key, platform, element, session=session)
+    if expected is None:
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = "no_blueprint"
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        return scenario
+
+    beacons = [
+        {
+            "url": str(hit.get("url") or ""),
+            "post_data": str(hit.get("post_data") or ""),
+        }
+        for hit in (aep_hits or [])
+        if isinstance(hit, dict) and hit.get("url")
+    ]
+    observed = build_observed_tracking(beacons=beacons)
+    result = compare(expected, observed)
+    scenario = apply_comparison_to_scenario(
+        scenario,
+        expected=expected,
+        result=result,
+        prescriptive_mode=True,
+    )
+    scenario["interaction_filter_key"] = filter_key
+    scenario["element_metadata"] = {
+        "control_label": label,
+        "section_heading": section,
+        "href": href,
+    }
+    return scenario
+
+
 def enrich_cta_scenario_prescriptive(
     scenario: Dict[str, Any],
     *,

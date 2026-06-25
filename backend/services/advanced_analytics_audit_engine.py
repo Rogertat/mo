@@ -2165,6 +2165,32 @@ class AdvancedAnalyticsAuditEngine:
         if not page:
             return scenarios
 
+        from services.interaction_discovery.platform_utils import prescriptive_probe_context
+        from services.interaction_probes.prescriptive_probe import enrich_gtm_cta_scenario_prescriptive
+
+        prescriptive_mode, platform = prescriptive_probe_context(
+            getattr(self, "discovery_mode", "off") or "off",
+            "gtm",
+        )
+        cta_prescriptive_ctx: Dict[str, Any] = {
+            "label": "",
+            "ga4_events": [],
+            "datalayer_pushes": [],
+            "href": "",
+        }
+
+        def _append_gtm_cta_scenario(scenario: Dict[str, Any]) -> None:
+            if prescriptive_mode:
+                scenario = enrich_gtm_cta_scenario_prescriptive(
+                    scenario,
+                    label=str(cta_prescriptive_ctx.get("label") or ""),
+                    ga4_events=list(cta_prescriptive_ctx.get("ga4_events") or []),
+                    datalayer_pushes=list(cta_prescriptive_ctx.get("datalayer_pushes") or []),
+                    href=str(cta_prescriptive_ctx.get("href") or ""),
+                    platform=platform,
+                )
+            scenarios.append(scenario)
+
         audit_log = getattr(self, "audit_logger", None) or logger
         normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
         is_first_page = normalize(url) == normalize(self.base_url or url)
@@ -2824,6 +2850,12 @@ class AdvancedAnalyticsAuditEngine:
             text = (cta.get("text") or "").strip() or "<no text>"
             card_context = (cta.get("card_context") or "").strip()
             label = (cta.get("display_label") or cta_display_label(text, card_context)).strip() or "<no text>"
+            cta_prescriptive_ctx = {
+                "label": label,
+                "href": (cta.get("resolved_href") or cta.get("href") or "").strip(),
+                "ga4_events": [],
+                "datalayer_pushes": [],
+            }
             before_len = len(self.ga4_hits)
             click_t0 = 0
             queued_after_click = 0
@@ -3194,6 +3226,7 @@ class AdvancedAnalyticsAuditEngine:
                 pass
 
             new_events_raw = self.ga4_hits[before_len:]
+            cta_prescriptive_ctx["ga4_events"] = list(new_events_raw)
 
             # Filter out false positive events (scroll, page_view, page_scroll)
             new_events = filter_false_positive_events(list(new_events_raw))
@@ -3247,7 +3280,7 @@ class AdvancedAnalyticsAuditEngine:
                 else:
                     details = f'CTA "{label}" click produced GA4 event "{event_name}"'
                     recommendation = "CTA click is correctly tracked via GA4; verify reporting in GA4."
-                scenarios.append({
+                _append_gtm_cta_scenario({
                     "scenario_id": "gtm_cta_tracking",
                     "scenario_title": "GTM CTA tracking via GA4",
                     "status": status,
@@ -3287,7 +3320,7 @@ class AdvancedAnalyticsAuditEngine:
                     audit_log.warning(
                         f'GA4 "scroll" event includes CTA parameters for "{text}"; use a click event name for the CTA tag.'
                     )
-                    scenarios.append({
+                    _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_scroll_event_name_mismatch",
                         "scenario_title": "GTM CTA tracking — scroll event name with click parameters",
                         "status": "WARN",
@@ -3350,7 +3383,7 @@ class AdvancedAnalyticsAuditEngine:
 
                 matched_queued, queued_evidence = _queued_matches_cta_text(queued_events or [], text)
                 if matched_queued:
-                    scenarios.append({
+                    _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_tracking",
                         "scenario_title": "GTM CTA tracking via GA4",
                         "status": "PASS",
@@ -3371,7 +3404,7 @@ class AdvancedAnalyticsAuditEngine:
 
                 # STRICT MODE: If no GA4 collect hit is observed, treat as FAIL (even for submit-style controls).
                 if was_submit_cta and (not queued_after_click or int(queued_after_click) <= 0):
-                    scenarios.append({
+                    _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
@@ -3391,7 +3424,7 @@ class AdvancedAnalyticsAuditEngine:
                 # In ambiguous automation flows (SPA routing, overlays, duplicate CTA instances), this
                 # can false-positive. Fall back to standard missing-tracking status instead.
                 if valid_href and (not was_submit_cta) and (not saw_navigation_after_click) and (not saw_popup_after_click):
-                    scenarios.append({
+                    _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
@@ -3413,7 +3446,7 @@ class AdvancedAnalyticsAuditEngine:
 
                 if queued_after_click and int(queued_after_click) > 0:
                     # STRICT MODE: queued activity without observed GA4 collect is still FAIL.
-                    scenarios.append({
+                    _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_tracking_delayed_collect",
                         "scenario_title": "GTM CTA tracking (queued, collect delayed)",
                         "status": "FAIL",
@@ -3426,7 +3459,7 @@ class AdvancedAnalyticsAuditEngine:
                     })
                 else:
                     if was_submit_cta:
-                        scenarios.append({
+                        _append_gtm_cta_scenario({
                             "scenario_id": "gtm_cta_tracking_missing",
                             "scenario_title": "GTM CTA tracking not configured",
                             "status": "FAIL",
@@ -3438,7 +3471,7 @@ class AdvancedAnalyticsAuditEngine:
                             "recommendation": "Configure a GA4 event on submit attempt/click and verify GA4 collection is not blocked.",
                         })
                         continue
-                    scenarios.append({
+                    _append_gtm_cta_scenario({
                         "scenario_id": "gtm_cta_tracking_missing",
                         "scenario_title": "GTM CTA tracking not configured",
                         "status": "FAIL",
@@ -3465,7 +3498,7 @@ class AdvancedAnalyticsAuditEngine:
                     f"GTM CTA strict proof: no click/download/submit GA4 event after click for CTA={text!r}; "
                     f"observed_non_baseline={[_ga4_hit_event_norm(e) for e in new_events[:5]]}"
                 )
-                scenarios.append({
+                _append_gtm_cta_scenario({
                     "scenario_id": "gtm_cta_tracking_missing",
                     "scenario_title": "GTM CTA tracking not configured",
                     "status": "FAIL",
@@ -3487,7 +3520,7 @@ class AdvancedAnalyticsAuditEngine:
 
             # Issue 3: Flag unknown_event as WARN
             if event_name == "unknown_event" or not str(event_name).strip():
-                scenarios.append({
+                _append_gtm_cta_scenario({
                     "scenario_id": "gtm_cta_tracking_unknown_event",
                     "scenario_title": "GTM CTA tracking - unknown event name",
                     "status": "WARN",
@@ -3538,7 +3571,8 @@ class AdvancedAnalyticsAuditEngine:
                     if not has_label
                     else "CTA click is correctly tracked via GA4; verify reporting in GA4."
                 )
-            scenarios.append({
+            cta_prescriptive_ctx["ga4_events"] = list(proof_hits or new_events_raw)
+            _append_gtm_cta_scenario({
                 "scenario_id": "gtm_cta_tracking",
                 "scenario_title": "GTM CTA tracking via GA4",
                 "status": status,

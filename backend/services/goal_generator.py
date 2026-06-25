@@ -185,6 +185,16 @@ def generate_metric_from_contract(contract: TrackingContract) -> Dict[str, Any]:
             "discovery_id": contract.discovery_id,
             "interaction_filter_key": contract.interaction_filter_key,
             "scenario_id": contract.scenario_id,
+            "platform": contract.platform,
+            "push_target": (
+                "dataLayer"
+                if str(contract.platform or "").strip().lower() == "gtm"
+                else (
+                    "alloy"
+                    if str(contract.platform or "").strip().lower() == "aep_websdk"
+                    else "adobeDataLayer"
+                )
+            ),
         },
         "dimensions": dimensions,
     }

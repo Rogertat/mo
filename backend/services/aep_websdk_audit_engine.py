@@ -1294,13 +1294,21 @@ class AepWebSdkAuditEngine:
         """Run AEP Web SDK CTA tracking (web.webInteraction) with page-based analyzer."""
         try:
             from services.cta_tracking_engine import run_cta_tracking_analysis_with_page
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+
             normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
             include_nav_ctas = normalize(url) == normalize(self.base_url or url)
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
             return await run_cta_tracking_analysis_with_page(
                 url,
                 self.page,
                 self.audit_logger,
                 include_nav_ctas=include_nav_ctas,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
             )
         except Exception as e:
             self.audit_logger.error(f"CTA tracking analysis failed: {e}")

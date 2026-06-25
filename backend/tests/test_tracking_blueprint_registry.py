@@ -13,9 +13,10 @@ class _Row:
 
 def test_default_seed_has_fifteen_adobe_launch_blueprints():
     rows = default_tracking_blueprint_rows()
-    assert len(rows) == 15
-    assert all(row["platform"] == PLATFORM_ADOBE_LAUNCH for row in rows)
-    keys = {row["interaction_filter_key"] for row in rows}
+    launch_rows = [row for row in rows if row["platform"] == PLATFORM_ADOBE_LAUNCH]
+    assert len(launch_rows) == 15
+    assert all(row["platform"] == PLATFORM_ADOBE_LAUNCH for row in launch_rows)
+    keys = {row["interaction_filter_key"] for row in launch_rows}
     assert keys == {
         "cta",
         "text_link",
@@ -35,8 +36,26 @@ def test_default_seed_has_fifteen_adobe_launch_blueprints():
     }
 
 
+def test_default_seed_includes_gtm_and_aep_platforms():
+    rows = default_tracking_blueprint_rows()
+    platforms = {row["platform"] for row in rows}
+    assert PLATFORM_ADOBE_LAUNCH in platforms
+    assert "gtm" in platforms
+    assert "aep_websdk" in platforms
+    assert len(rows) == 45
+    gtm_phone = next(
+        row for row in rows if row["interaction_filter_key"] == "click_phone" and row["platform"] == "gtm"
+    )
+    assert gtm_phone["datalayer_event_name"] == "cta_click"
+    assert gtm_phone["beacon_type"] is None
+
+
 def test_click_phone_blueprint_fields():
-    rows = {row["interaction_filter_key"]: row for row in default_tracking_blueprint_rows()}
+    rows = {
+        row["interaction_filter_key"]: row
+        for row in default_tracking_blueprint_rows()
+        if row["platform"] == PLATFORM_ADOBE_LAUNCH
+    }
     phone = rows["click_phone"]
     assert phone["datalayer_event_name"] == "internalcampaignClick"
     assert phone["beacon_type"] == "link"
@@ -54,7 +73,11 @@ def test_registry_get_blueprint():
 
 
 def test_blueprint_api_round_trip():
-    rows = [_Row(row) for row in default_tracking_blueprint_rows()]
+    rows = [
+        _Row(row)
+        for row in default_tracking_blueprint_rows()
+        if row["platform"] == PLATFORM_ADOBE_LAUNCH
+    ]
     original = TrackingBlueprintRegistry.from_rows(rows)
     api_payload = original.to_api_dict()
     restored = TrackingBlueprintRegistry.from_api_dict(api_payload)

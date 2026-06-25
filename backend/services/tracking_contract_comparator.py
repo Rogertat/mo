@@ -11,6 +11,9 @@ from services.adobe_analytics_beacon import (
     classify_ss_beacon,
 )
 from services.adobe_heal_runtime_proof import push_matches_event_key, resolve_data_layer_path
+from services.aep_xdm_utils import aep_events_from_beacon, has_web_interaction_link_click
+from services.ga4_collect_utils import ga4_events_from_beacon
+from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
 from services.tracking_contract_generator import TrackingContract
 
 GAP_MISSING_TRACKING = "missing_tracking"
@@ -75,26 +78,40 @@ def _path_segments(path: str) -> List[str]:
 def _matching_dl_pushes(
     pushes: List[Dict[str, Any]],
     event_name: str,
+    *,
+    platform: str = "",
 ) -> List[Dict[str, Any]]:
     expected = str(event_name or "").strip()
     if not expected:
         return list(pushes)
+    platform_norm = str(platform or "").strip().lower()
+    if platform_norm == PLATFORM_AEP_WEBSDK:
+        expected_low = expected.lower()
+        return [
+            push
+            for push in pushes
+            if str(push.get("event") or "").strip().lower() == expected_low
+        ]
     return [push for push in pushes if push_matches_event_key(push, expected)]
 
 
 def _classify_beacon(url: str, post_data: str = "") -> Dict[str, Any]:
+    row: Dict[str, Any] = {"url": url, "post_data": post_data or ""}
     if "/b/ss/" not in str(url or ""):
-        return {"kind": "UNKNOWN", "url": url}
+        row["kind"] = "UNKNOWN"
+        return row
     classification = classify_ss_beacon(url, post_data or None)
-    return {
-        "url": url,
-        "kind": classification.get("kind"),
-        "method": classification.get("method"),
-        "pe": classification.get("pe"),
-        "link_type": classification.get("link_type"),
-        "events": classification.get("events"),
-        "interaction": classification.get("interaction"),
-    }
+    row.update(
+        {
+            "kind": classification.get("kind"),
+            "method": classification.get("method"),
+            "pe": classification.get("pe"),
+            "link_type": classification.get("link_type"),
+            "events": classification.get("events"),
+            "interaction": classification.get("interaction"),
+        }
+    )
+    return row
 
 
 def parse_observed_from_beacons(
@@ -154,11 +171,14 @@ def _beacon_kind_counts(beacons: List[Dict[str, Any]]) -> Dict[str, int]:
 def _missing_required_fields(
     pushes: List[Dict[str, Any]],
     required_paths: List[str],
+    *,
+    platform: str = "",
 ) -> List[str]:
     missing: List[str] = []
     if not required_paths:
         return missing
 
+    platform_norm = str(platform or "").strip().lower()
     for path in required_paths:
         segments = _path_segments(path)
         if not segments:
@@ -169,9 +189,32 @@ def _missing_required_fields(
             if value is not None and str(value).strip():
                 found = True
                 break
+            if platform_norm == PLATFORM_GTM and len(segments) == 1:
+                ep_key = f"ep.{segments[0]}"
+                ep_val = push.get(ep_key)
+                if ep_val is not None and str(ep_val).strip():
+                    found = True
+                    break
         if not found:
             missing.append(path)
     return missing
+
+
+def _synthetic_pushes_from_beacons(
+    beacons: List[Dict[str, Any]],
+    *,
+    platform: str,
+) -> List[Dict[str, Any]]:
+    platform_norm = str(platform or "").strip().lower()
+    synthetic: List[Dict[str, Any]] = []
+    for beacon in beacons or []:
+        url = str(beacon.get("url") or "")
+        post_data = str(beacon.get("post_data") or "")
+        if platform_norm == PLATFORM_GTM:
+            synthetic.extend(ga4_events_from_beacon(url, post_data))
+        elif platform_norm == PLATFORM_AEP_WEBSDK:
+            synthetic.extend(aep_events_from_beacon(url, post_data))
+    return synthetic
 
 
 def _prescriptive_recommendation(
@@ -179,6 +222,34 @@ def _prescriptive_recommendation(
     contract: TrackingContract,
 ) -> str:
     event_name = contract.datalayer_event_name
+    platform = str(contract.platform or "").strip().lower()
+    if platform == PLATFORM_GTM:
+        if gap_code == GAP_MISSING_TRACKING:
+            return (
+                f"Add dataLayer.push on interaction per expected contract "
+                f"(event: {event_name}) and ensure GA4 tag fires"
+            )
+        if gap_code == GAP_MISSING_DATALAYER:
+            return (
+                f"Data layer push for '{event_name}' did not fire after interaction; "
+                "wire GTM trigger to the expected push payload"
+            )
+        if gap_code == GAP_WRONG_EVENT:
+            return f"GA4/data layer event must be '{event_name}' per tracking blueprint"
+        if gap_code == GAP_MISSING_FIELD:
+            paths = ", ".join(contract.required_field_paths or [])
+            return f"Expected data layer or GA4 ep.* fields missing: {paths}"
+    if platform == PLATFORM_AEP_WEBSDK:
+        if gap_code == GAP_MISSING_TRACKING:
+            return (
+                f"Fire alloy sendEvent with eventType '{event_name}' "
+                "after interaction per expected XDM contract"
+            )
+        if gap_code == GAP_WRONG_EVENT:
+            return f"AEP eventType must be '{event_name}' per tracking blueprint"
+        if gap_code == GAP_MISSING_FIELD:
+            paths = ", ".join(contract.required_field_paths or [])
+            return f"Expected XDM fields missing: {paths}"
     if gap_code == GAP_MISSING_TRACKING:
         return (
             f"Add adobeDataLayer.push on interaction per expected contract "
@@ -209,11 +280,24 @@ def compare(
     observed: ObservedTracking,
 ) -> ComparisonResult:
     """Compare expected contract against observed beacons and data layer pushes."""
+    platform = str(expected.platform or "").strip().lower()
+    if platform == PLATFORM_GTM:
+        return _compare_gtm(expected, observed)
+    if platform == PLATFORM_AEP_WEBSDK:
+        return _compare_aep(expected, observed)
+    return _compare_adobe_launch(expected, observed)
+
+
+def _compare_adobe_launch(
+    expected: TrackingContract,
+    observed: ObservedTracking,
+) -> ComparisonResult:
+    """Adobe Launch: compare DL pushes and /b/ss/ link vs page beacons."""
     gap_details: List[str] = []
     beacons = list(observed.beacons or [])
     pushes = list(observed.datalayer_pushes or [])
     event_name = str(expected.datalayer_event_name or "").strip()
-    matching_pushes = _matching_dl_pushes(pushes, event_name)
+    matching_pushes = _matching_dl_pushes(pushes, event_name, platform=expected.platform)
     ss_beacons = [b for b in beacons if str(b.get("kind") not in ("UNKNOWN", ""))]
     has_beacon_activity = bool(beacons)
     has_dl_activity = bool(pushes)
@@ -273,7 +357,11 @@ def compare(
                     matched=False,
                 )
 
-    missing_fields = _missing_required_fields(matching_pushes, expected.required_field_paths or [])
+    missing_fields = _missing_required_fields(
+        matching_pushes,
+        expected.required_field_paths or [],
+        platform=expected.platform,
+    )
     if missing_fields:
         gap_details.append(f"Missing required data layer fields: {', '.join(missing_fields)}")
         return ComparisonResult(
@@ -304,6 +392,170 @@ def compare(
     duplicate_hits = max(duplicate_hits, len(matching_pushes))
     if duplicate_hits > 1:
         gap_details.append("Multiple matching tracking hits observed for single interaction")
+        return ComparisonResult(
+            status="WARN",
+            gap_code=GAP_DUPLICATE_TRACKING,
+            gap_details=gap_details,
+            observed_contract=observed_contract,
+            matched=True,
+        )
+
+    return ComparisonResult(
+        status="PASS",
+        gap_code=None,
+        gap_details=[],
+        observed_contract=observed_contract,
+        matched=True,
+    )
+
+
+def _compare_gtm(
+    expected: TrackingContract,
+    observed: ObservedTracking,
+) -> ComparisonResult:
+    """GTM/GA4: compare dataLayer pushes and GA4 collect hits (no Adobe beacon rules)."""
+    gap_details: List[str] = []
+    beacons = list(observed.beacons or [])
+    pushes = list(observed.datalayer_pushes or [])
+    synthetic = _synthetic_pushes_from_beacons(beacons, platform=PLATFORM_GTM)
+    merged_pushes = pushes + synthetic
+    event_name = str(expected.datalayer_event_name or "").strip()
+    matching_pushes = _matching_dl_pushes(merged_pushes, event_name, platform=PLATFORM_GTM)
+    has_ga4_activity = bool(synthetic)
+    has_dl_activity = bool(pushes)
+    has_any_activity = has_dl_activity or has_ga4_activity
+
+    observed_contract = observed.to_api_dict()
+    if synthetic:
+        observed_contract = dict(observed_contract)
+        observed_contract["ga4_events"] = synthetic
+
+    if not has_any_activity:
+        return ComparisonResult(
+            status="FAIL",
+            gap_code=GAP_MISSING_TRACKING,
+            gap_details=["No data layer pushes or GA4 collect hits captured after interaction"],
+            observed_contract=observed_contract,
+            matched=False,
+        )
+
+    if event_name and not matching_pushes:
+        observed_events = _observed_event_names(merged_pushes)
+        gap_details.append(
+            f"Expected GA4/data layer event '{event_name}'"
+            + (f"; observed: {', '.join(observed_events[:5])}" if observed_events else "")
+        )
+        return ComparisonResult(
+            status="FAIL",
+            gap_code=GAP_WRONG_EVENT if has_any_activity else GAP_MISSING_TRACKING,
+            gap_details=gap_details,
+            observed_contract=observed_contract,
+            matched=False,
+        )
+
+    missing_fields = _missing_required_fields(
+        matching_pushes,
+        expected.required_field_paths or [],
+        platform=PLATFORM_GTM,
+    )
+    if missing_fields:
+        gap_details.append(f"Missing required data layer or GA4 fields: {', '.join(missing_fields)}")
+        return ComparisonResult(
+            status="FAIL",
+            gap_code=GAP_MISSING_FIELD,
+            gap_details=gap_details,
+            observed_contract=observed_contract,
+            matched=False,
+        )
+
+    if len(matching_pushes) > 1:
+        gap_details.append("Multiple matching GA4/data layer hits observed for single interaction")
+        return ComparisonResult(
+            status="WARN",
+            gap_code=GAP_DUPLICATE_TRACKING,
+            gap_details=gap_details,
+            observed_contract=observed_contract,
+            matched=True,
+        )
+
+    return ComparisonResult(
+        status="PASS",
+        gap_code=None,
+        gap_details=[],
+        observed_contract=observed_contract,
+        matched=True,
+    )
+
+
+def _compare_aep(
+    expected: TrackingContract,
+    observed: ObservedTracking,
+) -> ComparisonResult:
+    """AEP Web SDK: compare XDM eventType and fields from /interact|/ee payloads."""
+    gap_details: List[str] = []
+    beacons = list(observed.beacons or [])
+    pushes = list(observed.datalayer_pushes or [])
+    synthetic = _synthetic_pushes_from_beacons(beacons, platform=PLATFORM_AEP_WEBSDK)
+    merged_pushes = pushes + synthetic
+    event_name = str(expected.datalayer_event_name or "").strip()
+    matching_pushes = _matching_dl_pushes(merged_pushes, event_name, platform=PLATFORM_AEP_WEBSDK)
+    has_xdm_activity = bool(synthetic) or bool(pushes)
+    observed_contract = observed.to_api_dict()
+    if synthetic:
+        observed_contract = dict(observed_contract)
+        observed_contract["xdm_events"] = synthetic
+
+    if not has_xdm_activity:
+        return ComparisonResult(
+            status="FAIL",
+            gap_code=GAP_MISSING_TRACKING,
+            gap_details=["No AEP /interact or /ee XDM payloads captured after interaction"],
+            observed_contract=observed_contract,
+            matched=False,
+        )
+
+    if event_name and not matching_pushes:
+        if (
+            event_name.lower() == "web.webinteraction.linkclicks"
+            and has_web_interaction_link_click(merged_pushes)
+        ):
+            matching_pushes = [
+                push
+                for push in merged_pushes
+                if isinstance(push.get("web"), dict)
+                and isinstance(push["web"].get("webInteraction"), dict)
+            ]
+        else:
+            observed_events = _observed_event_names(merged_pushes)
+            gap_details.append(
+                f"Expected AEP eventType '{event_name}'"
+                + (f"; observed: {', '.join(observed_events[:5])}" if observed_events else "")
+            )
+            return ComparisonResult(
+                status="FAIL",
+                gap_code=GAP_WRONG_EVENT,
+                gap_details=gap_details,
+                observed_contract=observed_contract,
+                matched=False,
+            )
+
+    missing_fields = _missing_required_fields(
+        matching_pushes,
+        expected.required_field_paths or [],
+        platform=PLATFORM_AEP_WEBSDK,
+    )
+    if missing_fields:
+        gap_details.append(f"Missing required XDM fields: {', '.join(missing_fields)}")
+        return ComparisonResult(
+            status="FAIL",
+            gap_code=GAP_MISSING_FIELD,
+            gap_details=gap_details,
+            observed_contract=observed_contract,
+            matched=False,
+        )
+
+    if len(matching_pushes) > 1:
+        gap_details.append("Multiple matching XDM events observed for single interaction")
         return ComparisonResult(
             status="WARN",
             gap_code=GAP_DUPLICATE_TRACKING,
