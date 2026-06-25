@@ -15,7 +15,10 @@ router = APIRouter(prefix="/api/diagnosis", tags=["Diagnosis"])
 
 @router.get("/capabilities", response_model=Dict[str, Any])
 def read_diagnosis_capabilities(
-    audit_type: str = Query(..., description="Platform audit type: launch, gtm, or aep_websdk"),
+    audit_type: str = Query(
+        ...,
+        description="Platform audit type: launch (or adobe_launch), gtm, or aep_websdk",
+    ),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     try:

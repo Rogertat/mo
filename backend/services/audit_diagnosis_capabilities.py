@@ -8,6 +8,18 @@ from services.audit_interaction_filter_service import get_audit_interaction_filt
 
 VALID_AUDIT_TYPES = frozenset({"launch", "gtm", "aep_websdk"})
 
+# UI / project metadata often uses adobe_launch; audit engines use launch.
+_AUDIT_TYPE_ALIASES = {
+    "adobe_launch": "launch",
+    "adobe": "launch",
+    "aep": "aep_websdk",
+}
+
+
+def normalize_capabilities_audit_type(audit_type: str) -> str:
+    normalized = str(audit_type or "").strip().lower()
+    return _AUDIT_TYPE_ALIASES.get(normalized, normalized)
+
 _ALL_INTERACTION_KEYS = frozenset(
     {
         "page_load",
@@ -63,7 +75,7 @@ HEAL_NOTES_BY_AUDIT_TYPE_AND_KEY: Dict[str, Dict[str, str]] = {
 
 
 def _capability_flags(audit_type: str, key: str) -> Tuple[bool, bool, Optional[str]]:
-    normalized = str(audit_type or "").strip().lower()
+    normalized = normalize_capabilities_audit_type(audit_type)
     diagnosis_supported = key in SUPPORTED_KEYS_BY_AUDIT_TYPE.get(normalized, set())
     heal_supported = key in HEAL_SUPPORTED_KEYS_BY_AUDIT_TYPE.get(normalized, set())
     notes = (HEAL_NOTES_BY_AUDIT_TYPE_AND_KEY.get(normalized) or {}).get(key)
@@ -79,7 +91,7 @@ def get_diagnosis_capabilities(
     session=None,
 ) -> Dict[str, Any]:
     """Return per-subtype support flags for a platform audit type."""
-    normalized = str(audit_type or "").strip().lower()
+    normalized = normalize_capabilities_audit_type(audit_type)
     if normalized not in VALID_AUDIT_TYPES:
         raise ValueError(
             f"Unsupported audit_type '{audit_type}'. Expected one of: {', '.join(sorted(VALID_AUDIT_TYPES))}"

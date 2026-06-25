@@ -10,6 +10,12 @@ from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
 def test_get_diagnosis_capabilities_launch():
     caps = get_diagnosis_capabilities("launch")
     assert caps["audit_type"] == "launch"
+
+
+def test_get_diagnosis_capabilities_accepts_adobe_launch_alias():
+    caps = get_diagnosis_capabilities("adobe_launch")
+    assert caps["audit_type"] == "launch"
+    assert "cta" in caps["supported_interaction_keys"]
     assert "cta" in caps["supported_interaction_keys"]
     assert "search" in caps["supported_interaction_keys"]
     assert any(row["key"] == "hover" and row["supported"] for row in caps["filter_keys"])

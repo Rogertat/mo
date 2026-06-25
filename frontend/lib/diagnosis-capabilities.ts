@@ -31,11 +31,22 @@ export type DiagnosisCapabilitiesResponse = {
   }>
 }
 
+/** Maps UI audit types (adobe_launch) to backend capability keys (launch). */
+export function toDiagnosisCapabilitiesAuditType(auditType: string): string {
+  const raw = auditType.trim().toLowerCase()
+  if (raw === "adobe_launch" || raw === "launch") return "launch"
+  if (raw === "aep" || raw === "aep_websdk") return "aep_websdk"
+  if (raw === "gtm") return "gtm"
+  return raw
+}
+
 export async function fetchDiagnosisCapabilities(
   auditType: string
 ): Promise<DiagnosisCapabilitiesResponse> {
   const { API_CONFIG } = await import("@/lib/api-config")
-  const params = new URLSearchParams({ audit_type: auditType })
+  const params = new URLSearchParams({
+    audit_type: toDiagnosisCapabilitiesAuditType(auditType),
+  })
   const response = await fetch(
     `${API_CONFIG.BASE_URL}/diagnosis/capabilities?${params.toString()}`,
     { method: "GET", credentials: "include" }

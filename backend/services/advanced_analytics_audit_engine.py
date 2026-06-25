@@ -1156,22 +1156,6 @@ class AdvancedAnalyticsAuditEngine:
             # Run Adobe Analytics detection
             detection_results = await self._detect_adobe_analytics(url)
             await self._merge_data_layer_pushes_from_page()
-            self._log_page_load_step(
-                audit_logger,
-                url,
-                success=not detection_results.get("challenge_detected", False),
-                reason=detection_results.get("challenge_reason"),
-                final_url=detection_results.get("final_url"),
-                page_title=detection_results.get("page_title"),
-                challenge_detected=bool(detection_results.get("challenge_detected")),
-            )
-            self._log_beacon_capture_step(
-                audit_logger,
-                url,
-                beacon_urls=detection_results.get("beacon_urls") or [],
-                success=bool(detection_results.get("adobe_analytics_beacons")),
-                reason=None if detection_results.get("adobe_analytics_beacons") else "No Adobe Analytics or Web SDK beacons observed",
-            )
 
             # Retry once if we likely hit anti-bot/interstitial content.
             # This reduces false FAIL classifications when the first pass is challenged.
@@ -1202,6 +1186,16 @@ class AdvancedAnalyticsAuditEngine:
                     detection_results["challenge_retry_initial_detected"] = True
                     detection_results["challenge_retry_final_detected"] = True
                 await self._merge_data_layer_pushes_from_page()
+
+            self._log_page_load_step(
+                audit_logger,
+                url,
+                success=not detection_results.get("challenge_detected", False),
+                reason=detection_results.get("challenge_reason"),
+                final_url=detection_results.get("final_url"),
+                page_title=detection_results.get("page_title"),
+                challenge_detected=bool(detection_results.get("challenge_detected")),
+            )
 
             # Check for cancellation after Adobe Analytics detection
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1306,6 +1300,13 @@ class AdvancedAnalyticsAuditEngine:
 
             # Merge late runtime evidence (captured during CTA/form/scroll) before scoring.
             detection_results = await self._reconcile_late_detection_signals(detection_results)
+            self._log_beacon_capture_step(
+                audit_logger,
+                url,
+                beacon_urls=detection_results.get("beacon_urls") or [],
+                success=bool(detection_results.get("adobe_analytics_beacons")),
+                reason=self._beacon_capture_failure_reason(detection_results),
+            )
             
             # Generate scenario results based on detection and CTA results
             scope_runner = getattr(self, "interaction_scope_runner", None)
@@ -1641,6 +1642,17 @@ class AdvancedAnalyticsAuditEngine:
     def _log_beacon_capture_step(self, audit_logger, url, **kwargs):
         from services.audit_step_tracker import log_beacon_capture_step
         log_beacon_capture_step(audit_logger, url, **kwargs)
+
+    @staticmethod
+    def _beacon_capture_failure_reason(detection_results: Dict[str, Any]) -> Optional[str]:
+        if detection_results.get("adobe_analytics_beacons"):
+            return None
+        if detection_results.get("adobe_launch"):
+            return (
+                "No Adobe Analytics or Web SDK beacons observed "
+                "(Adobe Launch container detected — verify pageload rules send AA or Web SDK hits)"
+            )
+        return "No Adobe Analytics or Web SDK beacons observed"
 
     def _log_interaction_detection_step(self, audit_logger, url, **kwargs):
         from services.audit_step_tracker import log_interaction_detection_step
