@@ -4,7 +4,7 @@
 > **Parent document:** [diagnose-modular-architecture.md](./diagnose-modular-architecture.md) (full Diagnose workflow: Smart Scan → configure → audit stage → results).  
 > **Audience:** Engineers extending interaction types across **multiple independent instances**.  
 > **Design constraint:** Instance-agnostic — **explicit structured fields**, **database/API-backed configuration**. No site-specific regex for classification, no hard-coded taxonomy arrays in application logic, no silent fallback chains.  
-> **Implementation note:** Sections marked **(target)** describe the designed state. [§14 Implementation status](#14-implementation-status-code-vs-document) records what is built in code today vs gaps. **Step-by-step build guide:** [Interaction-Engine-Taxonomy-Implementation.md](./Interaction-Engine-Taxonomy-Implementation.md).
+> **Implementation note:** Sections marked **(target)** describe the designed state. [§14 Implementation status](#14-implementation-status-code-vs-document) records what is built in code today vs gaps. **Step-by-step build guide:** [Interaction-Engine-Taxonomy-Implementation.md](./Interaction-Engine-Taxonomy-Implementation.md). **Prescriptive tracking (greenfield):** [tracking-discovery/README.md](./tracking-discovery/README.md).
 
 **Code review:** 2026-06-23
 

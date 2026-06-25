@@ -1,0 +1,316 @@
+# Implementation Process
+
+**Version:** 1.0.0  
+**Date:** 2026-06-25  
+**Parent:** [README](./README.md)  
+**Prev:** [API & Data Model](./09-API-Data-Model.md)
+
+---
+
+## 1. Process overview
+
+This document is the **execution playbook** for building the improved Tracking Discovery & Blueprint flow.
+
+```text
+Phase 0  Design sign-off
+Phase 1  Blueprint registry + contract generator (no audit wire)
+Phase 2  Discovery inventory
+Phase 3  Prescriptive audit (MVP subtypes)
+Phase 4  Goal generator + heal integration
+Phase 5  Full 15-key rollout
+Phase 6  GTM + AEP platforms
+```
+
+Each phase delivers **testable value** without breaking the existing flow (`discovery_mode: off` = today).
+
+---
+
+## 2. Phase 0 — Design sign-off
+
+**Duration:** 1–2 days  
+**Owner:** Product + tech lead
+
+### Checklist
+
+- [ ] Approve blueprint seed catalog ([03-Tracking-Blueprint-Registry.md](./03-Tracking-Blueprint-Registry.md))
+- [ ] Confirm `discovery_mode` API contract
+- [ ] Confirm unclassified element UX (no silent `cta`)
+- [ ] Confirm goal generation at **heal time** (not audit time)
+- [ ] Approve MVP: `click_phone`, `click_whatsapp`, Adobe Launch only
+
+### Exit criteria
+
+- Documentation suite reviewed (this folder)
+- No open blockers in [01-Overview §19](../Tracking-Discovery-Blueprint-Architecture.md#19-open-questions)
+
+---
+
+## 3. Phase 1 — Registry + generator
+
+**Duration:** 1–2 weeks  
+**Owner:** Backend
+
+### Deliverables
+
+| Item | Path |
+|------|------|
+| DB model | `models.TrackingBlueprintDB` |
+| Seed defaults | `tracking_blueprint_defaults.py` |
+| Registry service | `tracking_blueprint_registry.py` |
+| Generator | `tracking_contract_generator.py` |
+| Router | `tracking_blueprint_routes.py` |
+| Bootstrap | `main.py` |
+| Tests | `test_tracking_blueprint_registry.py`, `test_tracking_contract_generator.py` |
+
+### Tasks
+
+1. Create migration / bootstrap for `tracking_blueprint_registry`
+2. Seed 15 rows × `adobe_launch` (MVP: 2 rows first)
+3. Implement `GET` / `PUT /api/tracking/blueprints`
+4. Implement `POST /api/tracking/contracts/preview`
+5. Unit tests for binding resolution
+
+### Exit criteria
+
+- [ ] Preview API returns correct `internalcampaignClick` for `click_phone`
+- [ ] No audit/heal code paths changed yet
+- [ ] `discovery_mode` still defaults to `off`
+
+### QA
+
+- Postman/curl preview for tel + whatsapp elements
+- Compare output to `buildDefaultTechnicalFixDataLayerObject` — must match or improve
+
+---
+
+## 4. Phase 2 — Discovery inventory
+
+**Duration:** 1–2 weeks  
+**Owner:** Backend
+
+### Deliverables
+
+| Item | Path |
+|------|------|
+| Discovery package | `interaction_discovery/` |
+| HTML fixtures | `tests/fixtures/discovery/` |
+| API | `GET …/discovered-interactions` |
+| Wire | `comprehensive_audit_service.py` |
+
+### Tasks
+
+1. Implement collectors (link, button, placement)
+2. Implement classifier (reuse mapping priority)
+3. `discover_interactions(page)` orchestrator
+4. Persist to `technical_details` or `discovered_interactions` table
+5. Add `discovery_mode: inventory_only` to audit run
+6. Unit tests per fixture HTML
+
+### Exit criteria
+
+- [ ] Audit with `inventory_only` populates discovered list
+- [ ] `tel:` → `click_phone`, generic button → `null`
+- [ ] Legacy PASS/FAIL unchanged (no comparator yet)
+
+### QA
+
+- Run audit on test page with phone link
+- Verify discovered count in API response
+
+---
+
+## 5. Phase 3 — Prescriptive audit (MVP)
+
+**Duration:** 2 weeks  
+**Owner:** Backend + frontend
+
+### MVP vertical slice
+
+**Scope:** `click_phone`, `click_whatsapp`, `audit_type: launch`, `discovery_mode: prescriptive`
+
+### Deliverables
+
+| Item | Path |
+|------|------|
+| Comparator | `tracking_contract_comparator.py` |
+| Probe extension | `phone_whatsapp_probe.py` |
+| Scenario fields | `expected_contract`, `gap_code` |
+| UI | gap_code badge, contract JSON in row detail |
+
+### Tasks
+
+1. Implement `compare(expected, observed)`
+2. Wire contracts into phone/WhatsApp probes
+3. Persist comparator results on scenarios
+4. Frontend: display `gap_code` + expected JSON
+5. Integration test: fixture page → FAIL `missing_tracking`
+
+### Exit criteria
+
+- [ ] FAIL rows include `expected_contract` and `gap_code: missing_tracking`
+- [ ] False PASS eliminated for wrong beacon type on MVP probes
+- [ ] `discovery_mode: prescriptive` documented in capabilities API
+
+### QA test cases
+
+| # | Setup | Expected |
+|---|-------|----------|
+| 1 | Page with tel link, no tracking | FAIL, `missing_tracking` |
+| 2 | Page with tel link, correct DL + link beacon | PASS |
+| 3 | Page with tel link, page beacon only | FAIL, `wrong_beacon_type` |
+| 4 | Page with tel link, wrong event name | FAIL, `wrong_event` |
+
+---
+
+## 6. Phase 4 — Goal generator + heal
+
+**Duration:** 2 weeks  
+**Owner:** Full stack
+
+### Deliverables
+
+| Item | Path |
+|------|------|
+| Generator | `goal_generator.py` |
+| Resolver | `audit-heal-goals-resolver.ts` |
+| Validation | `audit-adobe-heal-validation.ts` |
+| Snippets | `tracking-contract.ts` |
+| E2E test | greenfield heal |
+
+### Tasks
+
+1. `generate_metrics_from_contracts()`
+2. Extend heal resolver with third tier
+3. Replace technical fix fallback with contract snippet
+4. E2E: audit → heal → deploy (no pre-existing goals)
+5. Validation logging for `blueprint_generated` source
+
+### Exit criteria
+
+- [ ] Greenfield tel link: Auto Heal succeeds without industry KPI
+- [ ] Launch rule deploys with correct `beacon_type: link`
+- [ ] Technical fix shows exact push JSON
+- [ ] Saved goals still take priority
+
+### QA
+
+- Project with no Define Goals, industry without phone metric
+- Full heal → verify implementation_id returned
+
+---
+
+## 7. Phase 5 — Full 15-key rollout
+
+**Duration:** 3–4 weeks  
+**Owner:** Backend + interaction team
+
+### Tasks
+
+1. Seed all blueprint rows
+2. Extend comparator to CTA engine, form, scroll, search
+3. Deprecate `buildDefaultTechnicalFixDataLayerObject` hardcoded paths
+4. Admin UI for blueprint edit (optional)
+5. Capabilities matrix update
+
+### Exit criteria
+
+- [ ] All 15 `interaction_filter_key` values have `adobe_launch` blueprints
+- [ ] Prescriptive mode covers all scoped probe types
+- [ ] Documentation updated with implementation status
+
+---
+
+## 8. Phase 6 — GTM + AEP
+
+**Duration:** 2–3 weeks  
+**Owner:** Platform teams
+
+### Tasks
+
+1. GTM blueprint rows + comparator rules
+2. AEP XDM contract mapping
+3. GTM goal generator shape
+4. AEP prescriptive audit (heal out of scope per existing gaps)
+
+---
+
+## 9. Rollout strategy
+
+| Environment | `discovery_mode` default | Notes |
+|-------------|--------------------------|-------|
+| Dev | `prescriptive` | Full testing |
+| Staging | `inventory_only` | Inventory QA |
+| Production | `off` → `inventory_only` → `prescriptive` | Gradual |
+
+### Feature flags
+
+```text
+TRACKING_DISCOVERY_ENABLED=true
+TRACKING_PRESCRIPTIVE_AUDIT=false  # flip per phase
+TRACKING_GOAL_GENERATOR=false
+```
+
+---
+
+## 10. Team RACI
+
+| Phase | Product | Backend | Frontend | QA |
+|-------|---------|---------|----------|-----|
+| 0 Sign-off | A | C | C | I |
+| 1 Registry | C | R | I | C |
+| 2 Discovery | I | R | C | R |
+| 3 Comparator | I | R | R | R |
+| 4 Heal | C | R | R | R |
+| 5 Rollout | A | R | C | R |
+| 6 GTM/AEP | C | R | C | R |
+
+R = Responsible, A = Accountable, C = Consulted, I = Informed
+
+---
+
+## 11. Risk register
+
+| Risk | Mitigation |
+|------|------------|
+| Breaking existing audits | `discovery_mode: off` default |
+| Wrong prescription on unclassified elements | Never default to `cta`; explicit null |
+| Goal pollution | Generate at heal time only |
+| autotag rejects generated goals | Validate against `extract_rules` in unit tests |
+| Performance (extra DOM scan) | Light collectors; run parallel with page load wait |
+
+---
+
+## 12. Definition of done (initiative)
+
+- [ ] Greenfield site can audit → heal → deploy for MVP subtypes without manual Define Goals
+- [ ] Every prescriptive FAIL includes `expected_contract` + `gap_code`
+- [ ] Blueprint registry is single source for event/DL/beacon decisions
+- [ ] Legacy flow unchanged with `discovery_mode: off`
+- [ ] Documentation suite complete and linked from parent docs
+- [ ] E2E tests pass in CI
+
+---
+
+## 13. Sprint-sized backlog (example)
+
+### Sprint 1
+- Phase 1 registry + preview API
+
+### Sprint 2
+- Phase 2 discovery + inventory API
+
+### Sprint 3
+- Phase 3 comparator + phone probe + UI gap codes
+
+### Sprint 4
+- Phase 4 goal generator + E2E heal
+
+### Sprint 5+
+- Phase 5–6 rollout
+
+---
+
+## 14. Related documents
+
+- [Overview & Improved Flow](./01-Overview-and-Improved-Flow.md)
+- [Tracking-Discovery-Blueprint-Architecture.md](../Tracking-Discovery-Blueprint-Architecture.md)
