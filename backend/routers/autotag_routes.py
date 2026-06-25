@@ -255,6 +255,20 @@ class AdobeHealVerificationRequest(BaseModel):
     row_results: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class AdobeHealValidationLogRequest(BaseModel):
+    """Log Auto Heal prerequisite validation checks to application logs."""
+
+    project_id: int
+    original_audit_id: Optional[int] = None
+    audit_session_id: Optional[str] = None
+    heal_url: Optional[str] = None
+    scenario_ids: List[str] = Field(default_factory=list)
+    goals_loaded: Optional[bool] = None
+    goals_configured: Optional[bool] = None
+    goals_auto_selectable: Optional[bool] = None
+    checks: List[Dict[str, Any]] = Field(default_factory=list)
+
+
 class AdobeHealRuntimeProofRequest(BaseModel):
     """Run post-heal browser proof for data layer + /b/ss/ beacon collection."""
 
@@ -262,6 +276,7 @@ class AdobeHealRuntimeProofRequest(BaseModel):
     project_data: Dict[str, Any] = Field(default_factory=dict)
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     library_build_skipped: bool = False
+    original_audit_id: Optional[int] = None
 
 
 class AdobeSendBeaconPreviewRequest(BaseModel):
@@ -5598,6 +5613,36 @@ async def trigger_adobe_implementation(
             project_data, heal_context
         )
         validation_error = validate_heal_deploy_project_data(scoped_project_data, heal_context)
+        from services.audit_step_tracker import (
+            STEP_VALIDATION,
+            log_auto_heal_step,
+            resolve_audit_logger_for_original_audit,
+        )
+
+        heal_audit_logger = resolve_audit_logger_for_original_audit(
+            request.original_audit_id,
+            project_id=request.project_id,
+        )
+        if heal_audit_logger:
+            if validation_error:
+                heal_audit_logger.log_audit_step(
+                    STEP_VALIDATION,
+                    status="failure",
+                    reason=validation_error,
+                    payload_samples={
+                        "scenario_ids": heal_context.get("scenario_ids"),
+                        "issue_types": heal_context.get("issue_types"),
+                    },
+                )
+            else:
+                heal_audit_logger.log_audit_step(
+                    STEP_VALIDATION,
+                    status="success",
+                    payload_samples={
+                        "scenario_ids": heal_context.get("scenario_ids"),
+                        "issue_types": heal_context.get("issue_types"),
+                    },
+                )
         if validation_error:
             raise HTTPException(status_code=400, detail=validation_error)
 
@@ -5690,6 +5735,17 @@ async def trigger_adobe_implementation(
                 },
             )
 
+            if heal_audit_logger:
+                log_auto_heal_step(
+                    heal_audit_logger,
+                    success=True,
+                    payload_samples={
+                        "implementation_id": implementation_id,
+                        "property_id": property_id,
+                        "scenario_ids": heal_context.get("scenario_ids") or [],
+                    },
+                )
+
             background_tasks.add_task(
                 execute_autotag_implementation_with_db_update,
                 implementation_id,
@@ -5723,6 +5779,37 @@ async def trigger_adobe_implementation(
         raise HTTPException(status_code=500, detail=f"Error triggering Adobe implementation: {str(e)}")
 
 
+@router.post("/adobe/heal/validation-log", response_model=Dict[str, Any])
+async def log_adobe_heal_validation(
+    request: AdobeHealValidationLogRequest,
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Record Auto Heal prerequisite validation (including blockers) in application logs."""
+    try:
+        from services.adobe_heal_validation_logging import log_heal_validation_result
+
+        summary = log_heal_validation_result(
+            project_id=request.project_id,
+            original_audit_id=request.original_audit_id,
+            audit_session_id=request.audit_session_id,
+            heal_url=request.heal_url,
+            scenario_ids=list(request.scenario_ids or []),
+            goals_loaded=request.goals_loaded,
+            goals_configured=request.goals_configured,
+            goals_auto_selectable=request.goals_auto_selectable,
+            checks=list(request.checks or []),
+            actor_user_id=getattr(current_user, "id", None),
+            actor_email=getattr(current_user, "email", None),
+        )
+        return {"status": "ok", "summary": summary}
+    except Exception as e:
+        logger.error("Error logging Adobe heal validation: %s", e)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error logging Adobe heal validation: {str(e)}",
+        )
+
+
 @router.post("/adobe/heal/runtime-proof", response_model=Dict[str, Any])
 async def run_adobe_heal_runtime_proof(
     request: AdobeHealRuntimeProofRequest,
@@ -5735,12 +5822,47 @@ async def run_adobe_heal_runtime_proof(
     """
     try:
         from services.adobe_heal_runtime_proof import run_heal_runtime_proof
+        from services.audit_step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
 
         result = await run_heal_runtime_proof(
             request.project_data,
             list(request.heal_rows or []),
             library_build_skipped=bool(request.library_build_skipped),
         )
+        verify_logger = resolve_audit_logger_for_original_audit(
+            request.original_audit_id,
+            project_id=request.project_id,
+        )
+        if verify_logger:
+            row_results = result.get("row_results") or {}
+            verified = sum(
+                1
+                for row in row_results.values()
+                if isinstance(row, dict) and str(row.get("verification_status") or "").lower() == "verified"
+            )
+            failed = sum(
+                1
+                for row in row_results.values()
+                if isinstance(row, dict) and str(row.get("verification_status") or "").lower() == "failed"
+            )
+            log_verification_step(
+                verify_logger,
+                success=not result.get("skipped") and failed == 0 and bool(row_results),
+                reason=str(result.get("reason") or "") or (
+                    None
+                    if not result.get("skipped")
+                    else f"Verification skipped: {result.get('reason')}"
+                ),
+                payload_samples={
+                    "skipped": bool(result.get("skipped")),
+                    "row_count": len(row_results),
+                    "verified_count": verified,
+                    "failed_count": failed,
+                },
+                evidence={
+                    "sample_rows": list(row_results.values())[:3],
+                },
+            )
         return result
     except HTTPException:
         raise

@@ -114,6 +114,46 @@ def test_build_weighted_audit_snapshot_from_scenarios():
     assert snapshot["technical_details"]["category_breakdown"]
 
 
+def test_build_weighted_audit_snapshot_respects_interaction_scope():
+    from services.audit_weighted_scoring import build_weighted_audit_snapshot
+
+    class _Audit:
+        health_score = 25
+        overall_status = "FAIL"
+        evidence_summary = {}
+        technical_details = {"interaction_scope": ["location"]}
+        interaction_scope = ["location"]
+        total_scenarios = 3
+        passed_scenarios = 0
+        failed_scenarios = 2
+        warning_scenarios = 1
+
+    class _Row:
+        def __init__(self, scenario_id, scenario_title, status, source_url, **kwargs):
+            self.scenario_id = scenario_id
+            self.scenario_title = scenario_title
+            self.status = status
+            self.source_url = source_url
+            self.interaction_filter_key = kwargs.get("interaction_filter_key")
+            self.element_metadata = kwargs.get("element_metadata")
+
+    rows = [
+        _Row("button_click_tracking", "Button Click Tracking", "WARN", "https://example.com"),
+        _Row("scroll_depth_tracking", "Scroll Depth Tracking", "WARN", "https://example.com"),
+        _Row(
+            "location_interaction_tracking",
+            "Location Interaction Tracking",
+            "PASS",
+            "https://example.com",
+            element_metadata={"interaction_kind": "location"},
+        ),
+    ]
+    snapshot = build_weighted_audit_snapshot(_Audit(), rows)
+    assert snapshot["total_scenarios"] == 1
+    assert snapshot["passed_scenarios"] == 1
+    assert snapshot["health_score"] == 100
+
+
 def test_apply_heal_impact_to_audit_updates_scenario_statuses():
     class _Scenario:
         def __init__(self, scenario_id, scenario_title, status, source_url):

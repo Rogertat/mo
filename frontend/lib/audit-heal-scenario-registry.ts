@@ -66,6 +66,7 @@ export function deriveHealInteractionType(row: HealScenarioRow): string {
   if (category.includes("scroll")) return "Scroll"
   if (category.includes("search")) return "Search"
   if (category.includes("video")) return "Video"
+  if (category.includes("hover")) return "Hover"
   if (category.includes("interaction") || category.includes("cta") || category.includes("button")) {
     return "Click"
   }

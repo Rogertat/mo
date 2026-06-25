@@ -14,6 +14,67 @@ from services.audit_interaction_filter_defaults import (
 )
 from services.audit_interaction_filter_mappings import AuditInteractionFilters
 
+_TAXONOMY_BY_KEY = {item["key"]: item for item in DEFAULT_FILTER_KEYS}
+
+
+def _filter_key_defaults(key: str) -> Dict[str, Any]:
+    return dict(_TAXONOMY_BY_KEY.get(key, {}))
+
+
+def _db_fields_from_defaults(item: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "key": item["key"],
+        "label": item["label"],
+        "description": item.get("description"),
+        "engine_gate": item.get("engine_gate"),
+        "taxonomy_category_key": item.get("taxonomy_category_key"),
+        "taxonomy_category_label": item.get("taxonomy_category_label"),
+        "taxonomy_category_sort_order": int(item.get("taxonomy_category_sort_order") or 0),
+        "execution_profile": item.get("execution_profile"),
+        "is_active": bool(item.get("is_active", True)),
+        "sort_order": int(item.get("sort_order") or 0),
+    }
+
+
+def _db_fields_from_filter_key(item: Any) -> Dict[str, Any]:
+    return {
+        "key": item.key,
+        "label": item.label,
+        "description": item.description,
+        "engine_gate": item.engine_gate,
+        "taxonomy_category_key": item.taxonomy_category_key,
+        "taxonomy_category_label": item.taxonomy_category_label,
+        "taxonomy_category_sort_order": int(item.taxonomy_category_sort_order or 0),
+        "execution_profile": item.execution_profile,
+        "is_active": item.is_active,
+        "sort_order": item.sort_order,
+    }
+
+
+def backfill_taxonomy_on_existing_keys(session: Session) -> int:
+    """Set taxonomy fields on rows where taxonomy_category_key is still null."""
+    updated = 0
+    now = datetime.now(timezone.utc)
+    for row in session.exec(select(AuditInteractionFilterKeyDB)).all():
+        if row.taxonomy_category_key is not None:
+            continue
+        defaults = _TAXONOMY_BY_KEY.get(row.key)
+        if not defaults:
+            continue
+        row.taxonomy_category_key = defaults.get("taxonomy_category_key")
+        row.taxonomy_category_label = defaults.get("taxonomy_category_label")
+        row.taxonomy_category_sort_order = int(
+            defaults.get("taxonomy_category_sort_order") or 0
+        )
+        row.execution_profile = defaults.get("execution_profile")
+        row.label = str(defaults.get("label") or row.label)
+        row.updated_at = now
+        session.add(row)
+        updated += 1
+    if updated:
+        session.commit()
+    return updated
+
 
 def load_audit_interaction_filters(session: Session) -> AuditInteractionFilters:
     key_rows = session.exec(
@@ -40,14 +101,10 @@ def seed_default_audit_interaction_filters(session: Session) -> int:
 
     if count_audit_interaction_filter_keys(session) == 0:
         for item in DEFAULT_FILTER_KEYS:
+            fields = _db_fields_from_defaults(item)
             session.add(
                 AuditInteractionFilterKeyDB(
-                    key=item["key"],
-                    label=item["label"],
-                    description=item.get("description"),
-                    engine_gate=item.get("engine_gate"),
-                    is_active=True,
-                    sort_order=int(item.get("sort_order") or 0),
+                    **fields,
                     created_at=now,
                     updated_at=now,
                 )
@@ -63,14 +120,10 @@ def seed_default_audit_interaction_filters(session: Session) -> int:
             key = str(item["key"])
             if key in existing_keys:
                 continue
+            fields = _db_fields_from_defaults(item)
             session.add(
                 AuditInteractionFilterKeyDB(
-                    key=key,
-                    label=item["label"],
-                    description=item.get("description"),
-                    engine_gate=item.get("engine_gate"),
-                    is_active=True,
-                    sort_order=int(item.get("sort_order") or 0),
+                    **fields,
                     created_at=now,
                     updated_at=now,
                 )
@@ -95,7 +148,45 @@ def seed_default_audit_interaction_filters(session: Session) -> int:
             )
             inserted += 1
         session.commit()
+    else:
+        inserted += backfill_missing_default_audit_interaction_mappings(session)
 
+    inserted += backfill_taxonomy_on_existing_keys(session)
+    return inserted
+
+
+def backfill_missing_default_audit_interaction_mappings(session: Session) -> int:
+    """Insert default mappings that are not yet present (partial seed / admin edits)."""
+    existing = {
+        (
+            str(row.mapping_kind or "").strip(),
+            str(row.source_key or "").strip().lower(),
+        )
+        for row in session.exec(select(AuditInteractionFilterMappingDB)).all()
+    }
+    inserted = 0
+    now = datetime.now(timezone.utc)
+    for row in default_audit_interaction_filter_mapping_rows():
+        kind = str(row.get("mapping_kind") or "").strip()
+        source = str(row.get("source_key") or "").strip()
+        if not kind or not source:
+            continue
+        if (kind, source.lower()) in existing:
+            continue
+        session.add(
+            AuditInteractionFilterMappingDB(
+                mapping_kind=kind,
+                source_key=source,
+                target_key=row.get("target_key"),
+                canonical_trigger=row.get("canonical_trigger"),
+                is_active=bool(row.get("is_active", True)),
+                sort_order=int(row.get("sort_order") or 0),
+                updated_at=now,
+            )
+        )
+        inserted += 1
+    if inserted:
+        session.commit()
     return inserted
 
 
@@ -112,14 +203,12 @@ def replace_audit_interaction_filters(
     session.commit()
 
     for index, item in enumerate(filters.filter_keys):
+        fields = _db_fields_from_filter_key(item)
+        if not fields["sort_order"]:
+            fields["sort_order"] = index
         session.add(
             AuditInteractionFilterKeyDB(
-                key=item.key,
-                label=item.label,
-                description=item.description,
-                engine_gate=item.engine_gate,
-                is_active=item.is_active,
-                sort_order=item.sort_order if item.sort_order else index,
+                **fields,
                 created_at=now,
                 updated_at=now,
             )
@@ -161,11 +250,22 @@ def get_filter_key_row(session: Session, key: str) -> Optional[AuditInteractionF
 
 def create_filter_key_row(session: Session, payload: Dict[str, Any]) -> AuditInteractionFilterKeyDB:
     now = datetime.now(timezone.utc)
+    defaults = _filter_key_defaults(str(payload["key"]).strip())
     row = AuditInteractionFilterKeyDB(
         key=str(payload["key"]).strip(),
         label=str(payload.get("label") or payload["key"]).strip(),
         description=payload.get("description"),
         engine_gate=payload.get("engine_gate"),
+        taxonomy_category_key=payload.get("taxonomy_category_key")
+        or defaults.get("taxonomy_category_key"),
+        taxonomy_category_label=payload.get("taxonomy_category_label")
+        or defaults.get("taxonomy_category_label"),
+        taxonomy_category_sort_order=int(
+            payload.get("taxonomy_category_sort_order")
+            if payload.get("taxonomy_category_sort_order") is not None
+            else defaults.get("taxonomy_category_sort_order") or 0
+        ),
+        execution_profile=payload.get("execution_profile") or defaults.get("execution_profile"),
         is_active=bool(payload.get("is_active", True)),
         sort_order=int(payload.get("sort_order") or 0),
         created_at=now,
@@ -189,6 +289,10 @@ def update_filter_key_row(
         "label",
         "description",
         "engine_gate",
+        "taxonomy_category_key",
+        "taxonomy_category_label",
+        "taxonomy_category_sort_order",
+        "execution_profile",
         "is_active",
         "sort_order",
     ):

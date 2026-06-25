@@ -928,7 +928,7 @@ class HealInteractionMappingDB(SQLModel, table=True):
 
 
 class AuditInteractionFilterKeyDB(SQLModel, table=True):
-    """Master registry of interaction filter keys (14-type taxonomy)."""
+    """Master registry of interaction filter keys with category taxonomy grouping."""
 
     __tablename__ = "audit_interaction_filter_keys"
 
@@ -937,6 +937,10 @@ class AuditInteractionFilterKeyDB(SQLModel, table=True):
     label: str = Field(max_length=128)
     description: Optional[str] = Field(default=None, sa_column=Column(Text))
     engine_gate: Optional[str] = Field(default=None, max_length=64)
+    taxonomy_category_key: Optional[str] = Field(default=None, max_length=64, index=True)
+    taxonomy_category_label: Optional[str] = Field(default=None, max_length=128)
+    taxonomy_category_sort_order: int = Field(default=0)
+    execution_profile: Optional[str] = Field(default=None, max_length=16)
     is_active: bool = Field(default=True, index=True)
     sort_order: int = Field(default=0)
     created_at: datetime = Field(default_factory=utc_now)

@@ -1862,7 +1862,16 @@ class ComprehensiveAuditService:
                 }
                     
             except Exception as e:
+                from services.audit_step_tracker import STEP_VALIDATION
+
                 error_msg = f"Failed to process URL {url_index}/{total_urls} ({normalized_url}): {str(e)}"
+                failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+                audit_logger.log_flow_failure(
+                    failing_step,
+                    reason=error_msg,
+                    evidence={"exception_type": type(e).__name__},
+                    url=normalized_url,
+                )
                 audit_logger.error(error_msg)
                 logger.error(f"URL processing error: {str(e)}")
 

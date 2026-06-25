@@ -81,12 +81,12 @@ ALLOWED_ORIGINS = [
     "http://localhost:3001",
     "http://127.0.0.1:3000",
     "http://127.0.0.1:3001",
-    "https://autoanalyticsdev.xerago.com",
+    "https://truemeasuredev.xerago.com",
     "https://tagkpidev-api.xerago.com",
     "https://tagkpitest-api.xerago.com",
     "https://xelera-api.xerago.com",
-    "https://autoanalyticstest.xerago.com",
-    "https://autoanalyticsdemo.xerago.com",
+    "https://truemeasuretest.xerago.com",
+    "https://truemeasuredemo.xerago.com",
     "https://autoanalyticskotak.xerago.com",
     "https://autoanalytics.xerago.com",
 ]
@@ -6964,9 +6964,14 @@ async def execute_implementation(
         )
 
         if is_heal_deploy and not use_aep_websdk_flow:
-            from services.adobe_heal_plan import heal_selection_requires_tracking_rules
+            from services.adobe_heal_plan import (
+                heal_selection_requires_tracking_rules,
+                infrastructure_heal_requires_pageload_metric,
+            )
 
-            if heal_selection_requires_tracking_rules(heal_context):
+            if heal_selection_requires_tracking_rules(heal_context) or infrastructure_heal_requires_pageload_metric(
+                heal_context
+            ):
                 rsid_config_error = validate_report_suites_required_for_analytics_heal(
                     request.report_suite_dev,
                     request.report_suite_staging,
@@ -6991,9 +6996,14 @@ async def execute_implementation(
             and not use_aep_websdk_flow
             and not skip_adobe_analytics
         ):
-            from services.adobe_heal_plan import heal_selection_requires_tracking_rules
+            from services.adobe_heal_plan import (
+                heal_selection_requires_tracking_rules,
+                infrastructure_heal_requires_pageload_metric,
+            )
 
-            if heal_selection_requires_tracking_rules(heal_context):
+            if heal_selection_requires_tracking_rules(heal_context) or infrastructure_heal_requires_pageload_metric(
+                heal_context
+            ):
                 await autotag_service.verify_analytics_report_suites_for_heal(
                     access_token,
                     request.credentials,
@@ -7303,9 +7313,15 @@ async def execute_implementation(
         rules_to_create = autotag_service.extract_rules(deploy_xdr_config)
         logger.info(f"Extracted {len(rules_to_create)} rules for implementation {implementation_id}")
         if is_heal_deploy and not use_aep_websdk_flow:
-            from services.adobe_heal_plan import heal_selection_requires_tracking_rules
+            from services.adobe_heal_plan import (
+                heal_selection_requires_tracking_rules,
+                infrastructure_heal_requires_pageload_metric,
+            )
 
-            if heal_selection_requires_tracking_rules(heal_context) and not rules_to_create:
+            if (
+                heal_selection_requires_tracking_rules(heal_context)
+                or infrastructure_heal_requires_pageload_metric(heal_context)
+            ) and not rules_to_create:
                 raise HTTPException(
                     status_code=400,
                     detail=(

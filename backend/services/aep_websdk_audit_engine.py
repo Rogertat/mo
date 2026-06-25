@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
+from services.interaction_probes.internal_search_probe import try_internal_search as _try_internal_search
 
 logger = logging.getLogger(__name__)
 CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn, a[href]"
@@ -284,38 +285,6 @@ async def _try_click_interactions(page: Page) -> None:
         return
 
 
-async def _try_internal_search(page: Page) -> bool:
-    """
-    Best-effort internal search trigger:
-    - find a search input
-    - type a query
-    - press Enter
-    Returns True if interaction was attempted.
-    """
-    selectors = [
-        "input[type='search']",
-        "input[placeholder*='search' i]",
-        "input[name*='search' i]",
-        "input[id*='search' i]",
-        "[role='search'] input",
-    ]
-    for sel in selectors:
-        try:
-            loc = page.locator(sel).first
-            if not await loc.is_visible(timeout=1000):
-                continue
-            await loc.scroll_into_view_if_needed(timeout=2000)
-            await loc.click(timeout=1000)
-            await loc.fill("test", timeout=2000)
-            await asyncio.sleep(0.3)
-            await loc.press("Enter", timeout=2000)
-            await asyncio.sleep(2)
-            return True
-        except Exception:
-            continue
-    return False
-
-
 def _has_running_event_loop() -> bool:
     """Check if there is a running event loop in the current context."""
     try:
@@ -352,6 +321,7 @@ class AepWebSdkAuditEngine:
         self.audit_logger = audit_logger
         self.audit_session_id = audit_session_id
         self.base_url = base_url or url
+        audit_logger.set_current_url(url)
 
         audit_logger.info(f"Starting AEP Web SDK audit for {url}")
 
@@ -368,6 +338,14 @@ class AepWebSdkAuditEngine:
                 return self._create_cancelled_result(url)
 
             detection_results = await self._detect_aep_websdk(url)
+            from services.audit_step_tracker import (
+                log_beacon_capture_step,
+                log_interaction_detection_step,
+                log_page_load_step,
+                log_validation_step,
+                STEP_VALIDATION,
+            )
+
             requested_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
             try:
                 landed_url_after_detection = self.page.url or ""
@@ -375,6 +353,21 @@ class AepWebSdkAuditEngine:
                 landed_url_after_detection = ""
             requested_url_matched_landed_url = (
                 _normalize_origin_path(requested_url) == _normalize_origin_path(landed_url_after_detection)
+            )
+            log_page_load_step(
+                audit_logger,
+                url,
+                success=requested_url_matched_landed_url,
+                reason=None if requested_url_matched_landed_url else "Requested URL did not match landed URL",
+                final_url=landed_url_after_detection or url,
+            )
+            interact_urls = detection_results.get("interact_ee_requests") or []
+            log_beacon_capture_step(
+                audit_logger,
+                url,
+                beacon_urls=[str(item.get("url") or item) for item in interact_urls if item],
+                success=bool(interact_urls),
+                reason=None if interact_urls else "No AEP /interact or /ee requests captured",
             )
             if not requested_url_matched_landed_url:
                 audit_logger.warning(
@@ -392,6 +385,8 @@ class AepWebSdkAuditEngine:
                 form_tracking_enabled,
                 full_cta_tracking_enabled,
                 infrastructure_enabled,
+                interaction_probes_enabled,
+                internal_search_enabled,
                 scroll_depth_enabled,
             )
             from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
@@ -412,6 +407,17 @@ class AepWebSdkAuditEngine:
                 await self._run_scroll_depth_analysis(url)
                 if scroll_depth_enabled(scope_runner, audit_logger)
                 else None
+            )
+
+            probe_scenarios = (
+                await self._run_interaction_probes(url)
+                if interaction_probes_enabled(scope_runner, audit_logger)
+                else []
+            )
+            search_scenarios = (
+                await self._run_internal_search_probe(url)
+                if internal_search_enabled(scope_runner, audit_logger)
+                else []
             )
 
             page404_results = None
@@ -444,6 +450,25 @@ class AepWebSdkAuditEngine:
             if page404_results:
                 scenario_results.append(page404_results)
 
+            if probe_scenarios:
+                scenario_results.extend(probe_scenarios)
+
+            if search_scenarios:
+                scenario_results.extend(search_scenarios)
+
+            log_interaction_detection_step(
+                audit_logger,
+                url,
+                cta_results=cta_results,
+                form_results=form_results,
+                probe_scenarios=probe_scenarios,
+                scroll_results=scroll_results,
+                search_scenarios=search_scenarios,
+            )
+
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+
+            scenario_results = apply_interaction_filter_keys(scenario_results)
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,
@@ -530,6 +555,17 @@ class AepWebSdkAuditEngine:
                     "Requested URL did not match the landed URL during detection; verify redirects/canonical routing before treating this page audit as final."
                 )
 
+            log_validation_step(
+                audit_logger,
+                url,
+                health_score=health_score,
+                total_scenarios=total_scenarios,
+                passed_scenarios=passed_scenarios,
+                failed_scenarios=failed_scenarios,
+                warning_scenarios=warning_scenarios,
+                overall_status=overall_status,
+            )
+
             return {
                 "audit_session_id": audit_session_id,
                 "url": url,
@@ -546,6 +582,15 @@ class AepWebSdkAuditEngine:
             }
 
         except Exception as e:
+            from services.audit_step_tracker import STEP_VALIDATION
+
+            failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+            audit_logger.log_flow_failure(
+                failing_step,
+                reason=f"AEP Web SDK audit failed: {str(e)}",
+                evidence={"exception_type": type(e).__name__},
+                url=url,
+            )
             audit_logger.error(f"AEP Web SDK audit failed: {str(e)}")
             logger.exception(f"AEP Web SDK audit failed for {url}")
             raise
@@ -1270,6 +1315,42 @@ class AepWebSdkAuditEngine:
         except Exception as e:
             self.audit_logger.error(f"Scroll depth analysis failed: {e}")
             return None
+
+    async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
+        """Run lightweight interaction probes (phone, dropdown, hover, etc.) for AEP audits."""
+        try:
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_probes.runner import run_interaction_probes
+
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            scenarios = await run_interaction_probes(
+                self.page,
+                audit_logger=self.audit_logger,
+                scope_runner=scope_runner,
+                audit_type="aep_websdk",
+            )
+            return apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"AEP interaction probes failed: {exc}")
+            logger.warning("AEP interaction probes failed for %s: %s", url, exc)
+            return []
+
+    async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:
+        """Run internal site search probe for AEP audits (parity with Launch/GTM)."""
+        try:
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_probes.internal_search_probe import run_internal_search_probe
+
+            scenarios = await run_internal_search_probe(
+                self.page,
+                audit_logger=self.audit_logger,
+                audit_type="aep_websdk",
+            )
+            return apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"AEP internal search probe failed: {exc}")
+            logger.warning("AEP internal search probe failed for %s: %s", url, exc)
+            return []
 
     async def _run_404_tracking_analysis(self, base_url: str) -> Optional[Dict]:
         """Run 404 tracking analysis (already has Web SDK detection)."""

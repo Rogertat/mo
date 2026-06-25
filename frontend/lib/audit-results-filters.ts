@@ -4,6 +4,7 @@ import {
   getMistrackedDetailDisplay,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
+import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
 import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
   formatActorLabel,
@@ -150,6 +151,13 @@ export function buildUrlGroupTableRows(
           it.interaction_filter_key === null || it.interaction_filter_key === undefined
             ? null
             : String(it.interaction_filter_key).trim() || null
+        const elementMetadata =
+          it.element_metadata && typeof it.element_metadata === "object"
+            ? (it.element_metadata as Record<string, unknown>)
+            : undefined
+        const resolvedFilterKey =
+          interactionFilterKey ||
+          resolveInteractionFilterKeySync(scenarioId, elementMetadata)
         const enriched = enrichAuditRow(
           {
             scenario_id: scenarioId,
@@ -161,7 +169,8 @@ export function buildUrlGroupTableRows(
             evidence: Array.isArray(it.evidence) ? it.evidence : [],
             recommendation: String(it.recommendation || ""),
             source_url: url,
-            interaction_filter_key: interactionFilterKey ?? undefined,
+            interaction_filter_key: resolvedFilterKey ?? undefined,
+            element_metadata: elementMetadata,
           },
           url,
           goalMetrics,
@@ -187,7 +196,7 @@ export function buildUrlGroupTableRows(
           evidence: Array.isArray(it.evidence) ? it.evidence : [],
           recommendation: String(it.recommendation || ""),
           interactionType: enriched.interactionType,
-          interactionFilterKey: interactionFilterKey,
+          interactionFilterKey: resolvedFilterKey,
           issueTypeLabel: enriched.issueType,
           interaction: enriched.interaction,
           metadata: enriched.metadata,
@@ -353,6 +362,35 @@ export type HealableIssueEntry = {
   }
 }
 
+export function applyInteractionScopeVisibility(
+  rows: AuditTableRow[],
+  interactionScope: readonly string[] | undefined
+): AuditTableRow[] {
+  if (!interactionScope?.length) return rows
+  const allowed = new Set(
+    interactionScope.map((key) => String(key || "").trim()).filter(Boolean)
+  )
+  if (!allowed.size) return rows
+  return rows.filter((row) => {
+    const key = String(row.interactionFilterKey || "").trim()
+    return Boolean(key) && allowed.has(key)
+  })
+}
+
+export function applyAuditRowVisibility(
+  rows: AuditTableRow[],
+  options: {
+    showInfrastructureIssues?: boolean
+    interactionScope?: readonly string[]
+  }
+): AuditTableRow[] {
+  const { showInfrastructureIssues = true, interactionScope } = options
+  return applyInteractionScopeVisibility(
+    applyInfrastructureVisibility(rows, showInfrastructureIssues),
+    interactionScope
+  )
+}
+
 /** Healable rows (FAIL/WARN) after Johari gate, infrastructure toggle, and active row filters. */
 export function healableRowsInFilterScope(
   ug: { url?: string; allCategories?: unknown[] },
@@ -361,12 +399,13 @@ export function healableRowsInFilterScope(
   healRecords: Record<string, AuditHealRecord>,
   goalMetrics: GoalMetricSpec[],
   auditType: string,
-  showInfrastructureIssues = true
+  showInfrastructureIssues = true,
+  interactionScope?: readonly string[]
 ): AuditTableRow[] {
   const url = String(ug?.url || "")
-  const allRows = applyInfrastructureVisibility(
+  const allRows = applyAuditRowVisibility(
     buildUrlGroupTableRows(ug, johariFilter, goalMetrics, auditType),
-    showInfrastructureIssues
+    { showInfrastructureIssues, interactionScope }
   )
   const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
   return filteredRows.filter((row) => isHealableAuditStatus(row.status))
@@ -380,7 +419,8 @@ export function collectHealableIssueEntries(
   healRecords: Record<string, AuditHealRecord>,
   goalMetrics: GoalMetricSpec[],
   auditType: string,
-  showInfrastructureIssues = true
+  showInfrastructureIssues = true,
+  interactionScope?: readonly string[]
 ): ReadonlyArray<HealableIssueEntry> {
   const entries: HealableIssueEntry[] = []
 
@@ -394,7 +434,8 @@ export function collectHealableIssueEntries(
       healRecords,
       goalMetrics,
       auditType,
-      showInfrastructureIssues
+      showInfrastructureIssues,
+      interactionScope
     ).forEach((row) => {
       entries.push({
         url,

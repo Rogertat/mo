@@ -178,6 +178,53 @@ describe("audit-heal-scenario-registry", () => {
     ).toBe(false)
   })
 
+  it("matches infrastructure RSID rows to any pageload metric including Click metrics", () => {
+    const ctaPageloadMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Click-Through Rate (CTR)",
+      metricId: 27,
+      metricName: "Internal Campaign Click",
+      eventName: "internalcampaignClick",
+      dimensions: [
+        { name: "Internal Campaign CTA Text", datalayerPaths: ["internalCampaign.ctatext"] },
+      ],
+      eventPaths: [],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const row = { scenario_id: "rsid_detection", category: "Library validation" }
+    expect(healRowMatchesMetricSpec(ctaPageloadMetric, row)).toBe(true)
+    expect(findMatchingGoalMetricForHeal([ctaPageloadMetric], row)?.metricId).toBe(27)
+  })
+
+  it("does not match error page rows to Click internalCampaign pageload metrics", () => {
+    const ctaPageloadMetric: GoalMetricSpec = {
+      goalName: "Goal",
+      kpiCategoryName: "Traffic and Engagement",
+      kpiName: "Click-Through Rate (CTR)",
+      metricId: 27,
+      metricName: "Internal Campaign Click",
+      eventName: "internalcampaignClick",
+      dimensions: [
+        { name: "Internal Campaign CTA Text", datalayerPaths: ["internalCampaign.ctatext"] },
+      ],
+      eventPaths: [],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const row = { scenario_id: "page404_error_tagging", category: "Error Detection" }
+    expect(healRowMatchesMetricSpec(ctaPageloadMetric, row)).toBe(false)
+    expect(findMatchingGoalMetricForHeal([ctaPageloadMetric], row)).toBeNull()
+  })
+
+  it("maps search and hover scenario ids to issue types", () => {
+    expect(scenarioToIssueTypes("internal_search_tracking")).toEqual(["Internal search"])
+    expect(scenarioToIssueTypes("gtm_hover_tracking")).toEqual(["Hover"])
+  })
+
   it("selects one pageload metric for infrastructure beacon heal rows", () => {
     const formLoadMetric: GoalMetricSpec = {
       goalName: "Goal",

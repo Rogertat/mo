@@ -165,6 +165,8 @@ def derive_interaction_type(row: Dict[str, Any]) -> str:
         return "Search"
     if "video" in category:
         return "Video"
+    if "hover" in category:
+        return "Hover"
     if "interaction" in category or "cta" in category or "button" in category:
         return "Click"
 

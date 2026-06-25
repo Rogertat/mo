@@ -12,7 +12,6 @@ import {
 import { Button } from "@/components/ui/button"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { Label } from "@/components/ui/label"
-import { Checkbox } from "@/components/ui/checkbox"
 import { FileSearch, Clock, Upload } from "lucide-react"
 import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
 import { InteractionScopePicker } from "@/components/interaction-scope-picker"
@@ -22,6 +21,10 @@ import {
   estimateAuditDuration,
   summarizeInteractionScopeLabels,
 } from "@/lib/audit-cost-estimate"
+import {
+  buildAuditValidationSummary,
+  resolveShowInfrastructureIssues,
+} from "@/lib/audit-validation-scope"
 import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
 
 export type AuditDepthConfirmPayload = {
@@ -43,6 +46,8 @@ interface AuditDepthDialogProps {
   readonly initialInteractionScope?: string[]
   /** When platform and/or interactions were chosen earlier (e.g. diagnostic dashboard), skip ahead. */
   readonly startStep?: 1 | 2 | 3 | 4 | 5
+  /** When true, the final Review / Validation plan step is omitted. */
+  readonly skipReviewStep?: boolean
   readonly baseUrl?: string
   readonly allowAnyDomain?: boolean
   readonly maxManualUrls?: number
@@ -73,6 +78,7 @@ export function AuditDepthDialog({
   allowedAuditTypes,
   initialInteractionScope,
   startStep = 1,
+  skipReviewStep = false,
   baseUrl = "",
   allowAnyDomain = false,
   maxManualUrls = 100,
@@ -87,9 +93,14 @@ export function AuditDepthDialog({
   const [manualUrlError, setManualUrlError] = useState("")
 
   const isManualEntry = selectedDepth === "manual_entry"
-  const totalSteps = isManualEntry ? 5 : 4
-  const stepLabels = isManualEntry ? STEP_LABELS_MANUAL : STEP_LABELS_STANDARD
-  const isReviewStep = isManualEntry ? step === 5 : step === 4
+  const fullStepCount = isManualEntry ? 5 : 4
+  const totalSteps = skipReviewStep ? fullStepCount - 1 : fullStepCount
+  const stepLabels = (isManualEntry ? STEP_LABELS_MANUAL : STEP_LABELS_STANDARD).slice(
+    0,
+    totalSteps
+  )
+  const isReviewStep =
+    !skipReviewStep && (isManualEntry ? step === 5 : step === 4)
   const isUrlStep = isManualEntry && step === 4
 
   const resolvedAllowedAuditTypes = useMemo(
@@ -186,7 +197,10 @@ export function AuditDepthDialog({
       depth: selectedDepth,
       auditType,
       interactionScope,
-      showInfrastructureIssues,
+      showInfrastructureIssues: resolveShowInfrastructureIssues(
+        interactionScope,
+        showInfrastructureIssues
+      ),
       urls,
     })
     onClose()
@@ -197,6 +211,17 @@ export function AuditDepthDialog({
   const scopeSummary = useMemo(
     () => summarizeInteractionScopeLabels(interactionScope, getActiveFilterKeysSync()),
     [interactionScope]
+  )
+  const validationSummary = useMemo(
+    () =>
+      buildAuditValidationSummary(
+        auditType,
+        interactionScope,
+        DEPTH_LABELS[selectedDepth] ?? selectedDepth,
+        getActiveFilterKeysSync(),
+        showInfrastructureIssues
+      ),
+    [auditType, interactionScope, selectedDepth, showInfrastructureIssues]
   )
 
   const platformLabel =
@@ -267,6 +292,9 @@ export function AuditDepthDialog({
             <InteractionScopePicker
               value={interactionScope}
               onChange={setInteractionScope}
+              auditType={auditType}
+              showInfrastructureIssues={showInfrastructureIssues}
+              onShowInfrastructureIssuesChange={setShowInfrastructureIssues}
             />
           )}
 
@@ -328,16 +356,47 @@ export function AuditDepthDialog({
 
           {isReviewStep && (
             <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
+              <p className="text-xs font-medium text-gray-700 uppercase tracking-wide">
+                Validation plan
+              </p>
               <div>
-                <span className="font-medium text-gray-900">Platform:</span> {platformLabel}
+                <span className="font-medium text-gray-900">Platform:</span>{" "}
+                {validationSummary.platformLabel}
+                <p className="text-xs text-gray-600 mt-0.5">
+                  Validates tracking for the selected platform on every page.
+                </p>
               </div>
               <div>
                 <span className="font-medium text-gray-900">Interactions:</span> {scopeSummary}
+                <ul className="mt-1.5 space-y-1 text-xs text-gray-600 list-disc pl-4">
+                  {validationSummary.interactionLabels.map((label) => (
+                    <li key={label}>
+                      <span className="font-medium text-gray-800">{label}</span> — interaction
+                      checks on each page at the selected depth
+                    </li>
+                  ))}
+                </ul>
               </div>
               <div>
                 <span className="font-medium text-gray-900">Depth:</span>{" "}
-                {DEPTH_LABELS[selectedDepth] ?? selectedDepth}
+                {validationSummary.depthLabel}
+                <p className="text-xs text-gray-600 mt-0.5">
+                  The same platform and interaction validations repeat for each crawled URL.
+                </p>
               </div>
+              {validationSummary.includesPageLoad ? (
+                <div className="rounded-md border border-blue-200 bg-blue-50 p-2 text-xs text-blue-900">
+                  <span className="font-medium">Page Load / infrastructure:</span>{" "}
+                  {validationSummary.showPageLoadInfrastructure
+                    ? "Platform infrastructure checks will run and appear in results."
+                    : "Page Load checks will run but infrastructure rows will be hidden in results."}
+                </div>
+              ) : (
+                <div className="rounded-md border border-gray-200 bg-white p-2 text-xs text-gray-600">
+                  Page Load / infrastructure checks are <strong>not</strong> included. Select{" "}
+                  <strong>Page Load</strong> on the Interactions step to add them.
+                </div>
+              )}
               {selectedDepth !== "manual_entry" ? (
                 <>
                   <div>
@@ -354,13 +413,6 @@ export function AuditDepthDialog({
                   {manualUrls.filter((u) => u.trim()).length !== 1 ? "s" : ""} selected
                 </div>
               )}
-              <label className="flex items-center gap-2 pt-1">
-                <Checkbox
-                  checked={showInfrastructureIssues}
-                  onCheckedChange={(checked) => setShowInfrastructureIssues(checked === true)}
-                />
-                <span>Show infrastructure / Page Load issues in results</span>
-              </label>
             </div>
           )}
         </div>

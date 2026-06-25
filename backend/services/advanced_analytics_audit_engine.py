@@ -24,8 +24,11 @@ from services.audit_interaction_scope import (
     full_cta_tracking_enabled,
     infrastructure_enabled,
     interaction_probes_enabled,
+    internal_search_enabled,
     scope_includes_key,
     scroll_depth_enabled,
+    should_emit_click_tracking_scenario,
+    should_emit_scroll_tracking_scenario,
 )
 from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
 from services.adobe_analytics_beacon import (
@@ -881,6 +884,7 @@ class AdvancedAnalyticsAuditEngine:
         # Persist base URL so CTA flows can apply "first page only" behavior.
         self.base_url = base_url or url
         self._reset_audit_data_layer_pushes()
+        audit_logger.set_current_url(url)
         mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
         audit_logger.info(f"Starting {mode_label} audit for {url}")
         
@@ -911,9 +915,21 @@ class AdvancedAnalyticsAuditEngine:
                 self.gtm_console_issues = []
                 await self._collect_ga4_hits_only(url)
                 await self._merge_data_layer_pushes_from_page()
+                self._log_page_load_step(
+                    audit_logger,
+                    url,
+                    success=True,
+                    final_url=getattr(self.page, "url", None) if self.page else url,
+                )
                 # Snapshot initial navigation hits only — scroll analysis reloads the page
                 # and would otherwise produce a second page_view on the same URL.
                 self._page_load_ga4_hits = list(self.ga4_hits)
+                self._log_beacon_capture_step(
+                    audit_logger,
+                    url,
+                    ga4_hits=self._page_load_ga4_hits,
+                    beacon_urls=[h.get("url") for h in self._page_load_ga4_hits if isinstance(h, dict) and h.get("url")],
+                )
                 scope_runner = getattr(self, "interaction_scope_runner", None)
                 run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
                 # Validate GTM presence/runtime immediately after initial page load.
@@ -979,6 +995,24 @@ class AdvancedAnalyticsAuditEngine:
                 if probe_scenarios:
                     scenario_results.extend(probe_scenarios)
 
+                search_scenarios = (
+                    await self._run_internal_search_probe(url)
+                    if internal_search_enabled(scope_runner, audit_logger)
+                    else []
+                )
+                if search_scenarios:
+                    scenario_results.extend(search_scenarios)
+
+                self._log_interaction_detection_step(
+                    audit_logger,
+                    url,
+                    form_results={"forms_found": len([s for s in form_scenarios if s])} if form_scenarios else None,
+                    cta_results={"total_interactions": len(cta_scenarios)} if cta_scenarios else None,
+                    probe_scenarios=probe_scenarios,
+                    scroll_results=scroll_results,
+                    search_scenarios=search_scenarios,
+                )
+
                 # Check for cancellation after scroll depth analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
                     audit_logger.info("Audit cancelled after scroll depth analysis")
@@ -1024,6 +1058,9 @@ class AdvancedAnalyticsAuditEngine:
                             "source_url": effective_base_url,
                         }
                     )
+                from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+
+                scenario_results = apply_interaction_filter_keys(scenario_results)
                 scenario_results = filter_out_of_scope_interaction_scenarios(
                     scenario_results,
                     scope_runner,
@@ -1088,6 +1125,17 @@ class AdvancedAnalyticsAuditEngine:
                         recommendations.append(rec)
 
                 await self._merge_data_layer_pushes_from_page()
+                self._log_data_layer_capture_step(audit_logger, url)
+                self._log_validation_step(
+                    audit_logger,
+                    url,
+                    health_score=health_score,
+                    total_scenarios=total_scenarios,
+                    passed_scenarios=passed_scenarios,
+                    failed_scenarios=failed_scenarios,
+                    warning_scenarios=warning_scenarios,
+                    overall_status=overall_status,
+                )
                 self._log_data_layer_details_for_scenarios(audit_logger, scenario_results)
 
                 return {
@@ -1138,6 +1186,16 @@ class AdvancedAnalyticsAuditEngine:
                     detection_results["challenge_retry_initial_detected"] = True
                     detection_results["challenge_retry_final_detected"] = True
                 await self._merge_data_layer_pushes_from_page()
+
+            self._log_page_load_step(
+                audit_logger,
+                url,
+                success=not detection_results.get("challenge_detected", False),
+                reason=detection_results.get("challenge_reason"),
+                final_url=detection_results.get("final_url"),
+                page_title=detection_results.get("page_title"),
+                challenge_detected=bool(detection_results.get("challenge_detected")),
+            )
 
             # Check for cancellation after Adobe Analytics detection
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1197,6 +1255,22 @@ class AdvancedAnalyticsAuditEngine:
                 if interaction_probes_enabled(scope_runner, audit_logger)
                 else []
             )
+
+            search_scenarios = (
+                await self._run_internal_search_probe(url)
+                if internal_search_enabled(scope_runner, audit_logger)
+                else []
+            )
+
+            self._log_interaction_detection_step(
+                audit_logger,
+                url,
+                cta_results=cta_results,
+                form_results=form_results,
+                probe_scenarios=probe_scenarios,
+                scroll_results=scroll_results,
+                search_scenarios=search_scenarios,
+            )
             
             # Check for cancellation after scroll depth analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1226,6 +1300,13 @@ class AdvancedAnalyticsAuditEngine:
 
             # Merge late runtime evidence (captured during CTA/form/scroll) before scoring.
             detection_results = await self._reconcile_late_detection_signals(detection_results)
+            self._log_beacon_capture_step(
+                audit_logger,
+                url,
+                beacon_urls=detection_results.get("beacon_urls") or [],
+                success=bool(detection_results.get("adobe_analytics_beacons")),
+                reason=self._beacon_capture_failure_reason(detection_results),
+            )
             
             # Generate scenario results based on detection and CTA results
             scope_runner = getattr(self, "interaction_scope_runner", None)
@@ -1235,6 +1316,8 @@ class AdvancedAnalyticsAuditEngine:
                 scenario_results = filter_out_infrastructure_scenarios(scenario_results)
             if probe_scenarios:
                 scenario_results.extend(probe_scenarios)
+            if search_scenarios:
+                scenario_results.extend(search_scenarios)
 
             # ------------------------------------------------------------------
             # GA4 / GTM scenarios (based on captured GA4 hits)
@@ -1293,6 +1376,9 @@ class AdvancedAnalyticsAuditEngine:
                     }
                 )
 
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+
+            scenario_results = apply_interaction_filter_keys(scenario_results)
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,
@@ -1431,6 +1517,17 @@ class AdvancedAnalyticsAuditEngine:
             audit_logger.info(f"Adobe Analytics audit completed: {health_score}% health score, {overall_status} status")
 
             await self._merge_data_layer_pushes_from_page()
+            self._log_data_layer_capture_step(audit_logger, url)
+            self._log_validation_step(
+                audit_logger,
+                url,
+                health_score=health_score,
+                total_scenarios=total_scenarios,
+                passed_scenarios=passed_scenarios,
+                failed_scenarios=failed_scenarios,
+                warning_scenarios=warning_scenarios,
+                overall_status=overall_status,
+            )
             self._log_data_layer_details_for_scenarios(audit_logger, scenario_results)
             
             return {
@@ -1450,6 +1547,15 @@ class AdvancedAnalyticsAuditEngine:
             
         except Exception as e:
             mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
+            from services.audit_step_tracker import STEP_VALIDATION
+
+            failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+            audit_logger.log_flow_failure(
+                failing_step,
+                reason=f"{mode_label} audit failed: {str(e)}",
+                evidence={"exception_type": type(e).__name__},
+                url=url,
+            )
             audit_logger.error(f"{mode_label} audit failed: {str(e)}")
             raise
         finally:
@@ -1528,6 +1634,37 @@ class AdvancedAnalyticsAuditEngine:
             self._audit_data_layer_pushes,
             goals,
         )
+
+    def _log_page_load_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_page_load_step
+        log_page_load_step(audit_logger, url, **kwargs)
+
+    def _log_beacon_capture_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_beacon_capture_step
+        log_beacon_capture_step(audit_logger, url, **kwargs)
+
+    @staticmethod
+    def _beacon_capture_failure_reason(detection_results: Dict[str, Any]) -> Optional[str]:
+        if detection_results.get("adobe_analytics_beacons"):
+            return None
+        if detection_results.get("adobe_launch"):
+            return (
+                "No Adobe Analytics or Web SDK beacons observed "
+                "(Adobe Launch container detected — verify pageload rules send AA or Web SDK hits)"
+            )
+        return "No Adobe Analytics or Web SDK beacons observed"
+
+    def _log_interaction_detection_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_interaction_detection_step
+        log_interaction_detection_step(audit_logger, url, **kwargs)
+
+    def _log_data_layer_capture_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_data_layer_capture_step
+        log_data_layer_capture_step(audit_logger, url, self._audit_data_layer_pushes, **kwargs)
+
+    def _log_validation_step(self, audit_logger, url, **kwargs):
+        from services.audit_step_tracker import log_validation_step
+        log_validation_step(audit_logger, url, **kwargs)
 
     async def _collect_ga4_hits_only(self, url: str) -> None:
         """Navigate and capture GA4 /g/collect hits (GTM audit mode)."""
@@ -5101,17 +5238,21 @@ class AdvancedAnalyticsAuditEngine:
                 "recommendation": "Button click tracking is working properly" if success_rate >= 70 else "Implement button click tracking properly"
             })
         else:
-            scenarios.append({
-                "scenario_id": "button_click_tracking",
-                "scenario_title": "Button Click Tracking",
-                "status": "WARN",
-                "evidence": ["CTA tracking analysis returned no results (engine did not run or failed silently)"],
-                "details": "CTA tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
-                "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate link/click tracking manually for this page."
-            })
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            if should_emit_click_tracking_scenario(scope_runner):
+                scenarios.append({
+                    "scenario_id": "button_click_tracking",
+                    "scenario_title": "Button Click Tracking",
+                    "status": "WARN",
+                    "evidence": ["CTA tracking analysis returned no results (engine did not run or failed silently)"],
+                    "details": "CTA tracking analysis could not be performed in the automated session; this is not a confirmed tracking failure.",
+                    "recommendation": "Re-run with a stable session (consent accepted/authenticated) or validate link/click tracking manually for this page."
+                })
         
         # Scroll Depth Tracking
-        scenarios.append(self._build_scroll_depth_scenario(scroll_results))
+        scope_runner = getattr(self, "interaction_scope_runner", None)
+        if scroll_results or should_emit_scroll_tracking_scenario(scope_runner):
+            scenarios.append(self._build_scroll_depth_scenario(scroll_results))
         
         return scenarios
 
@@ -5383,7 +5524,7 @@ class AdvancedAnalyticsAuditEngine:
         }
     
     async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
-        """Run P3 interaction probes (phone, WhatsApp, dropdown, location, click-to-top)."""
+        """Run P3 interaction probes (phone, WhatsApp, dropdown, location, click-to-top, hover)."""
         try:
             from services.audit_interaction_taxonomy import apply_interaction_filter_keys
             from services.interaction_probes.runner import run_interaction_probes
@@ -5393,11 +5534,33 @@ class AdvancedAnalyticsAuditEngine:
                 self.page,
                 audit_logger=self.audit_logger,
                 scope_runner=scope_runner,
+                audit_type=self.audit_type,
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"Interaction probes failed: {exc}")
             logger.warning("Interaction probes failed for %s: %s", url, exc)
+            return []
+
+    async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:
+        """Run internal site search probe for GTM and Launch audits."""
+        try:
+            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_probes.internal_search_probe import run_internal_search_probe
+
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            ga4_before = len(self.ga4_hits) if self.audit_type == "gtm" else 0
+            scenarios = await run_internal_search_probe(
+                self.page,
+                audit_logger=self.audit_logger,
+                audit_type=self.audit_type or "launch",
+                ga4_hits=self.ga4_hits if self.audit_type == "gtm" else None,
+                ga4_hits_before=ga4_before,
+            )
+            return apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"Internal search probe failed: {exc}")
+            logger.warning("Internal search probe failed for %s: %s", url, exc)
             return []
 
     async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict[str, Any]]:
