@@ -1052,6 +1052,10 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         True,
         description="When false, infrastructure/Page Load rows are hidden in results UI",
     )
+    discovery_mode: str = Field(
+        "off",
+        description="Interaction discovery mode: off | inventory_only | prescriptive",
+    )
 
 class AnalyticsPresenceAuditResponse(BaseModel):
     audit_session_id: str = Field(..., description="Unique audit session identifier")

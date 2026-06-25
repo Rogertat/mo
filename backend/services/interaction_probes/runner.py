@@ -49,11 +49,23 @@ async def run_interaction_probes(
     scope_runner: Optional[InteractionScopeRunner] = None,
     project_config: Optional[Dict[str, Any]] = None,
     audit_type: Optional[str] = None,
+    discovery_mode: str = "off",
+    session=None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
 
     scenarios: List[Dict[str, Any]] = []
+
+    from services.interaction_discovery.discovery_engine import normalize_discovery_mode
+    from services.interaction_discovery.platform_utils import audit_type_to_platform
+
+    try:
+        normalized_mode = normalize_discovery_mode(discovery_mode)
+    except ValueError:
+        normalized_mode = "off"
+    prescriptive_mode = normalized_mode == "prescriptive"
+    platform = audit_type_to_platform(audit_type or "launch")
 
     run_phone = _should_run_phone_probe(scope_runner)
     run_whatsapp = _should_run_whatsapp_probe(scope_runner)
@@ -71,6 +83,9 @@ async def run_interaction_probes(
                     project_config=project_config,
                     run_phone=run_phone,
                     run_whatsapp=run_whatsapp,
+                    prescriptive_mode=prescriptive_mode,
+                    platform=platform,
+                    session=session,
                 )
             )
         except Exception as exc:

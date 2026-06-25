@@ -324,6 +324,7 @@ class AepWebSdkAuditEngine:
         audit_logger.set_current_url(url)
 
         audit_logger.info(f"Starting AEP Web SDK audit for {url}")
+        discovered_interactions: List[Dict[str, Any]] = []
 
         try:
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -378,6 +379,12 @@ class AepWebSdkAuditEngine:
                 audit_logger.info("Audit cancelled after AEP detection")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
+
+            from services.interaction_discovery.engine_hooks import run_interaction_discovery_for_engine
+
+            discovered_interactions = await run_interaction_discovery_for_engine(
+                self, url, audit_logger
+            )
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             from services.audit_interaction_scope import (
@@ -526,6 +533,8 @@ class AepWebSdkAuditEngine:
                 "landed_url_after_detection": landed_url_after_detection,
                 "requested_url_matched_landed_url": requested_url_matched_landed_url,
             }
+            if discovered_interactions:
+                technical_details["discovered_interactions"] = discovered_interactions
             # Store per-URL scroll depth metrics so exports can show different values per page
             if scroll_results:
                 technical_details["scroll_depth_analysis"] = {
@@ -579,6 +588,7 @@ class AepWebSdkAuditEngine:
                 "evidence_summary": evidence_summary,
                 "technical_details": technical_details,
                 "recommendations": recommendations,
+                "discovered_interactions": discovered_interactions,
             }
 
         except Exception as e:
@@ -1328,6 +1338,7 @@ class AepWebSdkAuditEngine:
                 audit_logger=self.audit_logger,
                 scope_runner=scope_runner,
                 audit_type="aep_websdk",
+                discovery_mode=getattr(self, "discovery_mode", "off") or "off",
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:

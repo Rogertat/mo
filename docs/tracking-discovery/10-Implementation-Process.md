@@ -89,16 +89,23 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 ## 4. Phase 2 — Discovery inventory
 
 **Duration:** 1–2 weeks  
-**Owner:** Backend
+**Owner:** Backend  
+**Status:** **Implemented (2026-06-25)** — prescriptive comparator deferred to Phase 3  
+**Status:** **Implemented (2026-06-25)** — prescriptive comparator deferred to Phase 3
 
 ### Deliverables
 
-| Item | Path |
-|------|------|
-| Discovery package | `interaction_discovery/` |
-| HTML fixtures | `tests/fixtures/discovery/` |
-| API | `GET …/discovered-interactions` |
-| Wire | `comprehensive_audit_service.py` |
+| Item | Path | Status |
+|------|------|--------|
+| Discovery package | `services/interaction_discovery/` | Done |
+| Collectors | `collectors/link`, `button`, `form`, `search` | Done |
+| Classifier | `classifier.py` | Done |
+| Engine hooks | `engine_hooks.py` | Done |
+| Audit wire | `comprehensive_audit_service.py`, audit engines | Done |
+| API | `GET /api/audit/{session}/discovered-interactions` | Done |
+| `discovery_mode` on audit run | `schemas.py`, `base_routes.py` | Done |
+| Tests | `test_interaction_discovery.py` | Done |
+| HTML fixture | `tests/fixtures/discovery/phone_link.html` | Done |
 
 ### Tasks
 
@@ -111,9 +118,9 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 
 ### Exit criteria
 
-- [ ] Audit with `inventory_only` populates discovered list
-- [ ] `tel:` → `click_phone`, generic button → `null`
-- [ ] Legacy PASS/FAIL unchanged (no comparator yet)
+- [x] Audit with `inventory_only` populates discovered list (in `technical_details`)
+- [x] `tel:` → `click_phone`, generic button → `null` (unit tests)
+- [x] Legacy PASS/FAIL unchanged when `discovery_mode: off` (default)
 
 ### QA
 
@@ -125,7 +132,8 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 ## 5. Phase 3 — Prescriptive audit (MVP)
 
 **Duration:** 2 weeks  
-**Owner:** Backend + frontend
+**Owner:** Backend + frontend  
+**Status:** **Backend implemented (2026-06-25)** — phone/WhatsApp probes + comparator; UI gap badges deferred to Phase 5
 
 ### MVP vertical slice
 
@@ -133,12 +141,15 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 
 ### Deliverables
 
-| Item | Path |
-|------|------|
-| Comparator | `tracking_contract_comparator.py` |
-| Probe extension | `phone_whatsapp_probe.py` |
-| Scenario fields | `expected_contract`, `gap_code` |
-| UI | gap_code badge, contract JSON in row detail |
+| Item | Path | Status |
+|------|------|--------|
+| Comparator | `tracking_contract_comparator.py` | Done |
+| Probe extension | `phone_whatsapp_probe.py` | Done |
+| Beacon + DL capture | `beacon_capture.capture_tracking_during()` | Done |
+| Scenario fields | `expected_contract`, `gap_code`, `observed_contract` | Done |
+| Engine wire | `discovery_mode: prescriptive` → probes | Done |
+| Tests | `test_tracking_contract_comparator.py` | Done |
+| UI | gap_code badge, contract JSON in row detail | Phase 5 |
 
 ### Tasks
 
@@ -150,9 +161,10 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 
 ### Exit criteria
 
-- [ ] FAIL rows include `expected_contract` and `gap_code: missing_tracking`
-- [ ] False PASS eliminated for wrong beacon type on MVP probes
+- [x] FAIL rows include `expected_contract` and `gap_code: missing_tracking` (phone/WhatsApp probes)
+- [x] False PASS eliminated for wrong beacon type on MVP probes
 - [ ] `discovery_mode: prescriptive` documented in capabilities API
+- [ ] Frontend gap_code display (Phase 5)
 
 ### QA test cases
 

@@ -4169,6 +4169,14 @@ async def run_analytics_presence_audit(
         if KEY_PAGE_LOAD not in interaction_scope:
             show_infrastructure_issues = False
 
+    discovery_mode = str(getattr(request, "discovery_mode", "off") or "off").strip().lower()
+    try:
+        from services.interaction_discovery.discovery_engine import normalize_discovery_mode
+
+        discovery_mode = normalize_discovery_mode(discovery_mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
     try:
         logger.info("=" * 60)
         # Generate session ID immediately
@@ -4201,6 +4209,7 @@ async def run_analytics_presence_audit(
             "audit_depth_requested": getattr(request, "audit_depth", "single") or "single",
             "interaction_scope": interaction_scope,
             "show_infrastructure_issues": show_infrastructure_issues,
+            "discovery_mode": discovery_mode,
         }
 
         # Create audit record immediately in database
@@ -4269,6 +4278,58 @@ async def run_analytics_presence_audit(
     except Exception as e:
         logger.error(f"Audit failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+
+
+@router.get(
+    "/api/audit/{audit_session_id}/discovered-interactions",
+    response_model=Dict[str, Any],
+    tags=["AnalyticsPresenceAudit"],
+)
+def read_discovered_interactions(
+    audit_session_id: str,
+    url: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return interaction discovery inventory stored on the audit technical_details."""
+    from sqlmodel import select
+
+    from models import AnalyticsPresenceAuditDB
+
+    _ = current_user
+    audit = db.exec(
+        select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+        )
+    ).first()
+    if audit is None:
+        raise HTTPException(status_code=404, detail=f"Audit session {audit_session_id} not found")
+
+    technical_details = audit.technical_details if isinstance(audit.technical_details, dict) else {}
+    items = list(technical_details.get("discovered_interactions") or [])
+
+    if url:
+        normalized = url.strip().rstrip("/")
+        filtered = []
+        for item in items:
+            item_url = str(item.get("page_url") or "").strip().rstrip("/")
+            if item_url == normalized:
+                filtered.append(item)
+        items = filtered
+
+    from services.interaction_discovery.discovery_engine import summarize_discoveries
+
+    summary = technical_details.get("discovered_summary")
+    if not isinstance(summary, dict):
+        summary = summarize_discoveries(items)
+
+    return {
+        "audit_session_id": audit_session_id,
+        "discovery_mode": technical_details.get("discovery_mode", "off"),
+        "items": items,
+        "summary": summary,
+    }
+
 
 def _run_audit_in_thread(
     request: AnalyticsPresenceAuditRequest,
@@ -4356,6 +4417,7 @@ async def run_audit_background(
             audit_type=audit_type_val,
             interaction_scope=interaction_scope,
             show_infrastructure_issues=show_infrastructure_issues,
+            discovery_mode=getattr(request, "discovery_mode", "off") or "off",
         )
 
         logger.info(f"Background audit completed successfully for session: {audit_session_id}")

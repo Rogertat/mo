@@ -887,6 +887,7 @@ class AdvancedAnalyticsAuditEngine:
         audit_logger.set_current_url(url)
         mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
         audit_logger.info(f"Starting {mode_label} audit for {url}")
+        discovered_interactions: List[Dict[str, Any]] = []
         
         try:
             # Check for cancellation before starting
@@ -930,6 +931,7 @@ class AdvancedAnalyticsAuditEngine:
                     ga4_hits=self._page_load_ga4_hits,
                     beacon_urls=[h.get("url") for h in self._page_load_ga4_hits if isinstance(h, dict) and h.get("url")],
                 )
+                discovered_interactions = await self._run_interaction_discovery(url, audit_logger)
                 scope_runner = getattr(self, "interaction_scope_runner", None)
                 run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
                 # Validate GTM presence/runtime immediately after initial page load.
@@ -1086,6 +1088,8 @@ class AdvancedAnalyticsAuditEngine:
                     "category_breakdown": category_scores,
                     "audit_type": "gtm",
                 }
+                if discovered_interactions:
+                    technical_details["discovered_interactions"] = discovered_interactions
                 if scroll_results:
                     technical_details["scroll_depth_analysis"] = {
                         "result": scroll_results.get('result'),
@@ -1151,6 +1155,7 @@ class AdvancedAnalyticsAuditEngine:
                     "recommendations": recommendations,
                     "technical_details": technical_details,
                     "scenario_results": scenario_results,
+                    "discovered_interactions": discovered_interactions,
                 }
 
             # Run Adobe Analytics detection
@@ -1202,6 +1207,8 @@ class AdvancedAnalyticsAuditEngine:
                 audit_logger.info("Audit cancelled after Adobe Analytics detection")
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
+
+            discovered_interactions = await self._run_interaction_discovery(url, audit_logger)
             
             # Run CTA tracking analysis
             scope_runner = getattr(self, "interaction_scope_runner", None)
@@ -1442,6 +1449,8 @@ class AdvancedAnalyticsAuditEngine:
             
             # Generate technical details
             technical_details = self._generate_technical_details(detection_results)
+            if discovered_interactions:
+                technical_details["discovered_interactions"] = discovered_interactions
             
             # Add PRD-based category breakdown to technical details
             technical_details['category_breakdown'] = category_scores
@@ -1542,7 +1551,8 @@ class AdvancedAnalyticsAuditEngine:
                 "evidence_summary": evidence_summary,
                 "recommendations": recommendations,
                 "technical_details": technical_details,
-                "scenario_results": scenario_results
+                "scenario_results": scenario_results,
+                "discovered_interactions": discovered_interactions,
             }
             
         except Exception as e:
@@ -1560,6 +1570,15 @@ class AdvancedAnalyticsAuditEngine:
             raise
         finally:
             await self._cleanup()
+    
+    async def _run_interaction_discovery(self, url: str, audit_logger: AuditLogger) -> List[Dict[str, Any]]:
+        try:
+            from services.interaction_discovery.engine_hooks import run_interaction_discovery_for_engine
+
+            return await run_interaction_discovery_for_engine(self, url, audit_logger)
+        except Exception as exc:
+            audit_logger.warning(f"Interaction discovery failed for {url}: {exc}")
+            return []
     
     async def _initialize_browser(self):
         """Initialize Playwright browser or reuse shared browser"""
@@ -5535,6 +5554,7 @@ class AdvancedAnalyticsAuditEngine:
                 audit_logger=self.audit_logger,
                 scope_runner=scope_runner,
                 audit_type=self.audit_type,
+                discovery_mode=getattr(self, "discovery_mode", "off") or "off",
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:

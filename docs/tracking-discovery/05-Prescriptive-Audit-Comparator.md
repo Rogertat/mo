@@ -215,13 +215,13 @@ Pass contract per button interaction; comparator after click window.
 
 ## 12. Implementation checklist
 
-- [ ] `ObservedTracking` model
-- [ ] `compare()` with gap_code catalog
-- [ ] Beacon + DL parsers
-- [ ] Extend `build_probe_scenario()` or wrapper
-- [ ] Persist `expected_contract`, `gap_code` on scenarios
+- [x] `ObservedTracking` model
+- [x] `compare()` with gap_code catalog
+- [x] Beacon + DL parsers
+- [x] Extend phone/WhatsApp probe wrapper
+- [x] Persist `expected_contract`, `gap_code` on scenarios
 - [ ] Frontend gap_code display
-- [ ] Integration tests with fixture beacons
+- [x] Unit tests with fixture beacons
 
 ---
 
