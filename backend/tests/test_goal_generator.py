@@ -1,0 +1,74 @@
+"""Tests for blueprint-generated Define Goals from tracking contracts."""
+
+from services.adobe_heal_metrics import heal_row_matches_metric, list_metric_specs_from_goals
+from services.adobe_heal_plan import validate_heal_deploy_project_data
+from services.goal_generator import (
+    SOURCE_BLUEPRINT_GENERATED,
+    dedupe_contracts,
+    generate_from_contract_dicts,
+    generate_goal_tree_from_contracts,
+)
+from services.tracking_blueprint_defaults import default_tracking_blueprint_rows
+from services.tracking_blueprint_models import TrackingBlueprint
+from services.tracking_contract_generator import generate_contract_from_blueprint
+
+
+class _Row:
+    def __init__(self, data: dict):
+        for key, value in data.items():
+            setattr(self, key, value)
+
+
+def _phone_contract():
+    rows = {row["interaction_filter_key"]: row for row in default_tracking_blueprint_rows()}
+    blueprint = TrackingBlueprint.from_row(_Row(rows["click_phone"]))
+    return generate_contract_from_blueprint(
+        blueprint,
+        {"text": "Call Us", "href": "tel:+18005551212"},
+        discovery_id="discovery-phone-1",
+    )
+
+
+def test_generate_metric_from_phone_contract():
+    contract = _phone_contract()
+    result = generate_from_contract_dicts([contract.to_api_dict()])
+    assert result["metric_count"] == 1
+    metric = result["metrics"][0]
+    assert metric["metric_name"] == "Click to Phone"
+    assert metric["events"][0]["datalayer_event_name"] == "internalcampaignClick"
+    assert metric["events"][0]["event_trigger_type"] == "Click"
+    assert metric["metadata"]["source"] == SOURCE_BLUEPRINT_GENERATED
+    assert metric["metadata"]["interaction_filter_key"] == "click_phone"
+
+
+def test_dedupe_same_subtype_contracts():
+    contract = _phone_contract()
+    deduped = dedupe_contracts([contract, contract, contract])
+    assert len(deduped) == 1
+
+
+def test_generated_goals_match_click_to_phone_row():
+    contract = _phone_contract()
+    goals = generate_goal_tree_from_contracts([contract])
+    specs = list_metric_specs_from_goals(goals)
+    assert len(specs) == 1
+    assert heal_row_matches_metric(
+        specs[0],
+        {
+            "scenario_id": "click_to_phone_tracking",
+            "category": "Button / CTA",
+        },
+    )
+
+
+def test_validate_heal_deploy_accepts_generated_goals():
+    contract = _phone_contract()
+    goals = generate_goal_tree_from_contracts([contract])
+    message = validate_heal_deploy_project_data(
+        {"goals": goals},
+        heal_context={
+            "scenario_ids": ["click_to_phone_tracking"],
+            "requires_tracking_rules": True,
+        },
+    )
+    assert message is None

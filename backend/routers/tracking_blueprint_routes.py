@@ -42,6 +42,11 @@ class ContractPreviewPayload(BaseModel):
     discovery_id: Optional[str] = None
 
 
+class GoalsGeneratePayload(BaseModel):
+    contracts: List[Dict[str, Any]] = Field(default_factory=list)
+    dedupe: bool = True
+
+
 @router.get("/blueprints", response_model=Dict[str, Any])
 def read_tracking_blueprints(
     platform: Optional[str] = Query(default=None),
@@ -126,6 +131,21 @@ def preview_tracking_contract(
             "gtm": contract_to_snippet_safe(contract, "gtm"),
         },
     }
+
+
+@router.post("/goals/generate", response_model=Dict[str, Any])
+def generate_tracking_goals(payload: GoalsGeneratePayload) -> Dict[str, Any]:
+    from services.goal_generator import generate_from_contract_dicts
+
+    if not payload.contracts:
+        raise HTTPException(status_code=422, detail="At least one contract is required")
+    result = generate_from_contract_dicts(payload.contracts, dedupe=payload.dedupe)
+    if result["metric_count"] == 0:
+        raise HTTPException(
+            status_code=422,
+            detail="No valid tracking contracts were provided",
+        )
+    return result
 
 
 def contract_to_snippet_safe(contract, platform: str) -> str:

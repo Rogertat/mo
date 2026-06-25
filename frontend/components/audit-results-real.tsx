@@ -2575,7 +2575,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               deployAllGoals: options?.deployAllGoals === true,
             })
             validationGoalMetrics = resolvedGoals.metrics
-            if (resolvedGoals.industryAutoSelectable) {
+            if (resolvedGoals.industryAutoSelectable || resolvedGoals.blueprintAutoSelectable) {
               goalsAutoSelectable = true
             }
           }

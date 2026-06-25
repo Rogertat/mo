@@ -27,6 +27,11 @@ import {
 import { listHealReadyGoalMetrics } from "@/lib/define-goals-contract"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
+import {
+  extractContractsFromHealRows,
+  generateBlueprintGoalsFromContracts,
+  healRowsHavePrescriptiveContracts,
+} from "@/lib/tracking-contract"
 
 type RelationshipMetric = {
   metric_id: number
@@ -226,6 +231,33 @@ async function loadIndustryGoalMetricSpecs(input: {
   return allMetricSpecs.filter((metric) => allowedMetricIds.has(Number(metric.metricId || 0)))
 }
 
+function mergeGoalMetricSpecs(
+  primary: GoalMetricSpec[],
+  supplemental: GoalMetricSpec[]
+): GoalMetricSpec[] {
+  const mergedById = new Map<number, GoalMetricSpec>()
+  for (const metric of primary) {
+    if (metric.metricId !== 0) mergedById.set(metric.metricId, metric)
+  }
+  for (const metric of supplemental) {
+    if (metric.metricId !== 0 && !mergedById.has(metric.metricId)) {
+      mergedById.set(metric.metricId, metric)
+    }
+  }
+  return Array.from(mergedById.values())
+}
+
+async function loadBlueprintGeneratedGoalMetricSpecs(
+  healRows: HealScenarioRow[]
+): Promise<GoalMetricSpec[]> {
+  const contracts = extractContractsFromHealRows(healRows)
+  if (contracts.length === 0) {
+    return []
+  }
+  const generated = await generateBlueprintGoalsFromContracts(contracts)
+  return generated.metrics
+}
+
 /** Merge saved Define Goals metrics with industry KPI templates when saved goals miss heal rows. */
 export async function resolveGoalMetricsForHealValidation(input: {
   projectId: number
@@ -237,6 +269,8 @@ export async function resolveGoalMetricsForHealValidation(input: {
   metrics: GoalMetricSpec[]
   supplementedFromIndustry: boolean
   industryAutoSelectable: boolean
+  supplementedFromBlueprint: boolean
+  blueprintAutoSelectable: boolean
 }> {
   await ensureHealInteractionMappingsLoaded()
   const healRows =
@@ -249,8 +283,14 @@ export async function resolveGoalMetricsForHealValidation(input: {
       metrics: input.savedMetrics,
       supplementedFromIndustry: false,
       industryAutoSelectable: false,
+      supplementedFromBlueprint: false,
+      blueprintAutoSelectable: false,
     }
   }
+
+  let mergedMetrics = [...input.savedMetrics]
+  let supplementedFromIndustry = false
+  let industryAutoSelectable = false
 
   try {
     const industrySpecs = await loadIndustryGoalMetricSpecs({
@@ -258,34 +298,54 @@ export async function resolveGoalMetricsForHealValidation(input: {
       healRows,
       deployAllGoals,
     })
+    supplementedFromIndustry = industrySpecs.length > 0
+    mergedMetrics = mergeGoalMetricSpecs(input.savedMetrics, industrySpecs)
+    const mergedReady = listHealReadyGoalMetrics(mergedMetrics)
     const industryReady = listHealReadyGoalMetrics(industrySpecs)
-    const mergedById = new Map<number, GoalMetricSpec>()
-    for (const metric of input.savedMetrics) {
-      if (metric.metricId > 0) mergedById.set(metric.metricId, metric)
-    }
-    for (const metric of industrySpecs) {
-      if (metric.metricId > 0 && !mergedById.has(metric.metricId)) {
-        mergedById.set(metric.metricId, metric)
+    industryAutoSelectable =
+      healRowsCoveredByMetrics(mergedReady, healRows, input.scenarioIds) ||
+      healRowsCoveredByMetrics(industryReady, healRows, input.scenarioIds)
+
+    if (healRowsCoveredByMetrics(mergedReady, healRows, input.scenarioIds)) {
+      return {
+        metrics: mergedMetrics,
+        supplementedFromIndustry,
+        industryAutoSelectable,
+        supplementedFromBlueprint: false,
+        blueprintAutoSelectable: false,
       }
     }
-    const merged = Array.from(mergedById.values())
-    const mergedReady = listHealReadyGoalMetrics(merged)
-    const covered = healRowsCoveredByMetrics(mergedReady, healRows, input.scenarioIds)
-    const industryAutoSelectable =
-      covered || healRowsCoveredByMetrics(industryReady, healRows, input.scenarioIds)
-
-    return {
-      metrics: merged,
-      supplementedFromIndustry: industrySpecs.length > 0,
-      industryAutoSelectable,
-    }
   } catch {
-    const industryAutoSelectable = false
-    return {
-      metrics: input.savedMetrics,
-      supplementedFromIndustry: false,
-      industryAutoSelectable,
+    industryAutoSelectable = false
+  }
+
+  let supplementedFromBlueprint = false
+  let blueprintAutoSelectable = false
+
+  if (healRowsHavePrescriptiveContracts(healRows)) {
+    try {
+      const blueprintSpecs = await loadBlueprintGeneratedGoalMetricSpecs(healRows)
+      if (blueprintSpecs.length > 0) {
+        supplementedFromBlueprint = true
+        mergedMetrics = mergeGoalMetricSpecs(mergedMetrics, blueprintSpecs)
+        const blueprintReady = listHealReadyGoalMetrics(blueprintSpecs)
+        blueprintAutoSelectable = healRowsCoveredByMetrics(
+          blueprintReady,
+          healRows,
+          input.scenarioIds
+        )
+      }
+    } catch {
+      blueprintAutoSelectable = false
     }
+  }
+
+  return {
+    metrics: mergedMetrics,
+    supplementedFromIndustry,
+    industryAutoSelectable,
+    supplementedFromBlueprint,
+    blueprintAutoSelectable,
   }
 }
 
@@ -438,6 +498,13 @@ export async function canAutoSelectGoalsForHeal(input: {
   try {
     const healRows =
       input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
+    if (healRowsHavePrescriptiveContracts(healRows)) {
+      const blueprintSpecs = await loadBlueprintGeneratedGoalMetricSpecs(healRows)
+      const blueprintReady = listHealReadyGoalMetrics(blueprintSpecs)
+      if (healRowsCoveredByMetrics(blueprintReady, healRows, input.scenarioIds)) {
+        return true
+      }
+    }
     const industrySpecs = await loadIndustryGoalMetricSpecs({
       projectId: input.projectId,
       healRows,
@@ -481,8 +548,44 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
   })
 
   if (goalDetails.length === 0) {
+    const contracts = extractContractsFromHealRows(healRows)
+    if (contracts.length > 0) {
+      const generated = await generateBlueprintGoalsFromContracts(contracts)
+      if (generated.goals.length > 0) {
+        const project = await ProjectsApi.getProjectById(input.projectId)
+        const saveResult = await saveProjectCompleteDetailsAction(input.projectId, {
+          project_title: project.title || project.project_name || `Project ${input.projectId}`,
+          goals: generated.goals,
+        })
+        if (!saveResult.success) {
+          throw new Error(
+            saveResult.message || "Failed to save blueprint-generated goals for Auto Heal."
+          )
+        }
+
+        projectData = { goals: generated.goals }
+        const scopedBootstrapped = scopeProjectGoalsForHeal(projectData, {
+          deployAllGoals: input.deployAllGoals,
+          scenarioIds: input.scenarioIds,
+          rows: healRows,
+        })
+
+        if (
+          countMetricsInGoalsTree(
+            Array.isArray(scopedBootstrapped.goals) ? scopedBootstrapped.goals : []
+          ) === 0
+        ) {
+          throw new Error(
+            "Blueprint-generated goals did not include deployable metrics for the selected audit scenarios."
+          )
+        }
+
+        return scopedBootstrapped
+      }
+    }
+
     throw new Error(
-      "No deployable KPI metrics match the selected audit scenarios. Map additional KPIs in Define Goals or broaden the heal selection."
+      "No deployable KPI metrics match the selected audit scenarios. Map additional KPIs in Define Goals, run a prescriptive audit, or broaden the heal selection."
     )
   }
 

@@ -180,17 +180,19 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 ## 6. Phase 4 — Goal generator + heal
 
 **Duration:** 2 weeks  
-**Owner:** Full stack
+**Owner:** Full stack  
+**Status:** **Implemented (2026-06-25)** — backend generator + API + heal resolver tier 3; E2E deploy test deferred
 
 ### Deliverables
 
-| Item | Path |
-|------|------|
-| Generator | `goal_generator.py` |
-| Resolver | `audit-heal-goals-resolver.ts` |
-| Validation | `audit-adobe-heal-validation.ts` |
-| Snippets | `tracking-contract.ts` |
-| E2E test | greenfield heal |
+| Item | Path | Status |
+|------|------|--------|
+| Generator | `goal_generator.py` | Done |
+| API | `POST /api/tracking/goals/generate` | Done |
+| Resolver | `audit-heal-goals-resolver.ts` | Done |
+| Technical fix | `tracking-contract.ts` + `audit-interaction-utils.ts` | Done |
+| Validation | Existing `validateAdobeHealPrerequisites` (via `goalsAutoSelectable`) | Done |
+| E2E test | greenfield heal deploy | Deferred |
 
 ### Tasks
 
@@ -202,10 +204,11 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 
 ### Exit criteria
 
-- [ ] Greenfield tel link: Auto Heal succeeds without industry KPI
-- [ ] Launch rule deploys with correct `beacon_type: link`
-- [ ] Technical fix shows exact push JSON
-- [ ] Saved goals still take priority
+- [x] Greenfield tel link: Auto Heal can bootstrap goals from `expected_contract` (no industry KPI)
+- [x] Generated goals pass `validate_heal_deploy_project_data`
+- [x] Technical fix uses exact `expected_datalayer_push` JSON when present
+- [x] Saved goals still take priority (tier 1 unchanged)
+- [ ] Launch rule deploy E2E on live property
 
 ### QA
 

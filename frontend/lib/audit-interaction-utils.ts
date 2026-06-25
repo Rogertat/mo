@@ -10,6 +10,7 @@ import {
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
 import { getFilterKeyLabelSync, resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
+import { contractToTechnicalFix, readExpectedContract } from "@/lib/tracking-contract"
 
 export type GoalMetricSpec = {
   goalName: string
@@ -38,6 +39,8 @@ export type AuditRowContext = {
   source_url?: string
   interaction_filter_key?: string | null
   element_metadata?: Record<string, unknown> | null
+  expected_contract?: Record<string, unknown> | null
+  prescriptive_mode?: boolean
 }
 
 export type EnrichedAuditRow = {
@@ -816,23 +819,29 @@ export function enrichAuditRow(
   let technicalFix = ""
   let technicalFixAvailable = false
   if (shouldShowTechnicalFix(row.status)) {
-    const metric =
-      findMatchingGoalMetricForHeal(goalMetrics, row) ??
-      findGoalMetricByInteractionType(goalMetrics, derivedInteractionType)
-    const built = buildTechnicalFixSnippet(metric, {
-      isGtm,
-      interactionType: derivedInteractionType,
-      scenarioId: row.scenario_id,
-      scenarioTitle: row.scenario_title,
-      category: row.category,
-      interactionLabel: interaction,
-      pageUrl,
-      details: row.details,
-      recommendation: row.recommendation,
-      evidence: row.evidence,
-    })
-    technicalFix = built.snippet
-    technicalFixAvailable = built.available
+    const expectedContract = readExpectedContract(row)
+    if (expectedContract) {
+      technicalFix = contractToTechnicalFix(expectedContract, isGtm)
+      technicalFixAvailable = true
+    } else {
+      const metric =
+        findMatchingGoalMetricForHeal(goalMetrics, row) ??
+        findGoalMetricByInteractionType(goalMetrics, derivedInteractionType)
+      const built = buildTechnicalFixSnippet(metric, {
+        isGtm,
+        interactionType: derivedInteractionType,
+        scenarioId: row.scenario_id,
+        scenarioTitle: row.scenario_title,
+        category: row.category,
+        interactionLabel: interaction,
+        pageUrl,
+        details: row.details,
+        recommendation: row.recommendation,
+        evidence: row.evidence,
+      })
+      technicalFix = built.snippet
+      technicalFixAvailable = built.available
+    }
   }
 
   return {

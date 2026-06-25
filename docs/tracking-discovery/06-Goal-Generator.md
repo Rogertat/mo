@@ -189,11 +189,11 @@ When multiple rows share same subtype on a page:
 
 ## 11. Implementation checklist
 
-- [ ] `goal_generator.py`
-- [ ] Map contract → complete-details goals tree
-- [ ] Extend `audit-heal-goals-resolver.ts`
-- [ ] Update `validateAdobeHealPrerequisites` for generated source
-- [ ] Heal confirm UI messaging
+- [x] `goal_generator.py`
+- [x] Map contract → complete-details goals tree
+- [x] Extend `audit-heal-goals-resolver.ts`
+- [x] Technical fix from `expected_contract`
+- [ ] Heal confirm UI messaging for `blueprint_generated`
 - [ ] E2E: greenfield tel link → heal → deploy
 
 ---
