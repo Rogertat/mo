@@ -189,7 +189,7 @@ export function AuditHealStatusCell({ events }: AuditHealStatusCellProps) {
   const { openHistory } = useHealHistoryPanel()
 
   if (!events.length) {
-    return <span className="text-[0.65rem] text-gray-400">—</span>
+    return <span className="text-xs text-gray-400">—</span>
   }
 
   const sorted = [...events].sort(
