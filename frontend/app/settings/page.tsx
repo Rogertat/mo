@@ -372,20 +372,20 @@ export default function SettingsPage() {
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-      <div className="flex items-center space-x-2">
-        <SidebarTrigger />
-        <div className="flex flex-col gap-3">
-          <div>
-            <h2 className="text-3xl font-bold tracking-tight">Settings</h2>
-          </div>
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <SidebarTrigger />
+          <h2 className="text-3xl font-bold tracking-tight">Settings</h2>
+        </div>
 
-          <div className="inline-flex items-center rounded-lg border bg-muted/30 p-1 w-fit">
+        <div className="overflow-x-auto">
+          <div className="inline-flex items-center rounded-lg border bg-muted/30 p-1 w-fit min-w-0">
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => setSettingsTab("users")}
                 className={[
-                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "users"
                     ? "bg-green-600 text-white shadow"
                     : "text-muted-foreground hover:text-foreground",
@@ -400,7 +400,7 @@ export default function SettingsPage() {
               type="button"
               onClick={() => setSettingsTab("integrations")}
               className={[
-                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                 settingsTab === "integrations"
                   ? "bg-green-600 text-white shadow"
                   : "text-muted-foreground hover:text-foreground",
@@ -415,7 +415,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => setSettingsTab("interaction_filters")}
                 className={[
-                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "interaction_filters"
                     ? "bg-green-600 text-white shadow"
                     : "text-muted-foreground hover:text-foreground",
@@ -431,7 +431,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => setSettingsTab("heal_mappings")}
                 className={[
-                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "heal_mappings"
                     ? "bg-green-600 text-white shadow"
                     : "text-muted-foreground hover:text-foreground",
@@ -446,7 +446,7 @@ export default function SettingsPage() {
               type="button"
               onClick={() => setSettingsTab("activity")}
               className={[
-                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                 settingsTab === "activity"
                   ? "bg-green-600 text-white shadow"
                   : "text-muted-foreground hover:text-foreground",
@@ -461,7 +461,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => setSettingsTab("password")}
                 className={[
-                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "password"
                     ? "bg-green-600 text-white shadow"
                     : "text-muted-foreground hover:text-foreground",
