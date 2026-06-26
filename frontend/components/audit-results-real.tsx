@@ -294,10 +294,10 @@ const isAuditRunFinished = (status: string | null | undefined): boolean => {
 // Issue categories mapping (7 categories)
 const issueCategories = [
   { name: "Tag Presence Audit", count: 0, icon: Code2, color: "bg-blue-100 text-blue-600" },
-  { name: "Library Validation", count: 0, icon: Settings, color: "bg-cyan-100 text-cyan-600" },
-  { name: "Interaction Tracking Audit", count: 0, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
-  { name: "Form & Engagement Tracking Audit", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
-  { name: "Internal Search Audit", count: 0, icon: Search, color: "bg-violet-100 text-violet-700" },
+  { name: "Library Validation", count: 0, icon: Settings, color: "bg-blue-100 text-blue-600" },
+  { name: "Interaction Tracking Audit", count: 0, icon: MousePointer, color: "bg-purple-100 text-purple-600" },
+  { name: "Form & Engagement Tracking Audit", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-600" },
+  { name: "Internal Search Audit", count: 0, icon: Search, color: "bg-blue-100 text-blue-600" },
   { name: "Error Detection", count: 0, icon: AlertCircle, color: "bg-red-100 text-red-600" },
   { name: "Tracking Stability Audit", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-600" },
   { name: "Tag Firing Behavior", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
@@ -4290,64 +4290,65 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
 
         {healFlowError ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-              <div className="flex items-start justify-between gap-3">
-                <span>{healFlowError}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 shrink-0 px-2 text-amber-900 hover:bg-amber-100"
-                  onClick={() => setHealFlowError(null)}
-                >
-                  Dismiss
-                </Button>
-              </div>
-            </div>
-          ) : null}
-          <div className="rounded-lg border border-gray-200 bg-white p-3 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
-              <div className="max-w-xl space-y-1">
-                <p className="text-xs text-gray-600">
-                  {deployConnectBannerText(deployConfigured, deployPlatform)}
-                </p>
-              </div>
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            <div className="flex items-start justify-between gap-3">
+              <span>{healFlowError}</span>
               <Button
                 type="button"
+                variant="ghost"
                 size="sm"
-                variant="outline"
-                className={
-                  deployConfigured && deployPlatform === "gtm"
-                    ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
-                    : deployConfigured
-                      ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
-                      : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                }
-                disabled={gtmDisconnecting}
-                title={
-                  deployConfigured
-                    ? deployPlatform === "gtm"
-                      ? "Remove saved GTM connection for this project"
-                      : `Update ${deployPlatformLabel(deployPlatform)} connection`
-                    : healConnectDisabledTitle
-                }
-                onClick={() => {
-                  if (deployConfigured && deployPlatform === "gtm") {
-                    setGtmDisconnectOpen(true)
-                    return
-                  }
-                  handleConnectDeploy()
-                }}
+                className="h-7 shrink-0 px-2 text-amber-900 hover:bg-amber-100"
+                onClick={() => setHealFlowError(null)}
               >
-                <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                {deployConnectButtonLabel(
-                  deployConfigured,
-                  deployPlatform,
-                  gtmDisconnecting
-                )}
+                Dismiss
               </Button>
             </div>
-            <div className="grid gap-3 pt-3 md:grid-cols-5">
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+          <div className="max-w-xl space-y-1">
+            <p className="text-xs text-gray-600">
+              {deployConnectBannerText(deployConfigured, deployPlatform)}
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className={
+              deployConfigured && deployPlatform === "gtm"
+                ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
+                : deployConfigured
+                  ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
+                  : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+            }
+            disabled={gtmDisconnecting}
+            title={
+              deployConfigured
+                ? deployPlatform === "gtm"
+                  ? "Remove saved GTM connection for this project"
+                  : `Update ${deployPlatformLabel(deployPlatform)} connection`
+                : healConnectDisabledTitle
+            }
+            onClick={() => {
+              if (deployConfigured && deployPlatform === "gtm") {
+                setGtmDisconnectOpen(true)
+                return
+              }
+              handleConnectDeploy()
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden />
+            {deployConnectButtonLabel(
+              deployConfigured,
+              deployPlatform,
+              gtmDisconnecting
+            )}
+          </Button>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-5">
               {([
                 {
                   key: "all",
@@ -4431,8 +4432,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   </button>
                 )
               })}
-            </div>
-          </div>
+        </div>
 
         {diagnosisScopeBanner ? (
           <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm text-blue-900">
@@ -4567,7 +4567,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           )}
 
           {visibleUrlGroups.map((ug, uIdx) => (
-            <div key={ug.url + '-' + uIdx} className="rounded-lg border border-gray-200 bg-white shadow-sm">
+            <div
+              key={ug.url + '-' + uIdx}
+              className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
+            >
               {/* URL header */}
               <div className="flex items-center justify-between px-4 py-3">
                 <div className="flex items-center gap-2">
@@ -4654,7 +4657,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
               {/* URL content */}
               {expandedUrls.has(ug.url) && (
-                <div id={`url-box-${uIdx}`} className="border-t border-gray-100">
+                <div id={`url-box-${uIdx}`} className="overflow-hidden rounded-b-xl border-t border-gray-100">
                   {(!ug.allCategories || ug.allCategories.length === 0) && (
                     <div className="px-4 py-3 text-sm text-gray-500">
                       No scenario rows found for this URL.
@@ -4663,7 +4666,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
                   {/* Table structure for scenarios (Page Results sheet) */}
                   {ug.allCategories && ug.allCategories.length > 0 && (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto overflow-hidden">
                       <table className="w-full min-w-[1280px] border-collapse bg-white">
                         <thead>
                           <tr className="border-b border-gray-200 bg-white">
@@ -5229,47 +5232,43 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       </div>
 
       {/* Row 3: Analytical Issues by Category (full width) */}
-      <Card className="mb-4">
-        <CardContent className="p-2.5">
-          <div className="flex items-center justify-between mb-1">
-            <h2 className="text-sm font-bold text-gray-900">Analytical Issues by Category</h2>
-          </div>
-          <p className="mb-2 text-xs text-gray-600">Each card shows the number of issues found in that category.</p>
-          <div className="grid gap-2 md:grid-cols-3 auto-rows-auto items-stretch">
-            {dynamicIssueCategories.map((category) => {
-              const Icon = category.icon
-              return (
-                <Card
-                  key={category.name}
-                  className="cursor-pointer transition-shadow hover:shadow-md h-full min-h-[48px] max-h-[48px]"
-                >
-                  <CardContent className="px-2.5 py-1.5 h-full flex items-center">
-                    <div className="flex flex-row items-center gap-2 w-full">
-                      <div className={`flex h-6 w-6 items-center justify-center rounded-lg flex-shrink-0 ${category.color}`}>
-                        <Icon className="h-3.5 w-3.5" />
-                      </div>
-                      <div className="flex flex-col justify-center min-w-0 flex-1">
-                        <p className="text-[11px] font-medium text-gray-700 line-clamp-2 leading-tight">
-                          {category.name}
-                        </p>
-                        <div
-                          className="mt-0.5 flex items-baseline gap-1"
-                          title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}
-                        >
-                          <span className="text-xs font-semibold text-gray-900">{category.count}</span>
-                          <span className="text-[9px] text-gray-600">
-                            {category.count === 1 ? 'issue' : 'issues'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              )
-            })}
-          </div>
-        </CardContent>
-      </Card>
+      <div className="mb-4 rounded-xl border border-gray-200 bg-[#f8f9fa] p-5 shadow-sm">
+        <h2 className="text-lg font-bold text-gray-900">Analytical Issues by Category</h2>
+        <p className="mt-1 mb-4 text-sm text-gray-600">
+          Each card shows the number of issues found in that category.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {dynamicIssueCategories.map((category) => {
+            const Icon = category.icon
+            return (
+              <div
+                key={category.name}
+                className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md"
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${category.color}`}
+                    aria-hidden
+                  >
+                    <Icon className="h-5 w-5" strokeWidth={2} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold leading-snug text-gray-900">
+                      {category.name}
+                    </p>
+                    <p
+                      className="mt-1 text-xs text-gray-500"
+                      title={`${category.count} ${category.count === 1 ? "issue" : "issues"} in ${category.name}`}
+                    >
+                      {category.count} {category.count === 1 ? "issue" : "issues"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
 
     </div>
     </AuditHealHistoryProvider>
