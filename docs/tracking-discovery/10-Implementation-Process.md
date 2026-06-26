@@ -192,7 +192,7 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 | Resolver | `audit-heal-goals-resolver.ts` | Done |
 | Technical fix | `tracking-contract.ts` + `audit-interaction-utils.ts` | Done |
 | Validation | Existing `validateAdobeHealPrerequisites` (via `goalsAutoSelectable`) | Done |
-| E2E test | greenfield heal deploy | Deferred |
+| E2E test | greenfield heal deploy | **Offline** (`test_prescriptive_phone_probe_e2e.py`); live Launch deploy deferred |
 
 ### Tasks
 
@@ -317,7 +317,7 @@ R = Responsible, A = Accountable, C = Consulted, I = Informed
 - [ ] Blueprint registry is single source for event/DL/beacon decisions
 - [ ] Legacy flow unchanged with `discovery_mode: off`
 - [ ] Documentation suite complete and linked from parent docs
-- [ ] E2E tests pass in CI
+- [x] E2E tests pass in CI (prescriptive phone → goals → heal validation offline)
 
 ---
 

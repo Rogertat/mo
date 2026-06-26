@@ -74,6 +74,22 @@ const AUDIT_DETAIL_UI_BY_SCENARIO: Record<string, string> = {
     "On this page load, more than one call is occurring for the same event.",
 }
 
+/** When ui_details echoes legacy engine text, prefer plain-language mapped copy. */
+function shouldPreferMappedDetailOverUi(scenarioId: string, ui: string): boolean {
+  const id = String(scenarioId || "").trim().toLowerCase()
+  if (!ui) return true
+  if (id === "ga4_events_without_parameters") {
+    return /custom event parameter|ep\.\*/i.test(ui)
+  }
+  if (id === "ga4_multiple_properties") {
+    return /measurement ID/i.test(ui)
+  }
+  if (id === "ga4_duplicate_events") {
+    return /more than once|duplicate/i.test(ui)
+  }
+  return false
+}
+
 /** Detail text shown in the audit results table (prefers ui_details, then scenario copy). */
 export function getAuditDetailDisplay(
   scenarioId?: string,
@@ -82,10 +98,13 @@ export function getAuditDetailDisplay(
 ): string {
   const id = String(scenarioId || "").trim().toLowerCase()
   const mapped = AUDIT_DETAIL_UI_BY_SCENARIO[id]
-  if (mapped) return mapped
-
   const ui = String(uiDetails || "").trim()
+
+  if (mapped && shouldPreferMappedDetailOverUi(id, ui)) {
+    return mapped
+  }
   if (ui) return ui
+  if (mapped) return mapped
 
   const det = String(details || "").trim()
   if (!det) return "—"
