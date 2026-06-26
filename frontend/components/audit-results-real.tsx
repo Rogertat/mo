@@ -291,16 +291,16 @@ const isAuditRunFinished = (status: string | null | undefined): boolean => {
   return COMPLETED_AUDIT_STATUSES.includes(status.toUpperCase())
 }
 
-// Issue categories mapping (8 categories)
+// Issue categories mapping (7 categories)
 const issueCategories = [
-  { name: "Tag Presence Audit", count: 0, icon: Code2, color: "bg-blue-50 text-blue-600" },
-  { name: "Library Validation", count: 0, icon: Settings, color: "bg-blue-50 text-blue-600" },
-  { name: "Interaction Tracking Audit", count: 0, icon: MousePointer, color: "bg-purple-50 text-purple-600" },
-  { name: "Form & Engagement Tracking Audit", count: 0, icon: FormInput, color: "bg-pink-50 text-pink-600" },
-  { name: "Internal Search Audit", count: 0, icon: Search, color: "bg-blue-50 text-blue-600" },
-  { name: "Error Detection", count: 0, icon: AlertCircle, color: "bg-red-50 text-red-600" },
-  { name: "Tracking Stability Audit", count: 0, icon: AlertTriangle, color: "bg-orange-50 text-orange-600" },
-  { name: "Tag Firing Behavior", count: 0, icon: Tag, color: "bg-green-50 text-green-600" },
+  { name: "Tag Presence Audit", count: 0, icon: Code2, color: "bg-blue-100 text-blue-600" },
+  { name: "Library Validation", count: 0, icon: Settings, color: "bg-cyan-100 text-cyan-600" },
+  { name: "Interaction Tracking Audit", count: 0, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
+  { name: "Form & Engagement Tracking Audit", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
+  { name: "Internal Search Audit", count: 0, icon: Search, color: "bg-violet-100 text-violet-700" },
+  { name: "Error Detection", count: 0, icon: AlertCircle, color: "bg-red-100 text-red-600" },
+  { name: "Tracking Stability Audit", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-600" },
+  { name: "Tag Firing Behavior", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
 ]
 
 // Removed mock datasets; pagewise view is disabled until per-page data is available
