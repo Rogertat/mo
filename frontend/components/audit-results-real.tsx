@@ -4678,7 +4678,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                           <tr className="border-b border-gray-200 bg-white">
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Interaction Type</th>
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Error</th>
-                            <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[140px]`}>Metadata</th>
+                            <th className={`${AUDIT_TABLE_HEADER_CLASS} w-[130px] max-w-[130px]`}>Metadata</th>
                             <th className={AUDIT_TABLE_HEADER_CLASS}>Issue Type</th>
                             <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[200px]`}>Detail</th>
                             <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[200px]`}>Technical Fix</th>
@@ -4817,7 +4817,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className={AUDIT_TABLE_CELL_CLASS}>
+                                  <td className={`${AUDIT_TABLE_CELL_CLASS} w-[130px] max-w-[130px]`}>
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
