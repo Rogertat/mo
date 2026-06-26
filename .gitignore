@@ -49,3 +49,4 @@ backend/venv1/
 backend/venv/*
 frontend/dist/index.html
 frontend/dist/*
+backend/venv1/*
