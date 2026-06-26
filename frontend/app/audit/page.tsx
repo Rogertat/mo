@@ -949,6 +949,8 @@ export default function AuditPage() {
         projectId={selectedProject?.id}
         defaultAuditType={reAuditType}
         allowedAuditTypes={reAuditAllowedTypes}
+        detectedToolsRaw={selectedProject?.project_detected_tools}
+        projectAnalyticsTool={selectedProject?.project_analytics_tool}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
         baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || ""}

@@ -26,6 +26,7 @@ import {
   FileBarChart,
   ChevronUp,
   ChevronDown,
+  ChevronRight,
   Settings,
   AlertTriangle,
   Search,
@@ -4263,13 +4264,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       </div>
 
-      {/* Row 2: Issue List - Full Width with Lazy Loading */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Issue List</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {healFlowError ? (
+      {/* Row 2: Issue Summary */}
+      <div className="mb-4 space-y-4">
+        <div>
+          <h2 className="text-2xl font-bold text-gray-900">Issue Summary</h2>
+          <p className="mt-1 text-sm text-gray-600">
+            Overview of Issues by accuracy and impact.
+          </p>
+        </div>
+
+        {healFlowError ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
               <div className="flex items-start justify-between gap-3">
                 <span>{healFlowError}</span>

@@ -16,6 +16,7 @@ import { ProjectSetupSidebar } from "@/components/project-setup-sidebar"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { ScanResultStep } from "@/components/scan-result-step"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
+import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
 import { AuditApiService } from "@/lib/audit-api"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 
@@ -524,6 +525,11 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           projectName={createdProject.name}
           projectId={createdProject.id}
           defaultAuditType="adobe_launch"
+          detectedToolsRaw={
+            scanResults
+              ? getDetectedTools(scanResults).tools.map((tool) => tool.label).join(", ")
+              : undefined
+          }
           startStep={1}
           skipReviewStep
           baseUrl={createdProject.url}
