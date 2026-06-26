@@ -53,16 +53,16 @@ def _probe_context(
     prescriptive_mode: bool,
     platform: str,
     session=None,
-    audit_type: Optional[str] = None,
 ) -> Dict[str, Any]:
-    ctx: Dict[str, Any] = {
+    return {
         "prescriptive_mode": prescriptive_mode,
         "platform": platform,
         "session": session,
     }
-    if audit_type:
-        ctx["audit_type"] = audit_type
-    return ctx
+
+
+def _filtered_probe_kwargs(probe_ctx: Dict[str, Any]) -> Dict[str, Any]:
+    return {k: probe_ctx[k] for k in _PROBE_KWARGS if k in probe_ctx}
 
 
 async def run_interaction_probes(
@@ -87,8 +87,8 @@ async def run_interaction_probes(
         prescriptive_mode=prescriptive_mode,
         platform=platform,
         session=session,
-        audit_type=audit_type,
     )
+    probe_kwargs = _filtered_probe_kwargs(probe_ctx)
 
     run_phone = _should_run_phone_probe(scope_runner)
     run_whatsapp = _should_run_whatsapp_probe(scope_runner)
@@ -106,7 +106,7 @@ async def run_interaction_probes(
                     project_config=project_config,
                     run_phone=run_phone,
                     run_whatsapp=run_whatsapp,
-                    **{k: probe_ctx[k] for k in _PROBE_KWARGS},
+                    **probe_kwargs,
                 )
             )
         except Exception as exc:
@@ -117,7 +117,7 @@ async def run_interaction_probes(
     if gate_enabled(scope_runner, GATE_DROPDOWN_PROBE, audit_logger):
         try:
             scenarios.extend(
-                await run_dropdown_probe(page, audit_logger=audit_logger, **probe_ctx)
+                await run_dropdown_probe(page, audit_logger=audit_logger, **probe_kwargs)
             )
         except Exception as exc:
             logger.warning("Dropdown probe failed: %s", exc)
@@ -131,7 +131,7 @@ async def run_interaction_probes(
                     page,
                     audit_logger=audit_logger,
                     project_config=project_config,
-                    **probe_ctx,
+                    **probe_kwargs,
                 )
             )
         except Exception as exc:
@@ -146,7 +146,7 @@ async def run_interaction_probes(
                     page,
                     audit_logger=audit_logger,
                     project_config=project_config,
-                    **probe_ctx,
+                    **probe_kwargs,
                 )
             )
         except Exception as exc:
@@ -160,7 +160,8 @@ async def run_interaction_probes(
                 await run_hover_probe(
                     page,
                     audit_logger=audit_logger,
-                    **probe_ctx,
+                    audit_type=audit_type,
+                    **probe_kwargs,
                 )
             )
         except Exception as exc:

@@ -51,8 +51,11 @@ def test_candidates_to_discoveries_generates_contract_for_phone():
             for key, value in data.items():
                 setattr(self, key, value)
 
-    rows = {row["interaction_filter_key"]: row for row in default_tracking_blueprint_rows()}
-    phone_blueprint = TrackingBlueprint.from_row(_Row(rows["click_phone"]))
+    rows = {
+        (row["platform"], row["interaction_filter_key"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    phone_blueprint = TrackingBlueprint.from_row(_Row(rows[(PLATFORM_ADOBE_LAUNCH, "click_phone")]))
 
     candidate = RawInteractionCandidate(
         element={"text": "Call Us", "href": "tel:+911234567890", "placement_id": "header_nav"},

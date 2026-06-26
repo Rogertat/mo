@@ -904,7 +904,8 @@ export default function Dashboard() {
       auditType?: string,
       interactionScope?: string[],
       showInfrastructureIssues = true,
-      urls?: string[]
+      urls?: string[],
+      discoveryMode: "off" | "inventory_only" | "prescriptive" = "off"
     ): Promise<boolean> => {
       if (!createdProject) {
         toast({
@@ -953,6 +954,7 @@ export default function Dashboard() {
                 show_infrastructure_issues: showInfrastructureIssues,
               }
             : {}),
+          discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
         });
 
         toast({
@@ -1153,6 +1155,7 @@ export default function Dashboard() {
     auditType: string
     interactionScope: string[]
     showInfrastructureIssues: boolean
+    discoveryMode?: "off" | "inventory_only" | "prescriptive"
     urls?: string[]
   }) => {
     const ok = await runDashboardPresenceAudit(
@@ -1160,7 +1163,8 @@ export default function Dashboard() {
       payload.auditType,
       payload.interactionScope,
       payload.showInfrastructureIssues,
-      payload.urls
+      payload.urls,
+      payload.discoveryMode || "off"
     );
     if (ok) {
       setShowAuditDepthDialog(false);

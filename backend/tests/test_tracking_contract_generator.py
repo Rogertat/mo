@@ -15,8 +15,11 @@ class _Row:
 
 
 def _phone_blueprint() -> TrackingBlueprint:
-    rows = {row["interaction_filter_key"]: row for row in default_tracking_blueprint_rows()}
-    return TrackingBlueprint.from_row(_Row(rows["click_phone"]))
+    rows = {
+        (row["platform"], row["interaction_filter_key"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    return TrackingBlueprint.from_row(_Row(rows[(PLATFORM_ADOBE_LAUNCH, "click_phone")]))
 
 
 def test_resolve_binding_literal_and_element_text():
@@ -69,8 +72,11 @@ def test_generate_contract_from_blueprint():
 
 
 def test_page_load_blueprint_uses_page_beacon():
-    rows = {row["interaction_filter_key"]: row for row in default_tracking_blueprint_rows()}
-    blueprint = TrackingBlueprint.from_row(_Row(rows["page_load"]))
+    rows = {
+        (row["platform"], row["interaction_filter_key"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    blueprint = TrackingBlueprint.from_row(_Row(rows[(PLATFORM_ADOBE_LAUNCH, "page_load")]))
     contract = generate_contract_from_blueprint(blueprint, {})
     assert contract.beacon_type == "page"
     assert contract.datalayer_event_name == "pageLoad"

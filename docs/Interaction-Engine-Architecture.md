@@ -1,5 +1,6 @@
 # Interaction Engine — Architecture Reference
 
+> **Crawl + per-interaction flow diagrams:** [crawl-flow.md](./crawl-flow.md)  
 > **Document status:** Authoritative reference for the **Diagnose interaction engine** — taxonomy, scope gating, sub-engines, probes, classification, and platform behavior.  
 > **Parent document:** [diagnose-modular-architecture.md](./diagnose-modular-architecture.md) (full Diagnose workflow: Smart Scan → configure → audit stage → results).  
 > **Audience:** Engineers extending interaction types across **multiple independent instances**.  

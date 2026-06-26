@@ -473,8 +473,7 @@ class ComprehensiveAuditService:
             except ValueError as exc:
                 audit_logger.error(f"Invalid discovery_mode: {exc}")
                 raise
-            if discovery_mode_normalized != "off":
-                audit_logger.info(f"Discovery mode: {discovery_mode_normalized}")
+            audit_logger.info(f"Discovery mode: {discovery_mode_normalized}")
 
             # Normalize audit_depth to ensure consistent string comparison
             audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
