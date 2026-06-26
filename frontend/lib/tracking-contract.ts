@@ -94,6 +94,138 @@ export function contractToTechnicalFix(
   return formatTechnicalFixWithDeploymentGuidance(contractToSnippet(contract, isGtm), isGtm)
 }
 
+/** Click subtype keys aligned with tracking blueprint seeds. */
+const CLICK_FILTER_KEYS = new Set([
+  "cta",
+  "text_link",
+  "logo_home",
+  "click_phone",
+  "click_whatsapp",
+  "click_to_top",
+  "hero_banner",
+  "popup",
+  "dropdown",
+  "location",
+])
+
+const LAUNCH_CLICK_CATEGORY: Record<string, string> = {
+  cta: "Internal Campaign",
+  text_link: "Text Link",
+  logo_home: "Logo / Home",
+  click_phone: "Phone Click",
+  click_whatsapp: "WhatsApp Click",
+  click_to_top: "Back to Top",
+  hero_banner: "Hero Banner",
+  popup: "Pop-up",
+  dropdown: "Dropdown",
+  location: "Location",
+}
+
+function detectFormEventName(scenarioId: string | undefined, isGtm: boolean): string {
+  const id = String(scenarioId || "").toLowerCase()
+  if (id.includes("submit")) {
+    return isGtm ? "form_submit" : "formSubmit"
+  }
+  return isGtm ? "form_start" : "formStart"
+}
+
+/**
+ * Blueprint-aligned data layer object for a known interaction_filter_key.
+ * Used when expected_contract is absent but the row has a resolved filter key.
+ */
+export function buildFallbackDataLayerFromFilterKey(
+  filterKey: string,
+  isGtm: boolean,
+  options: {
+    label: string
+    href: string
+    scenarioId?: string
+    pageUrl?: string
+  }
+): Record<string, unknown> | null {
+  const key = String(filterKey || "").trim()
+  if (!key) return null
+  const label = options.label
+  const href = options.href
+
+  if (CLICK_FILTER_KEYS.has(key)) {
+    if (isGtm) {
+      return { event: "cta_click", link_text: label, link_url: href }
+    }
+    return {
+      event: "internalcampaignClick",
+      internalCampaign: {
+        category: LAUNCH_CLICK_CATEGORY[key] || "<Internal Campaign Category>",
+        title: label,
+        ctatext: label,
+        slot: "<Internal Campaign Slot>",
+      },
+    }
+  }
+
+  switch (key) {
+    case "form": {
+      const formEvent = detectFormEventName(options.scenarioId, isGtm)
+      if (isGtm) {
+        return { event: formEvent, form_id: "<Form Name>", form_name: "<Form Name>" }
+      }
+      return {
+        event: formEvent,
+        form: { name: "<Form Name>", category: "<Form Category>" },
+      }
+    }
+    case "scroll":
+      if (isGtm) {
+        return { event: "scroll", percent_scrolled: "<Scroll Percent>" }
+      }
+      return { event: "scrollDepth", scroll: { percent: "<Scroll Percent>" } }
+    case "search":
+      if (isGtm) {
+        return { event: "search", search_term: "<Search Keyword>" }
+      }
+      return { event: "search", search: { keyword: "<Search Keyword>" } }
+    case "hover":
+      if (isGtm) {
+        return { event: "hover", link_text: label, link_url: href }
+      }
+      return {
+        event: "hover",
+        internalCampaign: { title: label, ctatext: label },
+      }
+    case "page_load": {
+      const sid = String(options.scenarioId || "").toLowerCase()
+      const isErrorPage =
+        sid.includes("404") || sid.includes("page404") || sid.includes("soft_404")
+      if (isGtm) {
+        if (isErrorPage) {
+          return {
+            event: "page_view",
+            page_location: options.pageUrl || "<Error Page URL>",
+            page_type: "error",
+          }
+        }
+        return {
+          event: "page_view",
+          page_location: options.pageUrl || "<Page URL>",
+          page_title: "<Page Title>",
+        }
+      }
+      if (isErrorPage) {
+        return {
+          event: "pageLoad",
+          page: { pageName: "<Error Page Name>", pageType: "errorPage" },
+        }
+      }
+      return {
+        event: "pageLoad",
+        page: { pageName: "<Page Name>", pageType: "<Page Type>" },
+      }
+    }
+    default:
+      return null
+  }
+}
+
 export async function generateBlueprintGoalsFromContracts(
   contracts: TrackingContract[]
 ): Promise<{

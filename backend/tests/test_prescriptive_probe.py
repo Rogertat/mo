@@ -6,7 +6,9 @@ from typing import Dict, List
 from services.interaction_discovery.platform_utils import prescriptive_probe_context
 from services.interaction_probes.prescriptive_probe import (
     enrich_cta_scenario_prescriptive,
+    enrich_form_scenario_prescriptive,
     enrich_gtm_cta_scenario_prescriptive,
+    enrich_scroll_scenario_prescriptive,
 )
 from services.tracking_contract_comparator import GAP_MISSING_TRACKING
 
@@ -124,3 +126,103 @@ def test_enrich_cta_scenario_defaults_to_cta_filter_key():
     )
     assert enriched["interaction_filter_key"] == "cta"
     assert enriched["prescriptive_mode"] is True
+
+
+def test_enrich_form_scenario_missing_tracking():
+    scenario = {
+        "scenario_id": "form_tracking_1_formStart",
+        "scenario_title": "Form 1 - Formstart",
+        "status": "FAIL",
+        "evidence": [],
+        "details": "No form start",
+        "recommendation": "Add tracking",
+    }
+    enriched = enrich_form_scenario_prescriptive(
+        scenario,
+        form_index=1,
+        phase="formStart",
+        hits=[],
+        platform="adobe_launch",
+    )
+    assert enriched["prescriptive_mode"] is True
+    assert enriched["interaction_filter_key"] == "form"
+    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+    assert enriched.get("expected_contract") is not None
+
+
+def test_enrich_gtm_form_scenario_with_ga4_hit():
+    scenario = {
+        "scenario_id": "gtm_form_start",
+        "scenario_title": "GA4 form_start detected",
+        "status": "PASS",
+        "evidence": [],
+        "details": "ok",
+        "recommendation": "ok",
+    }
+    enriched = enrich_form_scenario_prescriptive(
+        scenario,
+        form_index=1,
+        phase="formStart",
+        hits=[],
+        ga4_events=[
+            {
+                "eventName": "form_start",
+                "collectUrl": "https://www.google-analytics.com/g/collect?v=2&tid=G-ABC&en=form_start",
+                "parameters": {
+                    "ep.form_id": "contact",
+                    "ep.form_name": "Contact",
+                },
+            }
+        ],
+        platform="gtm",
+    )
+    assert enriched["prescriptive_mode"] is True
+    assert enriched["interaction_filter_key"] == "form"
+    assert enriched.get("expected_contract") is not None
+
+
+def test_enrich_scroll_scenario_gtm_missing_tracking():
+    scenario = {
+        "scenario_id": "scroll_depth_tracking",
+        "scenario_title": "Scroll Depth Tracking",
+        "status": "FAIL",
+        "evidence": ["Scroll events: 0"],
+        "details": "No scroll",
+        "recommendation": "Fix scroll",
+    }
+    enriched = enrich_scroll_scenario_prescriptive(
+        scenario,
+        scroll_events=[],
+        platform="gtm",
+    )
+    assert enriched["prescriptive_mode"] is True
+    assert enriched["interaction_filter_key"] == "scroll"
+    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+
+
+def test_enrich_scroll_scenario_gtm_pass_with_ga4():
+    scenario = {
+        "scenario_id": "scroll_depth_tracking",
+        "scenario_title": "Scroll Depth Tracking",
+        "status": "PASS",
+        "evidence": [],
+        "details": "ok",
+        "recommendation": "ok",
+    }
+    enriched = enrich_scroll_scenario_prescriptive(
+        scenario,
+        scroll_events=[
+            {
+                "type": "GA4",
+                "url": "https://www.google-analytics.com/g/collect?v=2&tid=G-ABC&en=scroll",
+                "post_data": "ep.percent_scrolled=50",
+                "event_name": "scroll",
+                "percent": "50",
+                "is_scroll_event": True,
+            }
+        ],
+        platform="gtm",
+    )
+    assert enriched["prescriptive_mode"] is True
+    assert enriched["interaction_filter_key"] == "scroll"
+    assert enriched.get("expected_contract") is not None

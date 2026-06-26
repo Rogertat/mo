@@ -226,8 +226,8 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 ### Tasks
 
 1. Seed all blueprint rows — **done** (`tracking_blueprint_defaults.py`, 15 keys)
-2. Extend comparator to CTA engine, form, scroll, search — **done** (CTA + internal search + all P3 probes; form/scroll remain legacy until Phase 6 AEP/GTM rules)
-3. Deprecate `buildDefaultTechnicalFixDataLayerObject` hardcoded paths — deferred (heal uses `expected_contract` when present)
+2. Extend comparator to CTA engine, form, scroll, search — **done** (all scoped probes + form/scroll prescriptive on Launch/GTM/AEP)
+3. Deprecate `buildDefaultTechnicalFixDataLayerObject` hardcoded paths — **partial** (delegates to `buildFallbackDataLayerFromFilterKey`; prescriptive rows use `expected_contract` first)
 4. Admin UI for blueprint edit (optional) — deferred
 5. Capabilities matrix update — **done** (`discovery_modes` in capabilities API)
 
@@ -252,6 +252,7 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 3. GTM goal generator shape — **done** (`push_target: dataLayer` in generated metric metadata)
 4. AEP prescriptive audit (heal out of scope per existing gaps) — **audit only**; heal remains Launch/GTM paths
 5. GTM + AEP CTA prescriptive enrichment — **done** (`enrich_gtm_cta_scenario_prescriptive`, `enrich_aep_cta_scenario_prescriptive`)
+6. Form + scroll prescriptive enrichment — **done** (`enrich_form_scenario_prescriptive`, `enrich_scroll_scenario_prescriptive`)
 
 ### Exit criteria
 
@@ -259,6 +260,7 @@ Each phase delivers **testable value** without breaking the existing flow (`disc
 - [x] `compare()` dispatches by `platform` (Adobe Launch / GTM / AEP)
 - [x] Prescriptive mode enabled for GTM and AEP scoped probes
 - [x] Unit tests for GTM/AEP comparator paths
+- [x] Form and scroll scenarios include `expected_contract` in prescriptive mode
 
 ---
 

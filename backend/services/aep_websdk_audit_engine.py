@@ -1318,7 +1318,19 @@ class AepWebSdkAuditEngine:
         """Run form tracking analysis (reuses existing engine with AEP support)."""
         try:
             from services.form_tracking_engine import run_form_tracking_analysis
-            return await run_form_tracking_analysis(url, self.page, self.audit_logger)
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
+            return await run_form_tracking_analysis(
+                url,
+                self.page,
+                self.audit_logger,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+            )
         except Exception as e:
             self.audit_logger.error(f"Form tracking analysis failed: {e}")
             return None
@@ -1874,6 +1886,20 @@ class AepWebSdkAuditEngine:
                 "details": details,
                 "recommendation": recommendation,
             })
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
+            if prescriptive_mode:
+                from services.interaction_probes.prescriptive_probe import enrich_scroll_scenario_prescriptive
+
+                scenarios[-1] = enrich_scroll_scenario_prescriptive(
+                    scenarios[-1],
+                    scroll_events=scroll_results.get("scroll_events") or [],
+                    platform=platform,
+                )
 
         # Tag Firing Behavior Analysis (button/form-agnostic)
         tag_firing = detection.get("tag_firing_analysis", {})

@@ -90,3 +90,25 @@ def test_generate_gtm_metric_push_target():
         },
     )
     assert message is None
+
+
+def test_generate_form_and_scroll_contracts():
+    rows = {
+        (row["platform"], row["interaction_filter_key"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    form_blueprint = TrackingBlueprint.from_row(_Row(rows[("adobe_launch", "form")]))
+    scroll_blueprint = TrackingBlueprint.from_row(_Row(rows[("gtm", "scroll")]))
+    form_contract = generate_contract_from_blueprint(
+        form_blueprint,
+        {"text": "Contact Form", "form_name": "Contact Form"},
+    )
+    scroll_contract = generate_contract_from_blueprint(
+        scroll_blueprint,
+        {"text": "<Scroll Percent>", "control_label": "Scroll depth"},
+    )
+    form_result = generate_from_contract_dicts([form_contract.to_api_dict()])
+    scroll_result = generate_from_contract_dicts([scroll_contract.to_api_dict()])
+    assert form_result["metrics"][0]["events"][0]["datalayer_event_name"] == "formStart"
+    assert scroll_result["metrics"][0]["events"][0]["datalayer_event_name"] == "scroll"
+    assert scroll_result["metrics"][0]["metadata"]["push_target"] == "dataLayer"

@@ -214,6 +214,132 @@ def enrich_gtm_cta_scenario_prescriptive(
     return scenario
 
 
+def enrich_form_scenario_prescriptive(
+    scenario: Dict[str, Any],
+    *,
+    form_index: int,
+    phase: str = "formStart",
+    hits: Optional[List[Dict[str, Any]]] = None,
+    ga4_events: Optional[List[Dict[str, Any]]] = None,
+    platform: str = "adobe_launch",
+    session=None,
+) -> Dict[str, Any]:
+    """Apply blueprint comparator results to a form tracking scenario row."""
+    filter_key = "form"
+    form_label = f"Form {form_index}"
+    element = {
+        "text": form_label,
+        "control_label": form_label,
+        "form_name": form_label,
+    }
+    expected = generate_contract(filter_key, platform, element, session=session)
+    if expected is None:
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = "no_blueprint"
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        return scenario
+
+    beacons: List[Dict[str, str]] = []
+    pushes: List[Dict[str, Any]] = []
+    for hit in hits or []:
+        url = str(hit.get("url") or "")
+        if not url:
+            continue
+        beacons.append({"url": url, "post_data": str(hit.get("post_data") or "")})
+
+    platform_norm = str(platform or "").strip().lower()
+    if platform_norm == "gtm":
+        for hit in ga4_events or []:
+            if not isinstance(hit, dict):
+                continue
+            event_name = str(hit.get("eventName") or hit.get("en") or "").strip()
+            row: Dict[str, Any] = {"event": event_name} if event_name else {}
+            params = hit.get("parameters") if isinstance(hit.get("parameters"), dict) else {}
+            for key, value in params.items():
+                if value is None:
+                    continue
+                field = str(key)
+                row[field] = str(value)
+                if field.startswith("ep.") and field[3:] not in row:
+                    row[field[3:]] = str(value)
+            if row:
+                pushes.append(row)
+            collect_url = str(hit.get("collectUrl") or hit.get("url") or "")
+            if collect_url:
+                beacons.append({"url": collect_url, "post_data": ""})
+
+    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    result = compare(expected, observed)
+    scenario = apply_comparison_to_scenario(
+        scenario,
+        expected=expected,
+        result=result,
+        prescriptive_mode=True,
+    )
+    scenario["interaction_filter_key"] = filter_key
+    scenario["element_metadata"] = {
+        "form_index": form_index,
+        "phase": phase,
+        "control_label": form_label,
+    }
+    return scenario
+
+
+def enrich_scroll_scenario_prescriptive(
+    scenario: Dict[str, Any],
+    *,
+    scroll_events: Optional[List[Dict[str, Any]]] = None,
+    platform: str = "adobe_launch",
+    session=None,
+) -> Dict[str, Any]:
+    """Apply blueprint comparator results to a scroll depth scenario row."""
+    filter_key = "scroll"
+    element = {
+        "text": "<Scroll Percent>",
+        "control_label": "Scroll depth",
+    }
+    expected = generate_contract(filter_key, platform, element, session=session)
+    if expected is None:
+        scenario["prescriptive_mode"] = True
+        scenario["gap_code"] = "no_blueprint"
+        scenario["interaction_filter_key"] = filter_key
+        scenario["status"] = "FAIL"
+        return scenario
+
+    beacons: List[Dict[str, str]] = []
+    pushes: List[Dict[str, Any]] = []
+    for event in scroll_events or []:
+        if not isinstance(event, dict):
+            continue
+        url = str(event.get("url") or "")
+        post_data = str(event.get("post_data") or "")
+        if url:
+            beacons.append({"url": url, "post_data": post_data})
+        event_type = str(event.get("type") or "")
+        if event_type == "GA4" and event.get("is_scroll_event"):
+            push: Dict[str, Any] = {"event": str(event.get("event_name") or "scroll")}
+            for pct in event.get("percents") or []:
+                if pct is not None and str(pct).strip():
+                    push["percent_scrolled"] = str(pct).strip()
+                    break
+            if event.get("percent") is not None and "percent_scrolled" not in push:
+                push["percent_scrolled"] = str(event.get("percent"))
+            pushes.append(push)
+
+    observed = build_observed_tracking(beacons=beacons, datalayer_pushes=pushes)
+    result = compare(expected, observed)
+    scenario = apply_comparison_to_scenario(
+        scenario,
+        expected=expected,
+        result=result,
+        prescriptive_mode=True,
+    )
+    scenario["interaction_filter_key"] = filter_key
+    scenario["element_metadata"] = {"control_label": "Scroll depth"}
+    return scenario
+
+
 def enrich_aep_cta_scenario_prescriptive(
     scenario: Dict[str, Any],
     *,

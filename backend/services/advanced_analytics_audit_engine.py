@@ -3624,6 +3624,14 @@ class AdvancedAnalyticsAuditEngine:
         if not page:
             return scenarios
 
+        from services.interaction_discovery.platform_utils import prescriptive_probe_context
+
+        prescriptive_mode, platform = prescriptive_probe_context(
+            getattr(self, "discovery_mode", "off") or "off",
+            self.audit_type or "gtm",
+        )
+        ga4_hits_before_forms = len(self.ga4_hits)
+
         # After simulating first-field interaction, wait for debounced/batched GA4 form_start hits.
         FORM_START_GA4_WAIT_MS = 10000
 
@@ -3986,6 +3994,18 @@ class AdvancedAnalyticsAuditEngine:
                     ),
                 }
             )
+            if prescriptive_mode:
+                from services.interaction_probes.prescriptive_probe import enrich_form_scenario_prescriptive
+
+                form_ga4_hits = list(self.ga4_hits[ga4_hits_before_forms:])
+                scenarios[-1] = enrich_form_scenario_prescriptive(
+                    scenarios[-1],
+                    form_index=1,
+                    phase="formStart",
+                    hits=[],
+                    ga4_events=form_ga4_hits,
+                    platform=platform,
+                )
 
         return scenarios
     
@@ -5466,7 +5486,7 @@ class AdvancedAnalyticsAuditEngine:
         rec_fail = "Implement or fix scroll depth tracking"
         recommendation = rec_pass if status == "PASS" else rec_warn if status == "WARN" else rec_fail
 
-        return {
+        scenario = {
             "scenario_id": "scroll_depth_tracking",
             "scenario_title": "Scroll Depth Tracking",
             "status": status,
@@ -5474,6 +5494,23 @@ class AdvancedAnalyticsAuditEngine:
             "details": details,
             "recommendation": recommendation,
         }
+
+        from services.interaction_discovery.platform_utils import prescriptive_probe_context
+
+        prescriptive_mode, platform = prescriptive_probe_context(
+            getattr(self, "discovery_mode", "off") or "off",
+            self.audit_type or "launch",
+        )
+        if prescriptive_mode:
+            from services.interaction_probes.prescriptive_probe import enrich_scroll_scenario_prescriptive
+
+            scenario = enrich_scroll_scenario_prescriptive(
+                scenario,
+                scroll_events=scroll_results.get("scroll_events") or [],
+                platform=platform,
+            )
+
+        return scenario
     
     def _generate_evidence_summary(self, detection_results: Dict[str, Any], url: str) -> Dict[str, Any]:
         """Generate evidence summary"""
@@ -5693,7 +5730,19 @@ class AdvancedAnalyticsAuditEngine:
                 await asyncio.sleep(1)
             
             # Run form tracking analysis using existing page
-            form_results = await run_form_tracking_analysis(url, self.page, self.audit_logger)
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                self.audit_type or "launch",
+            )
+            form_results = await run_form_tracking_analysis(
+                url,
+                self.page,
+                self.audit_logger,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+            )
             
             self.audit_logger.info(f"Form tracking analysis completed: {form_results['passed_scenarios']}/{form_results['total_scenarios']} scenarios passed")
             
