@@ -40,7 +40,9 @@ export type AuditRowContext = {
   interaction_filter_key?: string | null
   element_metadata?: Record<string, unknown> | null
   expected_contract?: Record<string, unknown> | null
+  observed_contract?: Record<string, unknown> | null
   prescriptive_mode?: boolean
+  gap_code?: string | null
 }
 
 export type EnrichedAuditRow = {
