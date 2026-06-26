@@ -3,7 +3,7 @@
 **Version:** 1.0.0  
 **Date:** 2026-06-26  
 **Audience:** Backend, frontend, and QA engineers  
-**Related:** [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) · [Interaction-Crawl-Heal-Gap-Fix-Guide.md](./Interaction-Crawl-Heal-Gap-Fix-Guide.md) · [tracking-discovery/02-Interaction-Discovery-Engine.md](./tracking-discovery/02-Interaction-Discovery-Engine.md)
+**Related:** [Interaction-Categories-Technical-Guide.md](./Interaction-Categories-Technical-Guide.md) · [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) · [Interaction-Crawl-Heal-Gap-Fix-Guide.md](./Interaction-Crawl-Heal-Gap-Fix-Guide.md) · [tracking-discovery/02-Interaction-Discovery-Engine.md](./tracking-discovery/02-Interaction-Discovery-Engine.md)
 
 ---
 

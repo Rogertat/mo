@@ -43,6 +43,7 @@ Read in this order for onboarding:
 | [Tracking-Discovery-Blueprint-Architecture.md](../Tracking-Discovery-Blueprint-Architecture.md) | Single-file technical drill-down (companion to this suite) |
 | [Interaction-Engine-Architecture.md](../Interaction-Engine-Architecture.md) | Existing taxonomy, probes, scope gating — **extended**, not replaced |
 | [crawl-flow.md](../crawl-flow.md) | URL crawl + per-interaction diagnosis flow diagrams |
+| [Interaction-Categories-Technical-Guide.md](../Interaction-Categories-Technical-Guide.md) | Categories 1–4 (Page Lifecycle, Click, Hover, Scroll) — how discovery and audit work |
 | [diagnose-modular-architecture.md](../diagnose-modular-architecture.md) | Parent Diagnose workflow |
 | [Adobe-Heal-Industry-KPI-Matching-Guide.md](../Adobe-Heal-Industry-KPI-Matching-Guide.md) | Heal matching — gains a third tier (blueprint-generated goals) |
 | [Adobe-Launch-Send-Beacon-Auto-Heal.md](../Adobe-Launch-Send-Beacon-Auto-Heal.md) | Deploy unchanged; consumes generated contracts |
