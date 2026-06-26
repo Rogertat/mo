@@ -264,7 +264,8 @@ export function AuditDepthDialog({
       interactionScope,
       showInfrastructureIssues: resolveShowInfrastructureIssues(
         interactionScope,
-        showInfrastructureIssues
+        showInfrastructureIssues,
+        getActiveFilterKeysSync()
       ),
       discoveryMode,
       urls,

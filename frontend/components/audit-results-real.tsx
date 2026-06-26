@@ -721,11 +721,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const showInfrastructureIssues = React.useMemo(() => {
     const scope = auditData?.interaction_scope
     const scopeList = Array.isArray(scope) ? scope : undefined
+    const filterOptions = interactionFiltersReady ? getActiveFilterKeysSync() : []
     return resolveShowInfrastructureIssues(
       scopeList,
-      auditData?.show_infrastructure_issues !== false
+      auditData?.show_infrastructure_issues !== false,
+      filterOptions
     )
-  }, [auditData?.show_infrastructure_issues, auditData?.interaction_scope])
+  }, [
+    auditData?.show_infrastructure_issues,
+    auditData?.interaction_scope,
+    interactionFiltersReady,
+  ])
 
   const activeInteractionScope = React.useMemo(() => {
     const scopeFromAudit =

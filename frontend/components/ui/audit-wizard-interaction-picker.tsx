@@ -12,11 +12,11 @@ import {
   getFilterKeyLabelSync,
   type InteractionTaxonomyGroup,
 } from "@/lib/audit-interaction-filter-taxonomy"
+import { fetchDiagnosisCapabilities } from "@/lib/diagnosis-capabilities"
 import {
-  applyDiagnosisCapabilitySupport,
-  fetchDiagnosisCapabilities,
-} from "@/lib/diagnosis-capabilities"
-import { PAGE_LOAD_INTERACTION_KEY } from "@/lib/audit-validation-scope"
+  groupIncludesInfrastructureInteraction,
+  scopeIncludesInfrastructureInteraction,
+} from "@/lib/audit-validation-scope"
 
 type AuditWizardInteractionPickerProps = {
   readonly value: string[]
@@ -67,8 +67,7 @@ export function AuditWizardInteractionPicker({
         let keys = getActiveFilterKeysSync()
         if (auditType?.trim()) {
           try {
-            const caps = await fetchDiagnosisCapabilities(auditType.trim())
-            keys = applyDiagnosisCapabilitySupport(keys, caps)
+            await fetchDiagnosisCapabilities(auditType.trim())
           } catch (error) {
             console.warn("Failed to load diagnosis capabilities", error)
           }
@@ -121,11 +120,11 @@ export function AuditWizardInteractionPicker({
 
   const syncInfrastructureToggle = (nextScope: string[], prevScope: string[]) => {
     if (!onShowInfrastructureIssuesChange) return
-    const hadPageLoad = prevScope.includes(PAGE_LOAD_INTERACTION_KEY)
-    const hasPageLoad = nextScope.includes(PAGE_LOAD_INTERACTION_KEY)
-    if (hasPageLoad && !hadPageLoad) {
+    const hadInfra = scopeIncludesInfrastructureInteraction(prevScope, filterOptions)
+    const hasInfra = scopeIncludesInfrastructureInteraction(nextScope, filterOptions)
+    if (hasInfra && !hadInfra) {
       onShowInfrastructureIssuesChange(true)
-    } else if (!hasPageLoad && hadPageLoad) {
+    } else if (!hasInfra && hadInfra) {
       onShowInfrastructureIssuesChange(false)
     }
   }
@@ -161,7 +160,7 @@ export function AuditWizardInteractionPicker({
 
   const allSelected = filterOptions.length > 0 && value.length === filterOptions.length
   const someSelected = value.length > 0 && !allSelected
-  const pageLoadSelected = value.includes(PAGE_LOAD_INTERACTION_KEY)
+  const infrastructureSelected = scopeIncludesInfrastructureInteraction(value, filterOptions)
 
   if (filtersLoading) {
     return <p className="text-sm text-gray-500">Loading interaction types…</p>
@@ -297,8 +296,8 @@ export function AuditWizardInteractionPicker({
                   })}
                 </div>
 
-                {activeGroup.categoryKey === "page_lifecycle" &&
-                pageLoadSelected &&
+                {groupIncludesInfrastructureInteraction(activeGroup.interactions) &&
+                infrastructureSelected &&
                 onShowInfrastructureIssuesChange ? (
                   <label className="mt-4 flex items-start gap-2.5 rounded-xl border border-gray-200 bg-gray-50 p-3 text-xs text-gray-700">
                     <Checkbox

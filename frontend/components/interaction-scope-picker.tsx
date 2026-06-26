@@ -7,11 +7,11 @@ import { Label } from "@/components/ui/label"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
 import { groupFilterKeysByCategory } from "@/lib/audit-interaction-filter-taxonomy"
+import { fetchDiagnosisCapabilities } from "@/lib/diagnosis-capabilities"
 import {
-  applyDiagnosisCapabilitySupport,
-  fetchDiagnosisCapabilities,
-} from "@/lib/diagnosis-capabilities"
-import { PAGE_LOAD_INTERACTION_KEY } from "@/lib/audit-validation-scope"
+  groupIncludesInfrastructureInteraction,
+  scopeIncludesInfrastructureInteraction,
+} from "@/lib/audit-validation-scope"
 
 interface InteractionScopePickerProps {
   readonly value: string[]
@@ -19,7 +19,7 @@ interface InteractionScopePickerProps {
   readonly className?: string
   readonly label?: string
   readonly showActions?: boolean
-  /** When set, loads platform capabilities and hides unsupported subtype keys. */
+  /** When set, preloads platform capabilities for the selected audit type. */
   readonly auditType?: string
   /** When Page Load is selected — show infrastructure rows in audit results. */
   readonly showInfrastructureIssues?: boolean
@@ -49,8 +49,7 @@ export function InteractionScopePicker({
         let keys = getActiveFilterKeysSync()
         if (auditType?.trim()) {
           try {
-            const caps = await fetchDiagnosisCapabilities(auditType.trim())
-            keys = applyDiagnosisCapabilitySupport(keys, caps)
+            await fetchDiagnosisCapabilities(auditType.trim())
           } catch (error) {
             console.warn("Failed to load diagnosis capabilities", error)
           }
@@ -70,11 +69,11 @@ export function InteractionScopePicker({
 
   const syncInfrastructureToggle = (nextScope: string[], prevScope: string[]) => {
     if (!onShowInfrastructureIssuesChange) return
-    const hadPageLoad = prevScope.includes(PAGE_LOAD_INTERACTION_KEY)
-    const hasPageLoad = nextScope.includes(PAGE_LOAD_INTERACTION_KEY)
-    if (hasPageLoad && !hadPageLoad) {
+    const hadInfra = scopeIncludesInfrastructureInteraction(prevScope, filterOptions)
+    const hasInfra = scopeIncludesInfrastructureInteraction(nextScope, filterOptions)
+    if (hasInfra && !hadInfra) {
       onShowInfrastructureIssuesChange(true)
-    } else if (!hasPageLoad && hadPageLoad) {
+    } else if (!hasInfra && hadInfra) {
       onShowInfrastructureIssuesChange(false)
     }
   }
@@ -97,7 +96,7 @@ export function InteractionScopePicker({
     applyScope([...merged])
   }
 
-  const pageLoadSelected = value.includes(PAGE_LOAD_INTERACTION_KEY)
+  const infrastructureSelected = scopeIncludesInfrastructureInteraction(value, filterOptions)
 
   const taxonomyGroups = groupFilterKeysByCategory(filterOptions)
 
@@ -170,8 +169,8 @@ export function InteractionScopePicker({
                   )
                 })}
               </div>
-              {group.categoryKey === "page_lifecycle" &&
-              pageLoadSelected &&
+              {groupIncludesInfrastructureInteraction(group.interactions) &&
+              infrastructureSelected &&
               onShowInfrastructureIssuesChange ? (
                 <label className="mt-2 flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 p-2.5 text-xs text-gray-700">
                   <Checkbox
