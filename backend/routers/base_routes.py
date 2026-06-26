@@ -4164,9 +4164,12 @@ async def run_analytics_presence_audit(
         getattr(request, "show_infrastructure_issues", True)
     )
     if interaction_scope is not None:
-        from services.audit_interaction_scope import KEY_PAGE_LOAD
+        from services.audit_interaction_scope import (
+            GATE_INFRASTRUCTURE,
+            scope_keys_include_gate,
+        )
 
-        if KEY_PAGE_LOAD not in interaction_scope:
+        if not scope_keys_include_gate(interaction_scope, GATE_INFRASTRUCTURE, db):
             show_infrastructure_issues = False
 
     discovery_mode = str(getattr(request, "discovery_mode", "off") or "off").strip().lower()

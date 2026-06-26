@@ -105,6 +105,18 @@ def scope_includes_any_key(
     return bool(scope_keys.intersection(keys))
 
 
+def scope_keys_include_gate(
+    interaction_scope: Optional[Sequence[str]],
+    engine_gate: str,
+    session=None,
+) -> bool:
+    """Return True when a scope list includes at least one active key for engine_gate."""
+    if not interaction_scope:
+        return False
+    gate_keys = _scope_keys_for_gate(engine_gate, session)
+    return bool(set(interaction_scope).intersection(gate_keys))
+
+
 def scope_includes_gate(
     runner: Optional["InteractionScopeRunner"],
     engine_gate: str,

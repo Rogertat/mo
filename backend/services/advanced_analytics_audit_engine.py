@@ -18,14 +18,14 @@ from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
 from services.audit_interaction_scope import (
-    KEY_FORM,
+    GATE_FORM_TRACKING,
     filter_out_of_scope_interaction_scenarios,
     form_tracking_enabled,
     full_cta_tracking_enabled,
     infrastructure_enabled,
     interaction_probes_enabled,
     internal_search_enabled,
-    scope_includes_key,
+    scope_includes_gate,
     scroll_depth_enabled,
     should_emit_click_tracking_scenario,
     should_emit_scroll_tracking_scenario,
@@ -1347,11 +1347,7 @@ class AdvancedAnalyticsAuditEngine:
                 if int(form_results.get("forms_found", 0) or 0) > 0:
                     scenario_results.extend(form_results.get('form_scenarios', []))
             else:
-                form_in_scope = (
-                    not scope_runner
-                    or not scope_runner.is_scoped
-                    or scope_includes_key(scope_runner, KEY_FORM)
-                )
+                form_in_scope = scope_includes_gate(scope_runner, GATE_FORM_TRACKING)
                 if form_in_scope:
                     # Do not mark as FAIL when the analysis couldn't be performed (timeouts/selectors/CMP/bot protections)
                     scenario_results.append({

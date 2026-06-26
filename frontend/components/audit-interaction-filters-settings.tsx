@@ -4,12 +4,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { Filter, Loader2, Plus, Save, Search } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
-import { Badge } from "@/components/ui/badge"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { toast } from "@/components/ui/use-toast"
 import { ProjectPagination } from "@/components/project-pagination"
+import {
+  AddInteractionFilterDialog,
+  type AddInteractionFilterInput,
+  type InteractionCategoryOption,
+} from "@/components/add-interaction-filter-dialog"
 import {
   auditInteractionFiltersStateToApiPayload,
   fetchAuditInteractionFiltersPayload,
@@ -59,14 +63,6 @@ function payloadToState(payload: AuditInteractionFiltersApiPayload): AuditIntera
   }
 }
 
-function profileBadgeClass(profile: string | null | undefined): string {
-  const value = String(profile || "").toLowerCase()
-  if (value === "heavy") return "bg-amber-50 text-amber-800 border-amber-200"
-  if (value === "medium") return "bg-blue-50 text-blue-800 border-blue-200"
-  if (value === "light") return "bg-green-50 text-green-800 border-green-200"
-  return "bg-muted text-muted-foreground border-border"
-}
-
 export function AuditInteractionFiltersSettings() {
   const [state, setState] = useState<AuditInteractionFiltersState>(emptyState())
   const [isLoading, setIsLoading] = useState(true)
@@ -77,6 +73,7 @@ export function AuditInteractionFiltersSettings() {
   const [currentPage, setCurrentPage] = useState(1)
   const [pageSize, setPageSize] = useState(15)
   const [draftKeys, setDraftKeys] = useState<Set<string>>(new Set())
+  const [isAddDialogOpen, setIsAddDialogOpen] = useState(false)
   const draftRowIds = useRef<Map<string, string>>(new Map())
 
   const loadFilters = useCallback(async () => {
@@ -151,36 +148,7 @@ export function AuditInteractionFiltersSettings() {
     }))
   }
 
-  const renameKey = (oldKey: string, newKey: string) => {
-    setState((prev) => ({
-      ...prev,
-      filterKeys: prev.filterKeys.map((item) =>
-        item.key === oldKey ? { ...item, key: newKey } : item
-      ),
-    }))
-    setDraftKeys((prev) => {
-      if (!prev.has(oldKey)) return prev
-      const next = new Set(prev)
-      next.delete(oldKey)
-      next.add(newKey)
-      return next
-    })
-    const stableId = draftRowIds.current.get(oldKey)
-    if (stableId) {
-      draftRowIds.current.delete(oldKey)
-      draftRowIds.current.set(newKey, stableId)
-    }
-  }
-
-  const addInteraction = () => {
-    const existing = new Set(state.filterKeys.map((item) => item.key))
-    let key = "new_interaction"
-    let suffix = 1
-    while (existing.has(key)) {
-      key = `new_interaction_${suffix}`
-      suffix += 1
-    }
-
+  const confirmAddInteraction = (interaction: AddInteractionFilterInput) => {
     const maxSort = state.filterKeys.reduce((max, item) => Math.max(max, item.sort_order ?? 0), 0)
 
     setState((prev) => ({
@@ -188,28 +156,24 @@ export function AuditInteractionFiltersSettings() {
       filterKeys: [
         ...prev.filterKeys,
         {
-          key,
-          label: "New interaction",
-          description: null,
-          engine_gate: null,
-          taxonomy_category_key: null,
-          taxonomy_category_label: null,
-          taxonomy_category_sort_order: 0,
-          execution_profile: "light",
-          is_active: true,
+          ...interaction,
           sort_order: maxSort + 1,
           heal_issue_types: [],
         },
       ],
     }))
-    setDraftKeys((prev) => new Set(prev).add(key))
-    draftRowIds.current.set(key, `draft-${Date.now()}-${suffix}`)
+    setDraftKeys((prev) => new Set(prev).add(interaction.key))
+    draftRowIds.current.set(interaction.key, `draft-${Date.now()}-${interaction.key}`)
     setSearch("")
     setCategoryFilter("all")
     setStatusFilter("all")
 
     const nextTotal = state.filterKeys.length + 1
     setCurrentPage(Math.max(1, Math.ceil(nextTotal / pageSize)))
+    toast({
+      title: "Interaction added",
+      description: `"${interaction.label}" was added. Click Save filters to persist.`,
+    })
   }
 
   const isDraftRow = (key: string) => draftKeys.has(key)
@@ -226,6 +190,21 @@ export function AuditInteractionFiltersSettings() {
     return [...seen.entries()]
       .sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0]))
       .map(([label]) => label)
+  }, [state.filterKeys])
+
+  const categoryCatalog = useMemo((): InteractionCategoryOption[] => {
+    const seen = new Map<string, InteractionCategoryOption>()
+    for (const item of state.filterKeys) {
+      const key = (item.taxonomy_category_key || "").trim()
+      const label = (item.taxonomy_category_label || "").trim()
+      if (!key || !label) continue
+      const existing = seen.get(key)
+      const sortOrder = item.taxonomy_category_sort_order ?? 0
+      if (!existing || existing.sort_order > sortOrder) {
+        seen.set(key, { key, label, sort_order: sortOrder })
+      }
+    }
+    return [...seen.values()].sort((a, b) => a.sort_order - b.sort_order || a.label.localeCompare(b.label))
   }, [state.filterKeys])
 
   const filteredKeys = useMemo(() => {
@@ -293,7 +272,7 @@ export function AuditInteractionFiltersSettings() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={addInteraction}>
+          <Button type="button" variant="outline" onClick={() => setIsAddDialogOpen(true)}>
             <Plus className="h-4 w-4 mr-2" />
             Add interaction
           </Button>
@@ -391,18 +370,9 @@ export function AuditInteractionFiltersSettings() {
                   ].join(" ")}
                 >
                   <TableCell className="px-4 py-3 align-top">
-                    {isDraftRow(item.key) ? (
-                      <Input
-                        value={item.key}
-                        className="h-8 text-sm font-mono"
-                        placeholder="interaction_key"
-                        onChange={(e) => renameKey(item.key, e.target.value)}
-                      />
-                    ) : (
-                      <code className="rounded bg-muted px-1.5 py-0.5 text-xs font-mono text-foreground">
-                        {item.key}
-                      </code>
-                    )}
+                    <code className="rounded bg-muted px-1.5 py-0.5 text-xs font-mono text-foreground">
+                      {item.key}
+                    </code>
                   </TableCell>
                   <TableCell className="px-4 py-3 align-top">
                     <Input
@@ -419,18 +389,9 @@ export function AuditInteractionFiltersSettings() {
                         placeholder="Category label"
                         onChange={(e) => updateKey(item.key, { taxonomy_category_label: e.target.value })}
                       />
-                      {isDraftRow(item.key) ? (
-                        <Input
-                          value={item.taxonomy_category_key || ""}
-                          className="h-8 text-xs font-mono"
-                          placeholder="category_key"
-                          onChange={(e) => updateKey(item.key, { taxonomy_category_key: e.target.value })}
-                        />
-                      ) : (
-                        <span className="block text-xs text-muted-foreground truncate max-w-[180px]">
-                          {item.taxonomy_category_key || "—"}
-                        </span>
-                      )}
+                      <span className="block text-xs text-muted-foreground truncate max-w-[180px]">
+                        {item.taxonomy_category_key || "—"}
+                      </span>
                     </div>
                   </TableCell>
                   <TableCell className="px-4 py-3 align-top">
@@ -442,22 +403,12 @@ export function AuditInteractionFiltersSettings() {
                     />
                   </TableCell>
                   <TableCell className="px-4 py-3 align-top">
-                    <div className="space-y-1.5">
-                      <Input
-                        value={item.execution_profile || ""}
-                        className="h-8 text-sm"
-                        placeholder="light"
-                        onChange={(e) => updateKey(item.key, { execution_profile: e.target.value })}
-                      />
-                      {item.execution_profile ? (
-                        <Badge
-                          variant="outline"
-                          className={`text-[10px] font-medium ${profileBadgeClass(item.execution_profile)}`}
-                        >
-                          {item.execution_profile}
-                        </Badge>
-                      ) : null}
-                    </div>
+                    <Input
+                      value={item.execution_profile || ""}
+                      className="h-8 text-sm"
+                      placeholder="light"
+                      onChange={(e) => updateKey(item.key, { execution_profile: e.target.value })}
+                    />
                   </TableCell>
                   <TableCell className="px-4 py-3 align-middle text-center">
                     <Checkbox
@@ -479,6 +430,14 @@ export function AuditInteractionFiltersSettings() {
         pageSize={pageSize}
         onPageChange={setCurrentPage}
         onPageSizeChange={setPageSize}
+      />
+
+      <AddInteractionFilterDialog
+        open={isAddDialogOpen}
+        onOpenChange={setIsAddDialogOpen}
+        existingKeys={state.filterKeys.map((item) => item.key)}
+        categoryOptions={categoryCatalog}
+        onConfirm={confirmAddInteraction}
       />
     </div>
   )

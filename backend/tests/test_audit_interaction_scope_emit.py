@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 from services.audit_interaction_scope import (
+    GATE_INFRASTRUCTURE,
     InteractionScopeRunner,
     filter_out_of_scope_interaction_scenarios,
     is_click_tracking_scenario_id,
     is_scroll_tracking_scenario_id,
+    scope_keys_include_gate,
     should_emit_click_tracking_scenario,
     should_emit_scroll_tracking_scenario,
 )
@@ -165,3 +167,10 @@ def test_page_load_only_drops_gtm_and_aep_interaction_rows():
     filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
     ids = {s["scenario_id"] for s in filtered}
     assert ids == {"adobe_analytics_beacons", "page404_error_tagging"}
+
+
+def test_scope_keys_include_gate_uses_db_mapped_keys():
+    assert scope_keys_include_gate(["page_load"], GATE_INFRASTRUCTURE) is True
+    assert scope_keys_include_gate(["cta"], GATE_INFRASTRUCTURE) is False
+    assert scope_keys_include_gate([], GATE_INFRASTRUCTURE) is False
+    assert scope_keys_include_gate(None, GATE_INFRASTRUCTURE) is False
