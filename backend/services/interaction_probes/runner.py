@@ -19,6 +19,10 @@ from services.interaction_probes.dropdown_probe import run_dropdown_probe
 from services.interaction_probes.hover_probe import run_hover_probe
 from services.interaction_probes.location_probe import run_location_probe
 from services.interaction_probes.phone_whatsapp_probe import run_phone_whatsapp_probes
+from services.interaction_probes.probe_common import (
+    build_probe_failure_scenario,
+    log_probe_failure,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -110,9 +114,20 @@ async def run_interaction_probes(
                 )
             )
         except Exception as exc:
-            logger.warning("Hover probe failed: %s", exc)
-            if audit_logger:
-                audit_logger.warning(f"Hover probe failed: {exc}")
+            diagnostics = log_probe_failure(
+                audit_logger=audit_logger,
+                stage="hover",
+                reason="",
+                exc=exc,
+            )
+            scenarios.append(
+                build_probe_failure_scenario(
+                    "hover_interaction_tracking",
+                    "Hover Interaction Tracking",
+                    diagnostics,
+                    interaction_kind="hover",
+                )
+            )
 
     async def _phone_whatsapp_task() -> List[Dict[str, Any]]:
         if not run_phone and not run_whatsapp:
@@ -149,16 +164,36 @@ async def run_interaction_probes(
             parallel_results = await asyncio.gather(*parallel_tasks, return_exceptions=True)
             for result in parallel_results:
                 if isinstance(result, Exception):
-                    logger.warning("Parallel probe task failed: %s", result)
-                    if audit_logger:
-                        audit_logger.warning(f"Parallel probe task failed: {result}")
+                    diagnostics = log_probe_failure(
+                        audit_logger=audit_logger,
+                        stage="parallel_probe",
+                        reason="",
+                        exc=result,
+                    )
+                    scenarios.append(
+                        build_probe_failure_scenario(
+                            "interaction_probe_parallel",
+                            "Interaction Probe Batch",
+                            diagnostics,
+                        )
+                    )
                     continue
                 if result:
                     scenarios.extend(result)
         except Exception as exc:
-            logger.warning("Interaction probe parallel batch failed: %s", exc)
-            if audit_logger:
-                audit_logger.warning(f"Interaction probe parallel batch failed: {exc}")
+            diagnostics = log_probe_failure(
+                audit_logger=audit_logger,
+                stage="parallel_probe",
+                reason="",
+                exc=exc,
+            )
+            scenarios.append(
+                build_probe_failure_scenario(
+                    "interaction_probe_parallel",
+                    "Interaction Probe Batch",
+                    diagnostics,
+                )
+            )
 
     if gate_enabled(scope_runner, GATE_LOCATION_PROBE, audit_logger):
         try:
@@ -171,9 +206,20 @@ async def run_interaction_probes(
                 )
             )
         except Exception as exc:
-            logger.warning("Location probe failed: %s", exc)
-            if audit_logger:
-                audit_logger.warning(f"Location probe failed: {exc}")
+            diagnostics = log_probe_failure(
+                audit_logger=audit_logger,
+                stage="location",
+                reason="",
+                exc=exc,
+            )
+            scenarios.append(
+                build_probe_failure_scenario(
+                    "location_interaction_tracking",
+                    "Location Interaction Tracking",
+                    diagnostics,
+                    interaction_kind="location",
+                )
+            )
 
     if gate_enabled(scope_runner, GATE_CLICK_TO_TOP_PROBE, audit_logger):
         try:

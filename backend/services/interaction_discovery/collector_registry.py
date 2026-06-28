@@ -1,0 +1,84 @@
+"""Plugin registry for interaction discovery collectors."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Awaitable, Callable, Dict, List, Optional, Sequence
+
+from services.interaction_discovery.collectors.button_collector import (
+    collect_button_candidates,
+)
+from services.interaction_discovery.collectors.form_collector import (
+    collect_form_candidates,
+)
+from services.interaction_discovery.collectors.link_collector import (
+    collect_link_candidates,
+)
+from services.interaction_discovery.collectors.search_collector import (
+    collect_search_candidates,
+)
+from services.interaction_discovery.models import RawInteractionCandidate
+
+CollectFn = Callable[..., Awaitable[List[RawInteractionCandidate]]]
+
+
+@dataclass(frozen=True)
+class InteractionCollector:
+    """One DOM collector registered for discovery."""
+
+    name: str
+    collect: CollectFn
+    uses_project_config: bool = False
+
+
+COLLECTOR_REGISTRY: Dict[str, InteractionCollector] = {
+    "link": InteractionCollector(
+        name="link",
+        collect=collect_link_candidates,
+        uses_project_config=True,
+    ),
+    "button": InteractionCollector(
+        name="button",
+        collect=collect_button_candidates,
+    ),
+    "form": InteractionCollector(
+        name="form",
+        collect=collect_form_candidates,
+    ),
+    "search": InteractionCollector(
+        name="search",
+        collect=collect_search_candidates,
+    ),
+}
+
+DEFAULT_COLLECTOR_ORDER: Sequence[str] = ("link", "button", "form", "search")
+
+
+def collectors_for_names(
+    names: Optional[Sequence[str]] = None,
+) -> List[InteractionCollector]:
+    order = list(names or DEFAULT_COLLECTOR_ORDER)
+    collectors: List[InteractionCollector] = []
+    for name in order:
+        collector = COLLECTOR_REGISTRY.get(name)
+        if collector is not None:
+            collectors.append(collector)
+    return collectors
+
+
+async def collect_all_candidates(
+    page,
+    *,
+    page_url: str,
+    project_config: Optional[dict] = None,
+    collector_names: Optional[Sequence[str]] = None,
+) -> List[RawInteractionCandidate]:
+    """Run registered collectors and merge candidate lists."""
+    candidates: List[RawInteractionCandidate] = []
+    for collector in collectors_for_names(collector_names):
+        kwargs = {"page_url": page_url}
+        if collector.uses_project_config:
+            kwargs["project_config"] = project_config
+        batch = await collector.collect(page, **kwargs)
+        candidates.extend(batch)
+    return candidates

@@ -2,17 +2,16 @@
 
 from __future__ import annotations
 
-import logging
 from typing import Any, Dict, List, Optional
 
 from services.interaction_probes.inventory_utils import (
     discovery_label,
+    discovery_selector,
     filter_inventory_for_hover,
     resolve_locator_from_discovery,
 )
+from services.interaction_probes.probe_common import ProbeTimer, log_probe_failure
 from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
-
-logger = logging.getLogger(__name__)
 
 MAX_HOVER_PROBES = 3
 
@@ -83,6 +82,7 @@ async def _run_hover_from_inventory(
     for index, item in enumerate(candidates):
         if tested >= MAX_HOVER_PROBES:
             break
+        timer = ProbeTimer()
         try:
             control = await resolve_locator_from_discovery(page, item)
             if control is None or not await control.is_visible():
@@ -105,7 +105,15 @@ async def _run_hover_from_inventory(
             )
             tested += 1
         except Exception as exc:
-            logger.debug("Hover probe failed (inventory): %s", exc)
+            log_probe_failure(
+                audit_logger=audit_logger,
+                stage="hover",
+                reason="",
+                selector=discovery_selector(item),
+                control_label=discovery_label(item, fallback=f"control #{index + 1}"),
+                duration_ms=timer.elapsed_ms,
+                exc=exc,
+            )
             continue
 
     if audit_logger and tested:
@@ -131,6 +139,7 @@ async def _run_hover_from_dom(
         if tested >= MAX_HOVER_PROBES:
             break
         control = locator.nth(index)
+        timer = ProbeTimer()
         try:
             if not await control.is_visible():
                 continue
@@ -156,7 +165,15 @@ async def _run_hover_from_dom(
             )
             tested += 1
         except Exception as exc:
-            logger.debug("Hover probe failed: %s", exc)
+            log_probe_failure(
+                audit_logger=audit_logger,
+                stage="hover",
+                reason="",
+                selector=HOVER_SELECTOR,
+                control_label=f"control #{index + 1}",
+                duration_ms=timer.elapsed_ms,
+                exc=exc,
+            )
             continue
 
     return scenarios

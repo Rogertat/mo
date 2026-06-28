@@ -11,6 +11,7 @@ def classify_interaction(
     element_metadata: Dict[str, Any],
     *,
     session=None,
+    classification_cache=None,
 ) -> Tuple[Optional[str], float, Dict[str, Any]]:
     """
     Return (interaction_filter_key, confidence, signals).
@@ -30,7 +31,10 @@ def classify_interaction(
         return "search", 0.9, signals
 
     filters = get_audit_interaction_filters(session)
-    resolved = filters.resolve_filter_key("", meta)
+    if classification_cache is not None:
+        resolved = classification_cache.resolve(filters, "", meta)
+    else:
+        resolved = filters.resolve_filter_key("", meta)
     if resolved:
         if meta.get("link_kind"):
             signals["rule"] = "link_kind_filter_key"

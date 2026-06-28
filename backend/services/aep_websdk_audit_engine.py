@@ -304,6 +304,7 @@ class AepWebSdkAuditEngine:
         self.context = shared_context
         self.page = None
         self.owns_browser = shared_browser is None
+        self._browser_lease = None
         self.audit_session_id = None
         # Base URL for multi-page audits; used for "first page only" rules (e.g., nav CTAs).
         self.base_url: Optional[str] = None
@@ -314,6 +315,20 @@ class AepWebSdkAuditEngine:
         from services.audit_stage_timing import AuditStageTimer
 
         self._stage_timer = AuditStageTimer()
+
+    def _init_classification_cache(self) -> None:
+        from services.audit_interaction_classification_cache import InteractionClassificationCache
+
+        self._classification_cache = InteractionClassificationCache()
+
+    def _apply_interaction_filter_keys(self, scenarios):
+        from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+
+        return apply_interaction_filter_keys(
+            scenarios,
+            session=getattr(self, "session", None),
+            classification_cache=getattr(self, "_classification_cache", None),
+        )
 
     async def _run_timed_stage(self, stage: str, coro):
         if self._stage_timer is None:
@@ -362,6 +377,7 @@ class AepWebSdkAuditEngine:
         self.audit_session_id = audit_session_id
         self.base_url = base_url or url
         self._init_stage_timer()
+        self._init_classification_cache()
         self._interaction_inventory = []
         audit_logger.set_current_url(url)
 
@@ -422,77 +438,36 @@ class AepWebSdkAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
 
-            discovered_interactions = await self._run_timed_stage(
-                "discovery",
-                self._run_interaction_discovery(url, audit_logger),
+            from services.audit_pipeline.helpers import run_interaction_pipeline
+            from services.audit_pipeline.presets import build_aep_interaction_specs
+
+            pipeline_results, pipeline = await run_interaction_pipeline(
+                self,
+                url,
+                audit_logger,
+                build_aep_interaction_specs,
             )
-            if discovered_interactions:
-                self._stage_timer.set_last_interaction_count(len(discovered_interactions))
+            discovered_interactions = pipeline.get_value(
+                pipeline_results, "discovery", []
+            ) or []
+            cta_results = pipeline.get_value(pipeline_results, "cta_tracking")
+            form_results = pipeline.get_value(pipeline_results, "form_tracking")
+            scroll_results = pipeline.get_value(pipeline_results, "scroll_depth")
+            probe_scenarios = pipeline.get_value(
+                pipeline_results, "interaction_probes", []
+            ) or []
+            search_scenarios = pipeline.get_value(
+                pipeline_results, "internal_search", []
+            ) or []
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             from services.audit_interaction_scope import (
                 filter_out_of_scope_interaction_scenarios,
-                form_tracking_enabled,
-                full_cta_tracking_enabled,
                 infrastructure_enabled,
-                interaction_probes_enabled,
-                internal_search_enabled,
-                scroll_depth_enabled,
             )
             from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
 
             run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
-
-            if full_cta_tracking_enabled(scope_runner, audit_logger):
-                cta_results = await self._run_timed_stage(
-                    "cta_tracking",
-                    self._run_cta_tracking_analysis(url),
-                )
-                if cta_results:
-                    self._stage_timer.set_last_interaction_count(
-                        int(cta_results.get("total_interactions") or 0)
-                    )
-            else:
-                self._skip_timed_stage("cta_tracking")
-                cta_results = None
-
-            if form_tracking_enabled(scope_runner, audit_logger):
-                form_results = await self._run_timed_stage(
-                    "form_tracking",
-                    self._run_form_tracking_analysis(url),
-                )
-            else:
-                self._skip_timed_stage("form_tracking")
-                form_results = None
-
-            if scroll_depth_enabled(scope_runner, audit_logger):
-                scroll_results = await self._run_timed_stage(
-                    "scroll_depth",
-                    self._run_scroll_depth_analysis(url),
-                )
-            else:
-                self._skip_timed_stage("scroll_depth")
-                scroll_results = None
-
-            if interaction_probes_enabled(scope_runner, audit_logger):
-                probe_scenarios = await self._run_timed_stage(
-                    "interaction_probes",
-                    self._run_interaction_probes(url),
-                )
-                if probe_scenarios:
-                    self._stage_timer.set_last_interaction_count(len(probe_scenarios))
-            else:
-                self._skip_timed_stage("interaction_probes")
-                probe_scenarios = []
-
-            if internal_search_enabled(scope_runner, audit_logger):
-                search_scenarios = await self._run_timed_stage(
-                    "internal_search",
-                    self._run_internal_search_probe(url),
-                )
-            else:
-                self._skip_timed_stage("internal_search")
-                search_scenarios = []
 
             page404_results = None
             if run_infrastructure and base_url:
@@ -545,9 +520,7 @@ class AepWebSdkAuditEngine:
                 search_scenarios=search_scenarios,
             )
 
-            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
-
-            scenario_results = apply_interaction_filter_keys(scenario_results)
+            scenario_results = self._apply_interaction_filter_keys(scenario_results)
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,
@@ -606,7 +579,11 @@ class AepWebSdkAuditEngine:
                 "requested_url_matched_landed_url": requested_url_matched_landed_url,
             }
             if discovered_interactions:
-                technical_details["discovered_interactions"] = discovered_interactions
+                from services.interaction_discovery.discovery_engine import (
+                    attach_discovery_metadata,
+                )
+
+                attach_discovery_metadata(technical_details, discovered_interactions)
             self._merge_stage_timings(technical_details, url)
             # Store per-URL scroll depth metrics so exports can show different values per page
             if scroll_results:
@@ -745,26 +722,33 @@ class AepWebSdkAuditEngine:
 
     async def _initialize_browser(self):
         """Initialize Playwright browser and context."""
-        if self.context:
+        if self.browser and self.context:
             self.page = await self.context.new_page()
             self.audit_logger.info("Using shared browser context")
             return
 
-        self.playwright = await async_playwright().start()
-        self.browser = await self.playwright.chromium.launch(
-            headless=True,
-            args=[
-                "--ignore-certificate-errors",
-                "--disable-web-security",
-            ],
-        )
-        self.context = await self.browser.new_context(
-            ignore_https_errors=True,
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            viewport={"width": 1920, "height": 1080},
+        if self.browser and not self.context:
+            from services.playwright_audit_browser import new_audit_browser_context
+
+            self.audit_logger.info("Using shared browser with isolated audit context")
+            self.context = await new_audit_browser_context(
+                self.browser, audit_logger=self.audit_logger
+            )
+            self.page = await self.context.new_page()
+            return
+
+        from services.audit_browser_pool import audit_browser_pool
+        from services.playwright_audit_browser import new_audit_browser_context
+
+        self._browser_lease = await audit_browser_pool.checkout()
+        self.playwright = self._browser_lease.playwright
+        self.browser = self._browser_lease.browser
+        self.owns_browser = False
+        self.context = await new_audit_browser_context(
+            self.browser, audit_logger=self.audit_logger
         )
         self.page = await self.context.new_page()
-        self.audit_logger.info("Browser initialized successfully")
+        self.audit_logger.info("Browser initialized from audit pool")
 
     async def _cleanup_browser(self):
         """Clean up browser resources."""
@@ -773,12 +757,17 @@ class AepWebSdkAuditEngine:
         try:
             if self.page:
                 await self.page.close()
-            if self.context and self.owns_browser:
+                self.page = None
+            if self.context:
                 await self.context.close()
-            if self.browser and self.owns_browser:
-                await self.browser.close()
-            if hasattr(self, "playwright") and self.playwright:
-                await self.playwright.stop()
+                self.context = None
+            if self._browser_lease is not None:
+                from services.audit_browser_pool import audit_browser_pool
+
+                await audit_browser_pool.checkin(self._browser_lease)
+                self._browser_lease = None
+                self.browser = None
+                self.playwright = None
         except Exception as e:
             logger.debug(f"Error during browser cleanup: {e}")
 
@@ -1423,7 +1412,6 @@ class AepWebSdkAuditEngine:
     async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
         """Run lightweight interaction probes (phone, dropdown, hover, etc.) for AEP audits."""
         try:
-            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
             from services.interaction_probes.runner import run_interaction_probes
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
@@ -1435,7 +1423,7 @@ class AepWebSdkAuditEngine:
                 discovery_mode=getattr(self, "discovery_mode", "off") or "off",
                 interaction_inventory=getattr(self, "_interaction_inventory", None),
             )
-            return apply_interaction_filter_keys(scenarios)
+            return self._apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"AEP interaction probes failed: {exc}")
             logger.warning("AEP interaction probes failed for %s: %s", url, exc)
@@ -1444,7 +1432,6 @@ class AepWebSdkAuditEngine:
     async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:
         """Run internal site search probe for AEP audits (parity with Launch/GTM)."""
         try:
-            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
             from services.interaction_discovery.platform_utils import prescriptive_probe_context
             from services.interaction_probes.internal_search_probe import run_internal_search_probe
 
@@ -1460,7 +1447,7 @@ class AepWebSdkAuditEngine:
                 platform=platform,
                 interaction_inventory=getattr(self, "_interaction_inventory", None),
             )
-            return apply_interaction_filter_keys(scenarios)
+            return self._apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"AEP internal search probe failed: {exc}")
             logger.warning("AEP internal search probe failed for %s: %s", url, exc)

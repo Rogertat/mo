@@ -51,6 +51,8 @@ async def run_interaction_discovery_for_engine(engine, page_url: str, audit_logg
         include_contracts=include_contracts,
         project_config=getattr(engine, "project_config", None),
         audit_logger=audit_logger,
+        session=getattr(engine, "session", None),
+        classification_cache=getattr(engine, "_classification_cache", None),
     )
 
     setattr(engine, "_interaction_inventory", discoveries)

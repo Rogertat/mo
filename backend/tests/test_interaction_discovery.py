@@ -101,3 +101,22 @@ def test_filter_discoveries_by_scope():
     scoped = filter_discoveries_by_scope(discoveries, ["click_phone"])
     assert len(scoped) == 1
     assert scoped[0].interaction_filter_key == "click_phone"
+    assert scoped[0].region_path == ["links", "tel"]
+
+
+def test_candidates_to_discoveries_sets_region_path():
+    candidate = RawInteractionCandidate(
+        element={"placement_id": "hero_banner", "text": "Shop"},
+        element_metadata={"placement_id": "hero_banner"},
+        discovery_source="button_collector",
+    )
+    discoveries = candidates_to_discoveries(
+        [candidate],
+        page_url="https://example.com/",
+        platform="adobe_launch",
+        include_contracts=False,
+        session=None,
+    )
+    assert discoveries[0].region_path == ["hero_banner"]
+    payload = discoveries[0].to_dict()
+    assert payload["region_path"] == ["hero_banner"]

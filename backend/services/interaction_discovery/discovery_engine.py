@@ -8,10 +8,8 @@ from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from services.interaction_discovery.classifier import classify_interaction
-from services.interaction_discovery.collectors.button_collector import collect_button_candidates
-from services.interaction_discovery.collectors.form_collector import collect_form_candidates
-from services.interaction_discovery.collectors.link_collector import collect_link_candidates
-from services.interaction_discovery.collectors.search_collector import collect_search_candidates
+from services.interaction_discovery.collector_registry import collect_all_candidates
+from services.interaction_discovery.discovery_graph import build_discovery_graph, build_region_path
 from services.interaction_discovery.models import DiscoveredInteraction, RawInteractionCandidate
 from services.interaction_discovery.scope_filter import filter_discoveries_by_scope
 from services.tracking_contract_generator import generate_contract
@@ -55,6 +53,7 @@ def candidates_to_discoveries(
     platform: str,
     include_contracts: bool,
     session=None,
+    classification_cache=None,
 ) -> List[DiscoveredInteraction]:
     discoveries: List[DiscoveredInteraction] = []
     seen_ids: set[str] = set()
@@ -68,6 +67,7 @@ def candidates_to_discoveries(
         filter_key, confidence, classifier_signals = classify_interaction(
             candidate.element_metadata,
             session=session,
+            classification_cache=classification_cache,
         )
         signals = _merge_signals(
             candidate.classification_signals,
@@ -97,6 +97,7 @@ def candidates_to_discoveries(
                 element_metadata=dict(candidate.element_metadata),
                 discovery_source=candidate.discovery_source,
                 tracking_contract=contract_dict,
+                region_path=build_region_path(candidate),
             )
         )
 
@@ -113,25 +114,24 @@ async def discover_interactions_on_page(
     project_config: Optional[Dict[str, Any]] = None,
     audit_logger=None,
     session=None,
+    classification_cache=None,
 ) -> List[Dict[str, Any]]:
     """Light DOM inventory for one loaded page."""
     if page is None:
         return []
 
-    candidates: List[RawInteractionCandidate] = []
-    candidates.extend(
-        await collect_link_candidates(page, page_url=page_url, project_config=project_config)
+    candidates: List[RawInteractionCandidate] = await collect_all_candidates(
+        page,
+        page_url=page_url,
+        project_config=project_config,
     )
-    candidates.extend(await collect_button_candidates(page, page_url=page_url))
-    candidates.extend(await collect_form_candidates(page, page_url=page_url))
-    candidates.extend(await collect_search_candidates(page, page_url=page_url))
-
     discoveries = candidates_to_discoveries(
         candidates,
         page_url=page_url,
         platform=platform,
         include_contracts=include_contracts,
         session=session,
+        classification_cache=classification_cache,
     )
     discoveries = filter_discoveries_by_scope(discoveries, interaction_scope)
 
@@ -156,4 +156,18 @@ def summarize_discoveries(items: Sequence[Dict[str, Any]]) -> Dict[str, Any]:
         "classified": classified,
         "unclassified": total - classified,
         "generated_at": datetime.now(timezone.utc).isoformat(),
+        "discovery_graph": build_discovery_graph(items),
     }
+
+
+def attach_discovery_metadata(
+    technical_details: Dict[str, Any],
+    discoveries: Sequence[Dict[str, Any]],
+) -> None:
+    """Persist flat discoveries plus summary graph on audit technical_details."""
+    if not discoveries:
+        return
+    summary = summarize_discoveries(discoveries)
+    technical_details["discovered_interactions"] = list(discoveries)
+    technical_details["discovered_summary"] = summary
+    technical_details["discovery_graph"] = summary.get("discovery_graph") or {}

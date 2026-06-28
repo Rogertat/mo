@@ -727,33 +727,41 @@ class ComprehensiveAuditService:
                 all_discovered_interactions: List[Dict[str, Any]] = []
                 failed_urls = []
                 
-                # OPTIMIZATION: Launch ONE shared browser for all URLs
-                audit_logger.info("Launching single shared browser for all URLs...")
+                # OPTIMIZATION: Acquire ONE shared browser from pool for all URLs
+                audit_logger.info("Acquiring shared audit browser from pool...")
                 shared_browser = None
                 shared_context = None
                 shared_playwright = None
-                
+                browser_lease = None
+                semaphore = None
+
                 try:
-                    shared_playwright = await async_playwright().start()
-                    shared_browser = await shared_playwright.chromium.launch(
-                        headless=True,  # Headless mode enabled for production
-                        args=get_chromium_launch_args(),
-                    )
-                    # Per-URL runs create their own stealth context in AdvancedAnalyticsAuditEngine.
+                    from services.audit_browser_pool import audit_browser_pool
+
+                    browser_lease = await audit_browser_pool.checkout()
+                    shared_browser = browser_lease.browser
+                    shared_playwright = browser_lease.playwright
                     shared_context = None
                     audit_logger.info(
-                        "Shared browser launched successfully (stealth applied per URL context)"
+                        "Shared browser acquired from pool (stealth applied per URL context)"
                     )
-                    
+
                     # Create semaphore to limit concurrent pages (3-5 max)
                     semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
-                    audit_logger.info(f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages")
-                
+                    audit_logger.info(
+                        f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages"
+                    )
+
                 except Exception as browser_error:
-                    audit_logger.error(f"Failed to launch shared browser: {browser_error}")
+                    audit_logger.error(
+                        f"Failed to acquire shared browser from pool: {browser_error}"
+                    )
                     # Fallback to old behavior (individual browsers)
                     shared_browser = None
                     shared_context = None
+                    shared_playwright = None
+                    browser_lease = None
+                    semaphore = None
                 
                 # Process URLs in parallel batches
                 total_urls = len(urls_to_process)
@@ -1050,6 +1058,10 @@ class ComprehensiveAuditService:
                     technical_details_calc["discovered_summary"] = summarize_discoveries(
                         all_discovered_interactions
                     )
+                    technical_details_calc["discovery_graph"] = (
+                        technical_details_calc["discovered_summary"].get("discovery_graph")
+                        or {}
+                    )
                 if scope_runner is not None:
                     technical_details_calc.update(scope_runner.to_metadata())
                 technical_details_calc["show_infrastructure_issues"] = show_infrastructure_issues
@@ -1176,9 +1188,18 @@ class ComprehensiveAuditService:
                 logger.error(f"Advanced analytics engine failed: {engine_error}")
                 raise
             finally:
-                # Per-URL audit runs create isolated contexts; only the shared browser
-                # and Playwright driver need teardown here (shared_context stays None).
-                if shared_browser or shared_playwright:
+                if browser_lease is not None:
+                    audit_logger.info("Returning shared browser to audit pool...")
+                    try:
+                        from services.audit_browser_pool import audit_browser_pool
+
+                        await audit_browser_pool.checkin(browser_lease)
+                        audit_logger.info("Shared browser returned to pool successfully")
+                    except Exception as cleanup_error:
+                        audit_logger.error(
+                            f"Error returning shared browser to pool: {cleanup_error}"
+                        )
+                elif shared_browser or shared_playwright:
                     audit_logger.info("Cleaning up shared browser...")
                     try:
                         await _safe_cleanup_browser_resources(

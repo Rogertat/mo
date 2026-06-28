@@ -593,12 +593,45 @@ async def get_comprehensive_button_info(button):
         logger.debug(f"Error getting comprehensive button info: {e}")
         return "<unknown>"
 
+
+async def _resolve_cta_buttons_for_page(
+    page,
+    *,
+    interaction_inventory=None,
+    include_nav_ctas=False,
+    audit_logger=None,
+):
+    """Prefer discovery inventory CTA locators; fall back to full DOM scan."""
+    from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
+
+    if interaction_inventory:
+        inventory_pairs = await collect_cta_locators_from_inventory(page, interaction_inventory)
+        if inventory_pairs:
+            if audit_logger:
+                audit_logger.info(
+                    "Launch CTA worker using interaction inventory (%s visible candidates)",
+                    len(inventory_pairs),
+                )
+            buttons = [pair[0] for pair in inventory_pairs]
+            buttons = await filter_clickable_elements(buttons)
+            if not include_nav_ctas:
+                buttons = await filter_menu_elements(buttons, page)
+            buttons = await filter_hashtag_style_links(buttons)
+            return buttons
+
+    buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
+    buttons = await filter_clickable_elements(buttons)
+    if not include_nav_ctas:
+        buttons = await filter_menu_elements(buttons, page)
+    buttons = await filter_hashtag_style_links(buttons)
+    return buttons
+
 # ============================================================================
 # WORKER FUNCTION - Core Iteration Logic
 # ============================================================================
 async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asyncio.Queue, 
                 url: str, proxy: Optional[Dict], *, include_nav_ctas: bool = False,
-                shared_browser=None):
+                shared_browser=None, interaction_inventory=None, audit_logger=None):
     """
     Worker that processes iterations from the work queue
     Each worker maintains its own browser context
@@ -683,12 +716,12 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
 
         initial_load_complete = True
 
-        # Get worker's copy of buttons
-        buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
-        buttons = await filter_clickable_elements(buttons)
-        if not include_nav_ctas:
-            buttons = await filter_menu_elements(buttons, page)
-        buttons = await filter_hashtag_style_links(buttons)
+        buttons = await _resolve_cta_buttons_for_page(
+            page,
+            interaction_inventory=interaction_inventory,
+            include_nav_ctas=include_nav_ctas,
+            audit_logger=audit_logger,
+        )
 
         print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
 
@@ -857,6 +890,7 @@ async def run_parallel_analysis(
     *,
     include_nav_ctas: bool = False,
     shared_browser=None,
+    interaction_inventory=None,
 ):
     """
     Main orchestrator that spawns workers and collects results
@@ -902,6 +936,8 @@ async def run_parallel_analysis(
                 worker_proxies[i],
                 include_nav_ctas=include_nav_ctas,
                 shared_browser=shared_browser if not worker_proxies[i] else None,
+                interaction_inventory=interaction_inventory,
+                audit_logger=audit_logger,
             )
         )
         for i in range(NUM_WORKERS)
@@ -1007,6 +1043,352 @@ async def run_parallel_analysis(
         worker_results=results
     )
 
+
+def _aggregate_launch_cta_worker_results(
+    worker_results: List[WorkerResult],
+) -> AggregatedResults:
+    total_iterations = len(worker_results)
+    successful = sum(1 for r in worker_results if r.success)
+    failed = total_iterations - successful
+    return AggregatedResults(
+        total_iterations=total_iterations,
+        successful_interactions=successful,
+        failed_interactions=failed,
+        total_tracking_calls=sum(r.tracking_calls for r in worker_results),
+        tracking_calls_with_link_params=sum(
+            1 for r in worker_results if r.has_link_tracking
+        ),
+        navigation_events=sum(1 for r in worker_results if r.navigation_occurred),
+        popup_events=sum(1 for r in worker_results if r.popup_detected),
+        timeout_events=sum(1 for r in worker_results if r.timeout_occurred),
+        worker_results=worker_results,
+    )
+
+
+async def _restore_page_after_cta_click(page, original_url: str) -> bool:
+    """Close popup tabs and return to the pre-click URL for the next CTA."""
+    navigation_occurred = False
+    try:
+        ctx = page.context
+        for popup in list(getattr(ctx, "pages", []) or []):
+            if popup is not page:
+                try:
+                    await popup.close()
+                    navigation_occurred = True
+                except Exception:
+                    pass
+        if page.url != original_url:
+            try:
+                await page.go_back(timeout=8000)
+            except Exception:
+                await page.goto(
+                    original_url,
+                    wait_until="domcontentloaded",
+                    timeout=60000,
+                )
+            navigation_occurred = True
+            try:
+                await page.wait_for_load_state("networkidle", timeout=8000)
+            except Exception:
+                pass
+            await asyncio.sleep(1.5)
+    except Exception as exc:
+        logger.debug("Failed to restore page after CTA click: %s", exc)
+    return navigation_occurred
+
+
+def _normalize_audit_url_key(raw_url: str) -> str:
+    try:
+        parsed = urlparse(raw_url or "")
+        host = (parsed.hostname or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        path = parsed.path or "/"
+        if path != "/" and path.endswith("/"):
+            path = path[:-1]
+        return f"{host}{path}"
+    except Exception:
+        return str(raw_url or "").strip().lower()
+
+
+async def run_launch_cta_tracking_with_page(
+    url: str,
+    page,
+    *,
+    audit_logger=None,
+    include_nav_ctas: bool = False,
+    interaction_inventory=None,
+    max_iterations: int = MAX_ITERATIONS,
+) -> AggregatedResults:
+    """
+    Adobe Launch CTA on an existing audit page — no parallel workers or extra contexts.
+    """
+    if not url.startswith(("http://", "https://")):
+        url = "https://" + url
+
+    interaction_calls: List[Dict[str, Any]] = []
+    capture_enabled = False
+    worker_results: List[WorkerResult] = []
+
+    async def handle_request(request):
+        url_str = request.url
+        if "/b/ss/" in url_str and capture_enabled:
+            post_data = ""
+            try:
+                if request.method and request.method.upper() == "POST":
+                    post_data = request.post_data or ""
+            except Exception:
+                post_data = ""
+            interaction_calls.append(
+                {
+                    "url": url_str,
+                    "post_data": post_data,
+                    "classification": classify_ss_beacon(url_str, post_data),
+                }
+            )
+
+    context = page.context
+    context.on("request", handle_request)
+    try:
+        if audit_logger:
+            audit_logger.info(
+                "Launch CTA using audit engine page (sequential clicks, no worker contexts)"
+            )
+
+        requested_key = _normalize_audit_url_key(url)
+        current_url = ""
+        try:
+            current_url = page.url or ""
+        except Exception:
+            current_url = ""
+
+        if _normalize_audit_url_key(current_url) != requested_key:
+            if audit_logger:
+                audit_logger.info(
+                    "Launch CTA: navigating to requested URL before checks: %s", url
+                )
+            await page.goto(url, wait_until="domcontentloaded", timeout=90000)
+            try:
+                await page.wait_for_load_state("networkidle", timeout=15000)
+            except Exception:
+                pass
+
+        await handle_cookie_consent(page)
+        await asyncio.sleep(1.5)
+        capture_enabled = True
+
+        buttons = await _resolve_cta_buttons_for_page(
+            page,
+            interaction_inventory=interaction_inventory,
+            include_nav_ctas=include_nav_ctas,
+            audit_logger=audit_logger,
+        )
+        if audit_logger:
+            audit_logger.info("Launch CTA ready with %s button candidates", len(buttons))
+
+        tested_buttons = []
+        for iteration in range(max_iterations):
+            available_buttons = [b for b in buttons if b not in tested_buttons]
+            if not available_buttons:
+                break
+
+            button = random.choice(available_buttons)
+            tested_buttons.append(button)
+            button_info = await get_comprehensive_button_info(button)
+            interaction_calls.clear()
+            original_url = page.url
+
+            timeout_occurred = False
+            navigation_occurred = False
+            popup_detected = False
+            error_msg = None
+
+            try:
+                await button.scroll_into_view_if_needed()
+                await asyncio.sleep(0.4)
+                await button.click(timeout=4000)
+                await asyncio.sleep(3)
+
+                navigation_occurred = await _restore_page_after_cta_click(
+                    page, original_url
+                )
+                popup_detected = await check_popup_exists(page)
+
+                if popup_detected:
+                    popup_selectors = [
+                        'button:has-text("Continue")',
+                        'button:has-text("continue")',
+                        'button:has-text("Proceed")',
+                        'button:has-text("proceed")',
+                        'button:has-text("Yes")',
+                        'button:has-text("OK")',
+                    ]
+                    for selector in popup_selectors:
+                        try:
+                            popup_button = page.locator(selector).first
+                            if await popup_button.is_visible(timeout=800):
+                                await popup_button.click()
+                                await asyncio.sleep(1.5)
+                                break
+                        except Exception as exc:
+                            logger.debug(
+                                "Launch CTA popup click failed (%s): %s",
+                                selector,
+                                exc,
+                            )
+                    if len(interaction_calls) == 0:
+                        await escape_popup(page)
+                        await asyncio.sleep(3)
+                else:
+                    try:
+                        await page.wait_for_load_state("networkidle", timeout=8000)
+                    except Exception:
+                        pass
+                    await asyncio.sleep(1.5)
+            except Exception as exc:
+                error_msg = str(exc)
+                if "timeout" in error_msg.lower():
+                    timeout_occurred = True
+
+            link_calls = [
+                call
+                for call in interaction_calls
+                if call.get("classification", {}).get("kind") == "INTERACTION"
+            ]
+            has_link_tracking = False
+            link_type = None
+            for call in link_calls:
+                call_has_link, call_link_type = check_link_tracking_in_payload(
+                    call.get("url") or "",
+                    call.get("post_data") or "",
+                )
+                if call_has_link:
+                    has_link_tracking = True
+                    link_type = call_link_type
+                    break
+
+            link_beacons = [
+                {
+                    "url": str(call.get("url") or ""),
+                    "post_data": str(call.get("post_data") or ""),
+                }
+                for call in link_calls
+            ]
+
+            worker_results.append(
+                WorkerResult(
+                    worker_id=1,
+                    iteration=iteration,
+                    success=has_link_tracking,
+                    button_info=button_info,
+                    tracking_calls=len(link_calls),
+                    has_link_tracking=has_link_tracking,
+                    link_type=link_type,
+                    error=error_msg,
+                    navigation_occurred=navigation_occurred,
+                    popup_detected=popup_detected,
+                    timeout_occurred=timeout_occurred,
+                    link_beacons=link_beacons,
+                )
+            )
+            await asyncio.sleep(0.5)
+
+        return _aggregate_launch_cta_worker_results(worker_results)
+    finally:
+        try:
+            context.remove_listener("request", handle_request)
+        except Exception:
+            pass
+
+
+def _build_launch_cta_analysis_response(
+    results: AggregatedResults,
+    *,
+    audit_logger=None,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
+    emit_interaction_scenarios_on_zero_success: bool = False,
+) -> Dict[str, Any]:
+    if results.total_iterations == 0:
+        details = (
+            "Button tracking analysis failed: no button click interactions could be "
+            "executed during automated analysis (0 attempts). This usually means no "
+            "detectable clickable CTAs or interactions were available, or they were "
+            "blocked by overlays or consent banners."
+        )
+        fail_scenario = [{
+            "scenario_id": "button_tracking_summary",
+            "scenario_title": "Button Click - Summary",
+            "status": "FAIL",
+            "category": "Button Click Tracking",
+            "details": details,
+            "recommendation": "Implement button click tracking properly",
+        }]
+        if audit_logger:
+            audit_logger.info(
+                "CTA tracking analysis produced zero iterations; returning FAIL summary"
+            )
+        return {
+            "cta_tracking_results": results,
+            "cta_scenarios": fail_scenario,
+            "total_interactions": results.total_iterations,
+            "successful_interactions": results.successful_interactions,
+            "failed_interactions": results.failed_interactions,
+            "tracking_calls_with_link_params": results.tracking_calls_with_link_params,
+            "navigation_events": results.navigation_events,
+            "popup_events": results.popup_events,
+            "timeout_events": results.timeout_events,
+        }
+
+    has_tracking_evidence = results.total_tracking_calls > 0
+    if (not has_tracking_evidence) and (not emit_interaction_scenarios_on_zero_success):
+        details = (
+            "Button tracking analysis failed: no tracking calls fired for the attempted "
+            f"button/CTA interactions ({results.total_iterations} attempts). "
+            "This is not a confirmed '0 interactions' state; it indicates that the automated session "
+            "did not capture any Adobe tracking requests after clicks (potentially due to consent banners, "
+            "overlays, bot protections, or non-trackable UI elements)."
+        )
+        fail_scenario = [{
+            "scenario_id": "button_tracking_summary",
+            "scenario_title": "Button Click - Summary",
+            "status": "FAIL",
+            "category": "Button Click Tracking",
+            "details": details,
+            "recommendation": "Implement button click tracking properly",
+        }]
+        if audit_logger:
+            audit_logger.info(
+                "CTA tracking analysis captured no tracking calls; returning summary only"
+            )
+        cta_scenarios = fail_scenario
+    else:
+        cta_scenarios = _generate_cta_scenarios(
+            results,
+            prescriptive_mode=prescriptive_mode,
+            platform=platform,
+            session=session,
+        )
+
+    if audit_logger:
+        audit_logger.info(
+            "CTA tracking analysis completed: %s successful interactions",
+            results.successful_interactions,
+        )
+
+    return {
+        "cta_tracking_results": results,
+        "cta_scenarios": cta_scenarios,
+        "total_interactions": results.total_iterations,
+        "successful_interactions": results.successful_interactions,
+        "failed_interactions": results.failed_interactions,
+        "tracking_calls_with_link_params": results.tracking_calls_with_link_params,
+        "navigation_events": results.navigation_events,
+        "popup_events": results.popup_events,
+        "timeout_events": results.timeout_events,
+    }
+
 # ============================================================================
 # INTEGRATION FUNCTION FOR AUDIT ENGINE
 # ============================================================================
@@ -1021,6 +1403,8 @@ async def run_cta_tracking_analysis(
     platform: str = "adobe_launch",
     session=None,
     shared_browser=None,
+    shared_page=None,
+    interaction_inventory=None,
 ) -> Dict[str, Any]:
     """
     Integration function for CTA tracking analysis
@@ -1051,101 +1435,48 @@ async def run_cta_tracking_analysis(
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
 
-        use_shared_browser = shared_browser if shared_browser is not None and not proxies else None
-        if shared_browser is not None and not proxies and audit_logger:
-            audit_logger.info("CTA analysis reusing audit engine browser (isolated worker contexts)")
-        
-        # Run parallel analysis
-        results = await run_parallel_analysis(
-            url,
-            proxies,
-            audit_session_id,
-            audit_logger=audit_logger,
-            include_nav_ctas=include_nav_ctas,
-            shared_browser=use_shared_browser,
+        use_shared_page = shared_page is not None and not proxies
+        use_shared_browser = (
+            shared_browser is not None and not proxies and not use_shared_page
         )
-        
-        # If no iterations ran, we can't generate per-interaction scenarios.
-        if results.total_iterations == 0:
-            # Build a more descriptive details message for FAIL status
-            details = (
-                "Button tracking analysis failed: no button click interactions could be "
-                "executed during automated analysis (0 attempts). This usually means no "
-                "detectable clickable CTAs or interactions were available, or they were "
-                "blocked by overlays or consent banners."
+        if use_shared_page and audit_logger:
+            audit_logger.info(
+                "CTA analysis reusing audit engine page (sequential Launch path)"
+            )
+        elif shared_browser is not None and not proxies and audit_logger:
+            audit_logger.info(
+                "CTA analysis reusing audit engine browser (isolated worker contexts)"
             )
 
-            fail_scenario = [{
-                "scenario_id": "button_tracking_summary",
-                "scenario_title": "Button Click - Summary",
-                "status": "FAIL",
-                "category": "Button Click Tracking",
-                "details": details,
-                "recommendation": "Implement button click tracking properly",
-            }]
-            if audit_logger:
-                audit_logger.info("CTA tracking analysis produced zero iterations; returning FAIL summary")
-            return {
-                "cta_tracking_results": results,
-                "cta_scenarios": fail_scenario,
-                "total_interactions": results.total_iterations,
-                "successful_interactions": results.successful_interactions,
-                "failed_interactions": results.failed_interactions,
-                "tracking_calls_with_link_params": results.tracking_calls_with_link_params,
-                "navigation_events": results.navigation_events,
-                "popup_events": results.popup_events,
-                "timeout_events": results.timeout_events
-            }
-
-        # Convert to audit engine format.
-        #
-        # IMPORTANT: "total_iterations" means automated click attempts, not confirmed tracking.
-        # We should only emit per-interaction scenarios when there is *any* tracking evidence
-        # (i.e., at least one tracking call fired). Otherwise, return a single summary outcome
-        # to avoid misleading "0 interactions" style reporting.
-        has_tracking_evidence = results.total_tracking_calls > 0
-
-        if (not has_tracking_evidence) and (not emit_interaction_scenarios_on_zero_success):
-            details = (
-                "Button tracking analysis failed: no tracking calls fired for the attempted "
-                f"button/CTA interactions ({results.total_iterations} attempts). "
-                "This is not a confirmed '0 interactions' state; it indicates that the automated session "
-                "did not capture any Adobe tracking requests after clicks (potentially due to consent banners, "
-                "overlays, bot protections, or non-trackable UI elements)."
+        if use_shared_page:
+            results = await run_launch_cta_tracking_with_page(
+                url,
+                shared_page,
+                audit_logger=audit_logger,
+                include_nav_ctas=include_nav_ctas,
+                interaction_inventory=interaction_inventory,
             )
-            fail_scenario = [{
-                "scenario_id": "button_tracking_summary",
-                "scenario_title": "Button Click - Summary",
-                "status": "FAIL",
-                "category": "Button Click Tracking",
-                "details": details,
-                "recommendation": "Implement button click tracking properly",
-            }]
-            if audit_logger:
-                audit_logger.info("CTA tracking analysis captured no tracking calls; returning summary only")
-            cta_scenarios = fail_scenario
         else:
-            cta_scenarios = _generate_cta_scenarios(
-                results,
-                prescriptive_mode=prescriptive_mode,
-                platform=platform,
-                session=session,
+            results = await run_parallel_analysis(
+                url,
+                proxies,
+                audit_session_id,
+                audit_logger=audit_logger,
+                include_nav_ctas=include_nav_ctas,
+                shared_browser=use_shared_browser,
+                interaction_inventory=interaction_inventory,
             )
-        
-        if audit_logger:
-            audit_logger.info(f"CTA tracking analysis completed: {results.successful_interactions} successful interactions")
-        
-        return {
-            "cta_tracking_results": results,
-            "cta_scenarios": cta_scenarios,
-            "total_interactions": results.total_iterations,
-            "successful_interactions": results.successful_interactions,
-            "failed_interactions": results.failed_interactions,
-            "tracking_calls_with_link_params": results.tracking_calls_with_link_params,
-            "navigation_events": results.navigation_events,
-            "popup_events": results.popup_events,
-            "timeout_events": results.timeout_events
-        }
+
+        return _build_launch_cta_analysis_response(
+            results,
+            audit_logger=audit_logger,
+            prescriptive_mode=prescriptive_mode,
+            platform=platform,
+            session=session,
+            emit_interaction_scenarios_on_zero_success=(
+                emit_interaction_scenarios_on_zero_success
+            ),
+        )
         
     except Exception as e:
         if audit_logger:
