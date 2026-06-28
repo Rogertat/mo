@@ -24,7 +24,27 @@ SEARCH_SELECTORS = [
 ]
 
 
-async def _has_visible_search_control(page) -> bool:
+async def _has_visible_search_control(
+    page,
+    *,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
+    if interaction_inventory:
+        from services.interaction_probes.inventory_utils import (
+            filter_inventory_for_search,
+            resolve_locator_from_discovery,
+        )
+
+        for item in filter_inventory_for_search(interaction_inventory):
+            locator = await resolve_locator_from_discovery(page, item)
+            if locator is None:
+                continue
+            try:
+                if await locator.is_visible(timeout=500):
+                    return True
+            except Exception:
+                continue
+
     for selector in SEARCH_SELECTORS:
         try:
             loc = page.locator(selector).first
@@ -35,22 +55,60 @@ async def _has_visible_search_control(page) -> bool:
     return False
 
 
-async def try_internal_search(page) -> bool:
+async def try_internal_search_on_locator(page, locator) -> bool:
+    """Type into a resolved search control and press Enter."""
+    try:
+        if not await locator.is_visible(timeout=1000):
+            return False
+        await locator.scroll_into_view_if_needed(timeout=2000)
+        await locator.click(timeout=1000)
+        await locator.fill("test", timeout=2000)
+        await page.wait_for_timeout(300)
+        await locator.press("Enter", timeout=2000)
+        await page.wait_for_timeout(2000)
+        return True
+    except Exception:
+        return False
+
+
+async def try_internal_search_from_inventory(
+    page,
+    inventory: Optional[List[Dict[str, Any]]],
+) -> bool:
+    if page is None or not inventory:
+        return False
+
+    from services.interaction_probes.inventory_utils import (
+        filter_inventory_for_search,
+        resolve_locator_from_discovery,
+    )
+
+    for item in filter_inventory_for_search(inventory):
+        locator = await resolve_locator_from_discovery(page, item)
+        if locator is None:
+            continue
+        if await try_internal_search_on_locator(page, locator):
+            return True
+    return False
+
+
+async def try_internal_search(
+    page,
+    *,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+) -> bool:
     """Find a search input, type a query, and press Enter. Returns True if attempted."""
     if page is None:
         return False
+
+    if interaction_inventory and await try_internal_search_from_inventory(page, interaction_inventory):
+        return True
+
     for selector in SEARCH_SELECTORS:
         try:
             loc = page.locator(selector).first
-            if not await loc.is_visible(timeout=1000):
-                continue
-            await loc.scroll_into_view_if_needed(timeout=2000)
-            await loc.click(timeout=1000)
-            await loc.fill("test", timeout=2000)
-            await page.wait_for_timeout(300)
-            await loc.press("Enter", timeout=2000)
-            await page.wait_for_timeout(2000)
-            return True
+            if await try_internal_search_on_locator(page, loc):
+                return True
         except Exception:
             continue
     return False
@@ -174,6 +232,7 @@ async def run_internal_search_probe(
     prescriptive_mode: bool = False,
     platform: str = "adobe_launch",
     session=None,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
@@ -182,26 +241,28 @@ async def run_internal_search_probe(
     attempted = False
     tracking_count = 0
 
+    inventory = list(interaction_inventory or [])
+
     if audit == "gtm" and ga4_hits is not None:
-        attempted = await try_internal_search(page)
+        attempted = await try_internal_search(page, interaction_inventory=inventory)
         tracking_count = count_search_ga4_hits(ga4_hits, after_index=int(ga4_hits_before or 0))
     elif audit == "aep_websdk":
 
         async def _search() -> None:
             nonlocal attempted
-            attempted = await try_internal_search(page)
+            attempted = await try_internal_search(page, interaction_inventory=inventory)
 
         tracking_count = await count_aep_search_hits_during(page, _search)
     else:
 
         async def _search() -> None:
             nonlocal attempted
-            attempted = await try_internal_search(page)
+            attempted = await try_internal_search(page, interaction_inventory=inventory)
 
         tracking_count = await count_tracking_during(page, _search)
 
     if not attempted:
-        attempted = await _has_visible_search_control(page)
+        attempted = await _has_visible_search_control(page, interaction_inventory=inventory)
 
     if not attempted:
         if audit_logger:
@@ -216,7 +277,7 @@ async def run_internal_search_probe(
     if prescriptive_mode:
 
         async def _search() -> None:
-            await try_internal_search(page)
+            await try_internal_search(page, interaction_inventory=inventory)
 
         scenario = await evaluate_probe_interaction(
             page,

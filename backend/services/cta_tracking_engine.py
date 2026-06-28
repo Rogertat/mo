@@ -1334,6 +1334,7 @@ async def run_cta_tracking_analysis_with_page(
     prescriptive_mode: bool = False,
     platform: str = "aep_websdk",
     session=None,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
     from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
@@ -1510,19 +1511,31 @@ async def run_cta_tracking_analysis_with_page(
 
         if audit_logger:
             audit_logger.info(f"Page load wait: {PAGE_LOAD_WAIT_SECS}s, button window: {BUTTON_CLICK_WINDOW_SECS}s")
-        buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
-        buttons = await filter_clickable_elements(buttons)
-        if not include_nav_ctas:
-            buttons = await filter_menu_elements(buttons, page)
-        buttons = await filter_hashtag_style_links(buttons)
-        primary_buttons = []
-        secondary_buttons = []
-        for candidate in buttons:
-            if await _is_main_content_cta(candidate):
-                primary_buttons.append(candidate)
-            else:
-                secondary_buttons.append(candidate)
-        buttons = primary_buttons + secondary_buttons
+
+        from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
+
+        inventory_pairs = await collect_cta_locators_from_inventory(page, interaction_inventory)
+        if inventory_pairs:
+            if audit_logger:
+                audit_logger.info(
+                    "AEP CTA using interaction inventory (%s visible candidates)",
+                    len(inventory_pairs),
+                )
+            buttons = [pair[0] for pair in inventory_pairs]
+        else:
+            buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
+            buttons = await filter_clickable_elements(buttons)
+            if not include_nav_ctas:
+                buttons = await filter_menu_elements(buttons, page)
+            buttons = await filter_hashtag_style_links(buttons)
+            primary_buttons = []
+            secondary_buttons = []
+            for candidate in buttons:
+                if await _is_main_content_cta(candidate):
+                    primary_buttons.append(candidate)
+                else:
+                    secondary_buttons.append(candidate)
+            buttons = primary_buttons + secondary_buttons
         successful = 0
         with_payload = 0
         scenarios = []

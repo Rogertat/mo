@@ -22,6 +22,23 @@ _FILTER_KEY_BY_LINK_KIND = {
     "whatsapp": "click_whatsapp",
 }
 
+_CTA_FILTER_KEYS = frozenset({"cta", "logo_home", "hero_banner"})
+_CTA_SKIP_KEYS = frozenset(
+    {
+        "click_phone",
+        "click_whatsapp",
+        "scroll",
+        "form",
+        "search",
+        "internal_search",
+        "hover",
+    }
+)
+
+_CTA_TAGS = frozenset({"button", "input", "a"})
+
+_SEARCH_FILTER_KEYS = frozenset({"search", "internal_search"})
+
 
 def filter_inventory_for_hover(
     inventory: Optional[List[Dict[str, Any]]],
@@ -109,6 +126,106 @@ def discovery_href(item: Dict[str, Any]) -> str:
     return str(element.get("href") or "").strip()
 
 
+def discovery_selector(item: Dict[str, Any]) -> str:
+    element = item.get("element") or {}
+    return str(element.get("selector") or "").strip()
+
+
+def filter_inventory_for_cta(
+    inventory: Optional[List[Dict[str, Any]]],
+    *,
+    limit: int = 80,
+) -> List[Dict[str, Any]]:
+    if not inventory:
+        return []
+
+    matched: List[Dict[str, Any]] = []
+    seen: set[str] = set()
+    for item in inventory:
+        if not isinstance(item, dict):
+            continue
+        filter_key = str(item.get("interaction_filter_key") or "").strip().lower()
+        if filter_key in _CTA_SKIP_KEYS:
+            continue
+
+        element = item.get("element") or {}
+        tag = str(element.get("tag") or "").strip().lower()
+        meta = item.get("element_metadata") or {}
+        link_kind = str(meta.get("link_kind") or "").strip().lower()
+        if link_kind in {"tel", "whatsapp"}:
+            continue
+
+        class_name = str(element.get("class") or meta.get("class") or "").lower()
+        is_cta = (
+            filter_key in _CTA_FILTER_KEYS
+            or tag in _CTA_TAGS
+            or any(token in class_name for token in ("btn", "button", "cta"))
+        )
+        if not is_cta:
+            continue
+
+        dedupe_key = discovery_selector(item) or f"{tag}|{discovery_href(item)}|{discovery_label(item, fallback='')}"
+        if dedupe_key in seen:
+            continue
+        seen.add(dedupe_key)
+        matched.append(item)
+        if len(matched) >= limit:
+            break
+    return matched
+
+
+def filter_inventory_for_search(
+    inventory: Optional[List[Dict[str, Any]]],
+    *,
+    limit: int = 3,
+) -> List[Dict[str, Any]]:
+    if not inventory:
+        return []
+
+    matched: List[Dict[str, Any]] = []
+    for item in inventory:
+        if not isinstance(item, dict):
+            continue
+        filter_key = str(item.get("interaction_filter_key") or "").strip().lower()
+        if filter_key in _SEARCH_FILTER_KEYS:
+            matched.append(item)
+        elif filter_key == "":
+            element = item.get("element") or {}
+            tag = str(element.get("tag") or "").strip().lower()
+            if tag == "input":
+                meta = item.get("element_metadata") or {}
+                subtype = str(meta.get("subtype") or meta.get("input_type") or "").lower()
+                if subtype == "search" or "search" in discovery_selector(item).lower():
+                    matched.append(item)
+        if len(matched) >= limit:
+            break
+    return matched
+
+
+async def collect_cta_locators_from_inventory(
+    page,
+    inventory: Optional[List[Dict[str, Any]]],
+    *,
+    limit: int = 80,
+) -> List[tuple]:
+    """Return (locator, discovery_item) pairs for visible CTA inventory entries."""
+    if page is None or not inventory:
+        return []
+
+    pairs: List[tuple] = []
+    for item in filter_inventory_for_cta(inventory, limit=limit):
+        locator = await resolve_locator_from_discovery(page, item)
+        if locator is None:
+            continue
+        try:
+            if not await locator.is_visible():
+                continue
+        except Exception:
+            continue
+        pairs.append((locator, item))
+    return pairs
+
+
 async def resolve_locator_from_discovery(page, item: Dict[str, Any]):
     """Resolve a Playwright locator for a discovered interaction (best effort)."""
     if page is None:
@@ -117,7 +234,6 @@ async def resolve_locator_from_discovery(page, item: Dict[str, Any]):
     element = item.get("element") or {}
     selector = str(element.get("selector") or "").strip()
     href = str(element.get("href") or "").strip()
-    tag = str(element.get("tag") or "a").strip().lower() or "a"
 
     if selector:
         try:

@@ -2283,6 +2283,15 @@ class AdvancedAnalyticsAuditEngine:
         normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
         is_first_page = normalize(url) == normalize(self.base_url or url)
 
+        from services.interaction_probes.inventory_utils import (
+            collect_cta_locators_from_inventory,
+            discovery_selector,
+        )
+
+        inventory = list(getattr(self, "_interaction_inventory", None) or [])
+        inventory_pairs = await collect_cta_locators_from_inventory(page, inventory)
+        use_inventory_cta = bool(inventory_pairs)
+
         # Broad selector set: include anchors that act like buttons (many sites do not use role="button")
         # We rely on downstream heuristics to reduce nav/menu noise.
         locator = page.locator(
@@ -2292,8 +2301,14 @@ class AdvancedAnalyticsAuditEngine:
             "[data-cta], [data-testid*='cta' i], [data-testid*='button' i], "
             "[class*='btn' i], [class*='button' i], [class*='cta' i]"
         )
-        total = await locator.count()
-        total_found = total
+        if use_inventory_cta:
+            audit_log.info(
+                "GTM CTA using interaction inventory (%s visible candidates)",
+                len(inventory_pairs),
+            )
+            total_found = len(inventory_pairs)
+        else:
+            total_found = await locator.count()
         skipped_duplicate = 0
         skipped_hidden = 0
         skipped_low_score = 0
@@ -2773,8 +2788,18 @@ class AdvancedAnalyticsAuditEngine:
         candidates: List[Dict[str, Any]] = []
         seen_keys: set = set()
 
-        for i in range(total):
-            button = locator.nth(i)
+        if use_inventory_cta:
+            button_sources = [
+                (idx, pair[0], pair[1])
+                for idx, pair in enumerate(inventory_pairs)
+            ]
+        else:
+            button_sources = [
+                (i, locator.nth(i), None)
+                for i in range(total_found)
+            ]
+
+        for i, button, inv_item in button_sources:
             if not await button.is_visible():
                 continue
 
@@ -2863,6 +2888,7 @@ class AdvancedAnalyticsAuditEngine:
 
             seen_keys.add(dedupe_key)
             valid_href = _has_valid_href(resolved_href or href)
+            inv_selector = discovery_selector(inv_item) if inv_item else ""
             candidates.append({
                 "text": button_text,
                 "card_context": card_context,
@@ -2875,7 +2901,8 @@ class AdvancedAnalyticsAuditEngine:
                 "valid_href": valid_href,
                 "tag": tag,
                 "role": role,
-                "locator_nth": i,
+                "locator_nth": i if not use_inventory_cta else None,
+                "inventory_selector": inv_selector,
             })
 
         # Click the best-ranked CTAs first (more likely to be "real").
@@ -2962,6 +2989,15 @@ class AdvancedAnalyticsAuditEngine:
                 btn = None
                 escaped_text = text.replace('"', '\\"')
                 locator_nth = cta.get("locator_nth")
+                inventory_selector = str(cta.get("inventory_selector") or "").strip()
+
+                if inventory_selector:
+                    try:
+                        preferred = page.locator(inventory_selector).first
+                        if await preferred.is_visible(timeout=400):
+                            btn = preferred
+                    except Exception:
+                        pass
 
                 # 1) Prefer the original ranked locator instance when still viable.
                 try:
@@ -5743,6 +5779,7 @@ class AdvancedAnalyticsAuditEngine:
                 ga4_hits_before=ga4_before,
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:

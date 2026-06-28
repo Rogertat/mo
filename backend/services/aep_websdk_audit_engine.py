@@ -1382,6 +1382,7 @@ class AepWebSdkAuditEngine:
                 include_nav_ctas=include_nav_ctas,
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
             )
         except Exception as e:
             self.audit_logger.error(f"CTA tracking analysis failed: {e}")
@@ -1457,6 +1458,7 @@ class AepWebSdkAuditEngine:
                 audit_type="aep_websdk",
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:
