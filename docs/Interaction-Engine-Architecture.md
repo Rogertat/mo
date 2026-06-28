@@ -1,6 +1,8 @@
 # Interaction Engine — Architecture Reference
 
 > **Crawl + per-interaction flow diagrams:** [crawl-flow.md](./crawl-flow.md)  
+> **Performance & scalability roadmap:** [Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md)  
+> **Backend logic (categories 1–4):** [Interaction-Categories-Backend-Logic.md](./Interaction-Categories-Backend-Logic.md)  
 > **Document status:** Authoritative reference for the **Diagnose interaction engine** — taxonomy, scope gating, sub-engines, probes, classification, and platform behavior.  
 > **Parent document:** [diagnose-modular-architecture.md](./diagnose-modular-architecture.md) (full Diagnose workflow: Smart Scan → configure → audit stage → results).  
 > **Audience:** Engineers extending interaction types across **multiple independent instances**.  
@@ -1281,6 +1283,10 @@ Summary table — see [§14](#14-implementation-status-code-vs-document) for fil
 | `supported_interaction_keys` on audit start response | No platform pre-validation | P1 | Not implemented |
 | Probe selectors in `probe_config.py` only | Per-instance DOM variance | P2 | `interaction_probes/probe_config.py` |
 | `InteractionPlugin` registry | God-class engines | P3 | Not implemented |
+| Multiple Playwright browsers per URL (CTA + scroll + audit) | Slow audits; high memory | **P1** | `cta_tracking_engine.py`, `scroll_depth_analyzer.py` — see [Performance Improvements](./Interaction-Engine-Performance-Improvements.md) §4.1 |
+| Duplicate DOM traversal (probes vs discovery) | Redundant locator work | **P1** | `interaction_probes/`, `interaction_discovery/` — see §4.2 |
+| No per-stage timing metrics | Cannot profile bottlenecks | **P0** | `audit_workflow_timing.py` — see §4.9 |
+| Sequential engine await chain | Long wall-clock per URL | **P2** | `advanced_analytics_audit_engine.py` — see §4.4 |
 
 ### Recommended order
 
@@ -1293,6 +1299,7 @@ See **[Interaction-Engine-Taxonomy-Implementation.md](./Interaction-Engine-Taxon
 5. **P1** — `filter_out_of_scope_interaction_scenarios` by `interaction_filter_key`.  
 6. **P1** — `GET /api/diagnosis/capabilities`.  
 7. **P3** — Plugin registry for 50+ subtypes; optional normalized category table.
+8. **P0–P2** — Performance: profile stages, reuse browser, shared inventory, parallel probes — **[Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md)**.
 
 ---
 

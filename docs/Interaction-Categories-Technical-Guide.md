@@ -1,9 +1,12 @@
 # Interaction Categories 1–4 — Technical Guide
 
-**Version:** 1.0.0  
+**Version:** 1.2.0  
 **Date:** 2026-06-26  
 **Audience:** Backend, frontend, and QA engineers  
-**Related:** [crawl-flow.md](./crawl-flow.md) · [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) · [tracking-discovery/02-Interaction-Discovery-Engine.md](./tracking-discovery/02-Interaction-Discovery-Engine.md) · [tracking-discovery/10-Implementation-Process.md](./tracking-discovery/10-Implementation-Process.md)
+**Related:** [Interaction-Categories-Backend-Logic.md](./Interaction-Categories-Backend-Logic.md) · [Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md) · [crawl-flow.md](./crawl-flow.md) · [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) · [tracking-discovery/02-Interaction-Discovery-Engine.md](./tracking-discovery/02-Interaction-Discovery-Engine.md) · [tracking-discovery/10-Implementation-Process.md](./tracking-discovery/10-Implementation-Process.md)
+
+**Changelog (1.2.0):** Link to performance & scalability improvement roadmap.  
+**Changelog (1.1.0):** Document Playwright requirement for JavaScript-rendered websites (URL crawl + diagnosis + DOM discovery).
 
 ---
 
@@ -25,24 +28,79 @@ This document explains **how the system discovers, classifies, and audits** inte
 
 ## 2. Architecture overview
 
-The system uses **two separate layers**. Do not confuse URL crawl with interaction discovery.
+The system uses **three browser-related stages**. Do not confuse URL crawl with interaction discovery or diagnosis.
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  STAGE 1: URL CRAWL (which pages?)                                     │
+│  STAGE 1: URL CRAWL (which pages exist on this site?)                   │
 │  url_crawler.crawl_page() → sitemap + BFS → urls_to_process[]           │
-│  Technology: aiohttp + BeautifulSoup (no Playwright, no DOM UI scan)  │
+│                                                                         │
+│  Fast path (default today):  aiohttp + BeautifulSoup                    │
+│  JS-heavy sites (required):  Playwright Chromium (rendered DOM links) │
+│  Optional helper:            crawl4ai AsyncWebCrawler (Playwright-based)│
 └─────────────────────────────────────────────────────────────────────────┘
                                     │
                                     ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  STAGE 2: PER-URL DIAGNOSIS (what UI + does tracking fire?)             │
+│  STAGE 2: PER-URL DIAGNOSIS (what UI exists + does tracking fire?)      │
 │  Playwright opens each URL → engines + probes → scenario_results[]      │
+│  Technology: Playwright only (required — interactions need a live DOM)  │
 │                                                                         │
 │  Optional sub-step (discovery_mode ≠ off):                              │
 │    interaction_discovery/ → DOM inventory → discovered_interactions[]     │
+│  Technology: Playwright page passed to collectors (same browser session)  │
 └─────────────────────────────────────────────────────────────────────────┘
 ```
+
+### 2.0 Why Playwright is required for JavaScript websites
+
+Modern sites (React, Vue, Angular, Next.js, client-side routers) often ship a minimal HTML shell and build navigation links **after JavaScript runs**. Static HTTP fetch only sees the initial response body — not the rendered DOM.
+
+| Concern | HTTP-only (`aiohttp` + BeautifulSoup) | Playwright (Chromium) |
+|---------|----------------------------------------|------------------------|
+| Initial HTML | Yes | Yes |
+| Client-rendered `<a href>` | **Often missing** | Yes — after `goto` + DOM ready |
+| SPA route links (`/products`, hash routes) | **Often missing** | Yes |
+| Lazy-loaded menus / footers | **Often missing** | Yes (with scroll/wait) |
+| Cookie consent overlays | May block parsing | Handled in audit engines |
+| Interaction audit (click, hover, scroll) | **Impossible** | Required |
+| DOM discovery collectors | **Impossible** | Required |
+
+**Rule of thumb:** Use **Playwright for any site that depends on `.js` bundles for navigation or UI**. Diagnosis and interaction discovery already require Playwright. URL crawl should use Playwright on the same sites so `urls_to_process[]` is complete.
+
+#### Playwright modules in this repo
+
+| Module | Role |
+|--------|------|
+| `backend/services/playwright_audit_browser.py` | Shared Chromium launch args, stealth, viewport, user-agent |
+| `backend/services/url_crawler.py` → `_playwright_fetch_html()` | Load one URL in Playwright; return rendered HTML + final URL |
+| `backend/services/url_crawler.py` → `_crawl_html_with_retry()` | Optional **crawl4ai** wrapper (Playwright under the hood) |
+| `backend/services/advanced_analytics_audit_engine.py` | Per-URL audit browser context |
+| `backend/services/cta_tracking_engine.py` | Separate Playwright workers for CTA click sweep |
+| `backend/services/scroll_depth_analyzer.py` | Dedicated Playwright browser for scroll milestones |
+| `backend/services/interaction_discovery/collectors/` | Query live Playwright `page` for buttons, links, forms |
+
+#### Setup
+
+```bash
+cd backend
+pip install playwright
+playwright install chromium
+```
+
+Shared env vars (see `playwright_audit_browser.py`): `AUDIT_PLAYWRIGHT_STEALTH`, `AUDIT_PLAYWRIGHT_USER_AGENT`, `AUDIT_PLAYWRIGHT_CHROMIUM_ARGS`.
+
+#### Crawl modes (target architecture)
+
+| Mode | When to use | Link extraction |
+|------|-------------|-----------------|
+| `http` (default BFS today) | Static sites, sitemap-heavy sites, fast discovery | `aiohttp` GET → BeautifulSoup `a href` |
+| `playwright` | JS-heavy / SPA sites | Playwright `page.goto` → `page.content()` or `page.locator('a[href]')` |
+| `crawl4ai` | JS-heavy sites with retry/consent helpers | `AsyncWebCrawler.arun()` → HTML + link metadata |
+
+Sitemap and `robots.txt` discovery remain HTTP-based (XML/text) — they do not need a browser.
+
+> **Implementation note:** The main BFS loop in `crawl_page()` currently uses the `http` path. Playwright helpers (`_playwright_fetch_html`, crawl4ai) exist in `url_crawler.py` and should be wired as the default for JS-heavy targets. Diagnosis and DOM discovery already run on Playwright today.
 
 ### 2.1 Five-plane model (prescriptive pipeline)
 
@@ -125,6 +183,8 @@ When `interaction_scope` is omitted, all active subtype keys run. When set, only
 ## 4. Interaction discovery engine (DOM inventory)
 
 Runs when `discovery_mode` is `inventory_only` or `prescriptive`. Does **not** click elements or emit PASS/FAIL — it inventories DOM and classifies.
+
+**Requires Playwright:** Collectors call `page.locator(...)` on a loaded Playwright page. HTTP-fetched HTML cannot be used — client-rendered buttons and links would be missed on JS sites.
 
 ### 4.1 Module layout
 
@@ -258,6 +318,10 @@ Page Load is **not** discovered via DOM collectors. It is implicit per crawled U
 
 Infrastructure scenarios map to `page_load` via `scenario_filter_key` mappings. Blueprint defines expected pageload contract (tag presence, beacon shape).
 
+#### Playwright role
+
+Page Load audit runs inside the **main audit Playwright session** after `page.goto(url)`. Network listeners capture Launch/GA4/AEP beacons and dataLayer pushes during navigation and light interaction simulation. No separate browser is spawned for infrastructure checks alone.
+
 ---
 
 ## 6. Category 2 — Click Interactions
@@ -357,6 +421,18 @@ flowchart TD
 **File:** `backend/services/cta_tracking_engine.py`  
 **Note:** Does not use the shared audit browser — spawns its own Chromium per worker (2 workers × 4 iterations).
 
+#### Playwright role (Click category)
+
+All click subtypes require a **rendered DOM** — buttons and links injected by JavaScript are only visible to Playwright.
+
+| Subtype group | Playwright usage |
+|---------------|------------------|
+| Heavy CTA (button, text link, CTA, hero, popup) | Dedicated Chromium workers in `cta_tracking_engine.py` — reload page, click elements, capture beacons |
+| Light probes (phone, WhatsApp, click-to-top) | Shared audit `page` — `page.click()` / scroll + click via probes |
+| Discovery (inventory) | `link_collector` + `button_collector` on live `page` before click pass |
+
+On JS-heavy sites, ensure URL crawl also uses Playwright (see §2.0) so click targets on client-rendered routes are included in `urls_to_process[]`.
+
 ### 6.4 Light probe flow (phone, WhatsApp, click-to-top)
 
 ```mermaid
@@ -430,6 +506,10 @@ Hover is **not** collected by a dedicated hover collector today. The hover probe
 
 **Recommended future structure:** `hover_collector.py` at discovery time + subtype-specific probe functions under `hover_probe.py`.
 
+#### Playwright role (Hover category)
+
+Hover audits call `element.hover()` on a live Playwright page. CSS `:hover` states and JS-triggered menus only exist in a real browser — HTTP scraping cannot simulate hover or detect hover-only UI.
+
 ---
 
 ## 8. Category 4 — Scroll Interactions
@@ -489,6 +569,12 @@ flowchart LR
 
 **Recommended future structure:** `scroll_collector.py` at discovery + `scroll_probe_runner.py` orchestrating subtype-specific analyzers.
 
+#### Playwright role (Scroll category)
+
+Vertical scroll audit opens a **dedicated Playwright browser** in `scroll_depth_analyzer.py`, navigates to the URL, then programmatically scrolls the viewport to 25% / 50% / 75% / 90% / 100%. Scroll-triggered tracking (lazy load, infinite scroll, reveal animations) only fires when the browser scrolls — static HTML fetch cannot produce scroll beacons.
+
+Planned subtypes (horizontal, infinite, parallax) will extend the same Playwright scroll automation pattern.
+
 ---
 
 ## 9. Scope gating reference
@@ -542,6 +628,7 @@ When scope is set and a gate has no matching keys, the engine logs e.g. `Skippin
 | Classification resolver | `backend/services/audit_interaction_filter_mappings.py` |
 | Scope runner | `backend/services/audit_interaction_scope.py` |
 | URL crawl | `backend/services/url_crawler.py` |
+| Playwright browser config | `backend/services/playwright_audit_browser.py` |
 | Audit orchestrator | `backend/services/comprehensive_audit_service.py` |
 | DOM discovery | `backend/services/interaction_discovery/` |
 | Interaction probes | `backend/services/interaction_probes/` |
@@ -611,14 +698,44 @@ When scope is set and a gate has no matching keys, the engine logs e.g. `Skippin
 | Scroll reveal animation | Planned | Planned | Planned |
 | Parallax scroll | Planned | Planned | Planned |
 
+> **Backend logic detail:** See [Interaction-Categories-Backend-Logic.md](./Interaction-Categories-Backend-Logic.md) for the Python modules, functions, and step-by-step runtime flow behind each row above.
+
 ---
 
-## 14. Related documentation
+## 14. Performance & scalability roadmap
+
+Architecture is strong on **correctness and separation** (orchestration, discovery, CTA engine, probes, scroll, prescriptive compare). The main growth area is **runtime efficiency**.
+
+| Today | Target |
+|-------|--------|
+| CTA + scroll + audit each launch or use separate browsers | One browser per URL; contexts for isolation |
+| Each probe re-queries DOM | Single discovery → shared interaction inventory |
+| Sequential: discovery → CTA → form → scroll → probes | Parallel independent tasks after discovery |
+| Ad-hoc dicts per engine | Unified `Interaction` model through audit → heal |
+
+**Full plan (15 items, priorities, code touchpoints, phases):**  
+[Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md)
+
+**Top 5 priorities:**
+
+1. Profile per-stage timing (P0)  
+2. Reuse Playwright browser/contexts (P1)  
+3. Shared interaction inventory — no duplicate DOM (P1)  
+4. Parallelize safe engines (P2)  
+5. Unified interaction model (P2)
+
+---
+
+## 15. Related documentation
 
 | Document | Content |
 |----------|---------|
+| [Interaction-Categories-Backend-Logic.md](./Interaction-Categories-Backend-Logic.md) | Backend program logic — modules, functions, runtime flow per subtype (§13) |
+| [Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md) | Performance & scalability — browser reuse, inventory, parallel pipeline |
 | [crawl-flow.md](./crawl-flow.md) | Full URL crawl + all 15 interaction keys |
 | [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) | Taxonomy design, engine gates, scaling model |
 | [tracking-discovery/02-Interaction-Discovery-Engine.md](./tracking-discovery/02-Interaction-Discovery-Engine.md) | Discovery engine specification |
 | [tracking-discovery/10-Implementation-Process.md](./tracking-discovery/10-Implementation-Process.md) | Phased implementation playbook |
 | [filter_implementation.md](./filter_implementation.md) | Scope gating and filter key wiring |
+
+*(Section renumbered from 14 → 15 in v1.2.0; see §14 for performance roadmap.)*

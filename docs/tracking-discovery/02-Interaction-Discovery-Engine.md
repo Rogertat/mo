@@ -1,10 +1,12 @@
 # Interaction Discovery Engine
 
-**Version:** 1.0.0  
-**Date:** 2026-06-25  
+**Version:** 1.1.0  
+**Date:** 2026-06-26  
 **Parent:** [README](./README.md)  
 **Prev:** [Overview & Improved Flow](./01-Overview-and-Improved-Flow.md)  
 **Next:** [Tracking Blueprint Registry](./03-Tracking-Blueprint-Registry.md)
+
+**Changelog (1.1.0):** Playwright requirement for JS-rendered DOM; relationship to URL crawl modes.
 
 ---
 
@@ -31,6 +33,26 @@ The **Interaction Discovery Engine** inventories trackable DOM elements on each 
 | Extract element context (text, href, placement) | Click elements or count beacons |
 | Assign `interaction_filter_key` when rules match | Emit PASS/FAIL audit status |
 | Emit `DiscoveredInteraction` records | Replace `InteractionScopeRunner` |
+
+### Playwright requirement (JavaScript websites)
+
+Discovery collectors operate on a **live Playwright `page`** object — not on HTTP-fetched HTML.
+
+| Input | Works on JS sites? |
+|-------|---------------------|
+| `aiohttp` response body + BeautifulSoup | **No** — misses client-rendered elements |
+| Playwright `page` after `goto` | **Yes** — sees DOM after JS execution |
+
+**Prerequisites:**
+
+1. Audit engine opens the URL in Chromium (`advanced_analytics_audit_engine.py` / `aep_websdk_audit_engine.py`).
+2. `run_interaction_discovery_for_engine()` passes that `page` to `discover_interactions_on_page()`.
+3. Collectors use `page.locator(...)` — same session as diagnosis.
+
+For **URL crawl** (building `urls_to_process[]`), JS-heavy sites also need Playwright link extraction so every routable page is in scope before discovery runs. See [crawl-flow.md §3.1](../crawl-flow.md#31-crawl-fetch-modes--http-vs-playwright).
+
+**Browser config:** `backend/services/playwright_audit_browser.py`  
+**Setup:** `playwright install chromium` in the backend environment.
 
 ---
 

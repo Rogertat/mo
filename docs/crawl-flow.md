@@ -1,28 +1,47 @@
 # URL Crawl & Per-Interaction Diagnosis Flow
 
-**Version:** 1.0.0  
+**Version:** 1.1.0  
 **Date:** 2026-06-26  
 **Audience:** Backend, frontend, and QA engineers  
-**Related:** [Interaction-Categories-Technical-Guide.md](./Interaction-Categories-Technical-Guide.md) · [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) · [Interaction-Crawl-Heal-Gap-Fix-Guide.md](./Interaction-Crawl-Heal-Gap-Fix-Guide.md) · [tracking-discovery/02-Interaction-Discovery-Engine.md](./tracking-discovery/02-Interaction-Discovery-Engine.md)
+**Related:** [Interaction-Categories-Technical-Guide.md](./Interaction-Categories-Technical-Guide.md) · [Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md) · [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) · [Interaction-Crawl-Heal-Gap-Fix-Guide.md](./Interaction-Crawl-Heal-Gap-Fix-Guide.md) · [tracking-discovery/02-Interaction-Discovery-Engine.md](./tracking-discovery/02-Interaction-Discovery-Engine.md)
+
+**Changelog (1.1.0):** Playwright requirement for JavaScript-rendered sites; dual crawl modes (HTTP vs browser).
 
 ---
 
-## 1. Two layers (do not confuse them)
+## 1. Three stages (do not confuse them)
 
-| Layer | Question it answers | Technology | Output |
+| Stage | Question it answers | Technology | Output |
 |-------|---------------------|------------|--------|
-| **URL crawl** | Which **pages** exist on this site? | `aiohttp` + sitemap HTTP fetch | `urls_to_process[]` |
-| **Interaction diagnosis** | What **trackable UI** exists on each page, and does tracking fire? | Playwright + probes | `scenario_results[]` per URL |
+| **URL crawl** | Which **pages** exist on this site? | Sitemap: HTTP · BFS links: **HTTP or Playwright** (see §3.1) | `urls_to_process[]` |
+| **Interaction discovery** | What **DOM elements** exist on each page? | **Playwright** collectors | `discovered_interactions[]` |
+| **Interaction diagnosis** | Does **tracking fire** for each interaction? | **Playwright** engines + probes | `scenario_results[]` per URL |
 
-**Crawl never detects buttons, forms, hovers, or scroll behavior.**  
-It only builds the page list. Every interaction type is tested **after** crawl, on each URL in that list.
+**URL crawl does not detect buttons, hovers, or scroll behavior** — only page URLs.  
+**Interaction discovery and diagnosis require Playwright** because they operate on the live, JavaScript-rendered DOM.
+
+### Why Playwright for JS-heavy websites
+
+Sites that load UI from `.js` bundles (React, Vue, Angular, Next.js, etc.) often expose navigation links only **after** the browser executes JavaScript. A plain HTTP GET returns the initial HTML shell; many `<a href>` tags are injected client-side and are invisible to BeautifulSoup on raw HTML.
+
+| Site type | Recommended URL crawl | Diagnosis / discovery |
+|-----------|----------------------|------------------------|
+| Static HTML + sitemap | HTTP BFS (`aiohttp`) is sufficient | Playwright (required) |
+| SPA / heavy JavaScript | **Playwright BFS** (rendered DOM links) | Playwright (required) |
+| Mixed (marketing SPA + blog) | Playwright BFS + sitemap HTTP | Playwright (required) |
 
 ```text
 Audit request
     │
-    ├─► STAGE 1: URL crawl (optional)     → urls_to_process[]
+    ├─► STAGE 1: URL crawl (optional)          → urls_to_process[]
+    │       sitemap/robots: HTTP
+    │       BFS link follow: HTTP or Playwright (JS sites)
     │
-    └─► STAGE 2: Diagnosis (per URL)      → scenario rows per interaction key
+    ├─► STAGE 2a: Interaction discovery (opt)  → discovered_interactions[]
+    │       Playwright DOM scan per URL
+    │
+    └─► STAGE 2b: Diagnosis (per URL)          → scenario rows per interaction key
+            Playwright engines + probes
 ```
 
 ---
@@ -82,6 +101,56 @@ flowchart TD
 
 **File:** `backend/services/url_crawler.py` → `crawl_page(url, max_links)`
 
+### 3.1 Crawl fetch modes — HTTP vs Playwright
+
+The crawler uses a **hybrid** strategy:
+
+| Step | Transport | Why |
+|------|-----------|-----|
+| Sitemap / `robots.txt` | HTTP (`aiohttp` / `urlopen`) | XML/text; no JS execution needed |
+| BFS page fetch (default today) | HTTP (`aiohttp` + BeautifulSoup) | Fast; works on static HTML sites |
+| BFS page fetch (JS sites) | **Playwright Chromium** | Renders JS; extracts links from live DOM |
+| Optional wrapper | **crawl4ai** `AsyncWebCrawler` | Playwright-based; retries + link metadata |
+
+#### Playwright link extraction (JS sites)
+
+```mermaid
+flowchart LR
+    A[Playwright Chromium] --> B[page.goto url wait_until domcontentloaded]
+    B --> C[page.content or locator a href]
+    C --> D[Normalize + filter same-domain links]
+    D --> E[Enqueue BFS queue]
+```
+
+**Implementation:** `_playwright_fetch_html(context, url)` in `url_crawler.py`:
+
+- Opens a new page in a shared browser context
+- Navigates with `wait_until="domcontentloaded"` (60s timeout)
+- Returns **rendered HTML** and **final URL** (after redirects)
+- Matches audit engine behavior for JS-heavy sites
+
+**Browser config:** Reuse `playwright_audit_browser.py` — stealth, user-agent, viewport, `--disable-blink-features=AutomationControlled`.
+
+#### crawl4ai path (optional)
+
+When `crawl4ai` is installed, `_crawl_html_with_retry()` uses `AsyncWebCrawler.arun()`:
+
+- Playwright under the hood
+- Returns HTML, status, final URL, and structured link metadata
+- Bounded retries (3 attempts, 70s timeout)
+
+#### Current vs target behavior
+
+| Path | Status in code |
+|------|----------------|
+| HTTP BFS (`fetch_and_extract_links`) | **Active** — main `crawl_page()` loop |
+| Playwright `_playwright_fetch_html` | **Implemented** — helper ready, wire into BFS for JS mode |
+| crawl4ai `_crawl_html_with_retry` | **Implemented** — optional dependency |
+
+> For JavaScript-heavy targets, the BFS batch fetch should use Playwright (or crawl4ai) instead of raw HTTP so discovered URLs include client-rendered routes.
+
+### 3.2 Full crawl flow diagram
+
 ```mermaid
 flowchart TD
     A([crawl_page]) --> B[Parse seed URL · normalize host]
@@ -93,7 +162,7 @@ flowchart TD
     E --> F[Cap to max_links]
     F --> Z([Return URL list — fast path])
 
-    C -->|No| H[Sitemap discovery]
+    C -->|No| H[Sitemap discovery — HTTP]
     H --> I[robots.txt + sitemap.xml candidates]
     I --> J[Parse XML · extract loc URLs]
     J --> M[Seed unique_urls + BFS queue]
@@ -101,12 +170,14 @@ flowchart TD
     M --> N{BFS loop<br/>queue not empty AND<br/>unique_urls less than max_links}
 
     N --> O[Batch up to 15 URLs]
-    O --> P[aiohttp GET · 12s timeout]
-    P --> Q{HTTP 200?}
-    Q -->|No| Skip[Skip links · count failure]
-    Q -->|Yes| R[BeautifulSoup · all a href]
-
+    O --> P{Fetch mode}
+    P -->|http default| Q1[aiohttp GET · 12s timeout]
+    P -->|playwright / js| Q2[Playwright goto · rendered DOM]
+    Q1 --> R[BeautifulSoup · all a href]
+    Q2 --> R2[page.content or a href locators]
     R --> T{Link filters}
+    R2 --> T
+
     T -->|External domain| Drop1[Skip]
     T -->|javascript / mailto / tel| Drop2[Skip]
     T -->|Asset extension pdf css js images| Drop3[Skip]
@@ -121,6 +192,7 @@ flowchart TD
 
     style Z fill:#c8e6c9
     style N fill:#fff9c4
+    style Q2 fill:#e3f2fd
 ```
 
 ### Link filters (what crawl keeps)
@@ -192,6 +264,7 @@ sequenceDiagram
 
     alt multi-page
         CAS->>WC: crawl_page(seed, max_links)
+        Note over WC: sitemap HTTP · BFS HTTP or Playwright
         WC-->>CAS: Discovered URLs
         CAS->>RF: HTTP reachability
         RF-->>CAS: Filtered URL list
@@ -204,6 +277,9 @@ sequenceDiagram
     loop Each URL in urls_to_process
         ENG->>PW: New isolated browser context
         ENG->>ENG: Run interaction engines (scoped)
+        opt discovery_mode inventory_only or prescriptive
+            ENG->>PW: DOM collectors on live page
+        end
         ENG-->>CAS: scenario_results for URL
     end
 
@@ -535,6 +611,10 @@ See [Interaction-Engine-Architecture.md § Full taxonomy hierarchy](./Interactio
 |---------|------|
 | Crawl orchestration | `backend/services/comprehensive_audit_service.py` |
 | URL crawler | `backend/services/url_crawler.py` |
+| Playwright browser config | `backend/services/playwright_audit_browser.py` |
+| Playwright fetch helper | `url_crawler.py` → `_playwright_fetch_html()` |
+| crawl4ai wrapper (optional) | `url_crawler.py` → `_crawl_html_with_retry()` |
+| DOM interaction discovery | `backend/services/interaction_discovery/` |
 | Reachability filter | `comprehensive_audit_service.py` → `_filter_deduped_urls_by_reachability()` |
 | Per-URL batch | `comprehensive_audit_service.py` → `_process_url_batch()` |
 | Launch/GTM diagnosis | `backend/services/advanced_analytics_audit_engine.py` |
@@ -545,18 +625,41 @@ See [Interaction-Engine-Architecture.md § Full taxonomy hierarchy](./Interactio
 | Prescriptive compare | `backend/services/interaction_probes/prescriptive_probe.py` |
 | CSV crawl cache | `discovered_urls_recursive_fast.csv` (workspace root or backend/) |
 
+### Playwright setup
+
+```bash
+cd backend
+pip install playwright
+# optional for crawl4ai-based discovery:
+pip install crawl4ai
+playwright install chromium
+```
+
+Environment variables (shared with audit engines):
+
+| Variable | Default | Purpose |
+|----------|---------|---------|
+| `AUDIT_PLAYWRIGHT_STEALTH` | `true` | Apply stealth evasions to browser context |
+| `AUDIT_PLAYWRIGHT_USER_AGENT` | Chrome 120 UA | Request user-agent |
+| `AUDIT_PLAYWRIGHT_CHROMIUM_ARGS` | — | Extra Chromium launch flags (space-separated) |
+| `AUDIT_PLAYWRIGHT_LOCALE` | `en-US` | Browser locale |
+| `AUDIT_PLAYWRIGHT_TIMEZONE` | `America/New_York` | Browser timezone |
+
 ---
 
 ## 10. Quick reference
 
 ```text
-CRAWL     = find pages     (HTTP links + sitemap)
-DIAGNOSE  = test interactions on each page (Playwright)
-PRESCRIPTIVE = compare observed tracking to blueprint contract (diagnosis overlay)
+CRAWL (static)     = find pages via HTTP links + sitemap
+CRAWL (JS sites)   = find pages via Playwright rendered DOM + sitemap
+DISCOVER           = inventory DOM elements on each page (Playwright collectors)
+DIAGNOSE           = test interactions on each page (Playwright engines + probes)
+PRESCRIPTIVE       = compare observed tracking to blueprint contract
 
 single depth  → no crawl
-multi depth   → crawl → cap → diagnose each URL
+multi depth   → crawl → cap → discover (opt) → diagnose each URL
 scoped audit  → may skip crawl expansion
+JS-heavy site → use Playwright for BFS link extraction (not HTTP-only)
 ```
 
 ---
