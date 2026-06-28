@@ -5714,6 +5714,7 @@ class AdvancedAnalyticsAuditEngine:
                 scope_runner=scope_runner,
                 audit_type=self.audit_type,
                 discovery_mode=getattr(self, "discovery_mode", "off") or "off",
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:

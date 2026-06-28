@@ -5,6 +5,11 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
+from services.interaction_probes.inventory_utils import (
+    discovery_label,
+    filter_inventory_for_hover,
+    resolve_locator_from_discovery,
+)
 from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
 
 logger = logging.getLogger(__name__)
@@ -23,19 +28,100 @@ _SCENARIO_ID_BY_AUDIT_TYPE = {
 }
 
 
-async def run_hover_probe(
+async def _probe_hover_control(
     page,
     *,
-    audit_logger=None,
-    audit_type: Optional[str] = None,
-    prescriptive_mode: bool = False,
-    platform: str = "adobe_launch",
-    session=None,
-) -> List[Dict[str, Any]]:
-    if page is None:
-        return []
+    control,
+    control_label: str,
+    aria: str,
+    scenario_id: str,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+) -> Dict[str, Any]:
+    async def _hover(target=control) -> None:
+        await target.scroll_into_view_if_needed(timeout=3000)
+        await target.hover(timeout=3000)
 
-    scenario_id = _SCENARIO_ID_BY_AUDIT_TYPE.get(str(audit_type or "").strip(), "hover_interaction_tracking")
+    return await evaluate_probe_interaction(
+        page,
+        _hover,
+        scenario_id=scenario_id,
+        scenario_title="Hover Interaction Tracking",
+        interaction_filter_key="hover",
+        element={
+            "text": control_label,
+            "control_label": control_label,
+            "aria_label": aria,
+        },
+        prescriptive_mode=prescriptive_mode,
+        platform=platform,
+        session=session,
+        interaction_kind="hover",
+        control_label=control_label,
+        evidence_lines=[f"Control: {control_label}", "Interaction: hover"],
+        audit_logger=audit_logger,
+        log_label=control_label,
+    )
+
+
+async def _run_hover_from_inventory(
+    page,
+    inventory: List[Dict[str, Any]],
+    *,
+    scenario_id: str,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+) -> List[Dict[str, Any]]:
+    scenarios: List[Dict[str, Any]] = []
+    candidates = filter_inventory_for_hover(inventory)
+    tested = 0
+
+    for index, item in enumerate(candidates):
+        if tested >= MAX_HOVER_PROBES:
+            break
+        try:
+            control = await resolve_locator_from_discovery(page, item)
+            if control is None or not await control.is_visible():
+                continue
+            element = item.get("element") or {}
+            label = discovery_label(item, fallback=f"control #{index + 1}")
+            aria = str(element.get("aria_label") or "").strip()
+            scenarios.append(
+                await _probe_hover_control(
+                    page,
+                    control=control,
+                    control_label=label,
+                    aria=aria,
+                    scenario_id=scenario_id,
+                    prescriptive_mode=prescriptive_mode,
+                    platform=platform,
+                    session=session,
+                    audit_logger=audit_logger,
+                )
+            )
+            tested += 1
+        except Exception as exc:
+            logger.debug("Hover probe failed (inventory): %s", exc)
+            continue
+
+    if audit_logger and tested:
+        audit_logger.info("Hover probe used interaction inventory (%s controls)", tested)
+    return scenarios
+
+
+async def _run_hover_from_dom(
+    page,
+    *,
+    scenario_id: str,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+) -> List[Dict[str, Any]]:
     scenarios: List[Dict[str, Any]] = []
     locator = page.locator(HOVER_SELECTOR)
     total = await locator.count()
@@ -55,30 +141,17 @@ async def run_hover_probe(
             if len(control_label) > 120:
                 control_label = control_label[:117] + "..."
 
-            async def _hover(target=control) -> None:
-                await target.scroll_into_view_if_needed(timeout=3000)
-                await target.hover(timeout=3000)
-
             scenarios.append(
-                await evaluate_probe_interaction(
+                await _probe_hover_control(
                     page,
-                    _hover,
+                    control=control,
+                    control_label=control_label,
+                    aria=aria,
                     scenario_id=scenario_id,
-                    scenario_title="Hover Interaction Tracking",
-                    interaction_filter_key="hover",
-                    element={
-                        "text": control_label,
-                        "control_label": control_label,
-                        "aria_label": aria,
-                    },
                     prescriptive_mode=prescriptive_mode,
                     platform=platform,
                     session=session,
-                    interaction_kind="hover",
-                    control_label=control_label,
-                    evidence_lines=[f"Control: {control_label}", "Interaction: hover"],
                     audit_logger=audit_logger,
-                    log_label=control_label,
                 )
             )
             tested += 1
@@ -87,3 +160,41 @@ async def run_hover_probe(
             continue
 
     return scenarios
+
+
+async def run_hover_probe(
+    page,
+    *,
+    audit_logger=None,
+    audit_type: Optional[str] = None,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    if page is None:
+        return []
+
+    scenario_id = _SCENARIO_ID_BY_AUDIT_TYPE.get(str(audit_type or "").strip(), "hover_interaction_tracking")
+    inventory = list(interaction_inventory or [])
+    if inventory:
+        scenarios = await _run_hover_from_inventory(
+            page,
+            inventory,
+            scenario_id=scenario_id,
+            prescriptive_mode=prescriptive_mode,
+            platform=platform,
+            session=session,
+            audit_logger=audit_logger,
+        )
+        if scenarios:
+            return scenarios
+
+    return await _run_hover_from_dom(
+        page,
+        scenario_id=scenario_id,
+        prescriptive_mode=prescriptive_mode,
+        platform=platform,
+        session=session,
+        audit_logger=audit_logger,
+    )

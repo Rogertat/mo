@@ -307,6 +307,46 @@ class AepWebSdkAuditEngine:
         self.audit_session_id = None
         # Base URL for multi-page audits; used for "first page only" rules (e.g., nav CTAs).
         self.base_url: Optional[str] = None
+        self._stage_timer = None
+        self._interaction_inventory: List[Dict[str, Any]] = []
+
+    def _init_stage_timer(self) -> None:
+        from services.audit_stage_timing import AuditStageTimer
+
+        self._stage_timer = AuditStageTimer()
+
+    async def _run_timed_stage(self, stage: str, coro):
+        if self._stage_timer is None:
+            self._init_stage_timer()
+        return await self._stage_timer.run(stage, coro)
+
+    def _skip_timed_stage(self, stage: str, *, reason: str = "not_scoped") -> None:
+        if self._stage_timer is None:
+            self._init_stage_timer()
+        self._stage_timer.skip(stage, reason=reason)
+
+    def _merge_stage_timings(self, technical_details: Dict[str, Any], url: str) -> None:
+        timer = self._stage_timer
+        if not timer:
+            return
+        technical_details.update(timer.build_payload())
+        inventory = getattr(self, "_interaction_inventory", None) or []
+        if inventory:
+            technical_details["interaction_inventory_count"] = len(inventory)
+        if self.audit_logger:
+            timer.log_summary(self.audit_logger, url)
+
+    async def _run_interaction_discovery(self, url: str, audit_logger: AuditLogger) -> List[Dict[str, Any]]:
+        try:
+            from services.interaction_discovery.engine_hooks import run_interaction_discovery_for_engine
+
+            discoveries = await run_interaction_discovery_for_engine(self, url, audit_logger)
+            self._interaction_inventory = list(discoveries or [])
+            return self._interaction_inventory
+        except Exception as exc:
+            audit_logger.warning(f"Interaction discovery failed for {url}: {exc}")
+            self._interaction_inventory = []
+            return []
 
     async def run_comprehensive_audit(
         self,
@@ -321,6 +361,8 @@ class AepWebSdkAuditEngine:
         self.audit_logger = audit_logger
         self.audit_session_id = audit_session_id
         self.base_url = base_url or url
+        self._init_stage_timer()
+        self._interaction_inventory = []
         audit_logger.set_current_url(url)
 
         audit_logger.info(f"Starting AEP Web SDK audit for {url}")
@@ -380,11 +422,12 @@ class AepWebSdkAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
 
-            from services.interaction_discovery.engine_hooks import run_interaction_discovery_for_engine
-
-            discovered_interactions = await run_interaction_discovery_for_engine(
-                self, url, audit_logger
+            discovered_interactions = await self._run_timed_stage(
+                "discovery",
+                self._run_interaction_discovery(url, audit_logger),
             )
+            if discovered_interactions:
+                self._stage_timer.set_last_interaction_count(len(discovered_interactions))
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
             from services.audit_interaction_scope import (
@@ -400,32 +443,56 @@ class AepWebSdkAuditEngine:
 
             run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
 
-            cta_results = (
-                await self._run_cta_tracking_analysis(url)
-                if full_cta_tracking_enabled(scope_runner, audit_logger)
-                else None
-            )
-            form_results = (
-                await self._run_form_tracking_analysis(url)
-                if form_tracking_enabled(scope_runner, audit_logger)
-                else None
-            )
-            scroll_results = (
-                await self._run_scroll_depth_analysis(url)
-                if scroll_depth_enabled(scope_runner, audit_logger)
-                else None
-            )
+            if full_cta_tracking_enabled(scope_runner, audit_logger):
+                cta_results = await self._run_timed_stage(
+                    "cta_tracking",
+                    self._run_cta_tracking_analysis(url),
+                )
+                if cta_results:
+                    self._stage_timer.set_last_interaction_count(
+                        int(cta_results.get("total_interactions") or 0)
+                    )
+            else:
+                self._skip_timed_stage("cta_tracking")
+                cta_results = None
 
-            probe_scenarios = (
-                await self._run_interaction_probes(url)
-                if interaction_probes_enabled(scope_runner, audit_logger)
-                else []
-            )
-            search_scenarios = (
-                await self._run_internal_search_probe(url)
-                if internal_search_enabled(scope_runner, audit_logger)
-                else []
-            )
+            if form_tracking_enabled(scope_runner, audit_logger):
+                form_results = await self._run_timed_stage(
+                    "form_tracking",
+                    self._run_form_tracking_analysis(url),
+                )
+            else:
+                self._skip_timed_stage("form_tracking")
+                form_results = None
+
+            if scroll_depth_enabled(scope_runner, audit_logger):
+                scroll_results = await self._run_timed_stage(
+                    "scroll_depth",
+                    self._run_scroll_depth_analysis(url),
+                )
+            else:
+                self._skip_timed_stage("scroll_depth")
+                scroll_results = None
+
+            if interaction_probes_enabled(scope_runner, audit_logger):
+                probe_scenarios = await self._run_timed_stage(
+                    "interaction_probes",
+                    self._run_interaction_probes(url),
+                )
+                if probe_scenarios:
+                    self._stage_timer.set_last_interaction_count(len(probe_scenarios))
+            else:
+                self._skip_timed_stage("interaction_probes")
+                probe_scenarios = []
+
+            if internal_search_enabled(scope_runner, audit_logger):
+                search_scenarios = await self._run_timed_stage(
+                    "internal_search",
+                    self._run_internal_search_probe(url),
+                )
+            else:
+                self._skip_timed_stage("internal_search")
+                search_scenarios = []
 
             page404_results = None
             if run_infrastructure and base_url:
@@ -433,7 +500,12 @@ class AepWebSdkAuditEngine:
                 normalized_base = base_url.replace("https://", "").replace("http://", "").rstrip("/")
                 if normalized_current == normalized_base:
                     audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
-                    page404_results = await self._run_404_tracking_analysis(base_url)
+                    page404_results = await self._run_timed_stage(
+                        "page404_tracking",
+                        self._run_404_tracking_analysis(base_url),
+                    )
+                else:
+                    self._skip_timed_stage("page404_tracking")
 
             # Generate scenario results
             scenario_results = self._generate_aep_scenario_results(
@@ -535,6 +607,7 @@ class AepWebSdkAuditEngine:
             }
             if discovered_interactions:
                 technical_details["discovered_interactions"] = discovered_interactions
+            self._merge_stage_timings(technical_details, url)
             # Store per-URL scroll depth metrics so exports can show different values per page
             if scroll_results:
                 technical_details["scroll_depth_analysis"] = {
@@ -1359,6 +1432,7 @@ class AepWebSdkAuditEngine:
                 scope_runner=scope_runner,
                 audit_type="aep_websdk",
                 discovery_mode=getattr(self, "discovery_mode", "off") or "off",
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
             )
             return apply_interaction_filter_keys(scenarios)
         except Exception as exc:

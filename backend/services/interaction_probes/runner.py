@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any, Dict, List, Optional, Set
 
@@ -74,11 +75,13 @@ async def run_interaction_probes(
     audit_type: Optional[str] = None,
     discovery_mode: str = "off",
     session=None,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
 
     scenarios: List[Dict[str, Any]] = []
+    inventory = list(interaction_inventory or [])
 
     from services.interaction_discovery.platform_utils import prescriptive_probe_context
 
@@ -92,37 +95,70 @@ async def run_interaction_probes(
 
     run_phone = _should_run_phone_probe(scope_runner)
     run_whatsapp = _should_run_whatsapp_probe(scope_runner)
-    if run_phone or run_whatsapp:
+    run_hover = gate_enabled(scope_runner, GATE_HOVER_PROBE, audit_logger)
+
+    # Read-only hover before click probes when both run (avoids page mutation before hover).
+    if run_hover:
+        try:
+            scenarios.extend(
+                await run_hover_probe(
+                    page,
+                    audit_logger=audit_logger,
+                    audit_type=audit_type,
+                    interaction_inventory=inventory,
+                    **probe_kwargs,
+                )
+            )
+        except Exception as exc:
+            logger.warning("Hover probe failed: %s", exc)
+            if audit_logger:
+                audit_logger.warning(f"Hover probe failed: {exc}")
+
+    async def _phone_whatsapp_task() -> List[Dict[str, Any]]:
+        if not run_phone and not run_whatsapp:
+            return []
         if scope_runner and scope_runner.is_scoped:
             if run_phone:
                 scope_runner.record_run("click_phone")
             if run_whatsapp:
                 scope_runner.record_run("click_whatsapp")
-        try:
-            scenarios.extend(
-                await run_phone_whatsapp_probes(
-                    page,
-                    audit_logger=audit_logger,
-                    project_config=project_config,
-                    run_phone=run_phone,
-                    run_whatsapp=run_whatsapp,
-                    **probe_kwargs,
-                )
-            )
-        except Exception as exc:
-            logger.warning("Phone/WhatsApp probes failed: %s", exc)
-            if audit_logger:
-                audit_logger.warning(f"Phone/WhatsApp probes failed: {exc}")
+        return await run_phone_whatsapp_probes(
+            page,
+            audit_logger=audit_logger,
+            project_config=project_config,
+            run_phone=run_phone,
+            run_whatsapp=run_whatsapp,
+            interaction_inventory=inventory,
+            **probe_kwargs,
+        )
 
-    if gate_enabled(scope_runner, GATE_DROPDOWN_PROBE, audit_logger):
+    async def _dropdown_task() -> List[Dict[str, Any]]:
+        return await run_dropdown_probe(page, audit_logger=audit_logger, **probe_kwargs)
+
+    run_dropdown = gate_enabled(scope_runner, GATE_DROPDOWN_PROBE, audit_logger)
+
+    # Phone/WhatsApp and dropdown are independent read/query paths — run concurrently.
+    parallel_tasks = []
+    if run_phone or run_whatsapp:
+        parallel_tasks.append(_phone_whatsapp_task())
+    if run_dropdown:
+        parallel_tasks.append(_dropdown_task())
+
+    if parallel_tasks:
         try:
-            scenarios.extend(
-                await run_dropdown_probe(page, audit_logger=audit_logger, **probe_kwargs)
-            )
+            parallel_results = await asyncio.gather(*parallel_tasks, return_exceptions=True)
+            for result in parallel_results:
+                if isinstance(result, Exception):
+                    logger.warning("Parallel probe task failed: %s", result)
+                    if audit_logger:
+                        audit_logger.warning(f"Parallel probe task failed: {result}")
+                    continue
+                if result:
+                    scenarios.extend(result)
         except Exception as exc:
-            logger.warning("Dropdown probe failed: %s", exc)
+            logger.warning("Interaction probe parallel batch failed: %s", exc)
             if audit_logger:
-                audit_logger.warning(f"Dropdown probe failed: {exc}")
+                audit_logger.warning(f"Interaction probe parallel batch failed: {exc}")
 
     if gate_enabled(scope_runner, GATE_LOCATION_PROBE, audit_logger):
         try:
@@ -153,20 +189,5 @@ async def run_interaction_probes(
             logger.warning("Click-to-top probe failed: %s", exc)
             if audit_logger:
                 audit_logger.warning(f"Click-to-top probe failed: {exc}")
-
-    if gate_enabled(scope_runner, GATE_HOVER_PROBE, audit_logger):
-        try:
-            scenarios.extend(
-                await run_hover_probe(
-                    page,
-                    audit_logger=audit_logger,
-                    audit_type=audit_type,
-                    **probe_kwargs,
-                )
-            )
-        except Exception as exc:
-            logger.warning("Hover probe failed: %s", exc)
-            if audit_logger:
-                audit_logger.warning(f"Hover probe failed: {exc}")
 
     return scenarios

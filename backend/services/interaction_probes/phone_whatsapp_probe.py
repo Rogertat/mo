@@ -6,6 +6,12 @@ import asyncio
 import logging
 from typing import Any, Dict, List, Optional
 
+from services.interaction_probes.inventory_utils import (
+    discovery_href,
+    discovery_label,
+    filter_inventory_for_link_kind,
+    resolve_locator_from_discovery,
+)
 from services.interaction_probes.link_utils import resolve_link_kind
 from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
 from services.interaction_probes.probe_config import probe_config_for_project
@@ -77,6 +83,147 @@ async def _probe_link(
     )
 
 
+async def _probe_links_from_inventory(
+    page,
+    inventory: List[Dict[str, Any]],
+    *,
+    link_kind: str,
+    whatsapp_hosts: tuple,
+    whatsapp_schemes: tuple,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+) -> List[Dict[str, Any]]:
+    scenarios: List[Dict[str, Any]] = []
+    candidates = filter_inventory_for_link_kind(
+        inventory,
+        link_kind,
+        limit=MAX_LINK_PROBES_PER_KIND,
+    )
+    probed = 0
+
+    for item in candidates:
+        if probed >= MAX_LINK_PROBES_PER_KIND:
+            break
+        try:
+            href = discovery_href(item)
+            if not href:
+                continue
+            if resolve_link_kind(href, whatsapp_hosts=whatsapp_hosts, whatsapp_schemes=whatsapp_schemes) != link_kind:
+                continue
+            link = await resolve_locator_from_discovery(page, item)
+            if link is None or not await link.is_visible():
+                continue
+            label = discovery_label(item, fallback=href)
+            scenario = await _probe_link(
+                page,
+                link=link,
+                href=href,
+                label=label,
+                link_kind=link_kind,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                session=session,
+                audit_logger=audit_logger,
+            )
+            if scenario:
+                scenarios.append(scenario)
+                probed += 1
+        except Exception as exc:
+            logger.debug("%s link probe failed (inventory): %s", link_kind, exc)
+
+    if audit_logger and probed:
+        audit_logger.info(
+            "%s probe used interaction inventory (%s links)",
+            "Phone" if link_kind == "tel" else "WhatsApp",
+            probed,
+        )
+    return scenarios
+
+
+async def _probe_phone_from_dom(
+    page,
+    *,
+    whatsapp_hosts: tuple,
+    whatsapp_schemes: tuple,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+) -> List[Dict[str, Any]]:
+    scenarios: List[Dict[str, Any]] = []
+    tel_links = await _visible_link_candidates(
+        page, 'a[href^="tel:"], a[href*="tel:"]', MAX_LINK_PROBES_PER_KIND
+    )
+    for link in tel_links:
+        try:
+            href = str(await link.get_attribute("href") or "").strip()
+            label = (await link.inner_text() or "").strip() or href
+            if resolve_link_kind(href, whatsapp_hosts=whatsapp_hosts, whatsapp_schemes=whatsapp_schemes) != "tel":
+                continue
+            scenario = await _probe_link(
+                page,
+                link=link,
+                href=href,
+                label=label,
+                link_kind="tel",
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                session=session,
+                audit_logger=audit_logger,
+            )
+            if scenario:
+                scenarios.append(scenario)
+        except Exception as exc:
+            logger.debug("Phone link probe failed: %s", exc)
+    return scenarios
+
+
+async def _probe_whatsapp_from_dom(
+    page,
+    *,
+    whatsapp_hosts: tuple,
+    whatsapp_schemes: tuple,
+    prescriptive_mode: bool,
+    platform: str,
+    session,
+    audit_logger,
+) -> List[Dict[str, Any]]:
+    scenarios: List[Dict[str, Any]] = []
+    whatsapp_selector = (
+        'a[href^="whatsapp:"], a[href*="wa.me"], a[href*="whatsapp.com"], '
+        'a[href*="api.whatsapp.com"]'
+    )
+    wa_links = await _visible_link_candidates(page, whatsapp_selector, MAX_LINK_PROBES_PER_KIND)
+    seen_whatsapp_hrefs: set[str] = set()
+    for link in wa_links:
+        try:
+            href = str(await link.get_attribute("href") or "").strip()
+            if href in seen_whatsapp_hrefs:
+                continue
+            seen_whatsapp_hrefs.add(href)
+            label = (await link.inner_text() or "").strip() or href
+            if resolve_link_kind(href, whatsapp_hosts=whatsapp_hosts, whatsapp_schemes=whatsapp_schemes) != "whatsapp":
+                continue
+            scenario = await _probe_link(
+                page,
+                link=link,
+                href=href,
+                label=label,
+                link_kind="whatsapp",
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                session=session,
+                audit_logger=audit_logger,
+            )
+            if scenario:
+                scenarios.append(scenario)
+        except Exception as exc:
+            logger.debug("WhatsApp link probe failed: %s", exc)
+    return scenarios
+
+
 async def run_phone_whatsapp_probes(
     page,
     *,
@@ -87,6 +234,7 @@ async def run_phone_whatsapp_probes(
     prescriptive_mode: bool = False,
     platform: str = "adobe_launch",
     session=None,
+    interaction_inventory: Optional[List[Dict[str, Any]]] = None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
@@ -94,63 +242,88 @@ async def run_phone_whatsapp_probes(
     cfg = probe_config_for_project(project_config)
     whatsapp_hosts = tuple(str(h).lower() for h in cfg["whatsapp_hosts"])
     whatsapp_schemes = tuple(str(s).lower() for s in cfg["whatsapp_schemes"])
+    inventory = list(interaction_inventory or [])
     scenarios: List[Dict[str, Any]] = []
 
     if run_phone:
-        tel_links = await _visible_link_candidates(page, 'a[href^="tel:"], a[href*="tel:"]', MAX_LINK_PROBES_PER_KIND)
-        for link in tel_links:
-            try:
-                href = str(await link.get_attribute("href") or "").strip()
-                label = (await link.inner_text() or "").strip() or href
-                if resolve_link_kind(href, whatsapp_hosts=whatsapp_hosts, whatsapp_schemes=whatsapp_schemes) != "tel":
-                    continue
-                scenario = await _probe_link(
+        if inventory:
+            phone_scenarios = await _probe_links_from_inventory(
+                page,
+                inventory,
+                link_kind="tel",
+                whatsapp_hosts=whatsapp_hosts,
+                whatsapp_schemes=whatsapp_schemes,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                session=session,
+                audit_logger=audit_logger,
+            )
+            if phone_scenarios:
+                scenarios.extend(phone_scenarios)
+            else:
+                scenarios.extend(
+                    await _probe_phone_from_dom(
+                        page,
+                        whatsapp_hosts=whatsapp_hosts,
+                        whatsapp_schemes=whatsapp_schemes,
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        session=session,
+                        audit_logger=audit_logger,
+                    )
+                )
+        else:
+            scenarios.extend(
+                await _probe_phone_from_dom(
                     page,
-                    link=link,
-                    href=href,
-                    label=label,
-                    link_kind="tel",
+                    whatsapp_hosts=whatsapp_hosts,
+                    whatsapp_schemes=whatsapp_schemes,
                     prescriptive_mode=prescriptive_mode,
                     platform=platform,
                     session=session,
                     audit_logger=audit_logger,
                 )
-                if scenario:
-                    scenarios.append(scenario)
-            except Exception as exc:
-                logger.debug("Phone link probe failed: %s", exc)
+            )
 
     if run_whatsapp:
-        whatsapp_selector = (
-            'a[href^="whatsapp:"], a[href*="wa.me"], a[href*="whatsapp.com"], '
-            'a[href*="api.whatsapp.com"]'
-        )
-        wa_links = await _visible_link_candidates(page, whatsapp_selector, MAX_LINK_PROBES_PER_KIND)
-        seen_whatsapp_hrefs: set[str] = set()
-        for link in wa_links:
-            try:
-                href = str(await link.get_attribute("href") or "").strip()
-                if href in seen_whatsapp_hrefs:
-                    continue
-                seen_whatsapp_hrefs.add(href)
-                label = (await link.inner_text() or "").strip() or href
-                if resolve_link_kind(href, whatsapp_hosts=whatsapp_hosts, whatsapp_schemes=whatsapp_schemes) != "whatsapp":
-                    continue
-                scenario = await _probe_link(
+        if inventory:
+            wa_scenarios = await _probe_links_from_inventory(
+                page,
+                inventory,
+                link_kind="whatsapp",
+                whatsapp_hosts=whatsapp_hosts,
+                whatsapp_schemes=whatsapp_schemes,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                session=session,
+                audit_logger=audit_logger,
+            )
+            if wa_scenarios:
+                scenarios.extend(wa_scenarios)
+            else:
+                scenarios.extend(
+                    await _probe_whatsapp_from_dom(
+                        page,
+                        whatsapp_hosts=whatsapp_hosts,
+                        whatsapp_schemes=whatsapp_schemes,
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        session=session,
+                        audit_logger=audit_logger,
+                    )
+                )
+        else:
+            scenarios.extend(
+                await _probe_whatsapp_from_dom(
                     page,
-                    link=link,
-                    href=href,
-                    label=label,
-                    link_kind="whatsapp",
+                    whatsapp_hosts=whatsapp_hosts,
+                    whatsapp_schemes=whatsapp_schemes,
                     prescriptive_mode=prescriptive_mode,
                     platform=platform,
                     session=session,
                     audit_logger=audit_logger,
                 )
-                if scenario:
-                    scenarios.append(scenario)
-            except Exception as exc:
-                logger.debug("WhatsApp link probe failed: %s", exc)
+            )
 
     await asyncio.sleep(0)
     return scenarios
