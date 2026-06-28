@@ -597,223 +597,254 @@ async def get_comprehensive_button_info(button):
 # WORKER FUNCTION - Core Iteration Logic
 # ============================================================================
 async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asyncio.Queue, 
-                url: str, proxy: Optional[Dict], *, include_nav_ctas: bool = False):
+                url: str, proxy: Optional[Dict], *, include_nav_ctas: bool = False,
+                shared_browser=None):
     """
     Worker that processes iterations from the work queue
     Each worker maintains its own browser context
     """
-    async with async_playwright() as p:
-        # Launch browser with proxy and SSL bypass
-        launch_options = {
-            'headless': True,
-            'args': [
-                '--ignore-certificate-errors',
-                '--ignore-certificate-errors-spki-list',
-                '--disable-web-security',
-                '--disable-features=IsolateOrigins,site-per-process',
-            ]
-        }
-        if proxy:
-            launch_options['proxy'] = proxy
-        
-        browser = await p.chromium.launch(**launch_options)
-        context = await browser.new_context(
-            ignore_https_errors=True,
-            user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-            viewport={'width': 1920, 'height': 1080}
+    playwright_instance = None
+    owns_playwright = False
+    owns_browser = False
+    browser = shared_browser
+
+    launch_options = {
+        'headless': True,
+        'args': [
+            '--ignore-certificate-errors',
+            '--ignore-certificate-errors-spki-list',
+            '--disable-web-security',
+            '--disable-features=IsolateOrigins,site-per-process',
+        ]
+    }
+    if proxy:
+        launch_options['proxy'] = proxy
+
+    if browser is None:
+        playwright_instance = await async_playwright().start()
+        owns_playwright = True
+        browser = await playwright_instance.chromium.launch(**launch_options)
+        owns_browser = True
+    elif proxy:
+        logger.warning(
+            "CTA worker %s ignoring shared_browser because proxy rotation is active",
+            worker_id,
         )
-        
-        # Track network calls
-        interaction_calls: List[Dict[str, Any]] = []
-        initial_load_complete = False
-        
-        async def handle_request(request):
-            url_str = request.url
-            if '/b/ss/' in url_str and initial_load_complete:
-                post_data = ""
-                try:
-                    if request.method and request.method.upper() == "POST":
-                        post_data = request.post_data or ""
-                except Exception:
-                    post_data = ""
-                interaction_calls.append(
-                    {
-                        "url": url_str,
-                        "post_data": post_data,
-                        "classification": classify_ss_beacon(url_str, post_data),
-                    }
-                )
-        
-        context.on("request", handle_request)
-        page = await context.new_page()
-        
-        try:
-            print(f"[Worker {worker_id}] Starting...")
-            
-            # Navigate to page (each worker does this independently)
-            await page.goto(url, wait_until="domcontentloaded", timeout=90000)
+        playwright_instance = await async_playwright().start()
+        owns_playwright = True
+        browser = await playwright_instance.chromium.launch(**launch_options)
+        owns_browser = True
+
+    context = await browser.new_context(
+        ignore_https_errors=True,
+        user_agent='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
+        viewport={'width': 1920, 'height': 1080}
+    )
+
+    # Track network calls
+    interaction_calls: List[Dict[str, Any]] = []
+    initial_load_complete = False
+
+    async def handle_request(request):
+        url_str = request.url
+        if '/b/ss/' in url_str and initial_load_complete:
+            post_data = ""
             try:
-                await page.wait_for_load_state("networkidle", timeout=15000)
-            except Exception as e:
-                logger.debug(f"Error waiting for networkidle state: {e}")
-                pass
-            await asyncio.sleep(1.5)
-            
-            # Handle cookie consent
-            await handle_cookie_consent(page)
-            await asyncio.sleep(1.5)
-            
-            initial_load_complete = True
-            
-            # Get worker's copy of buttons
-            buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
-            buttons = await filter_clickable_elements(buttons)
-            if not include_nav_ctas:
-                buttons = await filter_menu_elements(buttons, page)
-            buttons = await filter_hashtag_style_links(buttons)
-            
-            print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
-            
-            tested_buttons = []
-            
-            # Process work items from queue
-            while True:
-                try:
-                    iteration = await asyncio.wait_for(work_queue.get(), timeout=1.0)
-                except asyncio.TimeoutError:
-                    break  # No more work
+                if request.method and request.method.upper() == "POST":
+                    post_data = request.post_data or ""
+            except Exception:
+                post_data = ""
+            interaction_calls.append(
+                {
+                    "url": url_str,
+                    "post_data": post_data,
+                    "classification": classify_ss_beacon(url_str, post_data),
+                }
+            )
 
-                try:
-                    print(f"[Worker {worker_id}] Processing iteration {iteration + 1}")
+    context.on("request", handle_request)
+    page = await context.new_page()
 
-                    # Select random untested button
-                    available_buttons = [b for b in buttons if b not in tested_buttons]
-                    if not available_buttons:
-                        print(f"[Worker {worker_id}] No more untested buttons")
-                        continue
+    try:
+        print(f"[Worker {worker_id}] Starting...")
 
-                    button = random.choice(available_buttons)
-                    tested_buttons.append(button)
-
-                    button_info = await get_comprehensive_button_info(button)
-                    print(f"[Worker {worker_id}] Iter {iteration + 1}: {button_info}")
-
-                    # Clear interaction tracker
-                    interaction_calls.clear()
-                    original_url = page.url
-
-                    # Perform click
-                    timeout_occurred = False
-                    navigation_occurred = False
-                    popup_detected = False
-                    error_msg = None
-
-                    try:
-                        await button.scroll_into_view_if_needed()
-                        await asyncio.sleep(0.4)
-                        await button.click(timeout=4000)
-                        await asyncio.sleep(3)
-
-                        # Handle navigation/new tabs
-                        navigation_occurred = await handle_navigation_and_new_tabs(page, context, original_url)
-
-                        # Check for popup
-                        popup_detected = await check_popup_exists(page)
-
-                        if popup_detected:
-                            # Try popup buttons
-                            popup_selectors = [
-                                'button:has-text("Continue")', 'button:has-text("continue")',
-                                'button:has-text("Proceed")', 'button:has-text("proceed")',
-                                'button:has-text("Yes")', 'button:has-text("OK")'
-                            ]
-
-                            for selector in popup_selectors:
-                                try:
-                                    popup_button = page.locator(selector).first
-                                    if await popup_button.is_visible(timeout=800):
-                                        await popup_button.click()
-                                        await asyncio.sleep(1.5)
-                                        break
-                                except Exception as e:
-                                    logger.debug(f"Error clicking popup button with selector {selector}: {e}")
-                                    continue
-
-                            # If no tracking, try to escape popup
-                            if len(interaction_calls) == 0:
-                                escape_success, _ = await escape_popup(page)
-                                await asyncio.sleep(3)
-                        else:
-                            try:
-                                await page.wait_for_load_state("networkidle", timeout=8000)
-                            except Exception as e:
-                                logger.debug(f"Error waiting for networkidle state after popup: {e}")
-                                pass
-                            await asyncio.sleep(1.5)
-
-                    except Exception as e:
-                        error_msg = str(e)
-                        if 'timeout' in error_msg.lower():
-                            timeout_occurred = True
-
-                    # Check for s.tl() link tracking across captured calls in this click window.
-                    # Page-view beacons (s.t) must not count as interaction proof.
-                    link_calls = [
-                        call
-                        for call in interaction_calls
-                        if call.get("classification", {}).get("kind") == "INTERACTION"
-                    ]
-                    has_link_tracking = False
-                    link_type = None
-                    for call in link_calls:
-                        call_has_link, call_link_type = check_link_tracking_in_payload(
-                            call.get("url") or "",
-                            call.get("post_data") or "",
-                        )
-                        if call_has_link:
-                            has_link_tracking = True
-                            link_type = call_link_type
-                            break
-
-                    link_beacons = [
-                        {
-                            "url": str(call.get("url") or ""),
-                            "post_data": str(call.get("post_data") or ""),
-                        }
-                        for call in link_calls
-                    ]
-
-                    # Create result
-                    result = WorkerResult(
-                        worker_id=worker_id,
-                        iteration=iteration,
-                        success=has_link_tracking,
-                        button_info=button_info,
-                        tracking_calls=len(link_calls),
-                        has_link_tracking=has_link_tracking,
-                        link_type=link_type,
-                        error=error_msg,
-                        navigation_occurred=navigation_occurred,
-                        popup_detected=popup_detected,
-                        timeout_occurred=timeout_occurred,
-                        link_beacons=link_beacons,
-                    )
-
-                    await result_queue.put(result)
-
-                    print(f"[Worker {worker_id}] Iter {iteration + 1}: "
-                          f"{'PASS' if result.success else 'FAIL'} "
-                          f"Calls={result.tracking_calls} "
-                          f"Link={'PASS' if has_link_tracking else 'FAIL'}")
-                finally:
-                    work_queue.task_done()
-                    await asyncio.sleep(0.5)
-        
+        # Navigate to page (each worker does this independently)
+        await page.goto(url, wait_until="domcontentloaded", timeout=90000)
+        try:
+            await page.wait_for_load_state("networkidle", timeout=15000)
         except Exception as e:
-            print(f"[Worker {worker_id}] Fatal error: {str(e)}")
-        finally:
-            await browser.close()
-            print(f"[Worker {worker_id}] Finished")
+            logger.debug(f"Error waiting for networkidle state: {e}")
+            pass
+        await asyncio.sleep(1.5)
+
+        # Handle cookie consent
+        await handle_cookie_consent(page)
+        await asyncio.sleep(1.5)
+
+        initial_load_complete = True
+
+        # Get worker's copy of buttons
+        buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
+        buttons = await filter_clickable_elements(buttons)
+        if not include_nav_ctas:
+            buttons = await filter_menu_elements(buttons, page)
+        buttons = await filter_hashtag_style_links(buttons)
+
+        print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
+
+        tested_buttons = []
+
+        # Process work items from queue
+        while True:
+            try:
+                iteration = await asyncio.wait_for(work_queue.get(), timeout=1.0)
+            except asyncio.TimeoutError:
+                break  # No more work
+
+            try:
+                print(f"[Worker {worker_id}] Processing iteration {iteration + 1}")
+
+                # Select random untested button
+                available_buttons = [b for b in buttons if b not in tested_buttons]
+                if not available_buttons:
+                    print(f"[Worker {worker_id}] No more untested buttons")
+                    continue
+
+                button = random.choice(available_buttons)
+                tested_buttons.append(button)
+
+                button_info = await get_comprehensive_button_info(button)
+                print(f"[Worker {worker_id}] Iter {iteration + 1}: {button_info}")
+
+                # Clear interaction tracker
+                interaction_calls.clear()
+                original_url = page.url
+
+                # Perform click
+                timeout_occurred = False
+                navigation_occurred = False
+                popup_detected = False
+                error_msg = None
+
+                try:
+                    await button.scroll_into_view_if_needed()
+                    await asyncio.sleep(0.4)
+                    await button.click(timeout=4000)
+                    await asyncio.sleep(3)
+
+                    # Handle navigation/new tabs
+                    navigation_occurred = await handle_navigation_and_new_tabs(page, context, original_url)
+
+                    # Check for popup
+                    popup_detected = await check_popup_exists(page)
+
+                    if popup_detected:
+                        # Try popup buttons
+                        popup_selectors = [
+                            'button:has-text("Continue")', 'button:has-text("continue")',
+                            'button:has-text("Proceed")', 'button:has-text("proceed")',
+                            'button:has-text("Yes")', 'button:has-text("OK")'
+                        ]
+
+                        for selector in popup_selectors:
+                            try:
+                                popup_button = page.locator(selector).first
+                                if await popup_button.is_visible(timeout=800):
+                                    await popup_button.click()
+                                    await asyncio.sleep(1.5)
+                                    break
+                            except Exception as e:
+                                logger.debug(f"Error clicking popup button with selector {selector}: {e}")
+                                continue
+
+                        # If no tracking, try to escape popup
+                        if len(interaction_calls) == 0:
+                            escape_success, _ = await escape_popup(page)
+                            await asyncio.sleep(3)
+                    else:
+                        try:
+                            await page.wait_for_load_state("networkidle", timeout=8000)
+                        except Exception as e:
+                            logger.debug(f"Error waiting for networkidle state after popup: {e}")
+                            pass
+                        await asyncio.sleep(1.5)
+
+                except Exception as e:
+                    error_msg = str(e)
+                    if 'timeout' in error_msg.lower():
+                        timeout_occurred = True
+
+                # Check for s.tl() link tracking across captured calls in this click window.
+                # Page-view beacons (s.t) must not count as interaction proof.
+                link_calls = [
+                    call
+                    for call in interaction_calls
+                    if call.get("classification", {}).get("kind") == "INTERACTION"
+                ]
+                has_link_tracking = False
+                link_type = None
+                for call in link_calls:
+                    call_has_link, call_link_type = check_link_tracking_in_payload(
+                        call.get("url") or "",
+                        call.get("post_data") or "",
+                    )
+                    if call_has_link:
+                        has_link_tracking = True
+                        link_type = call_link_type
+                        break
+
+                link_beacons = [
+                    {
+                        "url": str(call.get("url") or ""),
+                        "post_data": str(call.get("post_data") or ""),
+                    }
+                    for call in link_calls
+                ]
+
+                # Create result
+                result = WorkerResult(
+                    worker_id=worker_id,
+                    iteration=iteration,
+                    success=has_link_tracking,
+                    button_info=button_info,
+                    tracking_calls=len(link_calls),
+                    has_link_tracking=has_link_tracking,
+                    link_type=link_type,
+                    error=error_msg,
+                    navigation_occurred=navigation_occurred,
+                    popup_detected=popup_detected,
+                    timeout_occurred=timeout_occurred,
+                    link_beacons=link_beacons,
+                )
+
+                await result_queue.put(result)
+
+                print(f"[Worker {worker_id}] Iter {iteration + 1}: "
+                      f"{'PASS' if result.success else 'FAIL'} "
+                      f"Calls={result.tracking_calls} "
+                      f"Link={'PASS' if has_link_tracking else 'FAIL'}")
+            finally:
+                work_queue.task_done()
+                await asyncio.sleep(0.5)
+
+    except Exception as e:
+        print(f"[Worker {worker_id}] Fatal error: {str(e)}")
+    finally:
+        try:
+            await context.close()
+        except Exception:
+            pass
+        if owns_browser:
+            try:
+                await browser.close()
+            except Exception:
+                pass
+        if owns_playwright and playwright_instance:
+            try:
+                await playwright_instance.stop()
+            except Exception:
+                pass
+        print(f"[Worker {worker_id}] Finished")
 
 # ============================================================================
 # MAIN ORCHESTRATOR
@@ -825,6 +856,7 @@ async def run_parallel_analysis(
     audit_logger=None,
     *,
     include_nav_ctas: bool = False,
+    shared_browser=None,
 ):
     """
     Main orchestrator that spawns workers and collects results
@@ -869,6 +901,7 @@ async def run_parallel_analysis(
                 url,
                 worker_proxies[i],
                 include_nav_ctas=include_nav_ctas,
+                shared_browser=shared_browser if not worker_proxies[i] else None,
             )
         )
         for i in range(NUM_WORKERS)
@@ -987,6 +1020,7 @@ async def run_cta_tracking_analysis(
     prescriptive_mode: bool = False,
     platform: str = "adobe_launch",
     session=None,
+    shared_browser=None,
 ) -> Dict[str, Any]:
     """
     Integration function for CTA tracking analysis
@@ -1016,6 +1050,10 @@ async def run_cta_tracking_analysis(
         # Ensure URL has protocol
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
+
+        use_shared_browser = shared_browser if shared_browser is not None and not proxies else None
+        if shared_browser is not None and not proxies and audit_logger:
+            audit_logger.info("CTA analysis reusing audit engine browser (isolated worker contexts)")
         
         # Run parallel analysis
         results = await run_parallel_analysis(
@@ -1024,6 +1062,7 @@ async def run_cta_tracking_analysis(
             audit_session_id,
             audit_logger=audit_logger,
             include_nav_ctas=include_nav_ctas,
+            shared_browser=use_shared_browser,
         )
         
         # If no iterations ran, we can't generate per-interaction scenarios.

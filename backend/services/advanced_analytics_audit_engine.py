@@ -418,6 +418,34 @@ class AdvancedAnalyticsAuditEngine:
         self._live_pagenames: List[str] = []
         self._live_ss_call_timestamps: List[Tuple[str, datetime, str]] = []
         self._page_load_start: Optional[datetime] = None
+        self._stage_timer = None
+        self._interaction_inventory: List[Dict[str, Any]] = []
+
+    def _init_stage_timer(self) -> None:
+        from services.audit_stage_timing import AuditStageTimer
+
+        self._stage_timer = AuditStageTimer()
+
+    async def _run_timed_stage(self, stage: str, coro):
+        if self._stage_timer is None:
+            self._init_stage_timer()
+        return await self._stage_timer.run(stage, coro)
+
+    def _skip_timed_stage(self, stage: str, *, reason: str = "not_scoped") -> None:
+        if self._stage_timer is None:
+            self._init_stage_timer()
+        self._stage_timer.skip(stage, reason=reason)
+
+    def _merge_stage_timings(self, technical_details: Dict[str, Any], url: str) -> None:
+        timer = self._stage_timer
+        if not timer:
+            return
+        technical_details.update(timer.build_payload())
+        inventory = getattr(self, "_interaction_inventory", None) or []
+        if inventory and "interaction_inventory_count" not in technical_details:
+            technical_details["interaction_inventory_count"] = len(inventory)
+        if self.audit_logger:
+            timer.log_summary(self.audit_logger, url)
 
     def _reset_live_beacon_state(self) -> None:
         self._live_ss_beacon_urls = []
@@ -884,6 +912,8 @@ class AdvancedAnalyticsAuditEngine:
         # Persist base URL so CTA flows can apply "first page only" behavior.
         self.base_url = base_url or url
         self._reset_audit_data_layer_pushes()
+        self._init_stage_timer()
+        self._interaction_inventory = []
         audit_logger.set_current_url(url)
         mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
         audit_logger.info(f"Starting {mode_label} audit for {url}")
@@ -931,7 +961,12 @@ class AdvancedAnalyticsAuditEngine:
                     ga4_hits=self._page_load_ga4_hits,
                     beacon_urls=[h.get("url") for h in self._page_load_ga4_hits if isinstance(h, dict) and h.get("url")],
                 )
-                discovered_interactions = await self._run_interaction_discovery(url, audit_logger)
+                discovered_interactions = await self._run_timed_stage(
+                    "discovery",
+                    self._run_interaction_discovery(url, audit_logger),
+                )
+                if discovered_interactions:
+                    self._stage_timer.set_last_interaction_count(len(discovered_interactions))
                 scope_runner = getattr(self, "interaction_scope_runner", None)
                 run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
                 # Validate GTM presence/runtime immediately after initial page load.
@@ -944,23 +979,34 @@ class AdvancedAnalyticsAuditEngine:
                 )
 
                 # GTM interaction scenarios: forms first on the loaded URL, then CTAs (may navigate away).
-                form_scenarios = (
-                    await self._run_gtm_form_checks(url)
-                    if form_tracking_enabled(scope_runner, audit_logger)
-                    else []
-                )
+                if form_tracking_enabled(scope_runner, audit_logger):
+                    form_scenarios = await self._run_timed_stage(
+                        "form_tracking",
+                        self._run_gtm_form_checks(url),
+                    )
+                else:
+                    self._skip_timed_stage("form_tracking")
+                    form_scenarios = []
                 await self._merge_data_layer_pushes_from_page()
-                cta_scenarios = (
-                    await self._run_gtm_cta_checks(url)
-                    if full_cta_tracking_enabled(scope_runner, audit_logger)
-                    else []
-                )
+                if full_cta_tracking_enabled(scope_runner, audit_logger):
+                    cta_scenarios = await self._run_timed_stage(
+                        "cta_tracking",
+                        self._run_gtm_cta_checks(url),
+                    )
+                    if cta_scenarios:
+                        self._stage_timer.set_last_interaction_count(len(cta_scenarios))
+                else:
+                    self._skip_timed_stage("cta_tracking")
+                    cta_scenarios = []
                 await self._merge_data_layer_pushes_from_page()
-                scroll_results = (
-                    await self._run_scroll_depth_analysis(url)
-                    if scroll_depth_enabled(scope_runner, audit_logger)
-                    else None
-                )
+                if scroll_depth_enabled(scope_runner, audit_logger):
+                    scroll_results = await self._run_timed_stage(
+                        "scroll_depth",
+                        self._run_scroll_depth_analysis(url),
+                    )
+                else:
+                    self._skip_timed_stage("scroll_depth")
+                    scroll_results = None
                 await self._merge_data_layer_pushes_from_page()
                 # Error detection based on console output
                 error_scenarios = (
@@ -989,19 +1035,27 @@ class AdvancedAnalyticsAuditEngine:
                         )
                     )
 
-                probe_scenarios = (
-                    await self._run_interaction_probes(url)
-                    if interaction_probes_enabled(scope_runner, audit_logger)
-                    else []
-                )
+                if interaction_probes_enabled(scope_runner, audit_logger):
+                    probe_scenarios = await self._run_timed_stage(
+                        "interaction_probes",
+                        self._run_interaction_probes(url),
+                    )
+                    if probe_scenarios:
+                        self._stage_timer.set_last_interaction_count(len(probe_scenarios))
+                else:
+                    self._skip_timed_stage("interaction_probes")
+                    probe_scenarios = []
                 if probe_scenarios:
                     scenario_results.extend(probe_scenarios)
 
-                search_scenarios = (
-                    await self._run_internal_search_probe(url)
-                    if internal_search_enabled(scope_runner, audit_logger)
-                    else []
-                )
+                if internal_search_enabled(scope_runner, audit_logger):
+                    search_scenarios = await self._run_timed_stage(
+                        "internal_search",
+                        self._run_internal_search_probe(url),
+                    )
+                else:
+                    self._skip_timed_stage("internal_search")
+                    search_scenarios = []
                 if search_scenarios:
                     scenario_results.extend(search_scenarios)
 
@@ -1090,6 +1144,7 @@ class AdvancedAnalyticsAuditEngine:
                 }
                 if discovered_interactions:
                     technical_details["discovered_interactions"] = discovered_interactions
+                self._merge_stage_timings(technical_details, url)
                 if scroll_results:
                     technical_details["scroll_depth_analysis"] = {
                         "result": scroll_results.get('result'),
@@ -1208,17 +1263,29 @@ class AdvancedAnalyticsAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
 
-            discovered_interactions = await self._run_interaction_discovery(url, audit_logger)
+            discovered_interactions = await self._run_timed_stage(
+                "discovery",
+                self._run_interaction_discovery(url, audit_logger),
+            )
+            if discovered_interactions:
+                self._stage_timer.set_last_interaction_count(len(discovered_interactions))
             
             # Run CTA tracking analysis
             scope_runner = getattr(self, "interaction_scope_runner", None)
             cta_results = None
             if full_cta_tracking_enabled(scope_runner, audit_logger):
                 try:
-                    cta_results = await asyncio.wait_for(
-                        self._run_cta_tracking_analysis(url),
-                        timeout=self.CTA_ANALYSIS_TIMEOUT_SECONDS,
+                    cta_results = await self._run_timed_stage(
+                        "cta_tracking",
+                        asyncio.wait_for(
+                            self._run_cta_tracking_analysis(url),
+                            timeout=self.CTA_ANALYSIS_TIMEOUT_SECONDS,
+                        ),
                     )
+                    if cta_results:
+                        self._stage_timer.set_last_interaction_count(
+                            int(cta_results.get("total_interactions") or 0)
+                        )
                 except asyncio.TimeoutError:
                     self.audit_logger.error(
                         f"CTA tracking analysis timed out after {self.CTA_ANALYSIS_TIMEOUT_SECONDS} seconds for {url}"
@@ -1226,6 +1293,8 @@ class AdvancedAnalyticsAuditEngine:
                     cta_results = None
                 else:
                     await self._merge_data_layer_pushes_from_page()
+            else:
+                self._skip_timed_stage("cta_tracking")
             
             # Check for cancellation after CTA analysis
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1234,11 +1303,14 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Run form tracking analysis
-            form_results = (
-                await self._run_form_tracking_analysis(url)
-                if form_tracking_enabled(scope_runner, audit_logger)
-                else None
-            )
+            if form_tracking_enabled(scope_runner, audit_logger):
+                form_results = await self._run_timed_stage(
+                    "form_tracking",
+                    self._run_form_tracking_analysis(url),
+                )
+            else:
+                self._skip_timed_stage("form_tracking")
+                form_results = None
             if form_results:
                 await self._merge_data_layer_pushes_from_page()
             
@@ -1249,25 +1321,36 @@ class AdvancedAnalyticsAuditEngine:
                 return self._create_cancelled_result(url)
             
             # Run scroll depth analysis
-            scroll_results = (
-                await self._run_scroll_depth_analysis(url)
-                if scroll_depth_enabled(scope_runner, audit_logger)
-                else None
-            )
+            if scroll_depth_enabled(scope_runner, audit_logger):
+                scroll_results = await self._run_timed_stage(
+                    "scroll_depth",
+                    self._run_scroll_depth_analysis(url),
+                )
+            else:
+                self._skip_timed_stage("scroll_depth")
+                scroll_results = None
             if scroll_results:
                 await self._merge_data_layer_pushes_from_page()
             
-            probe_scenarios = (
-                await self._run_interaction_probes(url)
-                if interaction_probes_enabled(scope_runner, audit_logger)
-                else []
-            )
+            if interaction_probes_enabled(scope_runner, audit_logger):
+                probe_scenarios = await self._run_timed_stage(
+                    "interaction_probes",
+                    self._run_interaction_probes(url),
+                )
+                if probe_scenarios:
+                    self._stage_timer.set_last_interaction_count(len(probe_scenarios))
+            else:
+                self._skip_timed_stage("interaction_probes")
+                probe_scenarios = []
 
-            search_scenarios = (
-                await self._run_internal_search_probe(url)
-                if internal_search_enabled(scope_runner, audit_logger)
-                else []
-            )
+            if internal_search_enabled(scope_runner, audit_logger):
+                search_scenarios = await self._run_timed_stage(
+                    "internal_search",
+                    self._run_internal_search_probe(url),
+                )
+            else:
+                self._skip_timed_stage("internal_search")
+                search_scenarios = []
 
             self._log_interaction_detection_step(
                 audit_logger,
@@ -1297,7 +1380,12 @@ class AdvancedAnalyticsAuditEngine:
                 if normalized_current == normalized_base:
                     audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
                     attempted_404 = True
-                    page404_results = await self._run_404_tracking_analysis(base_url)
+                    page404_results = await self._run_timed_stage(
+                        "page404_tracking",
+                        self._run_404_tracking_analysis(base_url),
+                    )
+                else:
+                    self._skip_timed_stage("page404_tracking")
                 
                 # Check for cancellation after 404 tracking analysis
                 if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -1450,6 +1538,7 @@ class AdvancedAnalyticsAuditEngine:
             
             # Add PRD-based category breakdown to technical details
             technical_details['category_breakdown'] = category_scores
+            self._merge_stage_timings(technical_details, url)
             technical_details['score_interpretation'] = {
                 'status': 'EXCELLENT' if health_score >= 90 else 
                          'GOOD' if health_score >= 75 else 
@@ -1571,9 +1660,12 @@ class AdvancedAnalyticsAuditEngine:
         try:
             from services.interaction_discovery.engine_hooks import run_interaction_discovery_for_engine
 
-            return await run_interaction_discovery_for_engine(self, url, audit_logger)
+            discoveries = await run_interaction_discovery_for_engine(self, url, audit_logger)
+            self._interaction_inventory = list(discoveries or [])
+            return self._interaction_inventory
         except Exception as exc:
             audit_logger.warning(f"Interaction discovery failed for {url}: {exc}")
+            self._interaction_inventory = []
             return []
     
     async def _initialize_browser(self):
@@ -5680,6 +5772,7 @@ class AdvancedAnalyticsAuditEngine:
                 include_nav_ctas=include_nav_ctas,
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,
+                shared_browser=self.browser,
             )
             
             self.audit_logger.info(f"CTA tracking analysis completed: {cta_results['successful_interactions']} successful interactions")

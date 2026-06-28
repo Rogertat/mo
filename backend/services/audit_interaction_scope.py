@@ -335,6 +335,27 @@ def interaction_probes_enabled(
     return False
 
 
+def any_interaction_audit_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+    session=None,
+) -> bool:
+    """Return True when any interaction engine should run (no scope side effects)."""
+    if not runner or not runner.is_scoped:
+        return True
+    if scope_includes_any_key(runner, _heavy_cta_scope_keys(session)):
+        return True
+    if scope_includes_gate(runner, GATE_FORM_TRACKING, session):
+        return True
+    if scope_includes_gate(runner, GATE_SCROLL_DEPTH, session):
+        return True
+    if scope_includes_gate(runner, GATE_INTERNAL_SEARCH, session):
+        return True
+    if scope_includes_any_key(runner, _probe_scope_keys(session)):
+        return True
+    return False
+
+
 def gate_enabled(
     runner: Optional[InteractionScopeRunner],
     engine_gate: str,
