@@ -5,8 +5,9 @@ import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Eye, ChevronLeft, ChevronRight, Search } from "lucide-react";
+import { Eye, ChevronLeft, ChevronRight, Search, Rocket } from "lucide-react";
 import { useState, useMemo, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 
 interface Project {
   readonly id: number;
@@ -85,6 +86,7 @@ export function RecentProjectsSummary({
   onViewProject,
   isAdminUser = false,
 }: RecentProjectsSummaryProps) {
+  const navigate = useNavigate();
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(5);
   const [searchQuery, setSearchQuery] = useState("");
@@ -426,15 +428,24 @@ export function RecentProjectsSummary({
                       </Badge>
                     </TableCell>
                     <TableCell className="w-[8%] min-w-0 text-center">
-                      <div className="flex justify-center">
-                        <Button 
-                          variant="ghost" 
+                      <div className="flex justify-center gap-1">
+                        <Button
+                          variant="ghost"
                           size="sm"
                           onClick={() => onViewProject?.(project.id)}
                           className="h-8 w-8 p-0"
                           title="View Details"
                         >
                           <Eye className="h-4 w-4" />
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => navigate(`/deploy/configure/${project.id}`)}
+                          className="h-8 w-8 p-0 text-primary"
+                          title="Deploy"
+                        >
+                          <Rocket className="h-4 w-4" />
                         </Button>
                       </div>
                     </TableCell>
