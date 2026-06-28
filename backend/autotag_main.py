@@ -1608,7 +1608,293 @@ class AutotagService:
         if isinstance(data, list):
             return {"data": data}
         return data
-    
+
+    async def create_aep_datastream(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+        name: str,
+        dataset_id: str,
+        schema_id: str = "",
+    ) -> Dict[str, Any]:
+        """Create a datastream (Edge Config) with the AEP service enabled + dataset bound.
+
+        The "data link": POST /data/core/edge/configs with the Experience Platform
+        service enabled and the Web Event dataset bound as the event dataset.
+        Idempotent: on a name conflict, look up and reuse the existing datastream.
+        """
+        from services.aep_datastream import (
+            DATASTREAM_ENDPOINT,
+            build_datastream_payload,
+            datastream_result,
+            extract_datastream_id,
+            find_datastream_id_by_name,
+        )
+
+        headers = self._platform_headers(access_token, credentials, sandbox_name)
+        payload = build_datastream_payload(name, dataset_id, schema_id=schema_id)
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(DATASTREAM_ENDPOINT, headers=headers, json=payload)
+
+        if response.status_code in (200, 201):
+            body = response.json() if response.text else {}
+            return datastream_result(extract_datastream_id(body), name, dataset_id)
+
+        body_text = response.text or ""
+        # Idempotency: if a datastream with this name already exists, reuse it.
+        if response.status_code in (400, 409) and (
+            "exist" in body_text.lower() or "conflict" in body_text.lower()
+        ):
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                listing = await client.get(DATASTREAM_ENDPOINT, headers=headers)
+            if listing.status_code in (200, 201):
+                existing_id = find_datastream_id_by_name(
+                    listing.json() if listing.text else {}, name
+                )
+                if existing_id:
+                    logger.info("Datastream already exists; reusing id: %s", existing_id)
+                    return datastream_result(existing_id, name, dataset_id, reused=True)
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create datastream '{name}': {body_text}",
+        )
+
+    async def install_websdk_extension(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        datastream_id: str,
+    ) -> Dict[str, Any]:
+        """Install the Adobe Experience Platform Web SDK (alloy) extension (WBS 2.1).
+
+        Looks up the alloy extension package, then installs it on the property with
+        the datastream bound across environments. Idempotent: reuses an existing
+        alloy extension on a name/already-exists conflict.
+        """
+        from services.websdk_extension import (
+            EXTENSION_PACKAGES_PATH,
+            WEBSDK_EXTENSION_DISPLAY_NAME,
+            build_websdk_extension_payload,
+            build_websdk_extension_settings,
+            extract_extension_id,
+            find_extension_package_id,
+            find_installed_extension_id,
+        )
+
+        read_headers = self._reactor_request_headers(access_token, credentials)
+        write_headers = self._reactor_request_headers(
+            access_token, credentials, include_content_type=True
+        )
+
+        # 1. Resolve the alloy extension package id.
+        pkg_url = f"{self.base_url}/{EXTENSION_PACKAGES_PATH}?filter[name]=EQ%20adobe-alloy"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            pkg_response = await client.get(pkg_url, headers=read_headers)
+        if pkg_response.status_code != 200:
+            raise HTTPException(
+                status_code=pkg_response.status_code,
+                detail=f"Failed to find Web SDK extension package: {pkg_response.text}",
+            )
+        package_id = find_extension_package_id(pkg_response.json() if pkg_response.text else {})
+        if not package_id:
+            raise HTTPException(
+                status_code=404,
+                detail="Adobe Experience Platform Web SDK (alloy) extension package not found.",
+            )
+
+        # 2. Install the extension on the property.
+        settings = build_websdk_extension_settings(datastream_id, credentials.ims_org)
+        payload = build_websdk_extension_payload(package_id, settings)
+        ext_url = f"{self.base_url}/properties/{property_id}/extensions"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(ext_url, headers=write_headers, json=payload)
+
+        if response.status_code in (200, 201):
+            extension_id = extract_extension_id(response.json() if response.text else {})
+            return {
+                "extension_id": extension_id,
+                "property_id": property_id,
+                "datastream_id": datastream_id,
+                "package_id": package_id,
+                "name": WEBSDK_EXTENSION_DISPLAY_NAME,
+            }
+
+        body_text = response.text or ""
+        # Idempotency: if already installed, reuse the existing alloy extension.
+        if response.status_code in (400, 409) and "exist" in body_text.lower():
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                listing = await client.get(ext_url, headers=read_headers)
+            if listing.status_code == 200:
+                existing_id = find_installed_extension_id(listing.json() if listing.text else {})
+                if existing_id:
+                    logger.info("Web SDK extension already installed; reusing id: %s", existing_id)
+                    return {
+                        "extension_id": existing_id,
+                        "property_id": property_id,
+                        "datastream_id": datastream_id,
+                        "package_id": package_id,
+                        "name": WEBSDK_EXTENSION_DISPLAY_NAME,
+                        "reused": True,
+                    }
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to install Web SDK extension: {body_text}",
+        )
+
+    async def create_xdm_data_element(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        extension_id: str,
+        name: str,
+        xdm_path: str,
+    ) -> Dict[str, Any]:
+        """Create an alloy XDM-object data element on a property (WBS 2.2)."""
+        from services.websdk_rules import build_xdm_data_element_payload, extract_data_element_id
+
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        url = f"{self.base_url}/properties/{property_id}/data_elements"
+        payload = build_xdm_data_element_payload(name, extension_id, xdm_path)
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code in (200, 201):
+            data_element_id = extract_data_element_id(response.json() if response.text else {})
+            return {"data_element_id": data_element_id, "name": name, "xdm_path": xdm_path}
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create XDM data element '{name}': {response.text}",
+        )
+
+    async def create_websdk_rule(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        extension_id: str,
+        name: str,
+        data_element_refs: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        """Create a Web SDK rule + alloy send-event action component (WBS 2.2)."""
+        from services.websdk_rules import (
+            build_send_event_component_payload,
+            build_websdk_rule_payload,
+            extract_rule_component_id,
+            extract_rule_id,
+        )
+
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        rule_url = f"{self.base_url}/properties/{property_id}/rules"
+        component_url = f"{self.base_url}/properties/{property_id}/rule_components"
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            rule_response = await client.post(rule_url, headers=headers, json=build_websdk_rule_payload(name))
+        if rule_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=rule_response.status_code,
+                detail=f"Failed to create Web SDK rule '{name}': {rule_response.text}",
+            )
+        rule_id = extract_rule_id(rule_response.json() if rule_response.text else {})
+
+        ref = ""
+        refs = list(data_element_refs or [])
+        if refs:
+            ref = str(refs[0] or "")
+        component_payload = build_send_event_component_payload(
+            rule_id, extension_id, f"{name} - Send Event", ref
+        )
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            component_response = await client.post(component_url, headers=headers, json=component_payload)
+        if component_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=component_response.status_code,
+                detail=f"Failed to create Web SDK send-event action for '{name}': {component_response.text}",
+            )
+        component_id = extract_rule_component_id(component_response.json() if component_response.text else {})
+
+        return {"rule_id": rule_id, "component_id": component_id, "name": name, "data_element_refs": refs}
+
+    async def build_and_publish_websdk(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        environment: str = "staging",
+        library_name: Optional[str] = None,
+    ) -> Dict[str, Any]:
+        """Create a Web SDK library and start a build (WBS 2.3).
+
+        The full publish-to-staging transition reuses the existing
+        ``publish_launch_library_to_staging`` machinery at live cutover.
+        """
+        from services.websdk_publish import (
+            build_library_build_payload,
+            build_library_payload,
+            build_status_from_response,
+            extract_build_id,
+            extract_library_id,
+        )
+
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        name = library_name or f"Web SDK Library ({environment})"
+
+        lib_url = f"{self.base_url}/properties/{property_id}/libraries"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            lib_response = await client.post(lib_url, headers=headers, json=build_library_payload(name))
+        if lib_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=lib_response.status_code,
+                detail=f"Failed to create Web SDK library: {lib_response.text}",
+            )
+        library_id = extract_library_id(lib_response.json() if lib_response.text else {})
+
+        build_url = f"{self.base_url}/libraries/{library_id}/builds"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            build_response = await client.post(build_url, headers=headers, json=build_library_build_payload())
+        if build_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=build_response.status_code,
+                detail=f"Failed to build Web SDK library: {build_response.text}",
+            )
+        build_body = build_response.json() if build_response.text else {}
+        return {
+            "library_id": library_id,
+            "build_id": extract_build_id(build_body),
+            "status": build_status_from_response(build_body),
+            "environment": environment,
+            "name": name,
+        }
+
+    async def check_websdk_environments(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        stage: str = "staging",
+    ) -> Dict[str, Any]:
+        """Validate the property has a ``stage`` environment with a host pre-publish (WBS 2.4)."""
+        from services.websdk_environments import validate_publish_readiness
+
+        headers = self._reactor_request_headers(access_token, credentials)
+        url = f"{self.base_url}/properties/{property_id}/environments"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.get(url, headers=headers)
+        if response.status_code != 200:
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=f"Failed to list environments: {response.text}",
+            )
+        body = response.json() if response.text else {}
+        environments = body.get("data") if isinstance(body, dict) else None
+        return validate_publish_readiness(
+            environments if isinstance(environments, list) else [], stage
+        )
+
     async def get_property_by_name(self, access_token: str, credentials: AdobeCredentials,
                                    property_name: str) -> Optional[Dict[str, Any]]:
         """Fetch an existing Adobe Launch property by name (for 409 reuse)."""
@@ -6951,6 +7237,12 @@ async def execute_implementation(
             ImplementationStep(id="fieldgroup", name="Create Field Group", description="Create a tenant field group using selected datatype references."),
             ImplementationStep(id="schema", name="Create Web Event Schema", description="Create Web Event Schema with standard and custom field group refs."),
             ImplementationStep(id="dataset", name="Create Web Event Dataset", description="Create dataset bound to the created Web Event Schema."),
+            ImplementationStep(id="datastream", name="Create Data Link (Datastream)", description="Create the AEP datastream, enable the Experience Platform service, and bind the Web Event dataset."),
+            ImplementationStep(id="property", name="Create Launch Property", description="Create or reuse the Adobe Launch property for the Web SDK tags."),
+            ImplementationStep(id="websdk_extension", name="Install Web SDK Extension", description="Install the Adobe Experience Platform Web SDK (alloy) extension and bind the datastream."),
+            ImplementationStep(id="xdm_data_elements", name="Create XDM Data Elements", description="Create XDM data elements for the Web SDK rules."),
+            ImplementationStep(id="websdk_rules", name="Create Web SDK Rules", description="Create Web SDK send-event rules from the saved goals."),
+            ImplementationStep(id="library_build", name="Build & Publish Library", description="Build and publish the Launch library so the Web SDK rules go live."),
         ]
         if use_aep_websdk_flow
         else launch_steps
@@ -7014,176 +7306,117 @@ async def execute_implementation(
                 )
 
         if use_aep_websdk_flow:
+            # WBS 1.4: route AEP cloud calls through the AEPClient (mock vs live per
+            # AEP_MODE / preflight). With the current key (AEP Platform 403) `auto`
+            # resolves to MockAEPClient, so these steps are *simulated* and the deploy
+            # no longer dead-ends at the tenant step; AEP entitlement flips them live
+            # with no code change here. The cloud sequence itself lives in the
+            # unit-tested services.aep_cloud_setup helper.
+            from services.aep_client import resolve_aep_client
+            from services.aep_cloud_setup import run_aep_cloud_setup
+            from services.aep_config import resolve_sandbox_name
+
             config_data = autotag_service._get_config_data(request.xdr_config)
-            sandbox_name = (
-                str(config_data.get("x_sandbox_name") or "").strip()
-                or str(config_data.get("sandbox_name") or "").strip()
-                or env_aep_sandbox_name().strip()
-                or "prod"
-            )
+            sandbox_name = resolve_sandbox_name(config_data)
             project_title = str(config_data.get("project_title") or "Project").strip()
-
-            # Step 2: Tenant ID (skip sandbox-management read to avoid SMS-2010-403)
-            await update_step_status(config_id, implementation_id, 1, StepStatus.RUNNING)
-            tenant_id = await autotag_service.get_aep_tenant_id(
-                access_token, request.credentials, sandbox_name
-            )
-            await update_step_status(
-                config_id,
-                implementation_id,
-                1,
-                StepStatus.COMPLETED,
-                {"tenant_id": tenant_id, "sandbox_name": sandbox_name},
-            )
-
-            # Step 3: Datatypes based on goal selection
-            await update_step_status(config_id, implementation_id, 2, StepStatus.RUNNING)
             selected_modules = _detect_aep_modules_from_goals(config_data)
-            datatype_ids: Dict[str, str] = {}
 
-            if selected_modules.get("form"):
-                form_res = await autotag_service.create_aep_datatype(
-                    access_token,
-                    request.credentials,
-                    sandbox_name,
-                    f"{project_title} Form Details",
-                    {
-                        "formType": {"title": "formType", "description": "", "type": "string", "meta:xdmType": "string"},
-                        "formLoad": {"title": "formLoad", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formStart": {"title": "formStart", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formComplete": {"title": "formComplete", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formStepsComplete": {"title": "formStepsComplete", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formAbandonment": {"title": "formAbandonment", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formCompletionTime": {"title": "formCompletionTime", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formValidation": {"title": "formValidation", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "adandonmentFieldName": {"title": "adandonmentFieldName", "description": "", "type": "string", "meta:xdmType": "string"},
-                        "errorMessage": {"title": "errorMessage", "description": "", "type": "string", "meta:xdmType": "string"},
-                    },
-                )
-                datatype_ids["form"] = form_res.get("$id") or form_res.get("meta:altId")
-
-            if selected_modules.get("search"):
-                search_res = await autotag_service.create_aep_datatype(
-                    access_token,
-                    request.credentials,
-                    sandbox_name,
-                    f"{project_title} Search Details",
-                    {
-                        "withResult": {"title": "withResult", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "withOutResult": {"title": "withOutResult", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "resultClick": {"title": "resultClick", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                    },
-                )
-                datatype_ids["search"] = search_res.get("$id") or search_res.get("meta:altId")
-
-            if selected_modules.get("webInteraction"):
-                web_res = await autotag_service.create_aep_datatype(
-                    access_token,
-                    request.credentials,
-                    sandbox_name,
-                    f"{project_title} Web Interaction",
-                    {
-                        "slot": {"title": "slot", "description": "", "type": "string", "meta:xdmType": "string"},
-                        "title": {"title": "title", "description": "", "type": "string", "meta:xdmType": "string"},
-                    },
-                )
-                datatype_ids["webInteraction"] = web_res.get("$id") or web_res.get("meta:altId")
-
-            await update_step_status(
-                config_id,
-                implementation_id,
-                2,
-                StepStatus.COMPLETED,
-                {"selected_modules": selected_modules, "datatype_ids": datatype_ids},
-            )
-
-            # Step 4: Field Group
-            await update_step_status(config_id, implementation_id, 3, StepStatus.RUNNING)
-            fieldgroup = await autotag_service.create_aep_fieldgroup(
-                access_token,
+            aep_client = await resolve_aep_client(
                 request.credentials,
                 sandbox_name,
-                tenant_id,
-                datatype_ids,
-                f"{project_title} Implementation Details",
-            )
-            fieldgroup_id = fieldgroup.get("$id") or fieldgroup.get("meta:altId")
-            await update_step_status(
-                config_id,
-                implementation_id,
-                3,
-                StepStatus.COMPLETED,
-                {"fieldgroup_id": fieldgroup_id},
+                service=autotag_service,
+                access_token=access_token,
             )
 
-            # Step 5: Web Event Schema
-            await update_step_status(config_id, implementation_id, 4, StepStatus.RUNNING)
-            schema = await autotag_service.create_aep_web_event_schema(
-                access_token,
-                request.credentials,
-                sandbox_name,
-                f"{project_title} Web Events Schema",
-                fieldgroup_id,
-            )
-            schema_title = f"{project_title} Web Events Schema"
-            schema_id = schema.get("$id") or schema.get("meta:altId")
-            await update_step_status(
-                config_id,
-                implementation_id,
-                4,
-                StepStatus.COMPLETED,
-                {"schema_id": schema_id, "schema_title": schema_title},
+            _aep_step_index = {
+                "tenant_id": 1,
+                "datatypes": 2,
+                "fieldgroup": 3,
+                "schema": 4,
+                "dataset": 5,
+                "datastream": 6,
+            }
+
+            async def _report_aep_step(step_id, status, result=None):
+                index = _aep_step_index[step_id]
+                step_status = (
+                    StepStatus.RUNNING if status == "running" else StepStatus.COMPLETED
+                )
+                await update_step_status(
+                    config_id, implementation_id, index, step_status, result
+                )
+
+            cloud = await run_aep_cloud_setup(
+                aep_client,
+                project_title=project_title,
+                selected_modules=selected_modules,
+                sandbox_name=sandbox_name,
+                on_step=_report_aep_step,
             )
 
-            # Step 6: Dataset
-            await update_step_status(config_id, implementation_id, 5, StepStatus.RUNNING)
-            dataset = await autotag_service.create_aep_web_event_dataset(
-                access_token,
-                request.credentials,
-                sandbox_name,
-                f"{project_title} Web Event Dataset",
-                schema_id,
+            # WBS 2.0: unified path — after the AEP cloud setup, run the Tags sub-flow
+            # (Web SDK extension + XDM rules + build/publish) on the SAME deploy, through
+            # the TagsClient. Defaults to MockTagsClient (TAGS_MODE=mock); no live Reactor
+            # write fires until a designated throwaway test property is set + TAGS_MODE=live.
+            from services.tags_client import get_tags_client
+            from services.websdk_tags_setup import run_websdk_tags_setup
+
+            tags_client = get_tags_client(
+                service=autotag_service,
+                access_token=access_token,
+                credentials=request.credentials,
             )
-            dataset_name = f"{project_title} Web Event Dataset"
-            dataset_id = ""
-            if isinstance(dataset, dict):
-                dataset_id = str(dataset.get("id") or dataset.get("@id") or "").strip()
-                if not dataset_id and isinstance(dataset.get("data"), list) and dataset["data"]:
-                    first = dataset["data"][0]
-                    if isinstance(first, dict):
-                        dataset_id = str(first.get("id") or first.get("@id") or "").strip()
-            await update_step_status(
-                config_id,
-                implementation_id,
-                5,
-                StepStatus.COMPLETED,
-                {"dataset_id": dataset_id, "dataset_name": dataset_name},
+
+            _tags_step_index = {
+                "property": 7,
+                "websdk_extension": 8,
+                "xdm_data_elements": 9,
+                "websdk_rules": 10,
+                "library_build": 11,
+            }
+
+            async def _report_tags_step(step_id, status, result=None):
+                index = _tags_step_index[step_id]
+                step_status = (
+                    StepStatus.RUNNING if status == "running" else StepStatus.COMPLETED
+                )
+                await update_step_status(
+                    config_id, implementation_id, index, step_status, result
+                )
+
+            tags_domain = str(config_data.get("project_domain") or "").strip() or "example.com"
+            tags = await run_websdk_tags_setup(
+                tags_client,
+                project_title=project_title,
+                domain=tags_domain,
+                datastream_id=str(cloud.get("datastream_id") or ""),
+                selected_modules=selected_modules,
+                on_step=_report_tags_step,
             )
 
             with DatabaseSessionManager() as db:
                 config = db.get(AutotagConfigureDB, config_id)
                 if config:
                     config.auto_tag_status = StepStatus.COMPLETED.value
-                    config.data_elements_count = 0
-                    config.rules_count = 0
-                    config.extensions_count = 0
+                    config.data_elements_count = len(tags.get("data_element_ids") or {})
+                    config.rules_count = len(tags.get("rule_ids") or {})
+                    config.extensions_count = 1 if tags.get("extension_id") else 0
                     config.environments_created = 0
                     config.completion_details = {
-                        "flow": "aep_websdk",
-                        "tenant_id": tenant_id,
-                        "sandbox_name": sandbox_name,
-                        "selected_modules": selected_modules,
-                        "datatype_ids": datatype_ids,
-                        "fieldgroup_id": fieldgroup_id,
-                        "schema_id": schema_id,
-                        "schema_title": schema_title,
-                        "dataset_id": dataset_id,
-                        "dataset_name": dataset_name,
+                        **cloud,
+                        "tags": tags,
+                        "property_id": tags.get("property_id"),
+                        "extension_id": tags.get("extension_id"),
+                        "data_element_ids": tags.get("data_element_ids"),
+                        "rule_ids": tags.get("rule_ids"),
+                        "library_id": tags.get("library_id"),
                         "implementation_completed_at": datetime.now(timezone.utc).isoformat(),
                     }
                     config.updated_at = datetime.now(timezone.utc)
                     db.add(config)
-            logger.info(f"AEP Web SDK implementation {implementation_id} completed successfully.")
+            logger.info(
+                f"AEP Web SDK (unified cloud + tags) implementation {implementation_id} completed successfully."
+            )
             return
 
         # Step 2: Property Creation (or reuse connected property for Auto-Heal)

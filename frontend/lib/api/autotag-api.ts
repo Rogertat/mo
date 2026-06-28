@@ -77,6 +77,9 @@ export interface ImplementationStep {
     property_id?: string;
     environments_created?: number;
     environment_details?: any;
+    /** Set by the backend when this step ran against MockAEPClient (WBS 1.4). */
+    mock?: boolean;
+    simulated?: boolean;
   };
   error?: string | null;
 }
