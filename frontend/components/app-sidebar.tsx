@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
+import { Settings, CheckCircle, Home, Menu, FileSearch, ClipboardCheck } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect } from "react"
 
@@ -88,6 +88,12 @@ export function AppSidebar() {
       url: "/audit",
       icon: FileSearch,
       matchPaths: ["/audit"] // Match audit pages
+    },
+    {
+      title: "Deploy Requests",
+      url: "/deploy-requests",
+      icon: ClipboardCheck,
+      matchPaths: ["/deploy-requests"]
     },
     ...(isAdmin
       ? [

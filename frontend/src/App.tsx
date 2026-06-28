@@ -101,6 +101,7 @@ const router = createBrowserRouter([
       { path: "xrapper/results", element: <Navigate to="/validate/results" replace /> },
 
       { path: "settings", lazy: () => import("@/app/settings/page").then((m) => ({ Component: m.default })) },
+      { path: "deploy-requests", lazy: () => import("@/app/deploy-requests/page").then((m) => ({ Component: m.default })) },
       { path: "debug", lazy: () => import("@/app/debug/page").then((m) => ({ Component: m.default })) },
       { path: "*", lazy: () => import("@/app/not-found/page").then((m) => ({ Component: m.default })) },
     ],
