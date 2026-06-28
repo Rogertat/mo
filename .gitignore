@@ -50,3 +50,7 @@ backend/venv/*
 frontend/dist/index.html
 frontend/dist/*
 backend/venv1/*
+
+# Credentials checklist (contains real secrets - never commit)
+docs/AEP-Implementation-Credentials-Checklist.csv
+docs/AEP-Implementation-Credentials-Checklist.md
