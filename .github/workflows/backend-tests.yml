@@ -1,0 +1,69 @@
+name: Backend tests (unit + mock)
+
+# WBS 0.5 — CI gate. The default job runs the unit + mock-integration suite on
+# every push / PR. Live Adobe tests (marker `live`) are deselected by default via
+# pytest.ini (`-m "not live"`) and only run in the manual, opt-in `live-aep` job.
+
+on:
+  push:
+    paths:
+      - "backend/**"
+      - ".github/workflows/backend-tests.yml"
+  pull_request:
+    paths:
+      - "backend/**"
+  workflow_dispatch:
+    inputs:
+      run_live_aep:
+        description: "Also run LIVE AEP tests (requires entitled credentials + sandbox secrets)"
+        type: boolean
+        default: false
+
+jobs:
+  unit-mock:
+    name: Unit + mock-integration
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run unit + mock tests (live deselected by default)
+        run: pytest -m "not live" --no-cov -q
+
+  live-aep:
+    name: Live AEP (manual, opt-in)
+    runs-on: ubuntu-latest
+    # Off by default: only runs on a manual dispatch with run_live_aep=true.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_live_aep }}
+    defaults:
+      run:
+        working-directory: backend
+    env:
+      # Provide these as repository secrets before enabling. Never use the 25 live
+      # client Launch properties — point at a designated throwaway test property.
+      AEP_MODE: live
+      ADOBE_CLIENT_ID: ${{ secrets.ADOBE_CLIENT_ID }}
+      ADOBE_CLIENT_SECRET: ${{ secrets.ADOBE_CLIENT_SECRET }}
+      ADOBE_IMS_ORG: ${{ secrets.ADOBE_IMS_ORG }}
+      AEP_SANDBOX_NAME: ${{ secrets.AEP_SANDBOX_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Run live Adobe tests
+        run: pytest -m "live" -q

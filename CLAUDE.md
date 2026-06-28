@@ -1,0 +1,87 @@
+# CLAUDE.md
+
+Project context for Claude Code. Auto-loaded each session.
+
+## Project basics
+- **Backend:** FastAPI (`backend/`). Run: `python main.py` (or `python start_backend.py`). **No auto-reload — restart after backend changes.**
+- **Frontend:** Vite + React 18 + React Router (`frontend/`); tests via Jest + ts-jest in `frontend/tests/`. (Earlier docs said "Next.js 16" — stale; the `app/` dir is not Next routing.)
+- **DB:** MySQL via PyMySQL; config in `backend/.env` (no Adobe creds there).
+- **Adobe integration:** mostly in `backend/autotag_main.py` (raw httpx to Adobe IMS / Reactor / Platform).
+
+---
+
+## Running the test suite (LEARNED THE HARD WAY — do not deviate)
+- **ALWAYS foreground.** NEVER background a pytest run — auto-backgrounding caused multi-hour false "hangs" this project.
+- **ALWAYS pass `--timeout=30 --timeout-method=thread`.** On Windows the `thread` method is REQUIRED: the default signal method can't fire (no SIGALRM), so without it the timeout silently never triggers and the run is unbounded.
+- **Stream + capture with `Tee-Object`.** NEVER pipe through `Select-Object -Last N` (buffers all stdout; blinds you until exit).
+- **Root cause of the "hangs":** the suite finishes but leaked non-daemon threads (quick-scan/audit) keep the python process alive — it lingers, holds the output-file lock, and the next run collides. Fix in use: an `os._exit`-after-`pytest.main` wrapper so runs exit cleanly. Keep using it.
+- Run from `backend/` with the explicit venv path (cwd resets to repo root after shell kills): `Set-Location <repo>\backend` then `& ".\venv\Scripts\python.exe" -u -m pytest ...`.
+- **Canonical (no-hang) command:**
+  ```powershell
+  & ".\venv\Scripts\python.exe" -u -c "import os,sys,pytest; code=pytest.main(['tests/','--no-cov','-p','no:cacheprovider','--timeout=30','--timeout-method=thread','-ra','-q']); sys.stdout.flush(); sys.stderr.flush(); os._exit(int(code))" 2>&1 | Tee-Object pytest-run.txt
+  ```
+
+## Regression baseline (the gate)
+- **Current full-suite baseline: exactly `67 failed / 995 passed / 9 skipped`.** The 67 are **PRE-EXISTING** (auth/bcrypt incompatibility + stale `get_db` mocks), unrelated to AEP work — do NOT try to "fix" them as part of feature work.
+- After every change the **failed count must stay exactly 67**. If it moves, STOP — you introduced a regression.
+- Frontend has a separate pre-existing **22 failures** (`import.meta.env` not parsed by ts-jest/CommonJS).
+
+## Live-call safety (CRITICAL — client production)
+- The **25 visible Adobe Launch (Reactor) properties are LIVE CLIENT PRODUCTION** (banks/enterprises). NEVER deploy/write to them.
+- Live Reactor writes require BOTH a **designated throwaway test property** AND explicit **`TAGS_MODE=live`**. `TAGS_MODE` defaults to `mock` and has **NO `auto`** — a deliberate code-level guard in `backend/services/tags_client.py`; do not add `auto` or change the default.
+- AEP Platform API returns **403** (key not entitled); **`AEP_MODE=auto` resolves to `MockAEPClient`**. No live AEP write APIs until entitlement + sandbox confirmed.
+
+---
+
+## AEP implementation — handoff (start here; no re-discovery needed)
+
+> **Anchor on the symbols below, not line numbers — line numbers drift during implementation.**
+
+### Verified facts (live read-only test, 2026-06-24)
+- **Adobe IMS token: WORKS.** OAuth Server-to-Server (`grant_type=client_credentials` → `/ims/token/v3`). Symbol: `authenticate` in `backend/autotag_main.py`.
+- **Adobe Tags / Reactor API: WORKS.** `GET https://reactor.adobe.io/companies` → 200; company `COb1810b6d6b6e44b396ec27f59817a292`; **25 Launch properties visible — they are LIVE CLIENT sites (banks/enterprises). NEVER deploy/test against them. Use a throwaway test property.**
+- **AEP Platform API: 403 "Api Key is invalid" (403003) → key NOT entitled** to "Adobe Experience Platform API". So schema/dataset/datastream cannot run for real yet. **Sandbox `xerago3` is unverifiable** until entitlement is added.
+- **Deploy path branches on `_is_aep_websdk_flow`** (`backend/autotag_main.py`):
+  - Report suites **empty** → **AEP Web SDK branch = CLOUD ONLY** (auth → tenant id → datatypes → field group → schema → dataset). It **does NOT touch Tags and does NOT create a datastream.**
+  - Report suites **filled** → **Analytics/Launch branch = full Tags deploy** (extensions, data elements, rules, build, publish).
+- **Credentials** are entered in the deploy UI and stored in DB JSON column `auto_tag_schema_details` (NOT `.env`). Read via `resolve_adobe_credentials_from_storage`. Sandbox default `xerago3` in `backend/env_defaults.py`.
+- **Rollback/heal service:** `backend/services/adobe_rollback_service.py` (rolls back rules/data elements). Heal logic: `backend/services/adobe_heal_*.py`.
+
+### Key symbols (all in `backend/autotag_main.py` unless noted)
+`_is_aep_websdk_flow` · `authenticate` · `resolve_adobe_credentials_from_storage` · `_platform_headers` · `_reactor_request_headers` · `list_reactor_companies` · `get_aep_tenant_id` · `create_aep_datatype` · `create_aep_fieldgroup` · `create_aep_web_event_schema` · `create_aep_web_event_dataset` · rollback in `services/adobe_rollback_service.py`.
+
+### Not built yet (the gaps to implement)
+- **Datastream** creation (`POST /data/core/edge/configs`) **+ AEP-service enable + bind to the Web Event dataset**.
+- **Web SDK (alloy) extension** install on Tags (Reactor call — testable live now with a placeholder datastream ID).
+- **Goal-driven Web SDK rules + XDM data elements** (distinct from today's Analytics `/b/ss/` rules).
+- **Path unification**: extend the `_is_aep_websdk_flow` (cloud-only) branch to also run the Tags sub-flow — one-time refactor.
+
+### Architecture: mock → live (build everything now, flip later)
+- Build AEP behind an **`AEPClient` interface** with `MockAEPClient` (canned IDs) + `RealAEPClient` (real httpx).
+- Select via `get_aep_client()` factory reading **`AEP_MODE` = auto | mock | live** (default `auto`).
+- `auto` uses a **preflight probe** (`backend/services/adobe_preflight.py`, to build) = the read-only token→Reactor→Platform-stats check.
+- **UI mock/real indicators are WBS items 1.2 (per-step "mock" badge) and 1.6 (preflight banner "AEP not connected — cloud steps simulated").**
+- **Cutover = config + entitlement** (flip `mock→live` + swap real datastream ID), *provided* the one-time path-unification refactor was already done during the build. Not zero engineering overall.
+
+### Source of truth (docs)
+- **Execution doc (build against this): `docs/AEP-Implementation-WBS.md`.**
+- Summary/exec: `docs/AEP-Build-Now-Strategy.md`.
+- Product narrative: `docs/AEP-Implementation-Plan.md`.
+- Credentials/access: `docs/AEP-Implementation-Credentials-Checklist.md`.
+
+### Out of scope (Phases 1–4)
+CDP **Identity** namespace wiring (ECID is auto-handled by the Web SDK), **Profile**, **Audience**, **Activation**.
+
+### The one unblocker for live AEP
+Adobe **System Admin** adds "**Adobe Experience Platform API**" to the key's Developer Console project **+ grants the product profile access to the sandbox**. Then `AEP_MODE=auto` flips mock→live. Re-verify with the read-only token + `GET /companies` + `GET schemaregistry/stats` checks (no resources created). Note: the client secret has been used in testing — **rotate it** and keep secrets out of git.
+
+---
+
+## Deferred / owed work (not done — needs the user's input)
+- **Live-Reactor tests for WBS 2.1–2.4** and **live-AEP E2E for 1.4 / 1.5 / 2.6**: coded + mock-tested, **NEVER run live**. Blocked on a designated throwaway test property.
+- Three payload shapes are best-effort-to-spec, **NOT live-validated** — validate read-only before any live write: (1) 2.2 alloy data-element/send-event field shapes; (2) 2.3 publish-to-staging transition; (3) 1.5 datastream Edge Config payload.
+- **Local `node_modules` can be incomplete:** frontend `ts-jest` (declared in `package.json`) was missing locally and restored via `npm install --no-save` — run `npm ci` on a fresh clone. (`pytest-timeout` IS tracked in `backend/requirements.txt`.)
+
+## Doc conventions
+- One **dated entry per WBS item** in `docs/AEP-Implementation-Progress.md`, with the **summary table at the top kept in sync**.
+- **Anchor on SYMBOLS, not line numbers** — `autotag_main.py` line numbers have drifted badly this project.

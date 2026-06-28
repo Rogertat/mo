@@ -23,6 +23,10 @@ def _first_non_blank(*values: Optional[str]) -> str:
 
 # --- Built-in defaults (mirror typical demo / internal deployment) ---
 _DEFAULT_AEP_SANDBOX_NAME = "xerago3"
+_DEFAULT_AEP_MODE = "auto"
+_VALID_AEP_MODES = ("auto", "mock", "live")
+_DEFAULT_TAGS_MODE = "mock"
+_VALID_TAGS_MODES = ("mock", "live")
 _DEFAULT_SMTP_HOST = "xmail.xerago.com"
 _DEFAULT_SMTP_PORT = 465
 _DEFAULT_SMTP_USERNAME = "xeragotruemeasure@xerago.com"
@@ -34,6 +38,59 @@ _DEFAULT_APPLICATION_URL = "https://truemeasuredemo.xerago.com"
 
 def env_aep_sandbox_name() -> str:
     return _first_non_blank(os.getenv("AEP_SANDBOX_NAME"), _DEFAULT_AEP_SANDBOX_NAME)
+
+
+def env_aep_mode() -> str:
+    """AEP client mode: 'auto' | 'mock' | 'live' (default 'auto').
+
+    'auto' lets the read-only preflight decide live vs mock. An unrecognised
+    value falls back to 'auto' so a typo can never silently force live calls.
+    """
+    value = _first_non_blank(os.getenv("AEP_MODE"), _DEFAULT_AEP_MODE).lower()
+    return value if value in _VALID_AEP_MODES else _DEFAULT_AEP_MODE
+
+
+def env_tags_mode() -> str:
+    """Tags (Reactor) sub-flow mode: 'mock' | 'live' (default 'mock').
+
+    Defaults to 'mock' and has NO 'auto': live Reactor writes require a designated
+    throwaway test property, so going live is always an explicit opt-in (the 25
+    visible Launch properties are live client production — never deploy to them).
+    """
+    value = _first_non_blank(os.getenv("TAGS_MODE"), _DEFAULT_TAGS_MODE).lower()
+    return value if value in _VALID_TAGS_MODES else _DEFAULT_TAGS_MODE
+
+
+def env_deploy_notifications_enabled() -> bool:
+    """Whether deploy-request approval emails actually send (default OFF).
+
+    Default-off so the feature ships dark: real SMTP delivery requires an explicit
+    opt-in (``DEPLOY_EMAIL_NOTIFICATIONS=true``). Off, the notifier no-ops (the
+    template still builds and is testable), so no mail is sent in dev / unattended
+    runs / until ops enables it.
+    """
+    value = _first_non_blank(os.getenv("DEPLOY_EMAIL_NOTIFICATIONS"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_scheduled_recheck_enabled() -> bool:
+    """Whether the scheduled post-deploy re-check actually runs (default OFF).
+
+    Default-off so the Celery task ships dark: even if a worker/beat is started,
+    it no-ops until ``SCHEDULED_RECHECK_ENABLED=true``. Prevents an unattended run
+    from firing live scans (no designated test URL yet).
+    """
+    value = _first_non_blank(os.getenv("SCHEDULED_RECHECK_ENABLED"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_scheduled_recheck_interval_seconds() -> int:
+    """How old a request's last re-check may be before it's due again (default 24h)."""
+    raw = _first_non_blank(os.getenv("SCHEDULED_RECHECK_INTERVAL_SECONDS"), "86400")
+    try:
+        return max(60, int(raw))
+    except ValueError:
+        return 86400
 
 
 def env_application_url() -> str:

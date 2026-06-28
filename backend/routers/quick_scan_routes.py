@@ -201,8 +201,8 @@ async def quick_analytics_scan(
                                 "scan_session_id": scan_session_id,
                             },
                         )
-                except Exception:
-                    pass
+                except Exception as log_exc:
+                    logger.debug("Quick scan completion activity log skipped: %s", log_exc)
             except Exception as exc:
                 logger.error("Background scan failed: %s", exc)
                 scan_status_manager.fail_scan(scan_session_id, str(exc))
@@ -224,8 +224,8 @@ async def quick_analytics_scan(
                                 "error": str(exc),
                             },
                         )
-                except Exception:
-                    pass
+                except Exception as log_exc:
+                    logger.debug("Quick scan failure activity log skipped: %s", log_exc)
             finally:
                 scan_concurrency.release()
 
