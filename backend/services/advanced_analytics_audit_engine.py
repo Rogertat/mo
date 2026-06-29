@@ -1628,7 +1628,7 @@ class AdvancedAnalyticsAuditEngine:
             mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
             from services.audit_step_tracker import STEP_VALIDATION
 
-            failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+            failing_step = audit_logger.step_tracker_for(url).current_step or STEP_VALIDATION
             audit_logger.log_flow_failure(
                 failing_step,
                 reason=f"{mode_label} audit failed: {str(e)}",
@@ -1766,8 +1766,21 @@ class AdvancedAnalyticsAuditEngine:
         log_interaction_detection_step(audit_logger, url, **kwargs)
 
     def _log_data_layer_capture_step(self, audit_logger, url, **kwargs):
+        from services.audit_data_layer_logging import (
+            load_active_project_goals,
+            project_requires_data_layer_capture,
+        )
         from services.audit_step_tracker import log_data_layer_capture_step
-        log_data_layer_capture_step(audit_logger, url, self._audit_data_layer_pushes, **kwargs)
+
+        goals = load_active_project_goals(getattr(audit_logger, "project_id", None))
+        capture_required = project_requires_data_layer_capture(goals)
+        log_data_layer_capture_step(
+            audit_logger,
+            url,
+            self._audit_data_layer_pushes,
+            capture_required=capture_required,
+            **kwargs,
+        )
 
     def _log_validation_step(self, audit_logger, url, **kwargs):
         from services.audit_step_tracker import log_validation_step

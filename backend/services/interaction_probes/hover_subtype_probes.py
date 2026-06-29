@@ -12,7 +12,7 @@ from services.interaction_probes.inventory_utils import (
     resolve_locator_from_discovery,
 )
 from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
-from services.interaction_probes.probe_common import ProbeTimer, log_probe_failure
+from services.interaction_probes.probe_common import ProbeTimer, log_probe_failure, scroll_control_into_view_if_needed
 
 logger = logging.getLogger(__name__)
 
@@ -52,7 +52,7 @@ async def _probe_hover_subtype_control(
     post_hover_check=None,
 ) -> Dict[str, Any]:
     async def _hover(target=control) -> None:
-        await target.scroll_into_view_if_needed(timeout=5000)
+        await scroll_control_into_view_if_needed(target, timeout=3000)
         await target.hover(timeout=5000)
         if post_hover_check:
             await post_hover_check(target)

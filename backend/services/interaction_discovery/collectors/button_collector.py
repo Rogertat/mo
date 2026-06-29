@@ -58,12 +58,14 @@ async def _element_snapshot(button) -> dict:
                         depth++;
                     }
                 } catch (e) {}
+                const className = typeof el.className === 'string' ? el.className.trim() : '';
                 return {
                     tag: (el.tagName || '').toLowerCase(),
                     text: text || aria,
                     href: el.href || '',
                     aria_label: aria,
                     selector: selector,
+                    class: className,
                     nearest_heading: nearestHeading,
                 };
             }"""
@@ -90,6 +92,14 @@ async def collect_button_candidates(page, *, page_url: str) -> List[RawInteracti
                 "control_label": element.get("text") or "",
                 "placement_id": placement_id,
             }
+            selector = str(element.get("selector") or "").lower()
+            class_name = str(element.get("class") or "").lower()
+            haystack = f"{selector} {class_name}"
+            if "nav-dropdown-toggle" in haystack:
+                metadata["interaction_kind"] = "hover_dropdown"
+            elif "search-toggle" in haystack:
+                metadata["interaction_kind"] = "search"
+
             signals: dict = {}
             if placement_id == "hero_banner":
                 signals["placement"] = "hero_banner"
