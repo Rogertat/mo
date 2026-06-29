@@ -5,6 +5,7 @@ import threading
 from unittest.mock import AsyncMock
 
 from websocket_manager import AuditWebSocketManager
+from starlette.websockets import WebSocketState
 
 
 def _new_worker_loop():
@@ -132,6 +133,25 @@ def test_broadcast_removes_disconnected_sockets():
 
         assert manager.active_connections["audit_4"] == [good_socket]
         good_socket.send_json.assert_awaited_once()
+
+    asyncio.run(run())
+
+
+def test_broadcast_skips_sockets_not_in_connected_state():
+    async def run():
+        manager = AuditWebSocketManager()
+        manager.register_main_loop(asyncio.get_running_loop())
+
+        good_socket = AsyncMock()
+        bad_socket = AsyncMock()
+        bad_socket.client_state = WebSocketState.DISCONNECTED
+        manager.active_connections["audit_5"] = [good_socket, bad_socket]
+
+        await manager.broadcast("audit_5", {"type": "audit_status_update", "payload": {}})
+
+        assert manager.active_connections["audit_5"] == [good_socket]
+        good_socket.send_json.assert_awaited_once()
+        bad_socket.send_json.assert_not_awaited()
 
     asyncio.run(run())
 

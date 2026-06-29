@@ -423,6 +423,7 @@ class ComprehensiveAuditService:
         audit_type: str = "launch",
         interaction_scope: Optional[List[str]] = None,
         show_infrastructure_issues: bool = True,
+        discovery_mode: str = "off",
     ) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring.
@@ -464,6 +465,15 @@ class ComprehensiveAuditService:
             )
             if interaction_scope:
                 audit_logger.info(f"Interaction scope: {interaction_scope}")
+
+            from services.interaction_discovery.discovery_engine import normalize_discovery_mode
+
+            try:
+                discovery_mode_normalized = normalize_discovery_mode(discovery_mode)
+            except ValueError as exc:
+                audit_logger.error(f"Invalid discovery_mode: {exc}")
+                raise
+            audit_logger.info(f"Discovery mode: {discovery_mode_normalized}")
 
             # Normalize audit_depth to ensure consistent string comparison
             audit_depth_normalized = str(audit_depth).strip().lower() if audit_depth else "single"
@@ -714,35 +724,44 @@ class ComprehensiveAuditService:
                 
                 all_scenario_results = []
                 all_technical_details = []
+                all_discovered_interactions: List[Dict[str, Any]] = []
                 failed_urls = []
                 
-                # OPTIMIZATION: Launch ONE shared browser for all URLs
-                audit_logger.info("Launching single shared browser for all URLs...")
+                # OPTIMIZATION: Acquire ONE shared browser from pool for all URLs
+                audit_logger.info("Acquiring shared audit browser from pool...")
                 shared_browser = None
                 shared_context = None
                 shared_playwright = None
-                
+                browser_lease = None
+                semaphore = None
+
                 try:
-                    shared_playwright = await async_playwright().start()
-                    shared_browser = await shared_playwright.chromium.launch(
-                        headless=True,  # Headless mode enabled for production
-                        args=get_chromium_launch_args(),
-                    )
-                    # Per-URL runs create their own stealth context in AdvancedAnalyticsAuditEngine.
+                    from services.audit_browser_pool import audit_browser_pool
+
+                    browser_lease = await audit_browser_pool.checkout()
+                    shared_browser = browser_lease.browser
+                    shared_playwright = browser_lease.playwright
                     shared_context = None
                     audit_logger.info(
-                        "Shared browser launched successfully (stealth applied per URL context)"
+                        "Shared browser acquired from pool (stealth applied per URL context)"
                     )
-                    
+
                     # Create semaphore to limit concurrent pages (3-5 max)
                     semaphore = asyncio.Semaphore(self.MAX_CONCURRENT_PAGES)
-                    audit_logger.info(f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages")
-                
+                    audit_logger.info(
+                        f"Using semaphore limit of {self.MAX_CONCURRENT_PAGES} concurrent pages"
+                    )
+
                 except Exception as browser_error:
-                    audit_logger.error(f"Failed to launch shared browser: {browser_error}")
+                    audit_logger.error(
+                        f"Failed to acquire shared browser from pool: {browser_error}"
+                    )
                     # Fallback to old behavior (individual browsers)
                     shared_browser = None
                     shared_context = None
+                    shared_playwright = None
+                    browser_lease = None
+                    semaphore = None
                 
                 # Process URLs in parallel batches
                 total_urls = len(urls_to_process)
@@ -802,6 +821,7 @@ class ComprehensiveAuditService:
                             audit_type=audit_type_normalized,
                             audit_id=audit_id,
                             interaction_scope_runner=scope_runner,
+                            discovery_mode=discovery_mode_normalized,
                             )
                         )
                         for i, target_url in enumerate(batch_urls)
@@ -874,10 +894,15 @@ class ComprehensiveAuditService:
                             # Collect successful results
                             url_scenarios = result.get('scenario_results', [])
                             all_scenario_results.extend(url_scenarios)
+                            discovered_for_url = result.get("discovered_interactions") or []
+                            if discovered_for_url:
+                                all_discovered_interactions.extend(discovered_for_url)
                             all_technical_details.append({
                                 'url': target_url,
                                 'details': result.get("technical_details", {})
                             })
+                            if discovered_for_url:
+                                all_technical_details[-1]["discovered_interactions"] = discovered_for_url
 
                             # Collect recommendations from engine results if available
                             engine_recommendations = result.get('recommendations', [])
@@ -1024,7 +1049,19 @@ class ComprehensiveAuditService:
                     "category_breakdown": category_breakdown_calc,
                     # Persist audit_type so exports can filter by platform (launch / aep_websdk / gtm)
                     "audit_type": audit_type_normalized,
+                    "discovery_mode": discovery_mode_normalized,
                 }
+                if all_discovered_interactions:
+                    from services.interaction_discovery.discovery_engine import summarize_discoveries
+
+                    technical_details_calc["discovered_interactions"] = all_discovered_interactions
+                    technical_details_calc["discovered_summary"] = summarize_discoveries(
+                        all_discovered_interactions
+                    )
+                    technical_details_calc["discovery_graph"] = (
+                        technical_details_calc["discovered_summary"].get("discovery_graph")
+                        or {}
+                    )
                 if scope_runner is not None:
                     technical_details_calc.update(scope_runner.to_metadata())
                 technical_details_calc["show_infrastructure_issues"] = show_infrastructure_issues
@@ -1151,9 +1188,18 @@ class ComprehensiveAuditService:
                 logger.error(f"Advanced analytics engine failed: {engine_error}")
                 raise
             finally:
-                # Per-URL audit runs create isolated contexts; only the shared browser
-                # and Playwright driver need teardown here (shared_context stays None).
-                if shared_browser or shared_playwright:
+                if browser_lease is not None:
+                    audit_logger.info("Returning shared browser to audit pool...")
+                    try:
+                        from services.audit_browser_pool import audit_browser_pool
+
+                        await audit_browser_pool.checkin(browser_lease)
+                        audit_logger.info("Shared browser returned to pool successfully")
+                    except Exception as cleanup_error:
+                        audit_logger.error(
+                            f"Error returning shared browser to pool: {cleanup_error}"
+                        )
+                elif shared_browser or shared_playwright:
                     audit_logger.info("Cleaning up shared browser...")
                     try:
                         await _safe_cleanup_browser_resources(
@@ -1325,6 +1371,18 @@ class ComprehensiveAuditService:
                         if len(recommendation) > 1000:
                             recommendation = recommendation[:997] + "..."
                         
+                        element_metadata = None
+                        try:
+                            from services.prescriptive_audit_fields import (
+                                merge_prescriptive_element_metadata,
+                            )
+
+                            merged_meta = merge_prescriptive_element_metadata(scenario_data)
+                            element_metadata = merged_meta or None
+                        except Exception:
+                            raw_meta = scenario_data.get("element_metadata")
+                            element_metadata = raw_meta if isinstance(raw_meta, dict) else None
+
                         scenario = AnalyticsPresenceScenarioDB(
                             audit_id=audit.id,
                             scenario_id=scenario_data["scenario_id"],
@@ -1333,7 +1391,11 @@ class ComprehensiveAuditService:
                             evidence=truncated_evidence,
                             details=details,
                             recommendation=recommendation,
-                            source_url=source_url or None
+                            source_url=source_url or None,
+                            interaction_filter_key=scenario_data.get("interaction_filter_key"),
+                            category=scenario_data.get("category"),
+                            ui_details=scenario_data.get("ui_details"),
+                            element_metadata=element_metadata,
                         )
                         audit_db.add(scenario)
                     
@@ -1727,6 +1789,7 @@ class ComprehensiveAuditService:
         audit_type: str = "launch",
         audit_id: Optional[int] = None,
         interaction_scope_runner=None,
+        discovery_mode: str = "off",
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing
@@ -1772,6 +1835,7 @@ class ComprehensiveAuditService:
                     from .aep_websdk_audit_engine import AepWebSdkAuditEngine
                     engine = AepWebSdkAuditEngine(None, shared_browser, shared_context)
                     engine.interaction_scope_runner = interaction_scope_runner
+                    engine.discovery_mode = discovery_mode
                     audit_logger.info("Using AEP Web SDK audit engine")
                 else:
                     from .advanced_analytics_audit_engine import AdvancedAnalyticsAuditEngine
@@ -1779,6 +1843,7 @@ class ComprehensiveAuditService:
                         None, shared_browser, shared_context, audit_type=audit_type_val
                     )
                     engine.interaction_scope_runner = interaction_scope_runner
+                    engine.discovery_mode = discovery_mode
                     audit_logger.info(
                         "Using GTM audit engine (GA4-only mode)"
                         if audit_type_val == "gtm"
@@ -1857,6 +1922,7 @@ class ComprehensiveAuditService:
                     "audit_data": audit_data,
                     "scenario_results": scenario_results,
                     "technical_details": audit_data.get("technical_details", {}),
+                    "discovered_interactions": audit_data.get("discovered_interactions", []),
                     # Marker: per-URL result already streamed above, so the outer loop skips it.
                     "result_logged": True,
                 }

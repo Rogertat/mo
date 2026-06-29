@@ -9,6 +9,7 @@ import logging
 from typing import Any, Awaitable, Dict, List, Optional, TypeVar
 
 from fastapi import WebSocket, WebSocketDisconnect
+from starlette.websockets import WebSocketState
 
 logger = logging.getLogger(__name__)
 
@@ -128,6 +129,17 @@ class AuditWebSocketManager:
         """
         await self._run_on_main_loop(self._do_broadcast(audit_session_id, message))
 
+    @staticmethod
+    def _socket_is_connected(websocket: WebSocket) -> bool:
+        """True when the socket is ready to send; unknown state defaults to connected."""
+        try:
+            state = websocket.client_state
+        except AttributeError:
+            return True
+        if not isinstance(state, WebSocketState):
+            return True
+        return state == WebSocketState.CONNECTED
+
     async def _do_broadcast(self, audit_session_id: str, message: Dict[str, Any]):
         if audit_session_id not in self.active_connections:
             return
@@ -135,21 +147,37 @@ class AuditWebSocketManager:
         disconnected_sockets = []
 
         for websocket in self.active_connections[audit_session_id]:
+            if not self._socket_is_connected(websocket):
+                disconnected_sockets.append(websocket)
+                continue
             try:
                 await websocket.send_json(message)
+            except WebSocketDisconnect:
+                disconnected_sockets.append(websocket)
             except Exception as e:
-                logger.error(f"Error sending WebSocket message: {e}")
+                detail = str(e).strip() or type(e).__name__
+                logger.debug(
+                    "WebSocket client disconnected during broadcast (%s)",
+                    detail,
+                )
                 disconnected_sockets.append(websocket)
 
         for socket in disconnected_sockets:
             self.disconnect(socket, audit_session_id)
 
-    async def handle_websocket(self, websocket: WebSocket, audit_session_id: str):
+    async def handle_websocket(
+        self,
+        websocket: WebSocket,
+        audit_session_id: str,
+        *,
+        already_connected: bool = False,
+    ):
         """
         Handle WebSocket connection lifecycle
         """
         try:
-            await self.connect(websocket, audit_session_id)
+            if not already_connected:
+                await self.connect(websocket, audit_session_id)
 
             while True:
                 data = await websocket.receive_json()

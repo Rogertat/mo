@@ -4,7 +4,6 @@ Real-time Audit Monitor Service
 Provides real-time monitoring and status updates for audit operations
 """
 
-import asyncio
 import json
 import logging
 from datetime import datetime, timezone
@@ -61,7 +60,7 @@ class RealTimeAuditMonitor:
     def get_audit_status(self, audit_session_id: str) -> Dict[str, Any]:
         """Get current audit status"""
         if audit_session_id in self.active_audits:
-            return self.active_audit[audit_session_id].copy()
+            return self.active_audits[audit_session_id].copy()
         
         # Fallback to database lookup
         return self._get_audit_status_from_db(audit_session_id)
@@ -160,78 +159,6 @@ class RealTimeAuditMonitor:
         for audit_session_id in to_remove:
             del self.active_audits[audit_session_id]
             logger.info(f"Cleaned up completed audit: {audit_session_id}")
-
-class RealTimeAuditWebSocket:
-    """WebSocket handler for real-time audit updates"""
-    
-    def __init__(self, monitor: RealTimeAuditMonitor):
-        self.monitor = monitor
-        self.connections: Dict[str, List[Any]] = {}
-    
-    async def connect(self, audit_session_id: str, websocket):
-        """Connect a WebSocket to an audit session"""
-        if audit_session_id not in self.connections:
-            self.connections[audit_session_id] = []
-        
-        self.connections[audit_session_id].append(websocket)
-        logger.info(f"WebSocket connected to audit session: {audit_session_id}")
-    
-    async def disconnect(self, audit_session_id: str, websocket):
-        """Disconnect a WebSocket from an audit session"""
-        if audit_session_id in self.connections:
-            if websocket in self.connections[audit_session_id]:
-                self.connections[audit_session_id].remove(websocket)
-            
-            if not self.connections[audit_session_id]:
-                del self.connections[audit_session_id]
-        
-        logger.info(f"WebSocket disconnected from audit session: {audit_session_id}")
-    
-    async def broadcast_update(self, audit_session_id: str, update_data: Dict[str, Any]):
-        """Broadcast update to all connected WebSockets"""
-        if audit_session_id in self.connections:
-            message = json.dumps({
-                "type": "audit_update",
-                "audit_session_id": audit_session_id,
-                "data": update_data,
-                "timestamp": datetime.now(timezone.utc).isoformat()
-            })
-            
-            disconnected = []
-            for websocket in self.connections[audit_session_id]:
-                try:
-                    await websocket.send_text(message)
-                except Exception as e:
-                    logger.error(f"Error sending WebSocket message: {e}")
-                    disconnected.append(websocket)
-            
-            # Remove disconnected WebSockets
-            for websocket in disconnected:
-                await self.disconnect(audit_session_id, websocket)
-    
-    async def broadcast_completion(self, audit_session_id: str, final_results: Dict[str, Any]):
-        """Broadcast audit completion"""
-        completion_data = {
-            "type": "audit_completed",
-            "audit_session_id": audit_session_id,
-            "data": final_results,
-            "timestamp": datetime.now(timezone.utc).isoformat()
-        }
-        
-        if audit_session_id in self.connections:
-            message = json.dumps(completion_data)
-            
-            disconnected = []
-            for websocket in self.connections[audit_session_id]:
-                try:
-                    await websocket.send_text(message)
-                except Exception as e:
-                    logger.error(f"Error sending completion message: {e}")
-                    disconnected.append(websocket)
-            
-            # Remove disconnected WebSockets
-            for websocket in disconnected:
-                await self.disconnect(audit_session_id, websocket)
 
 # Global monitor instance
 _global_monitor: Optional[RealTimeAuditMonitor] = None

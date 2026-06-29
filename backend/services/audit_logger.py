@@ -237,20 +237,41 @@ class AuditLogger:
         except Exception as e:
             logging.error(f"WebSocket update failed: {e}")
     
-    def info(self, message: str, data: Dict[str, Any] = None):
-        """Log info message"""
+    def _coerce_message_and_data(
+        self,
+        message: str,
+        *args: Any,
+        data: Optional[Dict[str, Any]] = None,
+    ) -> tuple[str, Optional[Dict[str, Any]]]:
+        """Support logging-style message templates and legacy (message, data_dict) calls."""
+        if data is not None:
+            if args:
+                message = message % args
+            return message, data
+        if len(args) == 1 and isinstance(args[0], dict) and "%" not in message:
+            return message, args[0]
+        if args:
+            message = message % args
+        return message, None
+
+    def info(self, message: str, *args: Any, data: Dict[str, Any] = None):
+        """Log info message (supports ``message % args`` formatting)."""
+        message, data = self._coerce_message_and_data(message, *args, data=data)
         self.log("INFO", message, data)
-    
-    def warning(self, message: str, data: Dict[str, Any] = None):
-        """Log warning message"""
+
+    def warning(self, message: str, *args: Any, data: Dict[str, Any] = None):
+        """Log warning message (supports ``message % args`` formatting)."""
+        message, data = self._coerce_message_and_data(message, *args, data=data)
         self.log("WARNING", message, data)
-    
-    def error(self, message: str, data: Dict[str, Any] = None):
-        """Log error message"""
+
+    def error(self, message: str, *args: Any, data: Dict[str, Any] = None):
+        """Log error message (supports ``message % args`` formatting)."""
+        message, data = self._coerce_message_and_data(message, *args, data=data)
         self.log("ERROR", message, data)
-    
-    def success(self, message: str, data: Dict[str, Any] = None):
-        """Log success message"""
+
+    def success(self, message: str, *args: Any, data: Dict[str, Any] = None):
+        """Log success message (supports ``message % args`` formatting)."""
+        message, data = self._coerce_message_and_data(message, *args, data=data)
         self.log("SUCCESS", message, data)
 
     def set_current_url(self, url: Optional[str]) -> None:

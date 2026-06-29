@@ -11,7 +11,7 @@ import logging
 import json
 from datetime import datetime
 
-from database import get_db
+from database import get_db, get_db_session
 from websocket_manager import websocket_manager
 from services.audit_logger import AuditLogManager
 from websocket_auth import get_websocket_auth_middleware
@@ -23,9 +23,8 @@ router = APIRouter(prefix="/ws", tags=["WebSocket"])
 
 @router.websocket("/audit/{audit_session_id}")
 async def websocket_audit_endpoint(
-    websocket: WebSocket, 
+    websocket: WebSocket,
     audit_session_id: str,
-    db: Session = Depends(get_db)
 ):
     """
     WebSocket endpoint for real-time audit progress tracking
@@ -36,26 +35,35 @@ async def websocket_audit_endpoint(
         # Accept WebSocket connection first
         await websocket.accept()
         logger.info(f"WebSocket connection accepted for audit session: {audit_session_id}")
-        
-        # Try authentication but don't fail if it doesn't work
+
+        # Register immediately so audit broadcasts can reach this client while auth runs.
+        await websocket_manager.connect(websocket, audit_session_id)
+
+        # Use a short-lived DB session for auth only — holding get_db() for the
+        # full WebSocket lifetime keeps a pooled MySQL connection open for minutes
+        # and triggers 2013 "Lost connection" errors on teardown.
         try:
-            auth_middleware = get_websocket_auth_middleware(db)
-            auth_data = await auth_middleware.validate_websocket_connection(
-                websocket, audit_session_id
-            )
+            with get_db_session() as db:
+                auth_middleware = get_websocket_auth_middleware(db)
+                await auth_middleware.validate_websocket_connection(
+                    websocket, audit_session_id
+                )
             logger.info(f"WebSocket authenticated for audit session: {audit_session_id}")
         except Exception as auth_error:
             logger.warning(f"WebSocket authentication failed, continuing without auth: {auth_error}")
-        
-        # Handle WebSocket connection lifecycle
-        await websocket_manager.handle_websocket(websocket, audit_session_id)
+
+        # Handle WebSocket connection lifecycle (receive loop; already registered)
+        await websocket_manager.handle_websocket(websocket, audit_session_id, already_connected=True)
         
     except WebSocketDisconnect:
         logger.info(f"WebSocket disconnected for audit session: {audit_session_id}")
+        websocket_manager.disconnect(websocket, audit_session_id)
     except HTTPException as e:
         logger.warning(f"WebSocket HTTP error: {e.detail}")
+        websocket_manager.disconnect(websocket, audit_session_id)
     except Exception as e:
         logger.error(f"WebSocket error for audit session {audit_session_id}: {e}")
+        websocket_manager.disconnect(websocket, audit_session_id)
         try:
             await websocket.close(code=1011, reason="Internal server error")
         except Exception as e:

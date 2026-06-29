@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from services.interaction_probes.beacon_capture import count_tracking_during
-from services.interaction_probes.probe_common import build_probe_scenario
+from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
 
 logger = logging.getLogger(__name__)
 
@@ -22,6 +21,9 @@ async def run_dropdown_probe(
     page,
     *,
     audit_logger=None,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
@@ -43,41 +45,44 @@ async def run_dropdown_probe(
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or f"{tag} control"
 
-            async def _interact() -> None:
-                if tag == "select":
-                    options = control.locator("option")
+            async def _interact(target=control, target_tag=tag) -> None:
+                if target_tag == "select":
+                    options = target.locator("option")
                     if await options.count() > 1:
                         value = await options.nth(1).get_attribute("value")
                         if value:
-                            await control.select_option(value=value, timeout=3000)
+                            await target.select_option(value=value, timeout=3000)
                         else:
-                            await control.click(timeout=3000)
+                            await target.click(timeout=3000)
                     else:
-                        await control.click(timeout=3000)
+                        await target.click(timeout=3000)
                 else:
-                    await control.click(timeout=3000)
+                    await target.click(timeout=3000)
 
-            tracking_count = await count_tracking_during(page, _interact)
             expanded = await control.get_attribute("aria-expanded")
-            evidence = [
-                f"Control: {control_label}",
-                f"Tag: {tag}",
-                f"aria-expanded: {expanded or 'n/a'}",
-                f"Analytics events after interaction: {tracking_count}",
-            ]
             scenarios.append(
-                build_probe_scenario(
-                    "dropdown_menu_tracking",
-                    "Dropdown Menu Tracking",
+                await evaluate_probe_interaction(
+                    page,
+                    _interact,
+                    scenario_id="dropdown_menu_tracking",
+                    scenario_title="Dropdown Menu Tracking",
+                    interaction_filter_key="dropdown",
+                    element={"text": control_label, "control_label": control_label, "aria_label": aria},
+                    prescriptive_mode=prescriptive_mode,
+                    platform=platform,
+                    session=session,
                     interaction_kind="dropdown",
                     control_label=control_label,
-                    evidence=evidence,
-                    tracking_count=tracking_count,
+                    evidence_lines=[
+                        f"Control: {control_label}",
+                        f"Tag: {tag}",
+                        f"aria-expanded: {expanded or 'n/a'}",
+                    ],
+                    audit_logger=audit_logger,
+                    log_label=control_label,
                 )
             )
             tested += 1
-            if audit_logger:
-                audit_logger.info(f"Dropdown probe: {control_label} — tracking calls={tracking_count}")
         except Exception as exc:
             logger.debug("Dropdown probe failed: %s", exc)
             continue

@@ -38,6 +38,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { ScrollArea } from "@/components/ui/scroll-area"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { StatCardValue } from "@/components/stat-card-value"
+import { cn } from "@/lib/utils"
 
 
 const getStatusIcon = (status: string) => {
@@ -394,6 +395,37 @@ export default function XrapperPage() {
     [projects]
   )
 
+  const dashboardStats = useMemo(() => {
+    const now = new Date()
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+
+    const validated = projects.filter((p) => getValidateStatus(p.validateStatus) === "Validated")
+    const inProgress = projects.filter((p) => getValidateStatus(p.validateStatus) === "In Progress")
+    const actionNeeded = projects.filter(
+      (p) => p.stage === "Validate" && getValidateStatus(p.validateStatus) === "In Progress"
+    )
+
+    const validatedThisMonth = validated.filter((p) => {
+      if (!p.createdDate) return false
+      return new Date(p.createdDate) >= monthStart
+    }).length
+
+    return {
+      validated: validated.length,
+      validatedThisMonth,
+      inProgress: inProgress.length,
+      actionNeeded: actionNeeded.length,
+    }
+  }, [projects])
+
+  const validateActionButtonClass =
+    "border-primary/30 text-primary hover:bg-primary/5 hover:text-primary disabled:opacity-50"
+
+  const toggleStatusFilter = (status: string) => {
+    setFilterStatus((prev) => (prev === status ? "" : status))
+    setCurrentPage(1)
+  }
+
   // Calculate paginated projects
   const paginatedProjects = useMemo(() => {
     const startIdx = (currentPage - 1) * pageSize;
@@ -411,46 +443,106 @@ export default function XrapperPage() {
   }, [filteredAndSortedProjects, totalPages]);
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
-      <div className="flex items-center justify-between space-y-2">
-      <div className="space-y-1">
-        <div className="flex items-center space-x-4">
-          <div>
-            <h2 className="text-xl md:text-2xl font-bold tracking-tight">Validate Dashboard</h2>
-          </div>
-        </div>
-        <p className="text-sm text-muted-foreground"></p>
-        </div>
-      </div>
+    <div className="flex-1 space-y-6 overflow-x-hidden p-4 pt-6 md:p-8 max-w-full">
+      <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+        Validate Dashboard
+      </h2>
 
       {/* Stats Summary */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Validation Initiated</CardTitle>
-            <Play className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <StatCardValue
-              isLoading={isCountsLoading}
-              value={validationInitiatedCount}
-              className="text-xl font-bold"
-            />
-          </CardContent>
-        </Card>
-        <Card>
-          <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-            <CardTitle className="text-sm font-medium">Projects Validated</CardTitle>
-            <CheckCircle className="h-7 w-7 text-[rgba(41,44,137,1)]" />
-          </CardHeader>
-          <CardContent>
-            <StatCardValue
-              isLoading={isCountsLoading}
-              value={validatedProjectsCount}
-              className="text-xl font-bold"
-            />
-          </CardContent>
-        </Card>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
+            "bg-[#E9F8EF]",
+            filterStatus === "Validated" && "ring-2 ring-[#198754]"
+          )}
+          onClick={() => toggleStatusFilter("Validated")}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Projects Validated</span>
+            <CheckCircle className="h-6 w-6 text-[#198754]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isCountsLoading}
+            value={validatedProjectsCount}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#198754]">
+            {dashboardStats.validatedThisMonth > 0
+              ? `+${dashboardStats.validatedThisMonth} this month`
+              : "this month"}
+          </p>
+        </button>
+
+        <div
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left",
+            "bg-[#EEF3FF]"
+          )}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Validation Initiated</span>
+            <Play className="h-6 w-6 text-[#4F7FFF]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isCountsLoading}
+            value={validationInitiatedCount}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#5F6368]">total runs</p>
+        </div>
+
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
+            "bg-[#F3F4F4]",
+            filterStatus === "In Progress" && "ring-2 ring-[#4F7FFF]"
+          )}
+          onClick={() => toggleStatusFilter("In Progress")}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Yet to Validate</span>
+            <Clock className="h-6 w-6 text-[#6B7280]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isProjectsLoading}
+            value={dashboardStats.inProgress}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#5F6368]">in queue</p>
+        </button>
+
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-[#D1D5DB] bg-white p-5 text-left transition-all hover:shadow-md",
+            filterStage === "Validate" && filterStatus === "In Progress" && "ring-2 ring-[#DC3545]"
+          )}
+          onClick={() => {
+            const isActive = filterStage === "Validate" && filterStatus === "In Progress"
+            if (isActive) {
+              setFilterStage("")
+              setFilterStatus("")
+            } else {
+              setFilterStage("Validate")
+              setFilterStatus("In Progress")
+            }
+            setCurrentPage(1)
+          }}
+        >
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Action Needed</span>
+            <AlertTriangle className="h-6 w-6 text-[#F59E0B]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isProjectsLoading}
+            value={dashboardStats.actionNeeded}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#DC3545]">needs review</p>
+        </button>
       </div>
 
       {/* Validation Results Section */}
@@ -738,18 +830,19 @@ export default function XrapperPage() {
       )}
 
       {/* Projects List */}
-      <div className="space-y-4 border border-gray-200 rounded-md p-4">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">Projects</h3>
-          </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex-1">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+      <div className="website-list-panel space-y-4">
+        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+          <h3 className="text-base font-semibold text-[#202124]">Website Validation Results</h3>
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <div className="relative min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
+              <Search
+                className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                strokeWidth={1.5}
+              />
               <Input
                 type="search"
                 placeholder="Search projects..."
-                className="w-full rounded-lg bg-background pl-8"
+                className="h-10 w-full rounded-lg border-[#E8ECEF] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -757,8 +850,12 @@ export default function XrapperPage() {
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="shrink-0">
-                  <Filter className="h-4 w-4" />
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-10 w-10 shrink-0 rounded-lg border-[#E8ECEF] bg-white shadow-none"
+                >
+                  <Filter className="h-4 w-4 text-[#5F6368]" strokeWidth={1.5} />
                   <span className="sr-only">Filter projects</span>
                 </Button>
               </DropdownMenuTrigger>
@@ -844,8 +941,12 @@ export default function XrapperPage() {
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="shrink-0">
-                  <ArrowDownWideNarrow className="h-4 w-4" />
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-10 w-10 shrink-0 rounded-lg border-[#E8ECEF] bg-white shadow-none"
+                >
+                  <ArrowDownWideNarrow className="h-4 w-4 text-[#5F6368]" strokeWidth={1.5} />
                   <span className="sr-only">Sort projects</span>
                 </Button>
               </DropdownMenuTrigger>
@@ -860,18 +961,18 @@ export default function XrapperPage() {
             </DropdownMenu>
           </div>
         </div>
-        <div className="rounded-md border border-gray-200">
+        <div className="overflow-x-auto rounded-lg border border-[#D1D5DB] bg-white">
           <Table>
             <TableHeader>
-              <TableRow>
-                <TableHead className="pl-7">Project Name</TableHead>
-                <TableHead className="text-center">Analytics Tool</TableHead>
-                <TableHead className="text-center">Platform</TableHead>
-                <TableHead className="text-center">Industry</TableHead>
-                <TableHead className="text-center">Status</TableHead>
-                <TableHead className="text-center">Created Date</TableHead>
-                <TableHead className="text-center">View</TableHead>
-                <TableHead className="text-center">Validate</TableHead>
+              <TableRow className="border-b border-[#D1D5DB] hover:bg-transparent">
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Project Name</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Analytics Tool</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Platform</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Industry</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Status</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-left font-semibold">Created Date</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-center font-semibold">Result</TableHead>
+                <TableHead className="dashboard-table-head px-5 py-3.5 text-center font-semibold">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -889,22 +990,26 @@ export default function XrapperPage() {
                 </TableRow>
               ) : (
                 paginatedProjects.map((project) => (
-                  <TableRow key={project.id}>
-                    <TableCell className="font-medium pl-7">{project.name}</TableCell>
-                    <TableCell className="text-center">{displayAnalyticsToolLabel(project.analyticsTool)}</TableCell>
-                    <TableCell className="text-center">{project.platform}</TableCell>
-                    <TableCell className="text-center">{project.industry}</TableCell>
-                    <TableCell className="text-center">
+                  <TableRow key={project.id} className="border-b border-[#E8ECEF] hover:bg-[#F8F9FA]">
+                    <TableCell className="px-5 py-3.5 font-medium text-[#202124]">{project.name}</TableCell>
+                    <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
+                      {displayAnalyticsToolLabel(project.analyticsTool)}
+                    </TableCell>
+                    <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.platform}</TableCell>
+                    <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.industry}</TableCell>
+                    <TableCell className="px-5 py-3.5 text-left">
                       <Badge className={getStatusColor(getValidateStatus(project.validateStatus))}>
                         {getValidateStatus(project.validateStatus)}
                       </Badge>
                     </TableCell>
-                    <TableCell className="text-center">{project.createdDate}</TableCell>
-                    <TableCell className="text-center">
+                    <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.createdDate}</TableCell>
+                    <TableCell className="px-5 py-3.5 text-center">
                       {project.validateStatus === 100 ? (
                         <Button
-                          variant="link"
-                          className="p-0 h-auto inline-flex items-center gap-1"
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 w-8 p-0 text-primary"
+                          title="View validation result"
                           onClick={() => {
                             setValidationError(null)
                             sessionStorage.setItem("xrapper_project_id", String(project.id))
@@ -917,16 +1022,17 @@ export default function XrapperPage() {
                           }}
                         >
                           <Eye className="h-4 w-4" />
-                          View
+                          <span className="sr-only">View</span>
                         </Button>
                       ) : (
-                        <span className="text-muted-foreground">—</span>
+                        <span className="text-sm text-muted-foreground">--</span>
                       )}
                     </TableCell>
-                    <TableCell className="text-center">
+                    <TableCell className="px-5 py-3.5 text-center">
                       <Button
-                        variant="link"
-                        className="p-0 h-auto"
+                        size="sm"
+                        variant="outline"
+                        className={cn("w-[95px] justify-center", validateActionButtonClass)}
                         onClick={async () => {
                           try {
                             setValidationError(null)
@@ -955,6 +1061,7 @@ export default function XrapperPage() {
                         }}
                         disabled={pythonServiceConnected === false}
                       >
+                        <Play className="mr-1 h-4 w-4" aria-hidden />
                         Validate
                       </Button>
                     </TableCell>

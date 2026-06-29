@@ -15,7 +15,8 @@ import { getAnalyticsTools, getIndustries, getPlatforms, getProjects} from "@/ap
 import { ProjectSetupSidebar } from "@/components/project-setup-sidebar"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { ScanResultStep } from "@/components/scan-result-step"
-import { AuditDepthStep } from "@/components/audit-depth-step"
+import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
+import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
 import { AuditApiService } from "@/lib/audit-api"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 
@@ -107,6 +108,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const [platforms, setPlatforms] = useState<SelectOption[]>([])
   const [analyticsTools, setAnalyticsTools] = useState<SelectOption[]>([])
   const [isAdminUser, setIsAdminUser] = useState(false)
+  const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false)
 
   useEffect(() => {
     try {
@@ -204,7 +206,6 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   }, []) // Empty deps since it only uses setState functions
 
   const handleRunAudit = () => {
-    // Validate project exists
     if (!createdProject) {
       toast({
         title: "Error",
@@ -213,12 +214,21 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       })
       return
     }
-    
-    // Directly start focused audit (25 pages)
-    void handleAuditDepthConfirm("25")
+
+    if (!isAdminUser) {
+      void handleAuditDepthConfirm({
+        depth: "25",
+        auditType: "adobe_launch",
+        interactionScope: [],
+        showInfrastructureIssues: true,
+      })
+      return
+    }
+
+    setShowAuditDepthDialog(true)
   }
 
-  const handleAuditDepthConfirm = async (depth: string) => {
+  const handleAuditDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
     // Validate inputs
     if (!createdProject) {
       toast({
@@ -230,7 +240,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     }
 
     // Validate depth
-    const cleanDepth = String(depth).trim()
+    const cleanDepth =
+      payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
     if (!cleanDepth) {
       toast({
         title: "Error",
@@ -247,6 +258,14 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
 
     setIsLoading(true)
     try {
+      const cleanAuditType =
+        payload.auditType === "aep_websdk"
+          ? "aep_websdk"
+          : payload.auditType === "gtm"
+            ? "gtm"
+            : "launch"
+      const discoveryMode = payload.discoveryMode || "off"
+
       // Prepare the audit URL - add https:// if not present
       let auditUrl = createdProject.url
       if (!auditUrl.startsWith('http://') && !auditUrl.startsWith('https://')) {
@@ -257,10 +276,18 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: createdProject.id,
         url: auditUrl,
+        ...(payload.urls && payload.urls.length > 0 ? { urls: payload.urls } : {}),
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth,
-        audit_type: "launch",
+        audit_type: cleanAuditType,
+        ...(payload.interactionScope.length > 0
+          ? {
+              interaction_scope: payload.interactionScope,
+              show_infrastructure_issues: payload.showInfrastructureIssues,
+            }
+          : {}),
+        discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
       })
 
       // Show success message
@@ -275,9 +302,13 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           auditId: result.audit_id ?? null,
           projectId: createdProject.id,
           auditDepth: cleanDepth,
-          auditType: "launch",
+          auditType: cleanAuditType,
+          interactionScope: payload.interactionScope.length > 0 ? payload.interactionScope : undefined,
+          showInfrastructureIssues: payload.showInfrastructureIssues,
         })
       }
+
+      setShowAuditDepthDialog(false)
 
       // Small delay to show toast, then close modal and redirect
       setTimeout(() => {
@@ -285,7 +316,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         onSuccess()
         
         // Redirect to audit page with all necessary parameters
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent("launch")}`
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`
         navigate(auditPageUrl)
       }, 500)
     } catch (error: any) {
@@ -298,11 +329,6 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       })
       setIsLoading(false)
     }
-  }
-
-  const handleAuditDepthCancel = () => {
-    // Go back to step 3
-    setCurrentStep(3)
   }
 
   const handleUrlListAudit = () => {
@@ -327,7 +353,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   return (
     <div className="flex h-full overflow-hidden">
       <div className="w-80 flex-shrink-0 border-r border-border">
-        <ProjectSetupSidebar currentStep={currentStep === 4 ? 3 : currentStep} />
+        <ProjectSetupSidebar currentStep={currentStep} />
       </div>
       {currentStep === 1 && (
         <div className="flex-1 bg-white p-8 overflow-hidden">
@@ -491,12 +517,24 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           onStartWithKpi={handleStartWithKpi}
         />
       )}
-      {currentStep === 4 && createdProject && (
-        <AuditDepthStep
-          projectName={createdProject.name}
+      {createdProject && (
+        <AuditDepthDialog
+          open={showAuditDepthDialog}
+          onClose={() => setShowAuditDepthDialog(false)}
           onConfirm={handleAuditDepthConfirm}
-          onCancel={handleAuditDepthCancel}
-          isLoading={isLoading}
+          projectName={createdProject.name}
+          projectId={createdProject.id}
+          defaultAuditType="adobe_launch"
+          detectedToolsRaw={
+            scanResults
+              ? getDetectedTools(scanResults).tools.map((tool) => tool.label).join(", ")
+              : undefined
+          }
+          startStep={1}
+          skipReviewStep
+          baseUrl={createdProject.url}
+          allowAnyDomain={isAdminUser}
+          maxManualUrls={100}
         />
       )}
     </div>

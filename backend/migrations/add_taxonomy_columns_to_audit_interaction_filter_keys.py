@@ -13,7 +13,7 @@ from dotenv import load_dotenv
 backend_dir = Path(__file__).parent.parent
 sys.path.insert(0, str(backend_dir))
 
-from services.audit_interaction_filter_defaults import DEFAULT_FILTER_KEYS
+from services.audit_interaction_filter_defaults import default_filter_keys
 
 load_dotenv()
 
@@ -32,7 +32,7 @@ COLUMNS = [
     ("execution_profile", "VARCHAR(16)", "VARCHAR(16) NULL"),
 ]
 
-TAXONOMY_BY_KEY = {item["key"]: item for item in DEFAULT_FILTER_KEYS}
+TAXONOMY_BY_KEY = {item["key"]: item for item in default_filter_keys()}
 
 
 def _existing_columns_sqlite(cursor) -> set[str]:

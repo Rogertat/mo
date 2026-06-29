@@ -268,6 +268,7 @@ export default function EnvironmentDetailsPage() {
     auditType: string
     interactionScope: string[]
     showInfrastructureIssues: boolean
+    discoveryMode?: "off" | "inventory_only" | "prescriptive"
     urls?: string[]
   }) => {
     if (!selectedEnvironment?.url) return
@@ -293,6 +294,10 @@ export default function EnvironmentDetailsPage() {
         audit_type: cleanAuditType,
         interaction_scope: payload.interactionScope,
         show_infrastructure_issues: payload.showInfrastructureIssues,
+        discovery_mode:
+          payload.discoveryMode && payload.discoveryMode !== "off"
+            ? payload.discoveryMode
+            : undefined,
       })
 
       if (result.audit_session_id) {

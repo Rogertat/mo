@@ -4154,9 +4154,20 @@ async def run_analytics_presence_audit(
                 detail="interaction_scope must include at least one interaction type",
             )
         try:
-            from services.audit_interaction_scope import validate_interaction_scope_keys
+            from services.audit_interaction_scope import (
+                validate_interaction_scope_for_audit_type,
+                validate_interaction_scope_keys,
+            )
 
             interaction_scope = validate_interaction_scope_keys(raw_scope, db)
+            audit_type_for_scope = (
+                getattr(request, "audit_type", "launch") or "launch"
+            ).strip().lower()
+            validate_interaction_scope_for_audit_type(
+                interaction_scope,
+                audit_type_for_scope,
+                db,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -4164,10 +4175,21 @@ async def run_analytics_presence_audit(
         getattr(request, "show_infrastructure_issues", True)
     )
     if interaction_scope is not None:
-        from services.audit_interaction_scope import KEY_PAGE_LOAD
+        from services.audit_interaction_scope import (
+            GATE_INFRASTRUCTURE,
+            scope_keys_include_gate,
+        )
 
-        if KEY_PAGE_LOAD not in interaction_scope:
+        if not scope_keys_include_gate(interaction_scope, GATE_INFRASTRUCTURE, db):
             show_infrastructure_issues = False
+
+    discovery_mode = str(getattr(request, "discovery_mode", "off") or "off").strip().lower()
+    try:
+        from services.interaction_discovery.discovery_engine import normalize_discovery_mode
+
+        discovery_mode = normalize_discovery_mode(discovery_mode)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     try:
         logger.info("=" * 60)
@@ -4201,6 +4223,7 @@ async def run_analytics_presence_audit(
             "audit_depth_requested": getattr(request, "audit_depth", "single") or "single",
             "interaction_scope": interaction_scope,
             "show_infrastructure_issues": show_infrastructure_issues,
+            "discovery_mode": discovery_mode,
         }
 
         # Create audit record immediately in database
@@ -4240,13 +4263,20 @@ async def run_analytics_presence_audit(
             },
         )
         
+        from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
+
+        platform_caps = get_diagnosis_capabilities(audit_type_for_record, session=db)
+
         # Return session ID and audit ID immediately
         response = AnalyticsPresenceAuditResponse(
-                audit_session_id=audit_session_id,
-                status="RUNNING",
-                message="Audit started successfully",
-            audit_id=audit_record.id,  # Return the actual audit ID
+            audit_session_id=audit_session_id,
+            status="RUNNING",
+            message="Audit started successfully",
+            audit_id=audit_record.id,
             task_id=None,
+            supported_interaction_keys=list(
+                platform_caps.get("supported_interaction_keys") or []
+            ),
         )
         # Start audit in background in a thread with its own event loop (ProactorEventLoop on Windows)
         # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.
@@ -4269,6 +4299,58 @@ async def run_analytics_presence_audit(
     except Exception as e:
         logger.error(f"Audit failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to run audit: {str(e)}")
+
+
+@router.get(
+    "/api/audit/{audit_session_id}/discovered-interactions",
+    response_model=Dict[str, Any],
+    tags=["AnalyticsPresenceAudit"],
+)
+def read_discovered_interactions(
+    audit_session_id: str,
+    url: Optional[str] = None,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+) -> Dict[str, Any]:
+    """Return interaction discovery inventory stored on the audit technical_details."""
+    from sqlmodel import select
+
+    from models import AnalyticsPresenceAuditDB
+
+    _ = current_user
+    audit = db.exec(
+        select(AnalyticsPresenceAuditDB).where(
+            AnalyticsPresenceAuditDB.audit_session_id == audit_session_id
+        )
+    ).first()
+    if audit is None:
+        raise HTTPException(status_code=404, detail=f"Audit session {audit_session_id} not found")
+
+    technical_details = audit.technical_details if isinstance(audit.technical_details, dict) else {}
+    items = list(technical_details.get("discovered_interactions") or [])
+
+    if url:
+        normalized = url.strip().rstrip("/")
+        filtered = []
+        for item in items:
+            item_url = str(item.get("page_url") or "").strip().rstrip("/")
+            if item_url == normalized:
+                filtered.append(item)
+        items = filtered
+
+    from services.interaction_discovery.discovery_engine import summarize_discoveries
+
+    summary = technical_details.get("discovered_summary")
+    if not isinstance(summary, dict):
+        summary = summarize_discoveries(items)
+
+    return {
+        "audit_session_id": audit_session_id,
+        "discovery_mode": technical_details.get("discovery_mode", "off"),
+        "items": items,
+        "summary": summary,
+    }
+
 
 def _run_audit_in_thread(
     request: AnalyticsPresenceAuditRequest,
@@ -4356,6 +4438,7 @@ async def run_audit_background(
             audit_type=audit_type_val,
             interaction_scope=interaction_scope,
             show_infrastructure_issues=show_infrastructure_issues,
+            discovery_mode=getattr(request, "discovery_mode", "off") or "off",
         )
 
         logger.info(f"Background audit completed successfully for session: {audit_session_id}")
@@ -4684,18 +4767,25 @@ def get_analytics_presence_audit_scenarios(audit_id: int, db: Session = Depends(
     from services.audit_interaction_filter_service import get_audit_interaction_filters
 
     filters = get_audit_interaction_filters(db)
+    from services.prescriptive_audit_fields import enrich_scenario_api_dict
+
+    enriched: List[AnalyticsPresenceScenario] = []
     for scenario in scenarios:
         if scenario.interaction_filter_key:
-            continue
-        element_metadata = scenario.element_metadata if isinstance(scenario.element_metadata, dict) else {}
-        resolved = filters.resolve_filter_key(
-            scenario_id=str(scenario.scenario_id or ""),
-            element_metadata=element_metadata,
-        )
-        if resolved:
-            scenario.interaction_filter_key = resolved
+            pass
+        else:
+            element_metadata = scenario.element_metadata if isinstance(scenario.element_metadata, dict) else {}
+            resolved = filters.resolve_filter_key(
+                scenario_id=str(scenario.scenario_id or ""),
+                element_metadata=element_metadata,
+            )
+            if resolved:
+                scenario.interaction_filter_key = resolved
 
-    return scenarios
+        payload = enrich_scenario_api_dict(scenario.model_dump())
+        enriched.append(AnalyticsPresenceScenario.model_validate(payload))
+
+    return enriched
 
 
 @router.get(
