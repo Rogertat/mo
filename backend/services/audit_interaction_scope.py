@@ -310,6 +310,14 @@ def internal_search_enabled(
     return False
 
 
+def hover_probe_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    """Return True when the hover probe gate is in scope."""
+    return gate_enabled(runner, GATE_HOVER_PROBE, audit_logger)
+
+
 def interaction_probes_enabled(
     runner: Optional[InteractionScopeRunner],
     audit_logger=None,

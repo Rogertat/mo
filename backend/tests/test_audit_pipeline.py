@@ -52,6 +52,7 @@ def test_build_launch_specs_has_core_stages():
     names = [spec.name for spec in build_launch_interaction_specs(engine)]
     assert names == [
         "discovery",
+        "hover_probe",
         "cta_tracking",
         "form_tracking",
         "scroll_depth",

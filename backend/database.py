@@ -255,6 +255,12 @@ def get_db() -> Generator[Session, None, None]:
             try:
                 session.rollback()
                 logger.debug("Database session rolled back (no pending changes)")
+            except (OperationalError, DisconnectionError) as rollback_error:
+                logger.debug(
+                    "Idle session rollback skipped (connection already closed): %s",
+                    rollback_error,
+                )
+                _invalidate_session_connection(session)
             except Exception as rollback_error:
                 logger.warning(
                     "Could not rollback idle request session: %s",

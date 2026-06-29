@@ -80,6 +80,7 @@ async def run_interaction_probes(
     discovery_mode: str = "off",
     session=None,
     interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+    include_hover: bool = False,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
@@ -99,9 +100,9 @@ async def run_interaction_probes(
 
     run_phone = _should_run_phone_probe(scope_runner)
     run_whatsapp = _should_run_whatsapp_probe(scope_runner)
-    run_hover = gate_enabled(scope_runner, GATE_HOVER_PROBE, audit_logger)
+    run_hover = include_hover and gate_enabled(scope_runner, GATE_HOVER_PROBE, audit_logger)
 
-    # Read-only hover before click probes when both run (avoids page mutation before hover).
+    # Hover runs in the dedicated early pipeline stage (before CTA clicks).
     if run_hover:
         try:
             scenarios.extend(

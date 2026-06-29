@@ -40,8 +40,10 @@ async def _probe_hover_control(
     audit_logger,
 ) -> Dict[str, Any]:
     async def _hover(target=control) -> None:
-        await target.scroll_into_view_if_needed(timeout=3000)
-        await target.hover(timeout=3000)
+        await target.scroll_into_view_if_needed(timeout=5000)
+        if not await target.is_enabled():
+            raise RuntimeError("control is not enabled for hover")
+        await target.hover(timeout=5000)
 
     return await evaluate_probe_interaction(
         page,
@@ -191,6 +193,12 @@ async def run_hover_probe(
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
+
+    try:
+        await page.evaluate("window.scrollTo(0, 0)")
+        await page.wait_for_timeout(200)
+    except Exception:
+        pass
 
     scenario_id = _SCENARIO_ID_BY_AUDIT_TYPE.get(str(audit_type or "").strip(), "hover_interaction_tracking")
     inventory = list(interaction_inventory or [])

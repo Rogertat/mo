@@ -456,6 +456,10 @@ class AepWebSdkAuditEngine:
             probe_scenarios = pipeline.get_value(
                 pipeline_results, "interaction_probes", []
             ) or []
+            hover_scenarios = pipeline.get_value(
+                pipeline_results, "hover_probe", []
+            ) or []
+            probe_scenarios = hover_scenarios + probe_scenarios
             search_scenarios = pipeline.get_value(
                 pipeline_results, "internal_search", []
             ) or []
@@ -1410,7 +1414,7 @@ class AepWebSdkAuditEngine:
             return None
 
     async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
-        """Run lightweight interaction probes (phone, dropdown, hover, etc.) for AEP audits."""
+        """Run lightweight interaction probes (phone, dropdown, etc.) for AEP audits."""
         try:
             from services.interaction_probes.runner import run_interaction_probes
 
@@ -1422,11 +1426,36 @@ class AepWebSdkAuditEngine:
                 audit_type="aep_websdk",
                 discovery_mode=getattr(self, "discovery_mode", "off") or "off",
                 interaction_inventory=getattr(self, "_interaction_inventory", None),
+                include_hover=False,
             )
             return self._apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"AEP interaction probes failed: {exc}")
             logger.warning("AEP interaction probes failed for %s: %s", url, exc)
+            return []
+
+    async def _run_hover_probe(self, url: str) -> List[Dict[str, Any]]:
+        """Run hover probe before CTA/form stages mutate the page."""
+        try:
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+            from services.interaction_probes.hover_probe import run_hover_probe
+
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
+            scenarios = await run_hover_probe(
+                self.page,
+                audit_logger=self.audit_logger,
+                audit_type="aep_websdk",
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
+            )
+            return self._apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"AEP hover probe failed: {exc}")
+            logger.warning("AEP hover probe failed for %s: %s", url, exc)
             return []
 
     async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:

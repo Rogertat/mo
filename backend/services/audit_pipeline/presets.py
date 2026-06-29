@@ -8,6 +8,7 @@ from typing import Any, List, Optional
 from services.audit_interaction_scope import (
     form_tracking_enabled,
     full_cta_tracking_enabled,
+    hover_probe_enabled,
     interaction_probes_enabled,
     internal_search_enabled,
     scroll_depth_enabled,
@@ -71,6 +72,7 @@ def _core_interaction_specs(
     scroll_run,
     probe_run,
     search_run,
+    hover_run,
 ) -> List[AuditStageSpec]:
     scope = _scope_runner(engine)
     audit_logger = engine.audit_logger
@@ -83,6 +85,12 @@ def _core_interaction_specs(
                 ctx.url, ctx.audit_logger
             ),
             interaction_count_fn=_discovery_count,
+        ),
+        AuditStageSpec(
+            name="hover_probe",
+            enabled=lambda _ctx: hover_probe_enabled(scope, audit_logger),
+            run=hover_run,
+            interaction_count_fn=_scenario_count,
         ),
         AuditStageSpec(
             name="cta_tracking",
@@ -120,6 +128,7 @@ def _core_interaction_specs(
 def build_launch_interaction_specs(engine) -> List[AuditStageSpec]:
     return _core_interaction_specs(
         engine,
+        hover_run=lambda ctx: engine._run_hover_probe(ctx.url),
         cta_run=_run_launch_cta,
         form_run=lambda ctx: engine._run_form_tracking_analysis(ctx.url),
         scroll_run=lambda ctx: engine._run_scroll_depth_analysis(ctx.url),
@@ -131,6 +140,7 @@ def build_launch_interaction_specs(engine) -> List[AuditStageSpec]:
 def build_aep_interaction_specs(engine) -> List[AuditStageSpec]:
     return _core_interaction_specs(
         engine,
+        hover_run=lambda ctx: engine._run_hover_probe(ctx.url),
         cta_run=lambda ctx: engine._run_cta_tracking_analysis(ctx.url),
         form_run=lambda ctx: engine._run_form_tracking_analysis(ctx.url),
         scroll_run=lambda ctx: engine._run_scroll_depth_analysis(ctx.url),
@@ -152,6 +162,12 @@ def build_gtm_interaction_specs(engine) -> List[AuditStageSpec]:
                 ctx.url, ctx.audit_logger
             ),
             interaction_count_fn=_discovery_count,
+        ),
+        AuditStageSpec(
+            name="hover_probe",
+            enabled=lambda _ctx: hover_probe_enabled(scope, audit_logger),
+            run=lambda ctx: engine._run_hover_probe(ctx.url),
+            interaction_count_fn=_scenario_count,
         ),
         AuditStageSpec(
             name="form_tracking",

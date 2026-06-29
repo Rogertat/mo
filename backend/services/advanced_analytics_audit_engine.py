@@ -1001,6 +1001,10 @@ class AdvancedAnalyticsAuditEngine:
                 probe_scenarios = pipeline.get_value(
                     pipeline_results, "interaction_probes", []
                 ) or []
+                hover_scenarios = pipeline.get_value(
+                    pipeline_results, "hover_probe", []
+                ) or []
+                probe_scenarios = hover_scenarios + probe_scenarios
                 search_scenarios = pipeline.get_value(
                     pipeline_results, "internal_search", []
                 ) or []
@@ -1270,6 +1274,10 @@ class AdvancedAnalyticsAuditEngine:
             probe_scenarios = pipeline.get_value(
                 pipeline_results, "interaction_probes", []
             ) or []
+            hover_scenarios = pipeline.get_value(
+                pipeline_results, "hover_probe", []
+            ) or []
+            probe_scenarios = hover_scenarios + probe_scenarios
             search_scenarios = pipeline.get_value(
                 pipeline_results, "internal_search", []
             ) or []
@@ -5671,7 +5679,7 @@ class AdvancedAnalyticsAuditEngine:
         }
     
     async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
-        """Run P3 interaction probes (phone, WhatsApp, dropdown, location, click-to-top, hover)."""
+        """Run P3 interaction probes (phone, WhatsApp, dropdown, location, click-to-top)."""
         try:
             from services.interaction_probes.runner import run_interaction_probes
 
@@ -5683,11 +5691,36 @@ class AdvancedAnalyticsAuditEngine:
                 audit_type=self.audit_type,
                 discovery_mode=getattr(self, "discovery_mode", "off") or "off",
                 interaction_inventory=getattr(self, "_interaction_inventory", None),
+                include_hover=False,
             )
             return self._apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"Interaction probes failed: {exc}")
             logger.warning("Interaction probes failed for %s: %s", url, exc)
+            return []
+
+    async def _run_hover_probe(self, url: str) -> List[Dict[str, Any]]:
+        """Run hover probe before CTA/form stages mutate the page."""
+        try:
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+            from services.interaction_probes.hover_probe import run_hover_probe
+
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                self.audit_type or "launch",
+            )
+            scenarios = await run_hover_probe(
+                self.page,
+                audit_logger=self.audit_logger,
+                audit_type=self.audit_type,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
+            )
+            return self._apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"Hover probe failed: {exc}")
+            logger.warning("Hover probe failed for %s: %s", url, exc)
             return []
 
     async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:
