@@ -4154,9 +4154,20 @@ async def run_analytics_presence_audit(
                 detail="interaction_scope must include at least one interaction type",
             )
         try:
-            from services.audit_interaction_scope import validate_interaction_scope_keys
+            from services.audit_interaction_scope import (
+                validate_interaction_scope_for_audit_type,
+                validate_interaction_scope_keys,
+            )
 
             interaction_scope = validate_interaction_scope_keys(raw_scope, db)
+            audit_type_for_scope = (
+                getattr(request, "audit_type", "launch") or "launch"
+            ).strip().lower()
+            validate_interaction_scope_for_audit_type(
+                interaction_scope,
+                audit_type_for_scope,
+                db,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -4252,13 +4263,20 @@ async def run_analytics_presence_audit(
             },
         )
         
+        from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
+
+        platform_caps = get_diagnosis_capabilities(audit_type_for_record, session=db)
+
         # Return session ID and audit ID immediately
         response = AnalyticsPresenceAuditResponse(
-                audit_session_id=audit_session_id,
-                status="RUNNING",
-                message="Audit started successfully",
-            audit_id=audit_record.id,  # Return the actual audit ID
+            audit_session_id=audit_session_id,
+            status="RUNNING",
+            message="Audit started successfully",
+            audit_id=audit_record.id,
             task_id=None,
+            supported_interaction_keys=list(
+                platform_caps.get("supported_interaction_keys") or []
+            ),
         )
         # Start audit in background in a thread with its own event loop (ProactorEventLoop on Windows)
         # so Playwright's create_subprocess_exec works; main loop may not support subprocess on Windows.

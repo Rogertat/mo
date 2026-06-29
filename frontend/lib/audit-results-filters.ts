@@ -1,5 +1,4 @@
 import {
-  deriveInteractionType,
   enrichAuditRow,
   getMistrackedDetailDisplay,
   type GoalMetricSpec,

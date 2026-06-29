@@ -42,6 +42,19 @@ async def run_interaction_discovery_for_engine(engine, page_url: str, audit_logg
     audit_type = str(getattr(engine, "audit_type", "launch") or "launch")
     platform = audit_type_to_platform(audit_type)
     include_contracts = discovery_mode == "prescriptive"
+    effective_mode = discovery_mode if discovery_mode != "off" else "inventory_only"
+
+    if audit_logger:
+        from services.interaction_crawl_logging import log_scoped_crawl_plan
+
+        log_scoped_crawl_plan(
+            audit_logger,
+            url=page_url,
+            interaction_scope=interaction_scope,
+            discovery_mode=discovery_mode,
+            audit_type=audit_type,
+            session=getattr(engine, "session", None),
+        )
 
     discoveries = await discover_interactions_on_page(
         page,
@@ -53,6 +66,7 @@ async def run_interaction_discovery_for_engine(engine, page_url: str, audit_logg
         audit_logger=audit_logger,
         session=getattr(engine, "session", None),
         classification_cache=getattr(engine, "_classification_cache", None),
+        discovery_mode=effective_mode,
     )
 
     setattr(engine, "_interaction_inventory", discoveries)

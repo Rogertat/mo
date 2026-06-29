@@ -115,6 +115,7 @@ async def discover_interactions_on_page(
     audit_logger=None,
     session=None,
     classification_cache=None,
+    discovery_mode: str = "inventory_only",
 ) -> List[Dict[str, Any]]:
     """Light DOM inventory for one loaded page."""
     if page is None:
@@ -124,6 +125,7 @@ async def discover_interactions_on_page(
         page,
         page_url=page_url,
         project_config=project_config,
+        audit_logger=audit_logger,
     )
     discoveries = candidates_to_discoveries(
         candidates,
@@ -136,13 +138,16 @@ async def discover_interactions_on_page(
     discoveries = filter_discoveries_by_scope(discoveries, interaction_scope)
 
     if audit_logger:
-        classified = sum(1 for item in discoveries if item.interaction_filter_key)
-        audit_logger.info(
-            "Interaction discovery on %s: total=%s classified=%s unclassified=%s",
-            page_url,
-            len(discoveries),
-            classified,
-            len(discoveries) - classified,
+        from services.interaction_crawl_logging import log_discovery_crawl_summary
+
+        discovery_dicts = [item.to_dict() for item in discoveries]
+        log_discovery_crawl_summary(
+            audit_logger,
+            url=page_url,
+            discoveries=discovery_dicts,
+            interaction_scope=interaction_scope,
+            discovery_mode=discovery_mode,
+            session=session,
         )
 
     return [item.to_dict() for item in discoveries]

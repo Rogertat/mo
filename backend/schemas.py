@@ -1067,6 +1067,10 @@ class AnalyticsPresenceAuditResponse(BaseModel):
     message: str = Field(..., description="Status message")
     audit_id: Optional[int] = Field(None, description="Database audit ID if completed")
     task_id: Optional[str] = Field(None, description="Celery task ID for status polling")
+    supported_interaction_keys: Optional[List[str]] = Field(
+        None,
+        description="Interaction subtype keys supported for the requested audit platform",
+    )
 
 class AnalyticsPresenceAuditSummary(BaseModel):
     total_audits: int = Field(..., description="Total number of audits performed")

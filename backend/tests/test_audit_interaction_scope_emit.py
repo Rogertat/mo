@@ -11,6 +11,7 @@ from services.audit_interaction_scope import (
     scope_keys_include_gate,
     should_emit_click_tracking_scenario,
     should_emit_scroll_tracking_scenario,
+    validate_interaction_scope_for_audit_type,
 )
 
 
@@ -174,3 +175,14 @@ def test_scope_keys_include_gate_uses_db_mapped_keys():
     assert scope_keys_include_gate(["cta"], GATE_INFRASTRUCTURE) is False
     assert scope_keys_include_gate([], GATE_INFRASTRUCTURE) is False
     assert scope_keys_include_gate(None, GATE_INFRASTRUCTURE) is False
+
+
+def test_validate_interaction_scope_for_audit_type_accepts_supported_keys():
+    validate_interaction_scope_for_audit_type(["cta", "form"], "launch")
+
+
+def test_validate_interaction_scope_for_audit_type_rejects_unsupported_keys():
+    import pytest
+
+    with pytest.raises(ValueError, match="not supported"):
+        validate_interaction_scope_for_audit_type(["not_a_real_key"], "launch")

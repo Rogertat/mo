@@ -134,10 +134,16 @@ async def _probe_links_from_inventory(
             logger.debug("%s link probe failed (inventory): %s", link_kind, exc)
 
     if audit_logger and probed:
-        audit_logger.info(
-            "%s probe used interaction inventory (%s links)",
-            "Phone" if link_kind == "tel" else "WhatsApp",
-            probed,
+        from services.interaction_crawl_logging import inventory_samples, log_probe_crawl
+
+        log_probe_crawl(
+            audit_logger,
+            stage="phone_whatsapp_probe",
+            subtype_key="click_phone" if link_kind == "tel" else "click_whatsapp",
+            method="interaction_inventory",
+            matched_count=len(candidates),
+            probed_count=probed,
+            samples=inventory_samples(candidates),
         )
     return scenarios
 
@@ -156,6 +162,17 @@ async def _probe_phone_from_dom(
     tel_links = await _visible_link_candidates(
         page, 'a[href^="tel:"], a[href*="tel:"]', MAX_LINK_PROBES_PER_KIND
     )
+    if audit_logger:
+        from services.interaction_crawl_logging import log_probe_crawl
+
+        log_probe_crawl(
+            audit_logger,
+            stage="phone_whatsapp_probe",
+            subtype_key="click_phone",
+            method="dom_locator",
+            matched_count=len(tel_links),
+            extra={"selector": 'a[href^="tel:"], a[href*="tel:"]'},
+        )
     for link in tel_links:
         try:
             href = str(await link.get_attribute("href") or "").strip()
@@ -196,6 +213,17 @@ async def _probe_whatsapp_from_dom(
         'a[href*="api.whatsapp.com"]'
     )
     wa_links = await _visible_link_candidates(page, whatsapp_selector, MAX_LINK_PROBES_PER_KIND)
+    if audit_logger:
+        from services.interaction_crawl_logging import log_probe_crawl
+
+        log_probe_crawl(
+            audit_logger,
+            stage="phone_whatsapp_probe",
+            subtype_key="click_whatsapp",
+            method="dom_locator",
+            matched_count=len(wa_links),
+            extra={"selector": whatsapp_selector},
+        )
     seen_whatsapp_hrefs: set[str] = set()
     for link in wa_links:
         try:

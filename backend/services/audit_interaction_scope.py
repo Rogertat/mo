@@ -151,6 +151,27 @@ def validate_interaction_scope_keys(
     return normalized
 
 
+def validate_interaction_scope_for_audit_type(
+    interaction_scope: List[str],
+    audit_type: str,
+    session=None,
+) -> None:
+    """Raise ValueError when scope keys are not supported on the target platform."""
+    if not interaction_scope:
+        return
+    from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
+
+    caps = get_diagnosis_capabilities(audit_type, session=session)
+    supported = set(caps.get("supported_interaction_keys") or [])
+    unsupported = sorted(key for key in interaction_scope if key not in supported)
+    if unsupported:
+        platform = caps.get("audit_type") or audit_type
+        raise ValueError(
+            "interaction_scope keys not supported for "
+            f"audit_type '{platform}': {', '.join(unsupported)}"
+        )
+
+
 def engine_gates_for_scope(
     interaction_scope: Optional[List[str]],
     session=None,

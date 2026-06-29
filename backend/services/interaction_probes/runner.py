@@ -102,6 +102,24 @@ async def run_interaction_probes(
     run_whatsapp = _should_run_whatsapp_probe(scope_runner)
     run_hover = include_hover and gate_enabled(scope_runner, GATE_HOVER_PROBE, audit_logger)
 
+    if audit_logger:
+        from services.interaction_crawl_logging import log_interaction_crawl
+
+        log_interaction_crawl(
+            audit_logger,
+            event="probe_batch_plan",
+            inventory_available=bool(inventory),
+            inventory_count=len(inventory),
+            run_phone=run_phone,
+            run_whatsapp=run_whatsapp,
+            run_hover=run_hover,
+            run_dropdown=gate_enabled(scope_runner, GATE_DROPDOWN_PROBE, audit_logger),
+            run_location=gate_enabled(scope_runner, GATE_LOCATION_PROBE, audit_logger),
+            run_click_to_top=gate_enabled(
+                scope_runner, GATE_CLICK_TO_TOP_PROBE, audit_logger
+            ),
+        )
+
     # Hover runs in the dedicated early pipeline stage (before CTA clicks).
     if run_hover:
         try:

@@ -243,6 +243,29 @@ async def run_internal_search_probe(
 
     inventory = list(interaction_inventory or [])
 
+    if audit_logger:
+        from services.interaction_probes.inventory_utils import filter_inventory_for_search
+        from services.interaction_crawl_logging import inventory_samples, log_probe_crawl
+
+        search_items = filter_inventory_for_search(inventory) if inventory else []
+        method = (
+            "interaction_inventory"
+            if search_items
+            else "dom_locator"
+        )
+        log_probe_crawl(
+            audit_logger,
+            stage="internal_search",
+            subtype_key="search",
+            method=method,
+            matched_count=len(search_items) if search_items else len(SEARCH_SELECTORS),
+            samples=inventory_samples(search_items) if search_items else None,
+            extra={
+                "selectors": SEARCH_SELECTORS if not search_items else None,
+                "audit_type": audit,
+            },
+        )
+
     if audit == "gtm" and ga4_hits is not None:
         attempted = await try_internal_search(page, interaction_inventory=inventory)
         tracking_count = count_search_ga4_hits(ga4_hits, after_index=int(ga4_hits_before or 0))

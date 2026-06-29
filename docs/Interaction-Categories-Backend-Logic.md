@@ -1,9 +1,11 @@
 # Interaction Categories 1–4 — Backend Program Logic
 
-**Version:** 1.1.0  
-**Date:** 2026-06-26  
+**Version:** 1.2.0  
+**Date:** 2026-06-29  
 **Audience:** Backend engineers  
-**Related:** [Interaction-Categories-Technical-Guide.md](./Interaction-Categories-Technical-Guide.md) · [Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md) · [crawl-flow.md](./crawl-flow.md) · [filter_implementation.md](./filter_implementation.md)
+**Related:** [Interaction-Categories-Technical-Guide.md](./Interaction-Categories-Technical-Guide.md) · [Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md) · [Interaction-Engine-Architecture.md](./Interaction-Engine-Architecture.md) · [crawl-flow.md](./crawl-flow.md) · [filter_implementation.md](./filter_implementation.md)
+
+**Changelog (1.2.0):** Aligned §2.3–§2.5, §4.1, §5.1, §6.1, §7, and §11 with current code — `AuditPipeline`, shared browser/page reuse, internal inventory when `discovery_mode=off`, inventory-fed probes, per-stage timing, and `INTERACTION_CRAWL` logs.
 
 **Changelog (1.1.0):** Added §11 known limitations and link to performance improvement roadmap.
 
@@ -44,6 +46,8 @@ Before any engine runs, `InteractionScopeRunner` is built from the request’s `
 - If **set** → only subtype keys whose `engine_gate` matches are executed; others log `Skipping …` and return early.
 
 Registry rows (`engine_gate`, `execution_profile`, `is_active`) come from `audit_interaction_filter_service.get_audit_interaction_filters()` backed by `audit_interaction_registry.json` / DB.
+
+At audit start, `validate_interaction_scope_for_audit_type()` returns **422** if the request includes subtype keys not supported for the audit platform (e.g. AEP-only keys on a Launch audit). The start response includes `supported_interaction_keys` for the UI (`interaction-scope-picker.tsx` disables unsupported options via `GET /api/diagnosis/capabilities`).
 
 ### 1.3 Three execution modes per interaction
 
@@ -98,7 +102,7 @@ apply_comparison_to_scenario() → gap_code, expected_contract, observed_contrac
 **File:** `interaction_discovery/discovery_engine.py` → `discover_interactions_on_page()`
 
 ```text
-collect_link_candidates(page)
+collect_link_candidates(page)      # via collector_registry.collect_all_candidates
 collect_button_candidates(page)
 collect_form_candidates(page)
 collect_search_candidates(page)
@@ -109,28 +113,54 @@ for each candidate:
     ↓
 filter_discoveries_by_scope(interaction_scope)
     ↓
-List[DiscoveredInteraction] → stored in technical_details
+List[DiscoveredInteraction] → engine._interaction_inventory + technical_details
 ```
 
-**Hook from audit engine:** `interaction_discovery/engine_hooks.py` → `run_interaction_discovery_for_engine()` — skipped when `discovery_mode == "off"`.
+**Hook from audit engine:** `interaction_discovery/engine_hooks.py` → `run_interaction_discovery_for_engine()`
 
-### 2.4 Per-URL engine order (Adobe Launch)
+| `discovery_mode` | Discovery behaviour |
+|------------------|---------------------|
+| `inventory_only` / `prescriptive` | Full discovery run; contracts when prescriptive |
+| `off` + interaction engines scoped | **Internal inventory** — same collectors run once; stored on `engine._interaction_inventory` for CTA/probes (no PASS/FAIL from discovery alone) |
+| `off` + no interaction engines | Discovery skipped |
 
-**File:** `advanced_analytics_audit_engine.py` → `run_comprehensive_audit()`
+Collectors and discovery summary emit structured **`INTERACTION_CRAWL`** logs (`interaction_crawl_logging.py`) — grep audit logs for `collector_run`, `discovery_summary`, `scope_plan`.
+
+### 2.4 Per-URL interaction pipeline (Launch / AEP)
+
+**Files:** `audit_pipeline/presets.py`, `audit_pipeline/pipeline.py`, `audit_pipeline/helpers.py` → `run_interaction_pipeline()`
+
+Infrastructure (page load) runs **before** the pipeline. Interaction stages run in order with per-stage timing (`AuditStageTimer`):
 
 ```text
 1. _initialize_browser() · page.goto(url)
-2. _detect_adobe_analytics()          → infrastructure / page_load scenarios
-3. _run_interaction_discovery()       → if discovery_mode ≠ off
-4. _run_cta_tracking_analysis()       → if full_cta_tracking_enabled()
-5. _run_form_tracking_analysis()      → if form_tracking_enabled()
-6. _run_scroll_depth_analysis()       → if scroll_depth_enabled()
-7. _run_interaction_probes()          → if interaction_probes_enabled()
-8. _run_internal_search_probe()       → if internal_search_enabled()
-9. Merge scenarios · score · persist
+2. _detect_adobe_analytics() / GTM or AEP infra   → page_load scenarios
+3. run_interaction_pipeline():
+       discovery          → _run_interaction_discovery()
+       hover_probe        → _run_hover_probe()        # before CTA mutates page
+       cta_tracking       → _run_cta_tracking_analysis()
+       form_tracking      → _run_form_tracking_analysis()
+       scroll_depth       → _run_scroll_depth_analysis()
+       interaction_probes → _run_interaction_probes()  # phone · whatsapp · dropdown · location · click_to_top
+       internal_search    → _run_internal_search_probe()
+4. Merge scenarios · score · persist
 ```
 
-GTM and AEP engines follow the same ordering with platform-specific scenario builders.
+**GTM** uses the same pipeline with stage order **form → CTA → scroll** (see `build_gtm_interaction_specs()`).
+
+Each stage logs `INTERACTION_CRAWL pipeline_stage` (started / completed / skipped) when an `audit_logger` is attached.
+
+### 2.5 Shared inventory and browser reuse (audit path)
+
+| Engine | Browser source | DOM source |
+|--------|----------------|------------|
+| Main audit | Shared batch browser or `audit_browser_pool` · one context per URL | `self.page` |
+| CTA (Launch, no proxies) | **Same `self.page`** via `shared_page=` → `run_launch_cta_tracking_with_page()` | `interaction_inventory` first, then `CTA_LOCATOR_SELECTOR` DOM fallback |
+| CTA (proxies enabled) | `run_parallel_analysis()` — worker browsers | Inventory when passed |
+| Scroll (audit path) | **Same `self.page`** — `run_scroll_depth_analysis(page, url, …)` | N/A (milestone scroll on current page) |
+| Hover / phone / WhatsApp / search | **Same `self.page`** | `interaction_inventory` first via `inventory_utils`, DOM selector fallback |
+
+**Standalone CLI** (`ScrollDepthAnalyzer.analyze_scroll()`, dev CTA workers) may still launch their own browser — not used by the audit engine loop.
 
 ---
 
@@ -190,7 +220,7 @@ Click subtypes use **two execution paths**:
 | Stage | Logic |
 |-------|-------|
 | **Discovery** | `button_collector.py` finds `button`, `[role=button]`, `.btn`. Classifier often returns `null` unless placement/link signals exist. Generic buttons classified at **audit** time via `default_click_filter_key` → `button_click`. |
-| **Audit** | `full_cta_tracking_enabled()` → `cta_tracking_engine.run_parallel_analysis()` spawns worker browsers, finds clickable elements, clicks each, counts link/page beacons. |
+| **Audit** | `full_cta_tracking_enabled()` → `cta_tracking_engine.run_cta_tracking_analysis(shared_page=self.page, interaction_inventory=…)`. Reuses the audit page when web proxies are off; falls back to `run_parallel_analysis()` (worker browsers) only when proxy rotation is enabled. |
 | **Classification** | `resolve_filter_key()` with no specific metadata → `default_click_filter_key` = `button_click`. |
 | **Prescriptive** | `enrich_cta_scenario_prescriptive()` / `enrich_gtm_cta_scenario_prescriptive()` / `enrich_aep_cta_scenario_prescriptive()` — `_resolve_cta_filter_key()` returns `cta` unless hero/logo/popup keywords; generic buttons often map to `cta` in prescriptive enricher, registry default is `button_click`. |
 
@@ -225,7 +255,7 @@ Click subtypes use **two execution paths**:
 | Stage | Logic |
 |-------|-------|
 | **Discovery** | `link_collector.py` — `href^="tel:"`. Sets `link_kind: tel`. Classifier → `click_phone` (confidence 0.98). |
-| **Audit** | `interaction_probes/runner.py` → `run_phone_whatsapp_probes(run_phone=True)`. Finds visible tel links (max 3), clicks each. |
+| **Audit** | `interaction_probes/runner.py` → `run_phone_whatsapp_probes(run_phone=True)`. Uses **`filter_inventory_for_link_kind`** when inventory exists; falls back to tel `dom_locator` scan (max 3). Logs `INTERACTION_CRAWL probe_crawl` with `method: interaction_inventory` or `dom_locator`. |
 | **Scope** | Runs when `click_phone` in scope OR scope unrestricted. `full_cta_tracking_enabled()` **not** required. |
 | **Prescriptive** | `evaluate_probe_interaction()` → contract for `click_phone` → `capture_tracking_during(click)` → `compare()` → `gap_code` (`missing_tracking`, `wrong_beacon_type`, …). |
 
@@ -250,7 +280,7 @@ Same pattern as click to phone:
 | Stage | Logic |
 |-------|-------|
 | **Discovery** | `button_collector.py` with CTA placement; hero/banner signals. |
-| **Audit** | Full CTA engine — primary path for marketing CTAs. |
+| **Audit** | Full CTA engine on **shared audit page** when proxies off (`run_launch_cta_tracking_with_page`); parallel workers only when proxy rotation is enabled. Primary path for marketing CTAs. |
 | **Classification** | Default when no more specific rule in CTA worker results; `_resolve_cta_filter_key()` returns `cta` unless hero/logo/popup matched. |
 | **Prescriptive** | Blueprint row for `cta`; enricher attaches `expected_contract`. |
 
@@ -301,8 +331,8 @@ Same as card click — registry + heal mapping only; no collector for `a:has(img
 
 | Stage | Logic |
 |-------|-------|
-| **Discovery** | No hover-specific collector. Buttons/links may appear in inventory but are not tagged `hover` until probe runs. Status table: **Probe-time** (subtype assigned during audit, not DOM inventory). |
-| **Audit** | `hover_probe.py` — selector for links/buttons/roles; max **3** controls; `control.hover(timeout=3000)` after `scroll_into_view_if_needed`. |
+| **Discovery** | No hover-specific collector. Buttons/links appear in shared inventory from link/button collectors. |
+| **Audit** | Dedicated pipeline stage **`hover_probe`** (runs before CTA). `hover_probe.py` — prefers inventory via `filter_inventory_for_hover` + `resolve_locator_from_discovery`; falls back to `HOVER_SELECTOR` DOM scan. Max **3** controls; `control.hover()` after `scroll_into_view_if_needed`. |
 | **Scope** | `gate_enabled(GATE_HOVER_PROBE)` — key `hover` must be in scope when scoped. |
 | **Scenario IDs** | `hover_interaction_tracking` (Launch), `gtm_hover_tracking`, `aep_hover_tracking` |
 | **Prescriptive** | `evaluate_probe_interaction(..., interaction_kind="hover", interaction_filter_key="hover")`. |
@@ -336,7 +366,7 @@ No probe modules, collectors, or scope gates — **not executed** by `run_intera
 | Stage | Logic |
 |-------|-------|
 | **Discovery** | N/A — scroll is page-level behavior, not a DOM element inventory row. |
-| **Audit** | `scroll_depth_enabled()` → `_run_scroll_depth_analysis(url)` → `scroll_depth_analyzer.run_scroll_depth_analysis()`. Opens **separate Playwright browser**, navigates URL, scrolls to 25/50/75/90/100% milestones with pauses, listens for beacons. |
+| **Audit** | `scroll_depth_enabled()` → `_run_scroll_depth_analysis(url)` → `scroll_depth_analyzer.run_scroll_depth_analysis(self.page, url, …)` on the **audit engine page** (not a separate browser). Scrolls to 25/50/75/90/100% milestones with pauses; listens for beacons. GTM may force a fresh `page.goto` before scroll when needed. |
 | **Scenario build** | `_build_scroll_depth_scenario(scroll_results)` — scenario_id `scroll_depth_tracking`; PASS/FAIL/WARN from beacon counts (`pev2=scroll`, GA4 `en=scroll_*`, WebSDK scroll events). |
 | **Scope** | Requires `scroll` key in scope (maps to `scroll_depth` gate via `_scope_keys_for_gate`). |
 | **Prescriptive** | `enrich_scroll_scenario_prescriptive()` — filter_key `scroll`, expected contract from blueprint, observed from scroll event list, `compare()` for gap codes. |
@@ -367,30 +397,32 @@ All use `engine_gate: "planned"`. Vertical scroll analyzer is the only scroll co
 flowchart TD
     REQ[Audit request per URL] --> SCOPE[InteractionScopeRunner]
     SCOPE --> PL{infrastructure_enabled?}
-    PL -->|Yes| INFRA[_detect_adobe_analytics / GTM tag checks]
+    PL -->|Yes| INFRA[_detect_adobe_analytics / GTM / AEP infra]
     INFRA --> PLSC[Emit page_load scenarios]
 
-    SCOPE --> DISC{discovery_mode ≠ off?}
-    DISC -->|Yes| INV[discover_interactions_on_page]
-    INV --> COLL[link · button · form · search collectors]
-    COLL --> CLS[classify_interaction]
+    SCOPE --> INV[discovery stage]
+    INV --> COLL[collect_all_candidates · link · button · form · search]
+    COLL --> INVSTORE[_interaction_inventory]
 
-    SCOPE --> CTA{full_cta_tracking_enabled?}
-    CTA -->|Yes| CTAE[cta_tracking_engine · parallel workers]
-    CTAE --> CLK[Click buttons/links · capture beacons]
-    CLK --> RESOLVE[resolve_filter_key → button_click · text_link · logo_home · cta · hero_banner]
+    INVSTORE --> HOVER{hover_probe_enabled?}
+    HOVER -->|Yes| HPRB[hover_probe · inventory then DOM]
+    HOVER --> CTA{full_cta_tracking_enabled?}
+    CTA -->|Yes| CTAE[cta_tracking · shared_page + inventory]
+    CTAE --> CLK[Click · capture beacons]
+    CLK --> RESOLVE[resolve_filter_key]
 
-    SCOPE --> SCR{scroll_depth_enabled?}
-    SCR -->|Yes| SCROLL[scroll_depth_analyzer · milestone scroll]
+    RESOLVE --> SCR{scroll_depth_enabled?}
+    SCR -->|Yes| SCROLL[scroll_depth · same page]
     SCROLL --> SCSC[scroll_depth_tracking scenario]
 
-    SCOPE --> PRB{interaction_probes_enabled?}
-    PRB -->|Yes| PROBE[phone · whatsapp · hover · click_to_top probes]
-    PROBE --> EVAL[evaluate_probe_interaction]
+    SCSC --> PRB{interaction_probes_enabled?}
+    PRB -->|Yes| PROBE[phone · whatsapp · dropdown · location · click_to_top]
+    PROBE --> EVAL[evaluate_probe_interaction · inventory first]
 
-    SCOPE --> PRE{discovery_mode prescriptive?}
+    EVAL --> PRE{discovery_mode prescriptive?}
     PRE -->|Yes| COMP[generate_contract + compare → gap_code]
     PLSC --> OUT[scenario_results[]]
+    HPRB --> OUT
     RESOLVE --> OUT
     SCSC --> OUT
     EVAL --> OUT
@@ -425,7 +457,7 @@ flowchart TD
 
 | Subtype | Discovery | Audit module | Prescriptive |
 |---------|-----------|--------------|--------------|
-| Hover highlight | Probe-time only | `hover_probe` | `evaluate_probe_interaction` |
+| Hover highlight | Inventory (link/button rows) or DOM fallback | `hover_probe` (dedicated pipeline stage) | `evaluate_probe_interaction` |
 | Hover animation/tooltip/dropdown/zoom | — | — | — |
 
 ### Category 4 — Scroll
@@ -444,9 +476,15 @@ flowchart TD
 | Audit orchestration | `comprehensive_audit_service.py` |
 | Per-URL Launch/GTM engine | `advanced_analytics_audit_engine.py` |
 | Per-URL AEP engine | `aep_websdk_audit_engine.py` |
+| Interaction pipeline | `audit_pipeline/presets.py`, `audit_pipeline/pipeline.py` |
+| Per-stage timing | `audit_stage_timing.py` |
+| Crawl verification logs | `interaction_crawl_logging.py` — grep `INTERACTION_CRAWL` |
+| Probe inventory helpers | `interaction_probes/inventory_utils.py` |
 | Scope gating | `audit_interaction_scope.py` |
 | Registry + resolver | `audit_interaction_filter_mappings.py`, `audit_interaction_filter_service.py` |
+| Collector registry | `interaction_discovery/collector_registry.py` |
 | DOM discovery | `interaction_discovery/discovery_engine.py` |
+| Discovery hook | `interaction_discovery/engine_hooks.py` |
 | Collectors | `interaction_discovery/collectors/*.py` |
 | Classifier | `interaction_discovery/classifier.py` |
 | CTA click engine | `cta_tracking_engine.py` |
@@ -454,9 +492,11 @@ flowchart TD
 | Phone/WhatsApp | `interaction_probes/phone_whatsapp_probe.py` |
 | Hover | `interaction_probes/hover_probe.py` |
 | Click to top | `interaction_probes/click_to_top_probe.py` |
+| Internal search | `interaction_probes/internal_search_probe.py` |
 | Prescriptive core | `interaction_probes/prescriptive_probe.py` |
 | Beacon capture | `interaction_probes/beacon_capture.py` |
 | Scroll analyzer | `scroll_depth_analyzer.py` |
+| Browser pool | `audit_browser_pool.py` |
 | Blueprint contracts | `tracking_contract_generator.py`, `tracking_contract_comparator.py` |
 | Registry data | `data/audit_interaction_registry.json` |
 
@@ -474,39 +514,53 @@ flowchart TD
 
 ---
 
-## 11. Known limitations & improvement roadmap
+## 11. Performance & observability (code status as of 2026-06-29)
 
-The logic described above is **correct and well separated**; the main gaps are **performance and duplicate work**, not taxonomy or scope design.
+Taxonomy, scope gating, and category 1–4 logic are **implemented**. Performance work from [Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md) is **partially landed**.
 
-### Current pain points (as implemented)
+### Implemented in code
+
+| Improvement | Where | Notes |
+|-------------|-------|-------|
+| Audit interaction pipeline | `audit_pipeline/` | Ordered stages + skip recording |
+| Per-stage timing | `audit_stage_timing.py` | `PERF url=…` + `stage_timings` in `technical_details` |
+| CTA reuses audit page | `advanced_analytics_audit_engine.py`, `cta_tracking_engine.py` | `shared_page=self.page` when proxies off |
+| Scroll reuses audit page | `_run_scroll_depth_analysis` → `run_scroll_depth_analysis(page, …)` | Standalone CLI still owns browser |
+| Internal inventory when `discovery_mode=off` | `engine_hooks.py` | Collectors run once when interaction engines scoped |
+| Inventory-fed probes / CTA | `inventory_utils.py`, probes, CTA resolver | DOM fallback when inventory empty or locators not visible |
+| Partial probe parallelization | `interaction_probes/runner.py` | Phone/WhatsApp + dropdown via `asyncio.gather` |
+| Classification cache | `audit_interaction_classification_cache.py` | Discovery classifier hot path |
+| Discovery graph | `interaction_discovery/discovery_graph.py` | `region_path` on discoveries |
+| Browser pool | `audit_browser_pool.py` | Lazy Chromium pool for audits |
+| Crawl verification logs | `interaction_crawl_logging.py` | Grep audit logs for `INTERACTION_CRAWL` |
+
+### Remaining gaps
 
 | Limitation | Where | Impact |
 |------------|-------|--------|
-| Multiple Playwright browsers per URL | `cta_tracking_engine.py`, `scroll_depth_analyzer.py`, main audit engine | Slow startup; high memory |
-| Duplicate DOM traversal | CTA, `hover_probe`, `phone_whatsapp_probe` each query locators | Redundant work when discovery could feed all |
-| Sequential engine chain | `advanced_analytics_audit_engine.run_comprehensive_audit()` | Wall-clock adds up (CTA + scroll often dominate) |
-| Discovery optional / separate from probes | `discovery_mode=off` skips inventory; probes re-find elements | Two code paths for same elements |
-| Flat discovery list | `DiscoveredInteraction[]` only | Less context for heal/reporting vs placement graph |
-| No standardized stage timings | Audit logs only | Hard to know if CTA or scroll is the bottleneck |
+| CTA with web proxies enabled | `run_parallel_analysis()` | Worker browsers per URL |
+| Full pipeline parallelization | `AuditPipeline.run()` | Stages still sequential (hover → CTA → scroll → …) |
+| Unified `Interaction` model end-to-end | `interaction_discovery/models.py` | Dataclass exists; pipeline still uses dicts |
+| `InteractionPlugin` registry | Not built | New subtypes still need gate wiring |
+| Standalone scroll CLI | `scroll_depth_analyzer.py` | Separate browser (dev/CLI only) |
 
-### Target direction (summary)
+### Verifying category / subtype crawls in logs
 
-```text
-Single browser (contexts for isolation)
-    → Discovery once → Interaction Inventory
-    → Parallel audit tasks where safe (hover · phone · …)
-    → Shared Interaction model → Prescriptive → Heal
-    → Per-stage duration_ms metrics
-```
+After an audit, filter logs for **`INTERACTION_CRAWL`**:
 
-### Prioritized improvements
+| Event | What it confirms |
+|-------|------------------|
+| `scope_plan` | Categories, subtype keys, and `engine_gates` in scope |
+| `collector_run` | Which collector ran and how many candidates |
+| `discovery_summary` | Per-subtype counts, collector sources, element samples |
+| `pipeline_stage` | Which stage ran / skipped (discovery, hover_probe, cta_tracking, …) |
+| `probe_crawl` | Subtype, `method` (`interaction_inventory` vs `dom_locator`), samples |
 
-See **[Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md)** for the full 15-item catalog, code touchpoints, and phased plan.
+### Further reading
 
-| Priority | Item |
-|----------|------|
-| **P0** | Profile per-stage timing before structural changes |
-| **P1** | Reuse Playwright browser/contexts (CTA, scroll, probes) |
-| **P1** | Single interaction inventory consumed by all engines |
-| **P2** | Parallelize independent probes; unified `Interaction` model |
-| **P3** | Classification cache, browser pool, collector plugins, discovery graph |
+See **[Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md)** for the full improvement catalog and phased plan.
+
+| Priority | Remaining item |
+|----------|----------------|
+| **P2** | Parallelize safe pipeline stages; unified `Interaction` model through heal |
+| **P3** | `InteractionPlugin` registry; event bus |

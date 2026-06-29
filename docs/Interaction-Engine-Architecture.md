@@ -1268,86 +1268,75 @@ Scoped audits should default to **light + medium** unless user explicitly select
 
 ## 13. Known gaps & roadmap
 
-Summary table — see [§14](#14-implementation-status-code-vs-document) for file-level detail.
+Summary table — see [§14](#14-implementation-status-code-vs-document) for file-level detail. **Resolved in code (2026-06-29):** taxonomy columns + grouped picker, DB-driven `execution_profile`, `hover_probe`, Launch/GTM internal search, out-of-scope filter by `interaction_filter_key`, capabilities API, `supported_interaction_keys`, audit pipeline, browser reuse (audit path), shared inventory, per-stage timing, crawl logs.
 
-| Gap | Impact | Priority | Code location |
-|-----|--------|----------|---------------|
-| `taxonomy_category_*` not in model, seed, API, frontend | Flat wizard; no Category → Subtype UI | P1 | `models.py`, `audit_interaction_filter_defaults.py`, `audit-interaction-filter-config.ts`, `interaction-scope-picker.tsx` |
-| `deriveInteractionType()` regex fallback when `interaction_filter_key` null | Instance-agnostic violation; wrong labels | P0 | `frontend/lib/audit-interaction-utils.ts` — `enrichAuditRow()` |
-| `FULL_CTA_TRACKING_KEYS` / `INTERACTION_PROBE_KEYS` hard-coded | New types need code deploy | P1 | `backend/services/audit_interaction_scope.py` |
-| `hover` in `FULL_CTA_TRACKING_KEYS`; no `hover_probe.py` | Slow/misleading hover audits | P1 | `audit_interaction_scope.py`, missing `interaction_probes/hover_probe.py` |
-| `search` not on Launch/GTM | Silent skip when `search` scoped | P1 | `advanced_analytics_audit_engine.py` (AEP has `_try_internal_search`) |
-| AEP missing `interaction_probes` | No phone/dropdown/location on AEP | P1 | `aep_websdk_audit_engine.py` vs `advanced_analytics_audit_engine._run_interaction_probes` |
-| `filter_out_of_scope_interaction_scenarios` — scenario id lists only | Does not scale; misses most subtypes | P1 | `audit_interaction_scope.py` |
-| `GET /api/diagnosis/capabilities` | UI cannot disable unsupported combos | P1 | Not implemented |
-| `supported_interaction_keys` on audit start response | No platform pre-validation | P1 | Not implemented |
-| Probe selectors in `probe_config.py` only | Per-instance DOM variance | P2 | `interaction_probes/probe_config.py` |
-| `InteractionPlugin` registry | God-class engines | P3 | Not implemented |
-| Multiple Playwright browsers per URL (CTA + scroll + audit) | Slow audits; high memory | **P1** | `cta_tracking_engine.py`, `scroll_depth_analyzer.py` — see [Performance Improvements](./Interaction-Engine-Performance-Improvements.md) §4.1 |
-| Duplicate DOM traversal (probes vs discovery) | Redundant locator work | **P1** | `interaction_probes/`, `interaction_discovery/` — see §4.2 |
-| No per-stage timing metrics | Cannot profile bottlenecks | **P0** | `audit_workflow_timing.py` — see §4.9 |
-| Sequential engine await chain | Long wall-clock per URL | **P2** | `advanced_analytics_audit_engine.py` — see §4.4 |
+| Gap | Impact | Priority | Status / location |
+|-----|--------|----------|-------------------|
+| `deriveInteractionType()` regex fallback when `interaction_filter_key` null | Instance-agnostic violation; wrong labels | P0 | **Open** — `frontend/lib/audit-interaction-utils.ts` |
+| AEP probe parity vs Launch/GTM | Fewer interaction scenarios on AEP | P1 | **Partial** — `aep_websdk_audit_engine.py` |
+| CTA with web proxies enabled | Worker browsers per URL | P1 | **Open** — `cta_tracking_engine.run_parallel_analysis()` |
+| Probe selectors in `probe_config.py` only | Per-instance DOM variance | P2 | **Open** — inventory reduces but does not eliminate |
+| `InteractionPlugin` registry | God-class engines | P3 | **Not built** |
+| Full pipeline parallelization | Long wall-clock per URL | P2 | **Open** — stages sequential in `AuditPipeline.run()` |
+| Unified `Interaction` model end-to-end | Dicts in pipeline | P2 | **Partial** — dataclass exists |
+| Planned subtypes (`card_click`, hover/scroll variants) | Registry only | P3 | `engine_gate: planned` |
 
-### Recommended order
-
-See **[Interaction-Engine-Taxonomy-Implementation.md](./Interaction-Engine-Taxonomy-Implementation.md)** for detailed steps per phase.
+### Recommended order (remaining)
 
 1. **P0** — Show **Unclassified** when `interaction_filter_key` is null; remove `deriveInteractionType()` from results display/filter path.  
-2. **P1** — Model migration: add `taxonomy_category_*` + `execution_profile`; wire seed, API, backfill, grouped picker per §4.  
-3. **P1** — DB-driven `execution_profile`; remove `FULL_CTA_TRACKING_KEYS` / `INTERACTION_PROBE_KEYS` frozensets.  
-4. **P1** — `hover_probe`, Launch/GTM search, AEP `interaction_probes`.  
-5. **P1** — `filter_out_of_scope_interaction_scenarios` by `interaction_filter_key`.  
-6. **P1** — `GET /api/diagnosis/capabilities`.  
-7. **P3** — Plugin registry for 50+ subtypes; optional normalized category table.
-8. **P0–P2** — Performance: profile stages, reuse browser, shared inventory, parallel probes — **[Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md)**.
+2. **P1** — AEP probe parity; CTA browser reuse when proxies enabled.  
+3. **P2** — Parallelize safe pipeline stages; unified `Interaction` model through heal.  
+4. **P3** — `InteractionPlugin` registry; planned subtype collectors.  
+5. **Observability** — Use `INTERACTION_CRAWL` logs and `stage_timings` in `technical_details` to profile audits — see [Interaction-Categories-Backend-Logic.md](./Interaction-Categories-Backend-Logic.md) §11.
 
 ---
 
 ## 14. Implementation status (code vs document)
 
-> **Reviewed:** 2026-06-23. This section tracks **what is built** vs the **target** in §4–§12.
+> **Reviewed:** 2026-06-29. This section tracks **what is built** vs the **target** in §4–§12. Category-level runtime detail: [Interaction-Categories-Backend-Logic.md](./Interaction-Categories-Backend-Logic.md).
 
 ### Implemented (aligned with doc)
 
 | Area | Status | Key files |
 |------|--------|-----------|
 | DB tables `audit_interaction_filter_keys` + `audit_interaction_filter_mappings` | Done | `models.py`, `audit_interaction_filter_repository.py` |
-| 15 seed keys + resolver mappings | Done | `audit_interaction_filter_defaults.py` |
-| `GET`/`PUT` interaction-filters API | Done | `audit_interaction_filter_routes.py` |
-| `interaction_scope` on audit start + validation | Done | `base_routes.py`, `schemas.py` |
-| `engine_gates_for_scope` from DB `engine_gate` | Done | `audit_interaction_scope.py` |
+| Registry JSON + seed keys + resolver mappings | Done | `data/audit_interaction_registry.json`, `audit_interaction_filter_defaults.py` |
+| Taxonomy columns on model (`taxonomy_category_*`, `execution_profile`) | Done | `models.py`, repository `to_api_dict()` |
+| `GET`/`PUT` interaction-filters API (taxonomy in payload) | Done | `audit_interaction_filter_routes.py` |
+| `interaction_scope` on audit start + key validation | Done | `base_routes.py`, `schemas.py` |
+| Platform scope validation (422 for unsupported keys) | Done | `validate_interaction_scope_for_audit_type()` |
+| `supported_interaction_keys` on audit start response | Done | `base_routes.py`, `schemas.py` |
+| `GET /api/diagnosis/capabilities` | Done | `diagnosis_routes.py`, `audit_diagnosis_capabilities.py` |
+| `engine_gates_for_scope` from DB `engine_gate` + `execution_profile` | Done | `audit_interaction_scope.py` |
 | `apply_interaction_filter_keys()` at emit time | Done | `audit_interaction_taxonomy.py` |
-| `interaction_filter_key` column on scenarios | Done | `models.py` — `analytics_presence_scenarios` |
-| Light probes (phone, dropdown, location, click_to_top) | Done — **Launch/GTM only** | `interaction_probes/*`, `advanced_analytics_audit_engine.py` |
-| Flat wizard scope picker (loads from API) | Done | `interaction-scope-picker.tsx` |
-| Admin CRUD for keys/mappings (no taxonomy fields) | Done | `audit-interaction-filters-settings.tsx` |
+| Out-of-scope filter by `interaction_filter_key` | Done | `filter_out_of_scope_interaction_scenarios()` |
+| `interaction_filter_key` column on scenarios | Done | `analytics_presence_scenarios` |
+| Grouped Category → Subtype scope picker | Done | `interaction-scope-picker.tsx`, `audit-interaction-filter-taxonomy.ts` |
+| Capabilities-aware picker (disable unsupported) | Done | `fetchDiagnosisCapabilities()`, `interaction-scope-picker.tsx` |
+| Audit interaction pipeline (ordered stages) | Done | `audit_pipeline/presets.py`, `pipeline.py` |
+| Hover as dedicated `hover_probe` stage (not CTA sweep) | Done | `hover_probe.py`, pipeline presets |
+| Light probes (phone, WhatsApp, hover, dropdown, location, click_to_top) | Done — Launch/GTM; partial AEP | `interaction_probes/*` |
+| Internal search probe | Done — Launch/GTM + AEP | `internal_search_probe.py` |
+| Shared interaction inventory + internal discovery when `discovery_mode=off` | Done | `engine_hooks.py`, `inventory_utils.py` |
+| CTA / scroll browser reuse on audit path | Done (proxies off) | `advanced_analytics_audit_engine.py`, `cta_tracking_engine.py`, `scroll_depth_analyzer.py` |
+| Per-stage timing (`AuditStageTimer`) | Done | `audit_stage_timing.py` |
+| `INTERACTION_CRAWL` structured crawl logs | Done | `interaction_crawl_logging.py` |
+| Classification cache + discovery graph | Done | `audit_interaction_classification_cache.py`, `discovery_graph.py` |
 
-### Not implemented (target in §4)
-
-| Area | Gap |
-|------|-----|
-| `taxonomy_category_key` / `taxonomy_category_label` / `taxonomy_category_sort_order` on model | Columns absent from `AuditInteractionFilterKeyDB` |
-| `execution_profile` on model | Not defined |
-| Seed labels + category assignment per canonical table | Seed uses legacy flat labels |
-| Taxonomy in API `filter_keys` payload | `to_api_dict()` omits taxonomy fields |
-| Grouped Category → Subtype picker | Flat chip list only |
-| Optional `taxonomy[]` grouped API shape | Not exposed |
-| Backfill migration for taxonomy on existing rows | None |
-
-### Partial / violates design principles
+### Partial / remaining gaps
 
 | Area | Current behavior | Doc target |
 |------|------------------|------------|
-| Results interaction type column | `enrichAuditRow()` uses `getFilterKeyLabelSync(filterKey)` when key set; **falls back to `deriveInteractionType()` regex** when null | Show **Unclassified**; never regex-classify |
-| Out-of-scope scenario filter | `filter_out_of_scope_interaction_scenarios()` — click + scroll scenario ids only | Filter by `interaction_filter_key` vs `interaction_scope` |
-| Hover audits | `hover` in `FULL_CTA_TRACKING_KEYS` → full CTA sweep | `hover_probe` engine |
-| Internal search | AEP only (`aep_websdk_audit_engine._try_internal_search`) | Launch/GTM + AEP |
-| Interaction probes | `advanced_analytics_audit_engine._run_interaction_probes` | Also on AEP shell |
-| Platform capabilities API | Matrix in §10 is manual doc | `GET /api/diagnosis/capabilities` from DB |
+| CTA with web proxies enabled | `run_parallel_analysis()` worker browsers | Reuse shared page where possible |
+| Pipeline stage parallelization | Sequential `AuditPipeline.run()` | Parallelize independent stages |
+| Unified `Interaction` model | Dataclass in `models.py`; pipeline uses dicts | Single model through prescriptive → heal |
+| `InteractionPlugin` registry + event bus | Not built | §12 scaling model |
+| Results interaction type column | `enrichAuditRow()` may still fall back to `deriveInteractionType()` when key null | Show **Unclassified** only |
+| AEP probe parity | Fewer probe scenarios than Launch/GTM | Full matrix per §10 |
 
 ### Classification resolver (Module C) — implemented
 
-`audit_interaction_filter_mappings` resolver is **unchanged** and **working** for the 15 keys:
+`audit_interaction_filter_mappings` resolver is **unchanged** and **working** for active registry keys:
 
 | `mapping_kind` | Example | Status |
 |----------------|---------|--------|
@@ -1357,19 +1346,15 @@ See **[Interaction-Engine-Taxonomy-Implementation.md](./Interaction-Engine-Taxon
 | `interaction_kind_filter_key` | `popup` → `popup` | Done |
 | `logo_home_rule` | `header_nav` + `logo_home` → `logo_home` | Done |
 
-Taxonomy wiring does **not** require changes to these mapping rows for the existing 15 subtypes.
-
-| **Maturity summary** | See [implementation guide](./Interaction-Engine-Taxonomy-Implementation.md) Phase 9 for QA checklist |
-
 ### Bottom line
 
 | Layer | Maturity |
 |-------|----------|
 | **Target architecture** (§4 taxonomy, §12 scaling) | Documented |
-| **Classification + DB keys + scope gating (basic)** | Implemented |
-| **Taxonomy UI + model columns** | Not started |
-| **Engine/platform parity** | Gaps (hover, search, AEP probes) |
-| **Instance-agnostic results display** | P0 gap (`deriveInteractionType` fallback) |
+| **Classification + DB keys + scope gating + taxonomy UI** | Implemented |
+| **Engine/platform parity** | Mostly aligned; AEP probes + planned subtypes remain |
+| **Performance / observability** | P0–P1 largely landed; P2–P3 open |
+| **Instance-agnostic results display** | Minor gap (`deriveInteractionType` fallback) |
 
 ---
 
@@ -1381,6 +1366,10 @@ Taxonomy wiring does **not** require changes to these mapping rows for the exist
 | Scope | `audit_interaction_scope.py` |
 | Classification | `audit_interaction_taxonomy.py`, `audit_interaction_filter_mappings.py` |
 | Orchestrator attachment | `comprehensive_audit_service.py` |
+| Interaction pipeline | `audit_pipeline/presets.py`, `audit_pipeline/pipeline.py` |
+| Per-stage timing | `audit_stage_timing.py` |
+| Crawl logs | `interaction_crawl_logging.py` |
+| Capabilities API | `diagnosis_routes.py`, `audit_diagnosis_capabilities.py` |
 | Launch / GTM shell | `advanced_analytics_audit_engine.py` |
 | AEP shell | `aep_websdk_audit_engine.py` |
 | Form | `form_tracking_engine.py` |
@@ -1399,10 +1388,11 @@ Taxonomy wiring does **not** require changes to these mapping rows for the exist
 | Purpose | Method | Path |
 |---------|--------|------|
 | Load taxonomy | GET | `/api/audit/interaction-filters` |
+| Platform capabilities | GET | `/api/diagnosis/capabilities?audit_type=launch` |
 | Start scoped audit | POST | `/api/analytics-presence-audit/run` |
 | Live scenarios | GET | `/api/analytics-presence-audit/{audit_id}/scenarios` |
 | Audit scope on record | GET | `/api/analytics-presence-audit/by-id/{audit_id}` → `interaction_scope` |
 
 ---
 
-*Complements [diagnose-modular-architecture.md](./diagnose-modular-architecture.md) Modules 5–6 and 8.1–8.9. Last updated: 2026-06-23.*
+*Complements [diagnose-modular-architecture.md](./diagnose-modular-architecture.md) Modules 5–6 and 8.1–8.9. Last updated: 2026-06-29.*

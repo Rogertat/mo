@@ -608,9 +608,19 @@ async def _resolve_cta_buttons_for_page(
         inventory_pairs = await collect_cta_locators_from_inventory(page, interaction_inventory)
         if inventory_pairs:
             if audit_logger:
-                audit_logger.info(
-                    "Launch CTA worker using interaction inventory (%s visible candidates)",
-                    len(inventory_pairs),
+                from services.interaction_crawl_logging import (
+                    inventory_samples,
+                    log_probe_crawl,
+                )
+
+                items = [pair[1] for pair in inventory_pairs]
+                log_probe_crawl(
+                    audit_logger,
+                    stage="cta_tracking",
+                    subtype_key="cta",
+                    method="interaction_inventory",
+                    matched_count=len(inventory_pairs),
+                    samples=inventory_samples(items),
                 )
             buttons = [pair[0] for pair in inventory_pairs]
             buttons = await filter_clickable_elements(buttons)
@@ -620,6 +630,17 @@ async def _resolve_cta_buttons_for_page(
             return buttons
 
     buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
+    if audit_logger:
+        from services.interaction_crawl_logging import log_probe_crawl
+
+        log_probe_crawl(
+            audit_logger,
+            stage="cta_tracking",
+            subtype_key="cta",
+            method="dom_locator",
+            matched_count=len(buttons),
+            extra={"selector": CTA_LOCATOR_SELECTOR},
+        )
     buttons = await filter_clickable_elements(buttons)
     if not include_nav_ctas:
         buttons = await filter_menu_elements(buttons, page)

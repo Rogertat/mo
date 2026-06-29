@@ -119,7 +119,17 @@ async def _run_hover_from_inventory(
             continue
 
     if audit_logger and tested:
-        audit_logger.info("Hover probe used interaction inventory (%s controls)", tested)
+        from services.interaction_crawl_logging import inventory_samples, log_probe_crawl
+
+        log_probe_crawl(
+            audit_logger,
+            stage="hover_probe",
+            subtype_key="hover",
+            method="interaction_inventory",
+            matched_count=len(candidates),
+            probed_count=tested,
+            samples=inventory_samples(candidates),
+        )
     return scenarios
 
 
@@ -178,6 +188,19 @@ async def _run_hover_from_dom(
             )
             continue
 
+    if audit_logger:
+        from services.interaction_crawl_logging import log_probe_crawl
+
+        log_probe_crawl(
+            audit_logger,
+            stage="hover_probe",
+            subtype_key="hover",
+            method="dom_locator",
+            matched_count=total,
+            probed_count=tested,
+            extra={"selector": HOVER_SELECTOR},
+        )
+
     return scenarios
 
 
@@ -203,6 +226,7 @@ async def run_hover_probe(
     scenario_id = _SCENARIO_ID_BY_AUDIT_TYPE.get(str(audit_type or "").strip(), "hover_interaction_tracking")
     inventory = list(interaction_inventory or [])
     if inventory:
+        candidates = filter_inventory_for_hover(inventory)
         scenarios = await _run_hover_from_inventory(
             page,
             inventory,
@@ -214,6 +238,19 @@ async def run_hover_probe(
         )
         if scenarios:
             return scenarios
+        if audit_logger and candidates:
+            from services.interaction_crawl_logging import inventory_samples, log_probe_crawl
+
+            log_probe_crawl(
+                audit_logger,
+                stage="hover_probe",
+                subtype_key="hover",
+                method="dom_locator_fallback",
+                matched_count=len(candidates),
+                probed_count=0,
+                samples=inventory_samples(candidates),
+                extra={"reason": "inventory_locators_not_visible"},
+            )
 
     return await _run_hover_from_dom(
         page,

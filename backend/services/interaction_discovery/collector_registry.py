@@ -72,13 +72,35 @@ async def collect_all_candidates(
     page_url: str,
     project_config: Optional[dict] = None,
     collector_names: Optional[Sequence[str]] = None,
+    audit_logger=None,
 ) -> List[RawInteractionCandidate]:
     """Run registered collectors and merge candidate lists."""
+    from services.interaction_crawl_logging import (
+        element_crawl_sample,
+        log_collector_crawl,
+    )
+
     candidates: List[RawInteractionCandidate] = []
     for collector in collectors_for_names(collector_names):
         kwargs = {"page_url": page_url}
         if collector.uses_project_config:
             kwargs["project_config"] = project_config
         batch = await collector.collect(page, **kwargs)
+        if audit_logger:
+            raw_samples = [
+                {
+                    "element": dict(c.element),
+                    "element_metadata": dict(c.element_metadata),
+                    "discovery_source": c.discovery_source,
+                }
+                for c in batch[:3]
+            ]
+            log_collector_crawl(
+                audit_logger,
+                url=page_url,
+                collector_name=collector.name,
+                candidate_count=len(batch),
+                samples=[element_crawl_sample(s) for s in raw_samples],
+            )
         candidates.extend(batch)
     return candidates
