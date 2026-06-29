@@ -18,34 +18,7 @@ logger = logging.getLogger(__name__)
 
 SS_BEACON_PATH_RE = re.compile(r"/b/ss/", re.I)
 
-DATA_LAYER_HOOK_SCRIPT = """
-() => {
-  window.__healProofPushes = window.__healProofPushes || [];
-  const hookPush = (target) => {
-    if (!target || typeof target.push !== "function" || target.__healProofHooked) return;
-    const original = target.push.bind(target);
-    target.push = function (...args) {
-      try {
-        const payload = args[0];
-        if (payload && typeof payload === "object") {
-          window.__healProofPushes.push(JSON.parse(JSON.stringify(payload)));
-        }
-      } catch (e) {}
-      return original(...args);
-    };
-    target.__healProofHooked = true;
-  };
-  hookPush(window.adobeDataLayer);
-  hookPush(window.digitalData);
-  if (Array.isArray(window.adobeDataLayer)) {
-    window.adobeDataLayer.forEach((entry) => {
-      if (entry && typeof entry === "object") {
-        window.__healProofPushes.push(JSON.parse(JSON.stringify(entry)));
-      }
-    });
-  }
-}
-"""
+from services.audit_data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT as DATA_LAYER_HOOK_SCRIPT
 
 
 def _normalize_event_id(event_id: Any) -> str:

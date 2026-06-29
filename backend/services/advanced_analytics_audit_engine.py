@@ -1663,6 +1663,7 @@ class AdvancedAnalyticsAuditEngine:
             # This avoids cross-page interference and context-wide detach/close issues.
             self.audit_logger.info("Using shared browser with isolated context (stealth enabled)")
             self.context = await new_audit_browser_context(self.browser, audit_logger=self.audit_logger)
+            self._data_layer_hook_installed = True
             self.page = await self.context.new_page()
         else:
             from services.audit_browser_pool import audit_browser_pool
@@ -1678,6 +1679,7 @@ class AdvancedAnalyticsAuditEngine:
             self.context = await new_audit_browser_context(
                 self.browser, audit_logger=self.audit_logger
             )
+            self._data_layer_hook_installed = True
             self.page = await self.context.new_page()
         await self._ensure_data_layer_hook_installed()
 
@@ -1688,7 +1690,7 @@ class AdvancedAnalyticsAuditEngine:
         if not self.context or self._data_layer_hook_installed:
             return
         try:
-            from services.audit_data_layer_logging import AUDIT_DATA_LAYER_HOOK_SCRIPT
+            from services.audit_data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT
 
             await self.context.add_init_script(AUDIT_DATA_LAYER_HOOK_SCRIPT)
             self._data_layer_hook_installed = True
@@ -1697,9 +1699,20 @@ class AdvancedAnalyticsAuditEngine:
         except Exception as exc:
             logger.debug("Data Layer hook install skipped: %s", exc)
 
+    async def _resync_data_layer_hooks_on_page(self) -> None:
+        if not self.page:
+            return
+        try:
+            await self.page.evaluate(
+                "() => window.__healProofResyncLayers && window.__healProofResyncLayers()"
+            )
+        except Exception as exc:
+            logger.debug("Data Layer hook resync skipped: %s", exc)
+
     async def _merge_data_layer_pushes_from_page(self) -> None:
         if not self.page:
             return
+        await self._resync_data_layer_hooks_on_page()
         try:
             pushes = await self.page.evaluate("() => window.__healProofPushes || []")
         except Exception as exc:

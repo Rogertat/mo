@@ -67,6 +67,9 @@ class CaptureResult:
 
 async def _read_datalayer_pushes(page) -> List[Dict[str, Any]]:
     try:
+        await page.evaluate(
+            "() => window.__healProofResyncLayers && window.__healProofResyncLayers()"
+        )
         pushes = await page.evaluate("() => window.__healProofPushes || []")
     except Exception:
         return []
