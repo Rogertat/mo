@@ -162,6 +162,40 @@ class TestDatabaseFunctions:
             mock_session.close.assert_called_once()
             mock_session.commit.assert_not_called()
     
+    @patch('database._invalidate_session_connection')
+    @patch('database.engine')
+    @patch('database.Session')
+    def test_get_db_idle_rollback_operational_error(
+        self, mock_session_class, mock_engine, mock_invalidate
+    ):
+        """Idle read-only teardown survives MySQL 2013 / lost connection on rollback."""
+        from sqlalchemy.exc import OperationalError
+
+        mock_session = Mock()
+        mock_session.is_active = True
+        mock_session.new = set()
+        mock_session.dirty = set()
+        mock_session.deleted = set()
+        mock_session.rollback.side_effect = OperationalError(
+            "Lost connection to MySQL server during query", None, None
+        )
+        mock_session_class.return_value = mock_session
+
+        from unittest.mock import patch as mock_patch
+        with mock_patch('database.Session', return_value=mock_session):
+            gen = get_db()
+            session = next(gen)
+            assert session == mock_session
+            try:
+                next(gen)
+            except StopIteration:
+                pass
+
+        mock_session.rollback.assert_called_once()
+        mock_invalidate.assert_called_once_with(mock_session)
+        mock_session.close.assert_called_once()
+        mock_session.commit.assert_not_called()
+
     @patch('database.engine')
     @patch('database.Session')
     def test_get_db_with_exception(self, mock_session_class, mock_engine):
