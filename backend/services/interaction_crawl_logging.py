@@ -11,7 +11,13 @@ CRAWL_LOG_PREFIX = "INTERACTION_CRAWL"
 _STAGE_SUBTYPE_KEYS: Dict[str, List[str]] = {
     "infrastructure_audit": ["page_load"],
     "discovery": [],
-    "hover_probe": ["hover"],
+    "hover_probe": [
+        "hover",
+        "hover_animation",
+        "hover_tooltip",
+        "hover_dropdown",
+        "hover_zoom",
+    ],
     "cta_tracking": [
         "button_click",
         "text_link",
@@ -19,15 +25,24 @@ _STAGE_SUBTYPE_KEYS: Dict[str, List[str]] = {
         "cta",
         "hero_banner",
         "popup",
+        "card_click",
     ],
     "form_tracking": ["form"],
-    "scroll_depth": ["scroll"],
+    "scroll_depth": [
+        "scroll",
+        "horizontal_scroll",
+        "infinite_scroll",
+        "sticky_scroll",
+        "scroll_reveal_animation",
+        "parallax_scroll",
+    ],
     "interaction_probes": [
         "click_phone",
         "click_whatsapp",
         "dropdown",
         "location",
         "click_to_top",
+        "image_click",
     ],
     "internal_search": ["search"],
 }
@@ -53,6 +68,9 @@ _COLLECTOR_METHOD_LABELS: Dict[str, str] = {
     "button": "button_collector",
     "form": "form_collector",
     "search": "search_collector",
+    "image_link": "image_link_collector",
+    "hover_subtype": "hover_subtype_collector",
+    "scroll_signal": "scroll_signal_collector",
 }
 
 

@@ -10,6 +10,7 @@ from services.audit_interaction_scope import (
     GATE_CLICK_TO_TOP_PROBE,
     GATE_DROPDOWN_PROBE,
     GATE_HOVER_PROBE,
+    GATE_IMAGE_CLICK_PROBE,
     GATE_LOCATION_PROBE,
     InteractionScopeRunner,
     gate_enabled,
@@ -17,6 +18,7 @@ from services.audit_interaction_scope import (
 from services.interaction_probes.click_to_top_probe import run_click_to_top_probe
 from services.interaction_probes.dropdown_probe import run_dropdown_probe
 from services.interaction_probes.hover_probe import run_hover_probe
+from services.interaction_probes.image_click_probe import run_image_click_probe
 from services.interaction_probes.location_probe import run_location_probe
 from services.interaction_probes.phone_whatsapp_probe import run_phone_whatsapp_probes
 from services.interaction_probes.probe_common import (
@@ -117,6 +119,9 @@ async def run_interaction_probes(
             run_location=gate_enabled(scope_runner, GATE_LOCATION_PROBE, audit_logger),
             run_click_to_top=gate_enabled(
                 scope_runner, GATE_CLICK_TO_TOP_PROBE, audit_logger
+            ),
+            run_image_click=gate_enabled(
+                scope_runner, GATE_IMAGE_CLICK_PROBE, audit_logger
             ),
         )
 
@@ -239,6 +244,21 @@ async def run_interaction_probes(
                     interaction_kind="location",
                 )
             )
+
+    if gate_enabled(scope_runner, GATE_IMAGE_CLICK_PROBE, audit_logger):
+        try:
+            scenarios.extend(
+                await run_image_click_probe(
+                    page,
+                    audit_logger=audit_logger,
+                    interaction_inventory=inventory,
+                    **probe_kwargs,
+                )
+            )
+        except Exception as exc:
+            logger.warning("Image click probe failed: %s", exc)
+            if audit_logger:
+                audit_logger.warning(f"Image click probe failed: {exc}")
 
     if gate_enabled(scope_runner, GATE_CLICK_TO_TOP_PROBE, audit_logger):
         try:
