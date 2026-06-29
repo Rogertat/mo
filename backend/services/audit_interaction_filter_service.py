@@ -12,6 +12,7 @@ from repositories.audit_interaction_filter_repository import (
     load_audit_interaction_filters,
     replace_audit_interaction_filters,
     seed_default_audit_interaction_filters,
+    sync_audit_interaction_filters_from_registry,
 )
 from services.audit_interaction_filter_mappings import AuditInteractionFilters
 
@@ -75,3 +76,11 @@ def bootstrap_audit_interaction_filters() -> int:
         inserted = seed_default_audit_interaction_filters(session)
         refresh_audit_interaction_filters(session)
         return inserted
+
+
+def sync_registry_audit_interaction_filters() -> dict:
+    """Upsert all registry JSON rows into the database and refresh cache."""
+    with DatabaseSessionManager() as session:
+        stats = sync_audit_interaction_filters_from_registry(session)
+        refresh_audit_interaction_filters(session)
+        return stats

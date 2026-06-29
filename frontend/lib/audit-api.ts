@@ -18,6 +18,7 @@ export interface AuditRequest {
   audit_type?: string  // "launch" (Adobe Launch) or "aep_websdk" (AEP Web SDK)
   interaction_scope?: string[]
   show_infrastructure_issues?: boolean
+  discovery_mode?: "off" | "inventory_only" | "prescriptive"
 }
 
 export interface AuditResponse {
@@ -160,6 +161,10 @@ export interface AnalyticsPresenceScenario {
   ui_details?: string
   interaction_filter_key?: string | null
   element_metadata?: Record<string, unknown>
+  gap_code?: string | null
+  expected_contract?: Record<string, unknown> | null
+  observed_contract?: Record<string, unknown> | null
+  prescriptive_mode?: boolean
 }
 
 export interface AuditSummary {

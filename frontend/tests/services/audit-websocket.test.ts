@@ -246,10 +246,17 @@ describe('AuditWebSocketService', () => {
       );
     });
 
-    test('should handle abnormal closure (code 1006)', () => {
+    test('should handle abnormal closure (code 1006)', async () => {
       const consoleWarnSpy = jest.spyOn(console, 'warn').mockImplementation();
       const onErrorCallback = jest.fn();
+      const onConnectionStatusChangeCallback = jest.fn();
       service.onError(onErrorCallback);
+      service.onConnectionStatusChange(onConnectionStatusChangeCallback);
+
+      (AuditApiService.getAuditStatus as jest.Mock).mockResolvedValue({
+        status: 'RUNNING',
+        progress_percentage: 50,
+      });
 
       service.connect('test-session');
       const closeEvent = {
@@ -260,8 +267,9 @@ describe('AuditWebSocketService', () => {
 
       mockWebSocket.onclose(closeEvent);
 
-      // Should log warning but not show error if polling is available
       expect(consoleWarnSpy).toHaveBeenCalled();
+      expect(onConnectionStatusChangeCallback).toHaveBeenCalledWith('polling');
+      expect(onErrorCallback).not.toHaveBeenCalled();
 
       consoleWarnSpy.mockRestore();
     });

@@ -952,6 +952,10 @@ class AnalyticsPresenceScenarioBase(BaseModel):
     category: Optional[str] = Field(default=None, max_length=128)
     ui_details: Optional[str] = Field(default=None)
     element_metadata: Optional[Dict[str, Any]] = Field(default=None)
+    gap_code: Optional[str] = Field(default=None, max_length=64)
+    expected_contract: Optional[Dict[str, Any]] = Field(default=None)
+    observed_contract: Optional[Dict[str, Any]] = Field(default=None)
+    prescriptive_mode: Optional[bool] = Field(default=None)
 
 class AnalyticsPresenceScenarioCreate(AnalyticsPresenceScenarioBase):
     audit_id: int = Field(..., description="Parent audit ID")
@@ -1052,6 +1056,10 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         True,
         description="When false, infrastructure/Page Load rows are hidden in results UI",
     )
+    discovery_mode: str = Field(
+        "off",
+        description="Interaction discovery mode: off | inventory_only | prescriptive",
+    )
 
 class AnalyticsPresenceAuditResponse(BaseModel):
     audit_session_id: str = Field(..., description="Unique audit session identifier")
@@ -1059,6 +1067,10 @@ class AnalyticsPresenceAuditResponse(BaseModel):
     message: str = Field(..., description="Status message")
     audit_id: Optional[int] = Field(None, description="Database audit ID if completed")
     task_id: Optional[str] = Field(None, description="Celery task ID for status polling")
+    supported_interaction_keys: Optional[List[str]] = Field(
+        None,
+        description="Interaction subtype keys supported for the requested audit platform",
+    )
 
 class AnalyticsPresenceAuditSummary(BaseModel):
     total_audits: int = Field(..., description="Total number of audits performed")

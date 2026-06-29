@@ -5,8 +5,7 @@ from __future__ import annotations
 import logging
 from typing import Any, Dict, List, Optional
 
-from services.interaction_probes.beacon_capture import count_tracking_during
-from services.interaction_probes.probe_common import build_probe_scenario
+from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
 from services.interaction_probes.probe_config import probe_config_for_project
 
 logger = logging.getLogger(__name__)
@@ -19,6 +18,9 @@ async def run_location_probe(
     *,
     audit_logger=None,
     project_config: Optional[Dict[str, Any]] = None,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
 ) -> List[Dict[str, Any]]:
     if page is None:
         return []
@@ -44,28 +46,28 @@ async def run_location_probe(
                 if not await control.is_visible():
                     continue
 
-                async def _click() -> None:
-                    await control.click(timeout=3000)
+                async def _click(target=control) -> None:
+                    await target.click(timeout=3000)
 
-                tracking_count = await count_tracking_during(page, _click)
-                evidence = [
-                    f"Control: {label}",
-                    f"Selector: {selector}",
-                    f"Analytics events after click: {tracking_count}",
-                ]
                 scenarios.append(
-                    build_probe_scenario(
-                        "location_interaction_tracking",
-                        "Location Interaction Tracking",
+                    await evaluate_probe_interaction(
+                        page,
+                        _click,
+                        scenario_id="location_interaction_tracking",
+                        scenario_title="Location Interaction Tracking",
+                        interaction_filter_key="location",
+                        element={"text": label, "control_label": label},
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        session=session,
                         interaction_kind="location",
                         control_label=label,
-                        evidence=evidence,
-                        tracking_count=tracking_count,
+                        evidence_lines=[f"Control: {label}", f"Selector: {selector}"],
+                        audit_logger=audit_logger,
+                        log_label=label,
                     )
                 )
                 tested += 1
-                if audit_logger:
-                    audit_logger.info(f"Location probe: {label} — tracking calls={tracking_count}")
             except Exception as exc:
                 logger.debug("Location probe failed for %s: %s", selector, exc)
                 continue

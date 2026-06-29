@@ -1,0 +1,99 @@
+"""Tests for GTM and AEP prescriptive comparator paths."""
+
+from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
+from services.tracking_blueprint_models import TrackingBlueprint
+from services.tracking_contract_comparator import (
+    GAP_MISSING_FIELD,
+    GAP_MISSING_TRACKING,
+    GAP_WRONG_EVENT,
+    build_observed_tracking,
+    compare,
+)
+from services.tracking_contract_generator import generate_contract_from_blueprint
+
+
+class _Row:
+    def __init__(self, data: dict):
+        for key, value in data.items():
+            setattr(self, key, value)
+
+
+def _blueprint_contract(platform: str, key: str):
+    from services.tracking_blueprint_defaults import default_tracking_blueprint_rows
+
+    rows = {
+        (row["platform"], row["interaction_filter_key"]): row
+        for row in default_tracking_blueprint_rows()
+    }
+    blueprint = TrackingBlueprint.from_row(_Row(rows[(platform, key)]))
+    return generate_contract_from_blueprint(
+        blueprint,
+        {"text": "Shop Now", "href": "https://example.com/shop"},
+    )
+
+
+def test_compare_gtm_missing_tracking():
+    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    result = compare(contract, build_observed_tracking())
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_MISSING_TRACKING
+
+
+def test_compare_gtm_pass_with_datalayer():
+    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    observed = build_observed_tracking(
+        datalayer_pushes=[
+            {"event": "cta_click", "link_text": "Shop Now", "link_url": "https://example.com/shop"},
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
+def test_compare_gtm_pass_with_ga4_collect():
+    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    ga4_url = "https://www.google-analytics.com/g/collect?en=cta_click&ep.link_text=Shop+Now"
+    observed = build_observed_tracking(beacons=[{"url": ga4_url, "post_data": ""}])
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+
+
+def test_compare_gtm_wrong_event():
+    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    observed = build_observed_tracking(
+        datalayer_pushes=[{"event": "page_view", "page_location": "https://example.com"}],
+    )
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_WRONG_EVENT
+
+
+def test_compare_gtm_missing_field():
+    contract = _blueprint_contract(PLATFORM_GTM, "cta")
+    observed = build_observed_tracking(
+        datalayer_pushes=[{"event": "cta_click", "link_url": "https://example.com"}],
+    )
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_MISSING_FIELD
+
+
+def test_compare_aep_link_click_pass():
+    contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "cta")
+    post_data = (
+        '{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks",'
+        '"web":{"webInteraction":{"name":"Shop Now","URL":"https://example.com/shop"}}}}]}'
+    )
+    observed = build_observed_tracking(
+        beacons=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": post_data}],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+
+
+def test_compare_aep_missing_tracking():
+    contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "click_phone")
+    result = compare(contract, build_observed_tracking())
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_MISSING_TRACKING

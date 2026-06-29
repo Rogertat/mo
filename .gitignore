@@ -21,7 +21,18 @@ __pycache__/
 
 # Log files
 backend/logs/
+logs/
 *.log
+*.har
+.coverage
+backend/output/
+backend/har_logs/
+*.exe
+
+# Scratch / one-off debug artifacts
+backend/scripts/_*
+backend/scripts/.last_audit_session.txt
+md-files/
 adobe_aep_intergration.log
 adobe_aep_intergration.jsonl
 adobe_aep_integration.log

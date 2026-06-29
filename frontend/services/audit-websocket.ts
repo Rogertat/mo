@@ -153,11 +153,10 @@ export class AuditWebSocketService {
         // Do not attempt to reconnect on auth failures
         return;
       } else if (event.code === 1006) {
-        // Abnormal closure (connection lost) - common when server is not running
-        // Don't show error if polling fallback is handling updates
-        if (!this.isPollingActive && this.auditSessionId) {
-          // Polling will handle it, just log
-          console.warn('WebSocket abnormal closure (code 1006) - polling fallback is active');
+        // Abnormal closure (connection lost) — expected during navigation; start polling.
+        if (this.auditSessionId && !this.isPollingActive) {
+          console.warn('WebSocket abnormal closure (code 1006) - starting polling fallback');
+          this.enablePollingFallback();
         } else if (!this.auditSessionId) {
           // No fallback available, show error
           this.listeners.onError?.({

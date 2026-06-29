@@ -26,6 +26,7 @@ import {
   FileBarChart,
   ChevronUp,
   ChevronDown,
+  ChevronRight,
   Settings,
   AlertTriangle,
   Search,
@@ -125,6 +126,7 @@ import {
   collectHealableIssueEntries,
   defaultAuditResultsRowFilters,
   filterAuditTableRows,
+  formatGapCodeLabel,
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
@@ -292,10 +294,10 @@ const isAuditRunFinished = (status: string | null | undefined): boolean => {
 // Issue categories mapping (7 categories)
 const issueCategories = [
   { name: "Tag Presence Audit", count: 0, icon: Code2, color: "bg-blue-100 text-blue-600" },
-  { name: "Library Validation", count: 0, icon: Settings, color: "bg-cyan-100 text-cyan-600" },
-  { name: "Interaction Tracking Audit", count: 0, icon: MousePointer, color: "bg-indigo-100 text-indigo-600" },
-  { name: "Form & Engagement Tracking Audit", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-700" },
-  { name: "Internal Search Audit", count: 0, icon: Search, color: "bg-violet-100 text-violet-700" },
+  { name: "Library Validation", count: 0, icon: Settings, color: "bg-blue-100 text-blue-600" },
+  { name: "Interaction Tracking Audit", count: 0, icon: MousePointer, color: "bg-purple-100 text-purple-600" },
+  { name: "Form & Engagement Tracking Audit", count: 0, icon: FormInput, color: "bg-pink-100 text-pink-600" },
+  { name: "Internal Search Audit", count: 0, icon: Search, color: "bg-blue-100 text-blue-600" },
   { name: "Error Detection", count: 0, icon: AlertCircle, color: "bg-red-100 text-red-600" },
   { name: "Tracking Stability Audit", count: 0, icon: AlertTriangle, color: "bg-orange-100 text-orange-600" },
   { name: "Tag Firing Behavior", count: 0, icon: Tag, color: "bg-green-100 text-green-600" },
@@ -420,12 +422,20 @@ type ScenarioIterationRow = {
   interaction_filter_key?: string | null
   category?: string
   element_metadata?: Record<string, unknown>
+  gap_code?: string | null
+  expected_contract?: Record<string, unknown> | null
+  observed_contract?: Record<string, unknown> | null
+  prescriptive_mode?: boolean
 }
 
 function scenarioToIterationRow(
   scenario: AnalyticsPresenceScenario,
   overrides: Partial<ScenarioIterationRow> = {}
 ): ScenarioIterationRow {
+  const meta =
+    scenario.element_metadata && typeof scenario.element_metadata === "object"
+      ? scenario.element_metadata
+      : {}
   return {
     scenario_id: scenario.scenario_id,
     scenario_title: scenario.scenario_title,
@@ -437,15 +447,38 @@ function scenarioToIterationRow(
     recommendation: scenario.recommendation,
     interaction_filter_key: scenario.interaction_filter_key ?? null,
     category: scenario.category,
-    element_metadata:
-      scenario.element_metadata && typeof scenario.element_metadata === "object"
-        ? scenario.element_metadata
-        : undefined,
+    element_metadata: meta,
+    gap_code: scenario.gap_code ?? (meta.gap_code as string | undefined) ?? null,
+    expected_contract:
+      scenario.expected_contract ??
+      (meta.expected_contract as Record<string, unknown> | undefined) ??
+      null,
+    observed_contract:
+      scenario.observed_contract ??
+      (meta.observed_contract as Record<string, unknown> | undefined) ??
+      null,
+    prescriptive_mode: Boolean(scenario.prescriptive_mode ?? meta.prescriptive_mode ?? false),
     ...overrides,
   }
 }
 
 type JohariFilter = "all" | "open" | "blind" | "hiddenUnknown" | "orphan"
+
+const AUDIT_TABLE_HEADER_CLASS =
+  "px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 whitespace-nowrap"
+const AUDIT_TABLE_CELL_CLASS = "px-4 py-3 align-top text-xs text-gray-700"
+
+function issueTypeBadgeClass(rawStatus: string): string {
+  const status = String(rawStatus || "").toUpperCase()
+  if (status === "PASS") return "border-emerald-200 bg-emerald-50 text-emerald-800"
+  if (status === "WARN") return "border-orange-200 bg-orange-50 text-orange-800"
+  if (status === "FAIL") return "border-red-200 bg-red-50 text-red-800"
+  if (status === "ORPHAN") return "border-violet-200 bg-violet-50 text-violet-800"
+  return "border-gray-200 bg-gray-50 text-gray-700"
+}
+
+const AUTO_HEAL_BUTTON_CLASS =
+  "h-7 border-green-600 px-3 text-xs font-medium text-green-600 hover:bg-green-50 hover:text-green-700 disabled:opacity-50"
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
   const status = String(rawStatus || "").toUpperCase()
@@ -503,9 +536,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     status?: string
     evidence?: string[]
     recommendation?: string
+    expected_contract?: Record<string, unknown> | null
+    gap_code?: string | null
+    prescriptive_mode?: boolean
+    element_metadata?: Record<string, unknown>
   }
   const [selectedIssuesByUrl, setSelectedIssuesByUrl] = useState<Record<string, Record<string, SelectedIssueRow>>>({})
   const [healConfirmOpen, setHealConfirmOpen] = useState(false)
+  const [healGoalsSource, setHealGoalsSource] = useState<{
+    fromBlueprint?: boolean
+    fromIndustry?: boolean
+  } | null>(null)
   const [pendingHeal, setPendingHeal] = useState<null | {
     categories: string[]
     issueTypes: string[]
@@ -680,11 +721,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const showInfrastructureIssues = React.useMemo(() => {
     const scope = auditData?.interaction_scope
     const scopeList = Array.isArray(scope) ? scope : undefined
+    const filterOptions = interactionFiltersReady ? getActiveFilterKeysSync() : []
     return resolveShowInfrastructureIssues(
       scopeList,
-      auditData?.show_infrastructure_issues !== false
+      auditData?.show_infrastructure_issues !== false,
+      filterOptions
     )
-  }, [auditData?.show_infrastructure_issues, auditData?.interaction_scope])
+  }, [
+    auditData?.show_infrastructure_issues,
+    auditData?.interaction_scope,
+    interactionFiltersReady,
+  ])
 
   const activeInteractionScope = React.useMemo(() => {
     const scopeFromAudit =
@@ -2575,7 +2622,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               deployAllGoals: options?.deployAllGoals === true,
             })
             validationGoalMetrics = resolvedGoals.metrics
-            if (resolvedGoals.industryAutoSelectable) {
+            setHealGoalsSource({
+              fromBlueprint: resolvedGoals.supplementedFromBlueprint,
+              fromIndustry: resolvedGoals.supplementedFromIndustry,
+            })
+            if (resolvedGoals.industryAutoSelectable || resolvedGoals.blueprintAutoSelectable) {
               goalsAutoSelectable = true
             }
           }
@@ -3830,6 +3881,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             setShowHealTechnicalFix(false)
             setHealDeployError(null)
             setAdobeHealValidation(null)
+            setHealGoalsSource(null)
           }
         }}
       >
@@ -3859,7 +3911,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                         : "We will auto-select the related goals and start GTM deploy for the selected issue."
                       : pendingHeal?.deployAllGoals
                         ? "We will deploy Adobe Launch rules and data elements mapped to your selected issues."
-                        : "We will auto-select related goals and deploy Adobe Launch configuration for the selected issue."}
+                        : healGoalsSource?.fromBlueprint
+                          ? "Define Goals are not saved yet. Auto Heal will create metrics from the audit tracking contracts (blueprint-generated), save them to the project, then deploy Adobe Launch rules."
+                          : healGoalsSource?.fromIndustry
+                            ? "We will auto-select industry KPI metrics for the selected issues, then deploy Adobe Launch configuration."
+                            : "We will auto-select related goals and deploy Adobe Launch configuration for the selected issue."}
                   </div>
                   {deployPlatform === "adobe_launch" && adobeHealValidation?.checks?.length ? (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
@@ -4230,114 +4286,165 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         </div>
       </div>
 
-      {/* Row 2: Issue List - Full Width with Lazy Loading */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Issue List</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
-          {healFlowError ? (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
-              <div className="flex items-start justify-between gap-3">
-                <span>{healFlowError}</span>
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 shrink-0 px-2 text-amber-900 hover:bg-amber-100"
-                  onClick={() => setHealFlowError(null)}
-                >
-                  Dismiss
-                </Button>
-              </div>
-            </div>
-          ) : null}
-          <div className="rounded-lg border border-gray-200 bg-white p-3 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-100 pb-3">
-              <div className="max-w-xl space-y-1">
-                <p className="text-xs text-gray-600">
-                  {deployConnectBannerText(deployConfigured, deployPlatform)}
-                </p>
-              </div>
+      {/* Row 2: Issue Summary */}
+      <div className="mb-4 space-y-4">
+        <div>
+          <h2 className="text-2xl font-bold text-gray-900">Issue Summary</h2>
+          <p className="mt-1 text-sm text-gray-600">
+            Overview of Issues by accuracy and impact.
+          </p>
+        </div>
+
+        {healFlowError ? (
+          <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+            <div className="flex items-start justify-between gap-3">
+              <span>{healFlowError}</span>
               <Button
                 type="button"
+                variant="ghost"
                 size="sm"
-                variant="outline"
-                className={
-                  deployConfigured && deployPlatform === "gtm"
-                    ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
-                    : deployConfigured
-                      ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
-                      : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
-                }
-                disabled={gtmDisconnecting}
-                title={
-                  deployConfigured
-                    ? deployPlatform === "gtm"
-                      ? "Remove saved GTM connection for this project"
-                      : `Update ${deployPlatformLabel(deployPlatform)} connection`
-                    : healConnectDisabledTitle
-                }
-                onClick={() => {
-                  if (deployConfigured && deployPlatform === "gtm") {
-                    setGtmDisconnectOpen(true)
-                    return
-                  }
-                  handleConnectDeploy()
-                }}
+                className="h-7 shrink-0 px-2 text-amber-900 hover:bg-amber-100"
+                onClick={() => setHealFlowError(null)}
               >
-                <Sparkles className="h-3.5 w-3.5" aria-hidden />
-                {deployConnectButtonLabel(
-                  deployConfigured,
-                  deployPlatform,
-                  gtmDisconnecting
-                )}
+                Dismiss
               </Button>
             </div>
-            <div className="grid gap-3 md:grid-cols-5">
+          </div>
+        ) : null}
+
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 pb-3">
+          <div className="max-w-xl space-y-1">
+            <p className="text-xs text-gray-600">
+              {deployConnectBannerText(deployConfigured, deployPlatform)}
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className={
+              deployConfigured && deployPlatform === "gtm"
+                ? "shrink-0 gap-1.5 border-red-200 text-red-700 hover:bg-red-50"
+                : deployConfigured
+                  ? "shrink-0 gap-1.5 border-gray-200 text-gray-700 hover:bg-gray-50"
+                  : "shrink-0 gap-1.5 border-indigo-200 text-indigo-700 hover:bg-indigo-50"
+            }
+            disabled={gtmDisconnecting}
+            title={
+              deployConfigured
+                ? deployPlatform === "gtm"
+                  ? "Remove saved GTM connection for this project"
+                  : `Update ${deployPlatformLabel(deployPlatform)} connection`
+                : healConnectDisabledTitle
+            }
+            onClick={() => {
+              if (deployConfigured && deployPlatform === "gtm") {
+                setGtmDisconnectOpen(true)
+                return
+              }
+              handleConnectDeploy()
+            }}
+          >
+            <Sparkles className="h-3.5 w-3.5" aria-hidden />
+            {deployConnectButtonLabel(
+              deployConfigured,
+              deployPlatform,
+              gtmDisconnecting
+            )}
+          </Button>
+        </div>
+
+        <div className="grid gap-3 md:grid-cols-5">
               {([
-                { key: "all", title: "Overview", icon: LayoutGrid, desc: "All results in one view—see what’s working and what needs fixing.", color: "bg-white border-gray-200", count: johariCounts.total },
-                { key: "open", title: "Accurate", icon: ThumbsUp, desc: "Tagged accurate?->yes\nIn digital analytics?->yes", color: "bg-green-50 border-green-200", count: johariCounts.open },
-                { key: "blind", title: "Mistracked", icon: AlertTriangle, desc: "Tagged accurate?->no\nIn digital analytics?->yes", color: "bg-amber-50 border-amber-200", count: johariCounts.blind },
-                { key: "hiddenUnknown", title: "Dark Data", icon: EyeOff, desc: "Tagged accurate?->no\nIn digital analytics?->no", color: "bg-slate-50 border-slate-200", count: johariCounts.hiddenUnknown },
-                { key: "orphan", title: "Unutilized", icon: AlertCircle, desc: "Tagged accurate?->yes\nIn digital analytics?->no", color: "bg-violet-50 border-violet-200", count: johariCounts.orphan },
+                {
+                  key: "all",
+                  title: "Overview",
+                  icon: LayoutGrid,
+                  iconBorder: "border-purple-400",
+                  iconColor: "text-purple-600",
+                  lines: ["All results in one view—see what's working and what needs fixing."],
+                  count: johariCounts.total,
+                },
+                {
+                  key: "open",
+                  title: "Accurate",
+                  icon: ThumbsUp,
+                  iconBorder: "border-green-500",
+                  iconColor: "text-green-600",
+                  lines: ["Tagged accurate? → yes", "In digital analytics? → yes"],
+                  count: johariCounts.open,
+                },
+                {
+                  key: "blind",
+                  title: "Mistracked",
+                  icon: AlertTriangle,
+                  iconBorder: "border-amber-400",
+                  iconColor: "text-amber-600",
+                  lines: ["Tagged accurate? → no", "In digital analytics? → yes"],
+                  count: johariCounts.blind,
+                },
+                {
+                  key: "hiddenUnknown",
+                  title: "Dark Data",
+                  icon: EyeOff,
+                  iconBorder: "border-slate-400",
+                  iconColor: "text-slate-600",
+                  lines: ["Tagged accurate? → no", "In digital analytics? → no"],
+                  count: johariCounts.hiddenUnknown,
+                },
+                {
+                  key: "orphan",
+                  title: "Unutilized",
+                  icon: AlertCircle,
+                  iconBorder: "border-violet-400",
+                  iconColor: "text-violet-600",
+                  lines: ["Tagged accurate? → yes", "In digital analytics? → no"],
+                  count: johariCounts.orphan,
+                },
               ] as const satisfies ReadonlyArray<{
                 key: JohariFilter
                 title: string
-                icon: any
-                desc: string
-                color: string
+                icon: typeof LayoutGrid
+                iconBorder: string
+                iconColor: string
+                lines: readonly string[]
                 count: number
               }>).map((q) => {
                 const Icon = q.icon
                 return (
-                <button
-                  key={q.key}
-                  type="button"
-                  onClick={() => setJohariFilter(q.key)}
-                  className={`text-left rounded-lg border p-4 transition-shadow hover:shadow-sm ${q.color} ${
-                    johariFilter === q.key ? "ring-2 ring-indigo-500/40" : ""
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-1.5 text-sm font-semibold leading-tight text-gray-900">
-                      <span>{q.title}</span>
-                      <Icon className="h-[1.15em] w-[1.15em] shrink-0 text-gray-700" aria-hidden />
+                  <button
+                    key={q.key}
+                    type="button"
+                    onClick={() => setJohariFilter(q.key)}
+                    className={`rounded-xl border border-gray-200 bg-white p-4 text-left shadow-sm transition-shadow hover:shadow-md ${
+                      johariFilter === q.key ? "ring-2 ring-primary/40" : ""
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div
+                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full border-2 bg-white ${q.iconBorder}`}
+                        aria-hidden
+                      >
+                        <Icon className={`h-4 w-4 ${q.iconColor}`} strokeWidth={2.25} />
+                      </div>
+                      <div className="text-2xl font-bold tabular-nums text-gray-900">{q.count}</div>
                     </div>
-                    <div className="text-lg font-bold text-gray-900">{q.count}</div>
-                  </div>
-                  <div className="mt-1 text-xs text-gray-600 whitespace-pre-line leading-snug">{q.desc}</div>
-                </button>
+                    <div className="mt-3 text-sm font-semibold text-gray-900">{q.title}</div>
+                    <div className="mt-1.5 space-y-0.5 text-xs leading-snug text-gray-600">
+                      {q.lines.map((line) => (
+                        <div key={line}>{line}</div>
+                      ))}
+                    </div>
+                  </button>
                 )
               })}
-            </div>
-          </div>
+        </div>
 
-          {diagnosisScopeBanner ? (
-            <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm text-blue-900">
-              Diagnosis scope: <span className="font-medium">{diagnosisScopeBanner}</span>
-            </div>
-          ) : null}
+        {diagnosisScopeBanner ? (
+          <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-2 text-sm text-blue-900">
+            Diagnosis scope: <span className="font-semibold text-blue-800">{diagnosisScopeBanner}</span>
+          </div>
+        ) : null}
 
           {urlGroups.length > 0 ? (
             <AuditResultsFiltersPanel
@@ -4466,9 +4573,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           )}
 
           {visibleUrlGroups.map((ug, uIdx) => (
-            <div key={ug.url + '-' + uIdx} className="rounded-lg border border-gray-200">
+            <div
+              key={ug.url + '-' + uIdx}
+              className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm"
+            >
               {/* URL header */}
-              <div className="flex items-center justify-between bg-gray-50 px-4 py-2">
+              <div className="flex items-center justify-between px-4 py-3">
                 <div className="flex items-center gap-2">
                   <button
                     type="button"
@@ -4479,9 +4589,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     title={expandedUrls.has(ug.url) ? "Collapse" : "Expand"}
                   >
                     {expandedUrls.has(ug.url) ? (
-                      <ChevronUp className="h-4 w-4 text-gray-600" />
-                    ) : (
                       <ChevronDown className="h-4 w-4 text-gray-600" />
+                    ) : (
+                      <ChevronRight className="h-4 w-4 text-gray-600" />
                     )}
                   </button>
               <a
@@ -4496,7 +4606,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     })()}
                     target="_blank" 
                     rel="noopener noreferrer"
-                    className="font-mono text-sm text-blue-600 hover:text-blue-800 hover:underline"
+                    className="text-sm font-medium text-emerald-700 hover:text-emerald-800 hover:underline"
                     title={ug.url}
                   >
                     {(() => {
@@ -4546,14 +4656,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     if (warnScenarios > 0) parts.push(`${warnScenarios} mistracked`)
                     if (orphanScenarios > 0) parts.push(`${orphanScenarios} unutilized`)
                   }
-                  return parts.join(" · ")
+                  return parts.join(" • ")
                 })()}
               </div>
               </div>
 
               {/* URL content */}
               {expandedUrls.has(ug.url) && (
-                <div id={`url-box-${uIdx}`} className="divide-y divide-gray-100">
+                <div id={`url-box-${uIdx}`} className="overflow-hidden rounded-b-xl border-t border-gray-100">
                   {(!ug.allCategories || ug.allCategories.length === 0) && (
                     <div className="px-4 py-3 text-sm text-gray-500">
                       No scenario rows found for this URL.
@@ -4562,28 +4672,26 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
                   {/* Table structure for scenarios (Page Results sheet) */}
                   {ug.allCategories && ug.allCategories.length > 0 && (
-                    <div className="overflow-x-auto">
-                      <table className="w-full min-w-[1280px] border-collapse">
+                    <div className="overflow-x-auto overflow-hidden">
+                      <table className="w-full min-w-[1280px] border-collapse bg-white">
                         <thead>
-                          <tr className="border-b border-gray-200 bg-gray-50">
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Interaction Type</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Error</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Metadata</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 whitespace-nowrap">Issue Type</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[160px]">Detail</th>
-                            {/* <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Impact</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[140px]">Recommendation</th> */}
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[180px]">Technical Fix</th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 w-[52px]">Select</th>
+                          <tr className="border-b border-gray-200 bg-white">
+                            <th className={AUDIT_TABLE_HEADER_CLASS}>Interaction Type</th>
+                            <th className={AUDIT_TABLE_HEADER_CLASS}>Error</th>
+                            <th className={`${AUDIT_TABLE_HEADER_CLASS} w-[130px] max-w-[130px]`}>Metadata</th>
+                            <th className={AUDIT_TABLE_HEADER_CLASS}>Issue Type</th>
+                            <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[200px]`}>Detail</th>
+                            <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[200px]`}>Technical Fix</th>
+                            <th className={`${AUDIT_TABLE_HEADER_CLASS} w-[72px]`}>Select</th>
                             <th
-                              className={`px-2 py-2 text-left text-xs font-semibold min-w-[180px] ${
-                                deployConfigured ? "text-gray-600" : "text-gray-400"
+                              className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[140px] ${
+                                deployConfigured ? "" : "text-gray-400"
                               }`}
                               title={!deployConfigured ? healConnectDisabledTitle : undefined}
                             >
                               Auto Heal
                             </th>
-                            <th className="px-2 py-2 text-left text-xs font-semibold text-gray-600 min-w-[150px]">
+                            <th className={`${AUDIT_TABLE_HEADER_CLASS} min-w-[120px]`}>
                               Heal Status
                             </th>
                           </tr>
@@ -4651,25 +4759,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     row.iterationIndex ?? rIdx
                                   )
                               )
-                              const statusClass =
-                                status === 'ORPHAN'
-                                  ? 'text-violet-600'
-                                  : status === 'FAIL'
-                                  ? 'text-red-600'
-                                  : status === 'WARN'
-                                    ? 'text-yellow-600'
-                                    : status === 'PASS'
-                                      ? 'text-green-600'
-                                      : 'text-gray-600'
                               const severity = getDarkSeverityForCategory(row.category, row.status)
-                              const severityClass =
-                                severity === "High"
-                                  ? "text-red-600"
-                                  : severity === "Medium"
-                                    ? "text-yellow-600"
-                                    : severity === "Low"
-                                      ? "text-blue-600"
-                                      : "text-gray-400"
                               const showHealNow = status === "FAIL" || status === "WARN"
                               const showSelectCheckbox = showHealNow
                               const issueTypeLabel = scenarioStatusDisplayLabel(row.status)
@@ -4685,6 +4775,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   recommendation: row.recommendation,
                                   source_url: ug.url,
                                   interaction_filter_key: row.interactionFilterKey ?? undefined,
+                                  expected_contract: row.expected_contract ?? undefined,
+                                  prescriptive_mode: row.prescriptive_mode,
+                                  element_metadata: row.gap_code
+                                    ? {
+                                        gap_code: row.gap_code,
+                                        ...(row.expected_contract
+                                          ? { expected_contract: row.expected_contract }
+                                          : {}),
+                                      }
+                                    : undefined,
                                 },
                                 ug.url,
                                 goalMetrics,
@@ -4694,18 +4794,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                               return (
                                 <tr
                                   key={`${row.category}-${row.scenario_id || rIdx}-${rIdx}`}
-                                  className="border-b border-gray-100 hover:bg-gray-50"
+                                  className="border-b border-gray-100 bg-white"
                                 >
-                                  <td className="px-2 py-3 align-top">
-                                    <div className="text-[0.65rem] font-medium text-gray-800 whitespace-nowrap">
+                                  <td className={AUDIT_TABLE_CELL_CLASS}>
+                                    <div className="font-medium text-gray-800 whitespace-nowrap">
                                       {row.interactionType}
                                     </div>
                                   </td>
-                                  <td className="px-2 py-3 align-top">
+                                  <td className={AUDIT_TABLE_CELL_CLASS}>
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.65rem] font-semibold text-gray-900 cursor-help break-words max-w-[100px]">
+                                          <div className="font-medium text-gray-900 cursor-help break-words">
                                             {row.interaction}
                                           </div>
                                         </TooltipTrigger>
@@ -4717,17 +4817,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-2 py-3 align-top">
+                                  <td className={`${AUDIT_TABLE_CELL_CLASS} w-[130px] max-w-[130px]`}>
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
                                           <div
-                                            className={`text-[0.65rem] text-gray-700 line-clamp-3 cursor-help break-words ${
+                                            className={`line-clamp-3 cursor-help break-words ${
                                               /^(not applicable|-)$/i.test(
                                                 String(row.metadata || "").trim()
                                               )
-                                                ? "text-center"
-                                                : ""
+                                                ? "text-center text-gray-500"
+                                                : "text-gray-700"
                                             }`}
                                           >
                                             {row.metadata}
@@ -4739,16 +4839,29 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-2 py-3 align-top">
-                                    <span className={`${statusClass} text-[0.65rem] font-semibold whitespace-nowrap`}>
-                                      {row.issueTypeLabel}
-                                    </span>
+                                  <td className={AUDIT_TABLE_CELL_CLASS}>
+                                    <div className="flex flex-col gap-1">
+                                      <span
+                                        className={`inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${issueTypeBadgeClass(status)}`}
+                                      >
+                                        {row.issueTypeLabel}
+                                      </span>
+                                      {row.gap_code ? (
+                                        <Badge
+                                          variant="outline"
+                                          className="w-fit text-[0.6rem] font-medium text-red-700 border-red-200 bg-red-50"
+                                          title={`Prescriptive gap: ${row.gap_code}`}
+                                        >
+                                          {formatGapCodeLabel(row.gap_code)}
+                                        </Badge>
+                                      ) : null}
+                                    </div>
                                   </td>
-                                  <td className="px-4 py-3 align-top">
+                                  <td className={AUDIT_TABLE_CELL_CLASS}>
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <div className="text-[0.7rem] text-gray-700 line-clamp-3 cursor-help whitespace-pre-line break-words">
+                                          <div className="line-clamp-4 cursor-help whitespace-pre-line break-words text-gray-700">
                                             {row.details || '—'}
                                           </div>
                                         </TooltipTrigger>
@@ -4786,36 +4899,36 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td> */}
-                                  <td className="px-2 py-3 align-top">
+                                  <td className={AUDIT_TABLE_CELL_CLASS}>
                                     <TooltipProvider>
                                       <Tooltip>
                                         <TooltipTrigger asChild>
-                                          <pre
-                                            className={`text-[0.6rem] leading-snug line-clamp-4 cursor-help whitespace-pre-wrap break-all font-mono ${
+                                          <div
+                                            className={`line-clamp-4 cursor-help whitespace-pre-wrap break-words ${
                                               enriched.technicalFixAvailable
-                                                ? "text-emerald-800"
-                                                : "text-gray-500 italic"
+                                                ? "text-gray-700"
+                                                : "text-gray-400"
                                             }`}
                                           >
                                             {enriched.technicalFixAvailable ? enriched.technicalFix : "—"}
-                                          </pre>
+                                          </div>
                                         </TooltipTrigger>
                                         <TooltipContent
                                           side="top"
                                           className="max-w-2xl p-3 text-xs bg-gray-900 text-white z-50"
                                         >
-                                          <pre className="whitespace-pre-wrap font-mono text-emerald-200">
+                                          <p className="whitespace-pre-wrap">
                                             {enriched.technicalFixAvailable ? enriched.technicalFix : "—"}
-                                          </pre>
+                                          </p>
                                         </TooltipContent>
                                       </Tooltip>
                                     </TooltipProvider>
                                   </td>
-                                  <td className="px-2 py-3 align-top">
+                                  <td className={AUDIT_TABLE_CELL_CLASS}>
                                     {showSelectCheckbox ? (
                                       <input
                                         type="checkbox"
-                                        className="h-4 w-4 disabled:cursor-not-allowed disabled:opacity-50"
+                                        className="h-4 w-4 rounded border-gray-300 text-green-600 focus:ring-green-500 disabled:cursor-not-allowed disabled:opacity-50"
                                         aria-label="Select issue"
                                         disabled={!deployConfigured}
                                         title={!deployConfigured ? healConnectDisabledTitle : undefined}
@@ -4840,6 +4953,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 status: row.status,
                                                 evidence: row.evidence,
                                                 recommendation: row.recommendation,
+                                                expected_contract: row.expected_contract ?? null,
+                                                gap_code: row.gap_code ?? null,
+                                                prescriptive_mode: row.prescriptive_mode,
                                               }
                                             }
                                             return { ...prev, [url]: perUrl }
@@ -4847,10 +4963,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         }}
                                       />
                                     ) : (
-                                      <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
+                                      <span className="block text-center text-gray-400">—</span>
                                     )}
                                   </td>
-                                  <td className="px-4 py-3 align-top">
+                                  <td className={AUDIT_TABLE_CELL_CLASS}>
                                     {showHealNow ? (
                                       (() => {
                                         const healStorageKey = healRecordStorageKey(
@@ -4973,8 +5089,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                             type="button"
                                             size="sm"
                                             variant="outline"
-                                            className={`h-6 text-[0.6rem] px-2 py-0 leading-none whitespace-nowrap disabled:opacity-50 ${
-                                              !deployConfigured ? "opacity-50 cursor-not-allowed" : ""
+                                            className={`${AUTO_HEAL_BUTTON_CLASS} whitespace-nowrap ${
+                                              !deployConfigured ? "cursor-not-allowed" : ""
                                             }`}
                                             disabled={
                                               deployConfigured && !effectiveProjectId
@@ -5022,10 +5138,10 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         )
                                       })()
                                     ) : (
-                                      <span className="block w-full text-center text-[0.7rem] text-gray-400 whitespace-nowrap">-</span>
+                                      <span className="block text-center text-gray-400">—</span>
                                     )}
                                   </td>
-                                  <td className="px-2 py-3 align-top">
+                                  <td className={AUDIT_TABLE_CELL_CLASS}>
                                     <AuditHealStatusCell
                                       events={healRecords[healRecordStorageKey(ug.url, rowKey)]?.history || []}
                                     />
@@ -5119,51 +5235,46 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               </div>
             </div>
           )}
-        </CardContent>
-      </Card>
+      </div>
 
       {/* Row 3: Analytical Issues by Category (full width) */}
-      <Card className="mb-4">
-        <CardContent className="p-2.5">
-          <div className="flex items-center justify-between mb-1">
-            <h2 className="text-sm font-bold text-gray-900">Analytical Issues by Category</h2>
-          </div>
-          <p className="mb-2 text-xs text-gray-600">Each card shows the number of issues found in that category.</p>
-          <div className="grid gap-2 md:grid-cols-3 auto-rows-auto items-stretch">
-            {dynamicIssueCategories.map((category) => {
-              const Icon = category.icon
-              return (
-                <Card
-                  key={category.name}
-                  className="cursor-pointer transition-shadow hover:shadow-md h-full min-h-[48px] max-h-[48px]"
-                >
-                  <CardContent className="px-2.5 py-1.5 h-full flex items-center">
-                    <div className="flex flex-row items-center gap-2 w-full">
-                      <div className={`flex h-6 w-6 items-center justify-center rounded-lg flex-shrink-0 ${category.color}`}>
-                        <Icon className="h-3.5 w-3.5" />
-                      </div>
-                      <div className="flex flex-col justify-center min-w-0 flex-1">
-                        <p className="text-[11px] font-medium text-gray-700 line-clamp-2 leading-tight">
-                          {category.name}
-                        </p>
-                        <div
-                          className="mt-0.5 flex items-baseline gap-1"
-                          title={`${category.count} ${category.count === 1 ? 'issue' : 'issues'} in ${category.name}`}
-                        >
-                          <span className="text-xs font-semibold text-gray-900">{category.count}</span>
-                          <span className="text-[9px] text-gray-600">
-                            {category.count === 1 ? 'issue' : 'issues'}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-                  </CardContent>
-                </Card>
-              )
-            })}
-          </div>
-        </CardContent>
-      </Card>
+      <div className="mb-4 rounded-xl border border-gray-200 bg-[#f8f9fa] p-5 shadow-sm">
+        <h2 className="text-lg font-bold text-gray-900">Analytical Issues by Category</h2>
+        <p className="mt-1 mb-4 text-sm text-gray-600">
+          Each card shows the number of issues found in that category.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          {dynamicIssueCategories.map((category) => {
+            const Icon = category.icon
+            return (
+              <div
+                key={category.name}
+                className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm transition-shadow hover:shadow-md"
+              >
+                <div className="flex items-center gap-3">
+                  <div
+                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-lg ${category.color}`}
+                    aria-hidden
+                  >
+                    <Icon className="h-5 w-5" strokeWidth={2} />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-semibold leading-snug text-gray-900">
+                      {category.name}
+                    </p>
+                    <p
+                      className="mt-1 text-xs text-gray-500"
+                      title={`${category.count} ${category.count === 1 ? "issue" : "issues"} in ${category.name}`}
+                    >
+                      {category.count} {category.count === 1 ? "issue" : "issues"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )
+          })}
+        </div>
+      </div>
 
     </div>
     </AuditHealHistoryProvider>

@@ -1,53 +1,12 @@
-import logging
+"""Backward-compatible entry point for running migrations in backend/migrations/."""
 
-logger = logging.getLogger(__name__)
+from __future__ import annotations
 
-"""
-Script to run database migrations
-"""
-import os
+import runpy
 import sys
-import importlib.util
+from pathlib import Path
 
-def run_migration(migration_file):
-    """Run a specific migration file"""
-    try:
-        # Get the absolute path to the migration file
-        migration_path = os.path.join(os.path.dirname(__file__), 'migrations', migration_file)
-        
-        if not os.path.exists(migration_path):
-            logger.info(f"Migration file {migration_path} not found")
-            return False
-        
-        # Load the migration module
-        spec = importlib.util.spec_from_file_location("migration_module", migration_path)
-        migration_module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(migration_module)
-        
-        # Run the migration
-        if hasattr(migration_module, 'run_migration'):
-            logger.info(f"Running migration: {migration_file}")
-            migration_module.run_migration()
-            logger.info(f"Migration {migration_file} completed")
-            return True
-        else:
-            logger.info(f"Migration file {migration_file} does not have a run_migration function")
-            return False
-    except Exception as e:
-        logger.info(f"Error running migration {migration_file}: {str(e)}")
-        return False
+_MIGRATION_RUNNER = Path(__file__).resolve().parent / "migrations" / "run_migration.py"
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        logger.info("Usage: python run_migration.py <migration_file>")
-        sys.exit(1)
-    
-    migration_file = sys.argv[1]
-    success = run_migration(migration_file)
-    
-    if success:
-        logger.info("Migration completed successfully")
-        sys.exit(0)
-    else:
-        logger.info("Migration failed")
-        sys.exit(1) 
+    runpy.run_path(str(_MIGRATION_RUNNER), run_name="__main__")

@@ -10,6 +10,7 @@ import {
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
 import { getFilterKeyLabelSync, resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
+import { contractToTechnicalFix, readExpectedContract, buildFallbackDataLayerFromFilterKey } from "@/lib/tracking-contract"
 
 export type GoalMetricSpec = {
   goalName: string
@@ -38,6 +39,10 @@ export type AuditRowContext = {
   source_url?: string
   interaction_filter_key?: string | null
   element_metadata?: Record<string, unknown> | null
+  expected_contract?: Record<string, unknown> | null
+  observed_contract?: Record<string, unknown> | null
+  prescriptive_mode?: boolean
+  gap_code?: string | null
 }
 
 export type EnrichedAuditRow = {
@@ -71,6 +76,22 @@ const AUDIT_DETAIL_UI_BY_SCENARIO: Record<string, string> = {
     "On this page load, more than one call is occurring for the same event.",
 }
 
+/** When ui_details echoes legacy engine text, prefer plain-language mapped copy. */
+function shouldPreferMappedDetailOverUi(scenarioId: string, ui: string): boolean {
+  const id = String(scenarioId || "").trim().toLowerCase()
+  if (!ui) return true
+  if (id === "ga4_events_without_parameters") {
+    return /custom event parameter|ep\.\*/i.test(ui)
+  }
+  if (id === "ga4_multiple_properties") {
+    return /measurement ID/i.test(ui)
+  }
+  if (id === "ga4_duplicate_events") {
+    return /more than once|duplicate/i.test(ui)
+  }
+  return false
+}
+
 /** Detail text shown in the audit results table (prefers ui_details, then scenario copy). */
 export function getAuditDetailDisplay(
   scenarioId?: string,
@@ -79,10 +100,13 @@ export function getAuditDetailDisplay(
 ): string {
   const id = String(scenarioId || "").trim().toLowerCase()
   const mapped = AUDIT_DETAIL_UI_BY_SCENARIO[id]
-  if (mapped) return mapped
-
   const ui = String(uiDetails || "").trim()
+
+  if (mapped && shouldPreferMappedDetailOverUi(id, ui)) {
+    return mapped
+  }
   if (ui) return ui
+  if (mapped) return mapped
 
   const det = String(details || "").trim()
   if (!det) return "—"
@@ -492,12 +516,23 @@ function buildPropertiesFromMetric(
   return properties
 }
 
-function detectFallbackFormEventName(scenarioId: string | undefined, isGtm: boolean): string {
-  const id = String(scenarioId || "").toLowerCase()
-  if (id.includes("submit")) {
-    return isGtm ? "form_submit" : "formSubmit"
+function interactionTypeToFallbackFilterKey(interactionType: string): string | null {
+  switch (interactionType) {
+    case "Click":
+      return "cta"
+    case "Form":
+      return "form"
+    case "Scroll":
+      return "scroll"
+    case "Search":
+      return "search"
+    case "Hover":
+      return "hover"
+    case "Page Load":
+      return "page_load"
+    default:
+      return null
   }
-  return isGtm ? "form_start" : "formStart"
 }
 
 function buildDefaultTechnicalFixDataLayerObject(
@@ -510,122 +545,59 @@ function buildDefaultTechnicalFixDataLayerObject(
     pageUrl?: string
   }
 ): Record<string, unknown> {
-  const label = options.label
-  const href = options.href
+  if (interactionType === "Video") {
+    return {
+      event: isGtm ? "video_start" : "videoStart",
+      video: {
+        title: "<Video Title>",
+        percent: "<Video Percent>",
+      },
+    }
+  }
 
-  switch (interactionType) {
-    case "Click":
-      if (isGtm) {
-        return {
-          event: "cta_click",
-          link_text: label,
-          link_url: href,
-        }
-      }
-      return {
-        event: "internalcampaignClick",
-        internalCampaign: {
-          category: "<Internal Campaign Category>",
-          title: label,
-          ctatext: label,
-          slot: "<Internal Campaign Slot>",
-        },
-      }
-    case "Form": {
-      const formEvent = detectFallbackFormEventName(options.scenarioId, isGtm)
-      if (isGtm) {
-        return {
-          event: formEvent,
-          form_id: "<Form Name>",
-          form_name: "<Form Name>",
-        }
-      }
-      return {
-        event: formEvent,
-        form: {
-          name: "<Form Name>",
-          category: "<Form Category>",
-        },
-      }
-    }
-    case "Scroll":
-      return {
-        event: "scrollDepth",
-        scroll: {
-          percent: "<Scroll Percent>",
-        },
-      }
-    case "Search":
-      if (isGtm) {
-        return {
-          event: "search",
-          search_term: "<Search Keyword>",
-        }
-      }
-      return {
-        event: "search",
-        search: {
-          keyword: "<Search Keyword>",
-        },
-      }
-    case "Video":
-      return {
-        event: isGtm ? "video_start" : "videoStart",
-        video: {
-          title: "<Video Title>",
-          percent: "<Video Percent>",
-        },
-      }
-    case "Hover":
-      if (isGtm) {
-        return {
-          event: "hover",
-          link_text: label,
-          link_url: href,
-        }
-      }
-      return {
-        event: "hover",
-        internalCampaign: {
-          title: label,
-          ctatext: label,
-        },
-      }
-    default: {
-      const sid = String(options.scenarioId || "").toLowerCase()
-      const isErrorPage =
-        sid.includes("404") || sid.includes("page404") || sid.includes("soft_404")
-      if (isGtm) {
-        if (isErrorPage) {
-          return {
-            event: "page_view",
-            page_location: options.pageUrl || "<Error Page URL>",
-            page_type: "error",
-          }
-        }
-        return {
-          event: "page_view",
-          page_location: options.pageUrl || "<Page URL>",
-          page_title: "<Page Title>",
-        }
-      }
-      if (isErrorPage) {
-        return {
-          event: "pageLoad",
-          page: {
-            pageName: "<Error Page Name>",
-            pageType: "errorPage",
-          },
-        }
-      }
-      return {
-        event: "pageLoad",
-        page: {
-          pageName: "<Page Name>",
-          pageType: "<Page Type>",
-        },
-      }
-    }
+  const filterKey = interactionTypeToFallbackFilterKey(interactionType)
+  if (filterKey) {
+    const fromKey = buildFallbackDataLayerFromFilterKey(filterKey, isGtm, options)
+    if (fromKey) return fromKey
+  }
+
+  const pageLoad = buildFallbackDataLayerFromFilterKey("page_load", isGtm, options)
+  return pageLoad || { event: isGtm ? "page_view" : "pageLoad" }
+}
+
+function buildFilterKeyFallbackTechnicalFix(
+  filterKey: string,
+  options: {
+    isGtm: boolean
+    interactionLabel: string
+    scenarioId?: string
+    pageUrl?: string
+    details?: string
+    recommendation?: string
+    evidence?: string[]
+  }
+): { snippet: string; available: boolean } | null {
+  const pushFn = options.isGtm ? "dataLayer.push" : "adobeDataLayer.push"
+  const href =
+    parseHrefFromText(
+      options.details || "",
+      options.recommendation || "",
+      ...(options.evidence || [])
+    ) || "<Click URL>"
+  const label =
+    options.interactionLabel !== "—" ? options.interactionLabel : "<Interaction Label>"
+  const dataLayerObj = buildFallbackDataLayerFromFilterKey(filterKey, options.isGtm, {
+    label,
+    href,
+    scenarioId: options.scenarioId,
+    pageUrl: options.pageUrl,
+  })
+  if (!dataLayerObj) return null
+  const jsonString = JSON.stringify(dataLayerObj, null, 2)
+  const code = `${pushFn}(${jsonString});`
+  return {
+    snippet: formatTechnicalFixWithDeploymentGuidance(code, options.isGtm),
+    available: true,
   }
 }
 
@@ -816,23 +788,46 @@ export function enrichAuditRow(
   let technicalFix = ""
   let technicalFixAvailable = false
   if (shouldShowTechnicalFix(row.status)) {
-    const metric =
-      findMatchingGoalMetricForHeal(goalMetrics, row) ??
-      findGoalMetricByInteractionType(goalMetrics, derivedInteractionType)
-    const built = buildTechnicalFixSnippet(metric, {
-      isGtm,
-      interactionType: derivedInteractionType,
-      scenarioId: row.scenario_id,
-      scenarioTitle: row.scenario_title,
-      category: row.category,
-      interactionLabel: interaction,
-      pageUrl,
-      details: row.details,
-      recommendation: row.recommendation,
-      evidence: row.evidence,
-    })
-    technicalFix = built.snippet
-    technicalFixAvailable = built.available
+    const expectedContract = readExpectedContract(row)
+    if (expectedContract) {
+      technicalFix = contractToTechnicalFix(expectedContract, isGtm)
+      technicalFixAvailable = true
+    } else {
+      const metric =
+        findMatchingGoalMetricForHeal(goalMetrics, row) ??
+        findGoalMetricByInteractionType(goalMetrics, derivedInteractionType)
+      const fixOptions = {
+        isGtm,
+        interactionType: derivedInteractionType,
+        scenarioId: row.scenario_id,
+        scenarioTitle: row.scenario_title,
+        category: row.category,
+        interactionLabel: interaction,
+        pageUrl,
+        details: row.details,
+        recommendation: row.recommendation,
+        evidence: row.evidence,
+      }
+      if (metric) {
+        const built = buildTechnicalFixSnippet(metric, fixOptions)
+        technicalFix = built.snippet
+        technicalFixAvailable = built.available
+      } else if (resolvedKey) {
+        const fromFilterKey = buildFilterKeyFallbackTechnicalFix(resolvedKey, fixOptions)
+        if (fromFilterKey) {
+          technicalFix = fromFilterKey.snippet
+          technicalFixAvailable = fromFilterKey.available
+        } else {
+          const built = buildFallbackTechnicalFixSnippet(fixOptions)
+          technicalFix = built.snippet
+          technicalFixAvailable = built.available
+        }
+      } else {
+        const built = buildFallbackTechnicalFixSnippet(fixOptions)
+        technicalFix = built.snippet
+        technicalFixAvailable = built.available
+      }
+    }
   }
 
   return {

@@ -243,14 +243,14 @@ export function collectAllowedHealMetricIds(
   const allowed = new Set<number>()
   if (deployAllGoals) {
     for (const metric of metrics) {
-      if (metric.metricId > 0) allowed.add(metric.metricId)
+      if (metric.metricId !== 0) allowed.add(metric.metricId)
     }
     return allowed
   }
 
   for (const row of healRows) {
     const matched = findMatchingGoalMetricForHeal(metrics, row)
-    if (matched?.metricId) allowed.add(matched.metricId)
+    if (matched && matched.metricId !== 0) allowed.add(matched.metricId)
   }
   return allowed
 }

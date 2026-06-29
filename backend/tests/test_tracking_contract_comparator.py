@@ -1,0 +1,127 @@
+"""Tests for prescriptive tracking contract comparator."""
+
+from services.tracking_blueprint_defaults import PLATFORM_ADOBE_LAUNCH, default_tracking_blueprint_rows
+from services.tracking_blueprint_models import TrackingBlueprint
+from services.tracking_contract_comparator import (
+    GAP_MISSING_FIELD,
+    GAP_MISSING_TRACKING,
+    GAP_WRONG_BEACON_TYPE,
+    GAP_WRONG_EVENT,
+    build_observed_tracking,
+    compare,
+)
+from services.tracking_contract_generator import generate_contract_from_blueprint
+
+
+class _Row:
+    def __init__(self, data: dict):
+        for key, value in data.items():
+            setattr(self, key, value)
+
+
+def _phone_contract() -> "TrackingContract":
+    rows = {
+        row["interaction_filter_key"]: row
+        for row in default_tracking_blueprint_rows()
+        if row["platform"] == PLATFORM_ADOBE_LAUNCH
+    }
+    blueprint = TrackingBlueprint.from_row(_Row(rows["click_phone"]))
+    return generate_contract_from_blueprint(
+        blueprint,
+        {"text": "Call Us", "href": "tel:+18005551212"},
+    )
+
+
+def test_compare_no_tracking_fails_missing_tracking():
+    contract = _phone_contract()
+    observed = build_observed_tracking()
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_MISSING_TRACKING
+    assert result.matched is False
+
+
+def test_compare_page_beacon_fails_wrong_beacon_type():
+    contract = _phone_contract()
+    page_url = "https://metrics.example.com/b/ss/rsid/1?pageName=Home&events=event1"
+    observed = build_observed_tracking(beacons=[page_url])
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_WRONG_BEACON_TYPE
+
+
+def test_compare_wrong_dl_event_fails():
+    contract = _phone_contract()
+    link_url = (
+        "https://metrics.example.com/b/ss/rsid/1?"
+        "pe=lnk_o&pev2=Call+Us&events=event10"
+    )
+    observed = build_observed_tracking(
+        beacons=[link_url],
+        datalayer_pushes=[{"event": "pageLoad", "page": {"name": "Home"}}],
+    )
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_WRONG_EVENT
+
+
+def test_compare_missing_required_field_fails():
+    contract = _phone_contract()
+    link_url = (
+        "https://metrics.example.com/b/ss/rsid/1?"
+        "pe=lnk_o&pev2=Call+Us&events=event10"
+    )
+    observed = build_observed_tracking(
+        beacons=[link_url],
+        datalayer_pushes=[
+            {
+                "event": "internalcampaignClick",
+                "internalCampaign": {"category": "Phone Click"},
+            }
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_MISSING_FIELD
+
+
+def test_compare_correct_link_beacon_and_dl_passes():
+    contract = _phone_contract()
+    link_url = (
+        "https://metrics.example.com/b/ss/rsid/1?"
+        "pe=lnk_o&pev2=Call+Us&events=event10"
+    )
+    observed = build_observed_tracking(
+        beacons=[link_url],
+        datalayer_pushes=[
+            {
+                "event": "internalcampaignClick",
+                "internalCampaign": {
+                    "ctatext": "Call Us",
+                    "category": "Phone Click",
+                },
+            }
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+    assert result.matched is True
+
+
+def test_compare_dl_only_without_beacon_fails():
+    contract = _phone_contract()
+    observed = build_observed_tracking(
+        datalayer_pushes=[
+            {
+                "event": "internalcampaignClick",
+                "internalCampaign": {
+                    "ctatext": "Call Us",
+                    "category": "Phone Click",
+                },
+            }
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+    assert result.gap_code == GAP_MISSING_TRACKING

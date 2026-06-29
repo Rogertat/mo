@@ -1145,6 +1145,7 @@ async def run_scroll_depth_analysis(
             event = {
                 'type': ADOBE_ANALYTICS_TYPE,
                 'url': req_url,
+                'post_data': pd or "",
                 'aa_pev2': pev2,
                 'is_aa_scroll_beacon': _aa_pev2_indicates_scroll(pev2),
             }
@@ -1158,6 +1159,7 @@ async def run_scroll_depth_analysis(
             event = {
                 'type': WEBSDK_TYPE,
                 'url': req_url,
+                'post_data': pd or "",
                 'scroll_percent': scroll_meta.get("scroll_percent"),
                 'scroll_bucket': scroll_meta.get("scroll_bucket"),
                 'scroll_found_at': scroll_meta.get("scroll_found_at"),
@@ -1173,6 +1175,7 @@ async def run_scroll_depth_analysis(
             event = {
                 'type': GA4_TYPE,
                 'url': req_url,
+                'post_data': pd or "",
                 'event_name': ga4.get('event_name'),
                 'tracking_id': ga4.get('tracking_id'),
                 'category': ga4.get('category'),
@@ -1227,8 +1230,18 @@ async def run_scroll_depth_analysis(
 
         # Build and return result
         result_dict = _build_analysis_result(page_load_events, scroll_events, audit_mode=audit_mode)
-        
+
         if logger:
+            try:
+                from services.interaction_crawl_logging import log_scroll_depth_crawl
+
+                log_scroll_depth_crawl(
+                    logger,
+                    url=url,
+                    scroll_result=result_dict,
+                )
+            except Exception:
+                pass
             logger.info(
                 f"[ScrollDepth] Result={result_dict['result']}, scroll_events={result_dict['scroll_events_count']}, "
                 f"AA={result_dict['adobe_analytics_scroll_count']}, "

@@ -401,7 +401,15 @@ async def _simulate_submit(frame: Frame, sel: str):
     """, sel)
 
 # ==================== INTEGRATION FUNCTION ====================
-async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optional[Any] = None) -> Dict[str, Any]:
+async def run_form_tracking_analysis(
+    url: str,
+    page: Page,
+    audit_logger: Optional[Any] = None,
+    *,
+    prescriptive_mode: bool = False,
+    platform: str = "adobe_launch",
+    session=None,
+) -> Dict[str, Any]:
     """
     Integration function for form tracking analysis
     Returns structured data compatible with audit engine
@@ -448,7 +456,8 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
                 "etype": event_type,
                 "snippet": _snippet(req.url, payload),
                 "method": req.method,
-                "url": req.url
+                "url": req.url,
+                "post_data": req.post_data or "",
             }
             
             beacons.append(beacon_data)
@@ -461,7 +470,8 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
                     "etype": "tracking_request",
                     "snippet": f"{req.method} {req.url}",
                     "method": req.method,
-                    "url": req.url
+                    "url": req.url,
+                    "post_data": req.post_data or "",
                 }
                 beacons.append(tracking_data)
         
@@ -535,6 +545,26 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
     # Track results for summary; only Form Start is validated per requirement
     scenario_results = []
     form_tracking_scenarios = []
+
+    def _append_form_scenario(
+        scenario: Dict[str, Any],
+        *,
+        form_index: int,
+        phase: str,
+        hits: List[Dict[str, Any]],
+    ) -> None:
+        if prescriptive_mode:
+            from services.interaction_probes.prescriptive_probe import enrich_form_scenario_prescriptive
+
+            scenario = enrich_form_scenario_prescriptive(
+                scenario,
+                form_index=form_index,
+                phase=phase,
+                hits=hits,
+                platform=platform,
+                session=session,
+            )
+        form_tracking_scenarios.append(scenario)
     
     for i, f in enumerate(forms, 1):
         sel = f["selector"]
@@ -568,14 +598,19 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
                             "platform": h["platform"]
                         }
                         scenario_results.append(result)
-                        form_tracking_scenarios.append({
-                            "scenario_id": f"form_tracking_{i}_{phase}",
-                            "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
-                            "status": "PASS",
-                            "evidence": [h["url"][:100] + "..."],
-                            "details": f"Form {i} successfully tracked {phase} event via {h['platform']}",
-                            "recommendation": "Form tracking is working correctly"
-                        })
+                        _append_form_scenario(
+                            {
+                                "scenario_id": f"form_tracking_{i}_{phase}",
+                                "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
+                                "status": "PASS",
+                                "evidence": [h["url"][:100] + "..."],
+                                "details": f"Form {i} successfully tracked {phase} event via {h['platform']}",
+                                "recommendation": "Form tracking is working correctly",
+                            },
+                            form_index=i,
+                            phase=phase,
+                            hits=hits,
+                        )
                         break  # Exit loop once match is found to avoid duplicates
                 
                 if not found:
@@ -586,14 +621,19 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
                         "platform": "-"
                     }
                     scenario_results.append(result)
-                    form_tracking_scenarios.append({
-                        "scenario_id": f"form_tracking_{i}_{phase}",
-                        "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
-                        "status": "FAIL",
-                        "evidence": [],
-                        "details": f"Form {i} did not trigger {phase} tracking event",
-                        "recommendation": "Add event tracking for form interactions"
-                    })
+                    _append_form_scenario(
+                        {
+                            "scenario_id": f"form_tracking_{i}_{phase}",
+                            "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
+                            "status": "FAIL",
+                            "evidence": [],
+                            "details": f"Form {i} did not trigger {phase} tracking event",
+                            "recommendation": "Add event tracking for form interactions",
+                        },
+                        form_index=i,
+                        phase=phase,
+                        hits=hits,
+                    )
             except Exception as e:
                 # CRITICAL: Always add FAIL scenario if exception occurs
                 # This ensures failures are always reported in the issue list
@@ -608,14 +648,19 @@ async def run_form_tracking_analysis(url: str, page: Page, audit_logger: Optiona
                     "platform": "-"
                 }
                 scenario_results.append(result)
-                form_tracking_scenarios.append({
-                    "scenario_id": f"form_tracking_{i}_{phase}",
-                    "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
-                    "status": "FAIL",
-                    "evidence": [f"Exception occurred: {str(e)[:100]}"],
-                    "details": f"Form {i} {phase} tracking failed with exception: {str(e)}",
-                    "recommendation": "Add event tracking for form interactions and fix execution errors"
-                })
+                _append_form_scenario(
+                    {
+                        "scenario_id": f"form_tracking_{i}_{phase}",
+                        "scenario_title": f"Form {i} - {phase.replace('_', ' ').title()}",
+                        "status": "FAIL",
+                        "evidence": [f"Exception occurred: {str(e)[:100]}"],
+                        "details": f"Form {i} {phase} tracking failed with exception: {str(e)}",
+                        "recommendation": "Add event tracking for form interactions and fix execution errors",
+                    },
+                    form_index=i,
+                    phase=phase,
+                    hits=[],
+                )
     
     if audit_logger:
         passed = len([r for r in scenario_results if r['status'] == 'PASS'])

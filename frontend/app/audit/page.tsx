@@ -578,7 +578,8 @@ export default function AuditPage() {
     depth: string,
     auditType: AuditType,
     interactionScope?: string[],
-    showInfrastructureIssues = true
+    showInfrastructureIssues = true,
+    discoveryMode: "off" | "inventory_only" | "prescriptive" = "off"
   ) => {
     if (!selectedProject) return
 
@@ -599,6 +600,7 @@ export default function AuditPage() {
         audit_type: cleanAuditType,
         interaction_scope: interactionScope && interactionScope.length > 0 ? interactionScope : undefined,
         show_infrastructure_issues: showInfrastructureIssues,
+        discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
       })
 
       if (result.audit_id) {
@@ -648,7 +650,8 @@ export default function AuditPage() {
     auditType: AuditType,
     auditDepth: "single" | "10" | "25" | "50" | "100" | "all" | "entire" = "single",
     interactionScope?: string[],
-    showInfrastructureIssues = true
+    showInfrastructureIssues = true,
+    discoveryMode: "off" | "inventory_only" | "prescriptive" = "off"
   ) => {
     if (!selectedProject || urls.length === 0) return
     try {
@@ -665,6 +668,7 @@ export default function AuditPage() {
         audit_type: cleanAuditType,
         interaction_scope: interactionScope && interactionScope.length > 0 ? interactionScope : undefined,
         show_infrastructure_issues: showInfrastructureIssues,
+        discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
       })
 
       if (result.audit_id) setCurrentAuditId(result.audit_id)
@@ -709,6 +713,7 @@ export default function AuditPage() {
     auditType: string
     interactionScope: string[]
     showInfrastructureIssues: boolean
+    discoveryMode?: "off" | "inventory_only" | "prescriptive"
     urls?: string[]
   }) => {
     if (!selectedProject) return
@@ -725,7 +730,8 @@ export default function AuditPage() {
         auditType,
         "single",
         payload.interactionScope,
-        payload.showInfrastructureIssues
+        payload.showInfrastructureIssues,
+        payload.discoveryMode || "off"
       )
       return
     }
@@ -736,7 +742,8 @@ export default function AuditPage() {
       cleanDepth,
       auditType,
       payload.interactionScope,
-      payload.showInfrastructureIssues
+      payload.showInfrastructureIssues,
+      payload.discoveryMode || "off"
     )
   }
 
@@ -942,6 +949,8 @@ export default function AuditPage() {
         projectId={selectedProject?.id}
         defaultAuditType={reAuditType}
         allowedAuditTypes={reAuditAllowedTypes}
+        detectedToolsRaw={selectedProject?.project_detected_tools}
+        projectAnalyticsTool={selectedProject?.project_analytics_tool}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
         baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || ""}

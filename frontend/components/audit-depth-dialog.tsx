@@ -1,20 +1,17 @@
 "use client"
 
-import { useState, useEffect, useMemo } from "react"
+import { useState, useEffect, useMemo, useRef } from "react"
+import { Dialog, DialogContent } from "@/components/ui/dialog"
+import { AuditConfigWizardHeader } from "@/components/ui/audit-config-wizard-header"
+import { AuditConfigWizardFooter } from "@/components/ui/audit-config-wizard-footer"
+import type { AuditConfigWizardPhase } from "@/components/ui/audit-config-wizard-stepper"
+import { AuditWizardToolPicker } from "@/components/ui/audit-wizard-tool-picker"
 import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/dialog"
-import { Button } from "@/components/ui/button"
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
-import { Label } from "@/components/ui/label"
-import { FileSearch, Clock, Upload } from "lucide-react"
+  AuditWizardDepthPicker,
+  type DiscoveryMode,
+} from "@/components/ui/audit-wizard-depth-picker"
 import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
-import { InteractionScopePicker } from "@/components/interaction-scope-picker"
+import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
 import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
 import {
   estimateAuditChecks,
@@ -26,12 +23,23 @@ import {
   resolveShowInfrastructureIssues,
 } from "@/lib/audit-validation-scope"
 import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
+import {
+  formatDiagnosingDomain,
+  mapWizardToolSelectionToAuditType,
+  resolveAuditWizardDetectedToolIds,
+  type AuditWizardToolId,
+} from "@/lib/audit-wizard-tools"
+import type { AuditType } from "@/lib/audit-api"
+import { cn } from "@/lib/utils"
+
+export type { DiscoveryMode }
 
 export type AuditDepthConfirmPayload = {
   depth: string
   auditType: string
   interactionScope: string[]
   showInfrastructureIssues: boolean
+  discoveryMode?: DiscoveryMode
   urls?: string[]
 }
 
@@ -41,20 +49,17 @@ interface AuditDepthDialogProps {
   readonly onConfirm: (payload: AuditDepthConfirmPayload) => void
   readonly projectName?: string
   readonly projectId?: number
-  readonly defaultAuditType?: "adobe_launch" | "aep_websdk" | "gtm"
-  readonly allowedAuditTypes?: Array<"adobe_launch" | "aep_websdk" | "gtm">
+  readonly defaultAuditType?: AuditType
+  readonly allowedAuditTypes?: AuditType[]
+  readonly detectedToolsRaw?: string
+  readonly projectAnalyticsTool?: string
   readonly initialInteractionScope?: string[]
-  /** When platform and/or interactions were chosen earlier (e.g. diagnostic dashboard), skip ahead. */
   readonly startStep?: 1 | 2 | 3 | 4 | 5
-  /** When true, the final Review / Validation plan step is omitted. */
   readonly skipReviewStep?: boolean
   readonly baseUrl?: string
   readonly allowAnyDomain?: boolean
   readonly maxManualUrls?: number
 }
-
-const STEP_LABELS_STANDARD = ["Platform", "Interactions", "Depth", "Review"] as const
-const STEP_LABELS_MANUAL = ["Platform", "Interactions", "Depth", "URLs", "Review"] as const
 
 type AuditWizardStep = 1 | 2 | 3 | 4 | 5
 
@@ -68,14 +73,37 @@ const DEPTH_LABELS: Record<string, string> = {
   manual_entry: "Manual URL entry",
 }
 
+function getStepperPhase(step: AuditWizardStep): AuditConfigWizardPhase {
+  if (step === 1) return 1
+  if (step === 2) return 2
+  return 3
+}
+
+function defaultToolSelectionForAuditType(
+  auditType: AuditType,
+  detected: Set<AuditWizardToolId>
+): AuditWizardToolId[] {
+  if (auditType === "gtm") {
+    if (detected.has("gtm")) return ["gtm"]
+    if (detected.has("ga4")) return ["ga4"]
+  }
+  if (auditType === "adobe_launch" && detected.has("adobe_analytics")) return ["adobe_analytics"]
+  if (auditType === "aep_websdk" && detected.has("aep_websdk")) return ["aep_websdk"]
+  const first = Array.from(detected).find(
+    (id) => id === "gtm" || id === "ga4" || id === "adobe_analytics"
+  )
+  return first ? [first] : []
+}
+
 export function AuditDepthDialog({
   open,
   onClose,
   onConfirm,
   projectName,
-  projectId,
   defaultAuditType,
   allowedAuditTypes,
+  detectedToolsRaw,
+  projectAnalyticsTool,
   initialInteractionScope,
   startStep = 1,
   skipReviewStep = false,
@@ -85,32 +113,52 @@ export function AuditDepthDialog({
 }: AuditDepthDialogProps) {
   const [step, setStep] = useState<AuditWizardStep>(startStep)
   const [selectedDepth, setSelectedDepth] = useState("single")
-  const [auditType, setAuditType] = useState<string>(defaultAuditType ?? "adobe_launch")
+  const [selectedToolIds, setSelectedToolIds] = useState<AuditWizardToolId[]>([])
   const [interactionScope, setInteractionScope] = useState<string[]>([])
   const [showInfrastructureIssues, setShowInfrastructureIssues] = useState(true)
   const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
   const [manualUrls, setManualUrls] = useState<string[]>([""])
   const [manualUrlError, setManualUrlError] = useState("")
-
-  const isManualEntry = selectedDepth === "manual_entry"
-  const fullStepCount = isManualEntry ? 5 : 4
-  const totalSteps = skipReviewStep ? fullStepCount - 1 : fullStepCount
-  const stepLabels = (isManualEntry ? STEP_LABELS_MANUAL : STEP_LABELS_STANDARD).slice(
-    0,
-    totalSteps
-  )
-  const isReviewStep =
-    !skipReviewStep && (isManualEntry ? step === 5 : step === 4)
-  const isUrlStep = isManualEntry && step === 4
+  const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("off")
+  const manualEntryUploadRef = useRef<HTMLDivElement>(null)
 
   const resolvedAllowedAuditTypes = useMemo(
     () =>
       Array.isArray(allowedAuditTypes) && allowedAuditTypes.length > 0
         ? Array.from(new Set(allowedAuditTypes))
-        : ["adobe_launch", "aep_websdk", "gtm"],
+        : (["adobe_launch", "aep_websdk", "gtm"] as AuditType[]),
     [allowedAuditTypes]
   )
-  const isPlatformLocked = resolvedAllowedAuditTypes.length === 1
+
+  const detectedToolIds = useMemo(
+    () =>
+      resolveAuditWizardDetectedToolIds({
+        allowedAuditTypes: resolvedAllowedAuditTypes,
+        detectedToolsRaw,
+        projectAnalyticsTool,
+      }),
+    [resolvedAllowedAuditTypes, detectedToolsRaw, projectAnalyticsTool]
+  )
+
+  const auditType = useMemo(
+    () =>
+      mapWizardToolSelectionToAuditType(
+        selectedToolIds,
+        defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
+          ? defaultAuditType
+          : resolvedAllowedAuditTypes[0] || "adobe_launch"
+      ),
+    [selectedToolIds, defaultAuditType, resolvedAllowedAuditTypes]
+  )
+
+  const isManualEntry = selectedDepth === "manual_entry"
+  const fullStepCount = 4
+  const totalSteps = skipReviewStep ? fullStepCount - 1 : fullStepCount
+  const isReviewStep = !skipReviewStep && step === 4
+  const isInteractionStep = step === 3
+  const isInteractionLastStep = isInteractionStep && step >= totalSteps
+  const stepperPhase = getStepperPhase(step)
+  const diagnosingDomain = formatDiagnosingDomain(baseUrl, projectName)
 
   useEffect(() => {
     if (!open) {
@@ -118,15 +166,23 @@ export function AuditDepthDialog({
       return
     }
     setStep(startStep)
-    setInteractionScope([])
+    setInteractionScope(initialInteractionScope?.length ? [...initialInteractionScope] : [])
     setManualUrls([""])
     setManualUrlError("")
-    if (defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)) {
-      setAuditType(defaultAuditType)
-    } else {
-      setAuditType(resolvedAllowedAuditTypes[0] || "adobe_launch")
-    }
-  }, [open, defaultAuditType, resolvedAllowedAuditTypes, startStep])
+    setDiscoveryMode("off")
+    const fallbackType =
+      defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
+        ? defaultAuditType
+        : resolvedAllowedAuditTypes[0] || "adobe_launch"
+    setSelectedToolIds(defaultToolSelectionForAuditType(fallbackType, detectedToolIds))
+  }, [
+    open,
+    defaultAuditType,
+    resolvedAllowedAuditTypes,
+    startStep,
+    initialInteractionScope,
+    detectedToolIds,
+  ])
 
   useEffect(() => {
     try {
@@ -147,9 +203,17 @@ export function AuditDepthDialog({
     }
   }, [canChooseExtendedDepth, selectedDepth, step, totalSteps])
 
+  useEffect(() => {
+    if (!open || step !== 2 || selectedDepth !== "manual_entry") return
+    const timer = window.setTimeout(() => {
+      manualEntryUploadRef.current?.scrollIntoView({ behavior: "smooth", block: "end" })
+    }, 150)
+    return () => window.clearTimeout(timer)
+  }, [open, step, selectedDepth])
+
   const canAdvanceFromStep = (currentStep: number): boolean => {
-    if (currentStep === 2) return interactionScope.length > 0
-    if (isManualEntry && currentStep === 4) {
+    if (currentStep === 1) return selectedToolIds.length > 0
+    if (currentStep === 2 && isManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
         maxUrls: maxManualUrls,
         baseUrl,
@@ -157,11 +221,12 @@ export function AuditDepthDialog({
       })
       return "urls" in result
     }
+    if (currentStep === 3) return interactionScope.length > 0
     return true
   }
 
   const handleNext = () => {
-    if (isUrlStep) {
+    if (step === 2 && isManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
         maxUrls: maxManualUrls,
         baseUrl,
@@ -187,7 +252,7 @@ export function AuditDepthDialog({
       })
       if ("error" in result) {
         setManualUrlError(result.error)
-        setStep(4)
+        setStep(2)
         return
       }
       urls = result.urls
@@ -199,8 +264,10 @@ export function AuditDepthDialog({
       interactionScope,
       showInfrastructureIssues: resolveShowInfrastructureIssues(
         interactionScope,
-        showInfrastructureIssues
+        showInfrastructureIssues,
+        getActiveFilterKeysSync()
       ),
+      discoveryMode,
       urls,
     })
     onClose()
@@ -224,234 +291,148 @@ export function AuditDepthDialog({
     [auditType, interactionScope, selectedDepth, showInfrastructureIssues]
   )
 
-  const platformLabel =
-    auditType === "aep_websdk"
-      ? "AEP Web SDK"
-      : auditType === "gtm"
-        ? "Google Tag Manager (GTM)"
-        : "Adobe Launch"
-
   return (
     <Dialog open={open} onOpenChange={onClose}>
-      <DialogContent className="sm:max-w-lg max-h-[95vh] flex flex-col">
-        <DialogHeader className="flex-shrink-0 pb-2">
-          <div className="flex items-center gap-2">
-            <div className="p-1 bg-blue-100 rounded-lg">
-              <FileSearch className="h-4.25 w-4.25 text-blue-600" />
-            </div>
-            <div>
-              <DialogTitle className="text-base">Configure diagnosis</DialogTitle>
-              <DialogDescription className="text-xs mt-0.5">
-                Step {step} of {totalSteps} — {stepLabels[step - 1]}
-                {projectName ? ` · ${projectName}` : ""}
-              </DialogDescription>
-            </div>
-          </div>
-        </DialogHeader>
+      <DialogContent
+        className={cn(
+          "flex max-h-[95vh] flex-col gap-0 overflow-hidden p-0 [&>button]:right-5 [&>button]:top-5 [&>button]:rounded-lg [&>button]:border [&>button]:border-gray-200 [&>button]:bg-white [&>button]:p-2 [&>button]:opacity-100",
+          isInteractionStep ? "sm:max-w-[860px]" : "sm:max-w-[720px]"
+        )}
+      >
+        <div className="flex flex-1 flex-col overflow-hidden px-6 pb-6 pt-6">
+          <AuditConfigWizardHeader
+            diagnosingDomain={diagnosingDomain}
+            activePhase={stepperPhase}
+          />
 
-        <div className="py-2 overflow-y-auto flex-1 min-h-0 space-y-3">
-          {step === 1 && (
-            <div>
-              <Label className="text-sm font-medium mb-1.5 block">Audit platform</Label>
-              {isPlatformLocked ? (
-                <div className="rounded-lg border border-gray-200 p-2.5 bg-gray-50">
-                  <div className="font-medium">{platformLabel}</div>
-                </div>
-              ) : (
-                <RadioGroup value={auditType} onValueChange={setAuditType} className="space-y-2">
-                  {resolvedAllowedAuditTypes.includes("adobe_launch") && (
-                    <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5">
-                      <RadioGroupItem value="adobe_launch" id="audit-launch" className="mt-0.5" />
-                      <Label htmlFor="audit-launch" className="flex-1 cursor-pointer">
-                        <div className="font-medium">Adobe Launch</div>
-                      </Label>
-                    </div>
-                  )}
-                  {resolvedAllowedAuditTypes.includes("aep_websdk") && (
-                    <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5">
-                      <RadioGroupItem value="aep_websdk" id="audit-aep" className="mt-0.5" />
-                      <Label htmlFor="audit-aep" className="flex-1 cursor-pointer">
-                        <div className="font-medium">AEP Web SDK</div>
-                      </Label>
-                    </div>
-                  )}
-                  {resolvedAllowedAuditTypes.includes("gtm") && (
-                    <div className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5">
-                      <RadioGroupItem value="gtm" id="audit-gtm" className="mt-0.5" />
-                      <Label htmlFor="audit-gtm" className="flex-1 cursor-pointer">
-                        <div className="font-medium">Google Tag Manager (GTM)</div>
-                      </Label>
-                    </div>
-                  )}
-                </RadioGroup>
-              )}
-            </div>
-          )}
-
-          {step === 2 && (
-            <InteractionScopePicker
-              value={interactionScope}
-              onChange={setInteractionScope}
-              auditType={auditType}
-              showInfrastructureIssues={showInfrastructureIssues}
-              onShowInfrastructureIssuesChange={setShowInfrastructureIssues}
-            />
-          )}
-
-          {step === 3 && (
-            <div>
-              <Label className="text-sm font-medium mb-1.5 block">Audit depth</Label>
-              <RadioGroup value={selectedDepth} onValueChange={setSelectedDepth} className="space-y-2">
-                {[
-                  { value: "single", label: "Single page", hint: "30 seconds – 1 minute" },
-                  { value: "10", label: "Quick (10 pages)", hint: "5–10 minutes" },
-                  { value: "25", label: "Focused (25 pages)", hint: "15–20 minutes" },
-                  ...(canChooseExtendedDepth
-                    ? [
-                        { value: "50", label: "Standard (50 pages)", hint: "30–40 minutes" },
-                        { value: "100", label: "Deep (100 pages)", hint: "about 1 hour" },
-                        { value: "all", label: "Full site", hint: "depends on site size" },
-                      ]
-                    : []),
-                  {
-                    value: "manual_entry",
-                    label: "Manual URL entry",
-                    hint: "Upload Excel/CSV or paste URLs",
-                  },
-                ].map((item) => (
-                  <div
-                    key={item.value}
-                    className="flex items-start space-x-2 rounded-lg border border-gray-200 p-2.5"
-                  >
-                    <RadioGroupItem value={item.value} id={`depth-${item.value}`} className="mt-0.5" />
-                    <Label htmlFor={`depth-${item.value}`} className="flex-1 cursor-pointer">
-                      <div className="font-medium">{item.label}</div>
-                      <div className="flex items-center gap-1 mt-1 text-xs text-blue-600">
-                        {item.value === "manual_entry" ? (
-                          <Upload className="h-3 w-3" />
-                        ) : (
-                          <Clock className="h-3 w-3" />
-                        )}
-                        <span>{item.hint}</span>
-                      </div>
-                    </Label>
-                  </div>
-                ))}
-              </RadioGroup>
-            </div>
-          )}
-
-          {isUrlStep && (
-            <ManualUrlEntryPanel
-              baseUrl={baseUrl}
-              maxUrls={maxManualUrls}
-              allowAnyDomain={allowAnyDomain}
-              urls={manualUrls}
-              onUrlsChange={setManualUrls}
-              errorMessage={manualUrlError}
-              onErrorMessageChange={setManualUrlError}
-              uploadInputId="configure-diagnosis-url-upload"
-            />
-          )}
-
-          {isReviewStep && (
-            <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3 text-sm">
-              <p className="text-xs font-medium text-gray-700 uppercase tracking-wide">
-                Validation plan
-              </p>
-              <div>
-                <span className="font-medium text-gray-900">Platform:</span>{" "}
-                {validationSummary.platformLabel}
-                <p className="text-xs text-gray-600 mt-0.5">
-                  Validates tracking for the selected platform on every page.
-                </p>
-              </div>
-              <div>
-                <span className="font-medium text-gray-900">Interactions:</span> {scopeSummary}
-                <ul className="mt-1.5 space-y-1 text-xs text-gray-600 list-disc pl-4">
-                  {validationSummary.interactionLabels.map((label) => (
-                    <li key={label}>
-                      <span className="font-medium text-gray-800">{label}</span> — interaction
-                      checks on each page at the selected depth
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <div>
-                <span className="font-medium text-gray-900">Depth:</span>{" "}
-                {validationSummary.depthLabel}
-                <p className="text-xs text-gray-600 mt-0.5">
-                  The same platform and interaction validations repeat for each crawled URL.
-                </p>
-              </div>
-              {validationSummary.includesPageLoad ? (
-                <div className="rounded-md border border-blue-200 bg-blue-50 p-2 text-xs text-blue-900">
-                  <span className="font-medium">Page Load / infrastructure:</span>{" "}
-                  {validationSummary.showPageLoadInfrastructure
-                    ? "Platform infrastructure checks will run and appear in results."
-                    : "Page Load checks will run but infrastructure rows will be hidden in results."}
-                </div>
-              ) : (
-                <div className="rounded-md border border-gray-200 bg-white p-2 text-xs text-gray-600">
-                  Page Load / infrastructure checks are <strong>not</strong> included. Select{" "}
-                  <strong>Page Load</strong> on the Interactions step to add them.
-                </div>
-              )}
-              {selectedDepth !== "manual_entry" ? (
-                <>
-                  <div>
-                    <span className="font-medium text-gray-900">Estimated checks:</span> ~{estimatedChecks}
-                  </div>
-                  <div>
-                    <span className="font-medium text-gray-900">Estimated duration:</span> {estimatedDuration}
-                  </div>
-                </>
-              ) : (
-                <div>
-                  <span className="font-medium text-gray-900">URLs:</span>{" "}
-                  {manualUrls.filter((u) => u.trim()).length} page
-                  {manualUrls.filter((u) => u.trim()).length !== 1 ? "s" : ""} selected
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-
-        <DialogFooter className="flex-shrink-0 pt-2 gap-2 sm:justify-between">
-          <Button variant="outline" onClick={onClose} size="sm">
-            Cancel
-          </Button>
-          <div className="flex gap-2">
-            {step > 1 ? (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => setStep((s) => (s - 1) as AuditWizardStep)}
-              >
-                Back
-              </Button>
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto py-5">
+            {step === 1 ? (
+              <AuditWizardToolPicker
+                selectedToolIds={selectedToolIds}
+                detectedToolIds={detectedToolIds}
+                onChange={setSelectedToolIds}
+              />
             ) : null}
-            {step < totalSteps ? (
-              <Button
-                size="sm"
-                className="bg-green-600 hover:bg-green-700"
-                disabled={!canAdvanceFromStep(step)}
-                onClick={handleNext}
-              >
-                Next
-              </Button>
-            ) : (
-              <Button
-                size="sm"
-                className="bg-green-600 hover:bg-green-700"
-                disabled={interactionScope.length === 0}
-                onClick={handleConfirm}
-              >
-                Start audit
-              </Button>
-            )}
+
+            {step === 2 ? (
+              <div className="space-y-3">
+                <AuditWizardDepthPicker
+                  value={selectedDepth}
+                  onChange={(depth) => {
+                    setSelectedDepth(depth)
+                    if (depth !== "manual_entry") {
+                      setManualUrlError("")
+                    }
+                  }}
+                  canChooseExtendedDepth={canChooseExtendedDepth}
+                  showDiscoveryMode={auditType === "adobe_launch" || auditType === "gtm"}
+                  discoveryMode={discoveryMode}
+                  onDiscoveryModeChange={setDiscoveryMode}
+                />
+                {isManualEntry ? (
+                  <ManualUrlEntryPanel
+                    baseUrl={baseUrl}
+                    maxUrls={maxManualUrls}
+                    allowAnyDomain={allowAnyDomain}
+                    urls={manualUrls}
+                    onUrlsChange={setManualUrls}
+                    errorMessage={manualUrlError}
+                    onErrorMessageChange={setManualUrlError}
+                    uploadInputId="configure-audit-url-upload"
+                    uploadSectionRef={manualEntryUploadRef}
+                  />
+                ) : null}
+              </div>
+            ) : null}
+
+            {isInteractionStep ? (
+              <AuditWizardInteractionPicker
+                value={interactionScope}
+                onChange={setInteractionScope}
+                auditType={auditType}
+                showInfrastructureIssues={showInfrastructureIssues}
+                onShowInfrastructureIssuesChange={setShowInfrastructureIssues}
+              />
+            ) : null}
+
+            {isReviewStep ? (
+              <div className="space-y-3 rounded-xl border border-gray-200 bg-gray-50 p-4 text-sm">
+                <p className="text-xs font-medium uppercase tracking-wide text-gray-700">
+                  Validation plan
+                </p>
+                <div>
+                  <span className="font-medium text-gray-900">Platform:</span>{" "}
+                  {validationSummary.platformLabel}
+                  <p className="mt-0.5 text-xs text-gray-600">
+                    Validates tracking for the selected platform on every page.
+                  </p>
+                </div>
+                <div>
+                  <span className="font-medium text-gray-900">Interactions:</span> {scopeSummary}
+                  <ul className="mt-1.5 list-disc space-y-1 pl-4 text-xs text-gray-600">
+                    {validationSummary.interactionLabels.map((label) => (
+                      <li key={label}>
+                        <span className="font-medium text-gray-800">{label}</span> — interaction
+                        checks on each page at the selected depth
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <div>
+                  <span className="font-medium text-gray-900">Depth:</span>{" "}
+                  {validationSummary.depthLabel}
+                  <p className="mt-0.5 text-xs text-gray-600">
+                    The same platform and interaction validations repeat for each crawled URL.
+                  </p>
+                </div>
+                {validationSummary.includesPageLoad ? (
+                  <div className="rounded-md border border-blue-200 bg-blue-50 p-2 text-xs text-blue-900">
+                    <span className="font-medium">Page Load / infrastructure:</span>{" "}
+                    {validationSummary.showPageLoadInfrastructure
+                      ? "Platform infrastructure checks will run and appear in results."
+                      : "Page Load checks will run but infrastructure rows will be hidden in results."}
+                  </div>
+                ) : (
+                  <div className="rounded-md border border-gray-200 bg-white p-2 text-xs text-gray-600">
+                    Page Load / infrastructure checks are <strong>not</strong> included. Select{" "}
+                    <strong>Page Load</strong> on the Interactions step to add them.
+                  </div>
+                )}
+                {selectedDepth !== "manual_entry" ? (
+                  <>
+                    <div>
+                      <span className="font-medium text-gray-900">Estimated checks:</span> ~
+                      {estimatedChecks}
+                    </div>
+                    <div>
+                      <span className="font-medium text-gray-900">Estimated duration:</span>{" "}
+                      {estimatedDuration}
+                    </div>
+                  </>
+                ) : (
+                  <div>
+                    <span className="font-medium text-gray-900">URLs:</span>{" "}
+                    {manualUrls.filter((u) => u.trim()).length} page
+                    {manualUrls.filter((u) => u.trim()).length !== 1 ? "s" : ""} selected
+                  </div>
+                )}
+              </div>
+            ) : null}
           </div>
-        </DialogFooter>
+
+          <AuditConfigWizardFooter
+            variant={isInteractionLastStep ? "interaction" : "default"}
+            showSkip={step === 1}
+            showBack={step > 1 && !isInteractionLastStep}
+            isLastStep={step >= totalSteps && !isInteractionLastStep}
+            continueDisabled={!canAdvanceFromStep(step)}
+            confirmDisabled={interactionScope.length === 0}
+            onSkip={onClose}
+            onBack={() => setStep((s) => (s - 1) as AuditWizardStep)}
+            onContinue={handleNext}
+            onConfirm={handleConfirm}
+          />
+        </div>
       </DialogContent>
     </Dialog>
   )

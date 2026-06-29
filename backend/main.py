@@ -112,7 +112,7 @@ else:
     )
 
 try:
-    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes, diagnosis_routes, deploy_request_routes
+    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes, diagnosis_routes, deploy_request_routes, tracking_blueprint_routes
     routers_available = True
 except ImportError as e:
     print("Routers import failed: %s" % e)
@@ -656,6 +656,7 @@ async def startup_scheduler_event():
             create_db_and_tables()
             from services.heal_interaction_config_service import bootstrap_heal_interaction_mappings
             from services.audit_interaction_filter_service import bootstrap_audit_interaction_filters
+            from services.tracking_blueprint_service import bootstrap_tracking_blueprint_registry
 
             inserted = bootstrap_heal_interaction_mappings()
             if inserted:
@@ -663,6 +664,9 @@ async def startup_scheduler_event():
             filter_inserted = bootstrap_audit_interaction_filters()
             if filter_inserted:
                 logger.info("Seeded %s audit interaction filter rows", filter_inserted)
+            blueprint_inserted = bootstrap_tracking_blueprint_registry()
+            if blueprint_inserted:
+                logger.info("Seeded %s tracking blueprint rows", blueprint_inserted)
         except Exception as e:
             logger.exception(f"Database bootstrap failed during startup: {e}")
 
@@ -865,6 +869,7 @@ if routers_available:
     app.include_router(autotag_routes.router)
     app.include_router(heal_interaction_routes.router)
     app.include_router(audit_interaction_filter_routes.router)
+    app.include_router(tracking_blueprint_routes.router)
     app.include_router(diagnosis_routes.router)
     app.include_router(deploy_request_routes.router)
     logger.info(" Base routers included successfully")

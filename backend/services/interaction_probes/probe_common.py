@@ -2,7 +2,120 @@
 
 from __future__ import annotations
 
+import logging
+import time
+from dataclasses import dataclass
 from typing import Any, Dict, List, Optional
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass
+class ProbeDiagnostics:
+    stage: str
+    reason: str
+    selector: str = ""
+    control_label: str = ""
+    retry_count: int = 0
+    duration_ms: Optional[float] = None
+
+
+def log_probe_failure(
+    *,
+    audit_logger=None,
+    stage: str,
+    reason: str,
+    selector: str = "",
+    control_label: str = "",
+    retry_count: int = 0,
+    duration_ms: Optional[float] = None,
+    exc: Optional[BaseException] = None,
+) -> ProbeDiagnostics:
+    """Structured probe failure logging for audit trails."""
+    resolved_reason = reason.strip()
+    if not resolved_reason and exc is not None:
+        resolved_reason = f"{type(exc).__name__}: {exc}"
+
+    diagnostics = ProbeDiagnostics(
+        stage=stage,
+        reason=resolved_reason or "unknown",
+        selector=selector,
+        control_label=control_label,
+        retry_count=retry_count,
+        duration_ms=duration_ms,
+    )
+    duration_part = (
+        f" duration_ms={int(diagnostics.duration_ms)}"
+        if diagnostics.duration_ms is not None
+        else ""
+    )
+    label_part = f' label="{control_label}"' if control_label else ""
+    message = (
+        f"PROBE FAILED stage={stage} selector={selector or '-'}"
+        f"{label_part} reason={diagnostics.reason}"
+        f" retry={retry_count}{duration_part}"
+    )
+    logger.warning(message)
+    if audit_logger:
+        audit_logger.warning(message)
+    return diagnostics
+
+
+def build_probe_failure_scenario(
+    scenario_id: str,
+    scenario_title: str,
+    diagnostics: ProbeDiagnostics,
+    *,
+    interaction_kind: Optional[str] = None,
+    link_kind: Optional[str] = None,
+) -> Dict[str, Any]:
+    meta: Dict[str, Any] = {}
+    if interaction_kind:
+        meta["interaction_kind"] = interaction_kind
+    if link_kind:
+        meta["link_kind"] = link_kind
+    if diagnostics.selector:
+        meta["selector"] = diagnostics.selector
+    if diagnostics.control_label:
+        meta["control_label"] = diagnostics.control_label
+
+    return {
+        "scenario_id": scenario_id,
+        "scenario_title": scenario_title,
+        "status": "WARN",
+        "category": "Interaction Probe",
+        "evidence": [
+            f"Stage: {diagnostics.stage}",
+            f"Reason: {diagnostics.reason}",
+        ],
+        "details": (
+            f"Probe could not complete for {scenario_title}: "
+            f"{diagnostics.reason}"
+        ),
+        "recommendation": (
+            "Review DOM stability and probe selectors for this control"
+        ),
+        "element_metadata": meta,
+        "probe_diagnostics": {
+            "stage": diagnostics.stage,
+            "reason": diagnostics.reason,
+            "selector": diagnostics.selector,
+            "control_label": diagnostics.control_label,
+            "retry_count": diagnostics.retry_count,
+            "duration_ms": diagnostics.duration_ms,
+        },
+    }
+
+
+class ProbeTimer:
+    """Simple wall-clock timer for probe stages."""
+
+    def __init__(self) -> None:
+        self._started = time.perf_counter()
+
+    @property
+    def elapsed_ms(self) -> float:
+        return (time.perf_counter() - self._started) * 1000.0
 
 
 def build_probe_scenario(

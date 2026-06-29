@@ -187,7 +187,7 @@ export function AuditResultsFiltersPanel({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-sm font-bold text-gray-900">
           <Filter className="h-4 w-4 shrink-0 text-gray-700" aria-hidden />
-          Filter results
+          Filter Results
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
@@ -301,7 +301,7 @@ export function AuditResultsFiltersPanel({
           <Input
             type="search"
             className="h-9 bg-white pl-9 text-sm"
-            placeholder="Search detail, metadata, scenario..."
+            placeholder="Search by detail, metadata, scenario..."
             value={filters.searchText}
             onChange={(e) => update({ searchText: e.target.value })}
           />
