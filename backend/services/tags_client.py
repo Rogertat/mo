@@ -45,18 +45,39 @@ class TagsClient(ABC):
         """Install the Web SDK (alloy) extension, configured with the datastream id (WBS 2.1)."""
 
     @abstractmethod
+    async def find_websdk_extension(self, property_id: str) -> Dict[str, Any]:
+        """Find the existing alloy extension on a property (heal attaches to it, no reinstall)."""
+
+    @abstractmethod
     async def create_xdm_data_element(self, property_id: str, name: str, xdm_path: str) -> Dict[str, Any]:
         """Create an XDM data element (WBS 2.2). Returns ``{data_element_id, ...}``."""
 
     @abstractmethod
     async def create_websdk_rule(
-        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None
+        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None, trigger: str = "click"
     ) -> Dict[str, Any]:
-        """Create a Web SDK 'send event' rule with an XDM payload (WBS 2.2)."""
+        """Create a Web SDK 'send event' rule with an XDM payload + a trigger (WBS 2.2 / B1)."""
 
     @abstractmethod
     async def build_and_publish(self, property_id: str, environment: str = "staging") -> Dict[str, Any]:
         """Build + publish the library so the Web SDK rules go live (WBS 2.3)."""
+
+    @abstractmethod
+    async def delete_resources(self, property_id: str, resource_ids: Dict[str, List[str]]) -> Dict[str, Any]:
+        """Delete created rules / data elements for rollback (C1).
+
+        ``resource_ids`` is ``{"rules": [...], "data_elements": [...]}`` (from the deploy
+        manifest). Returns ``{"deleted": {...}, "errors": [...]}``.
+        """
+
+    @abstractmethod
+    async def correct_firing_rule(self, property_id: str, rule_name: str, correction: str) -> Dict[str, Any]:
+        """Tier-2: correct an existing rule's firing (``dedupe`` / ``throttle``). Returns the
+        updated rule (recorded in the manifest's ``updated`` bucket)."""
+
+    @abstractmethod
+    async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
+        """Restore a firing correction — rollback of a Tier-2 fix."""
 
 
 class MockTagsClient(TagsClient):
@@ -80,6 +101,16 @@ class MockTagsClient(TagsClient):
             "mock": True,
         }
 
+    async def find_websdk_extension(self, property_id: str) -> Dict[str, Any]:
+        # Deterministic: same id the mock install would return, so heal "finds" it.
+        return {
+            "extension_id": f"EX{_stable_hex(f'alloy:{property_id}')}",
+            "property_id": property_id,
+            "name": WEBSDK_EXTENSION_NAME,
+            "reused": True,
+            "mock": True,
+        }
+
     async def create_xdm_data_element(self, property_id: str, name: str, xdm_path: str) -> Dict[str, Any]:
         return {
             "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{name}')}",
@@ -89,11 +120,13 @@ class MockTagsClient(TagsClient):
         }
 
     async def create_websdk_rule(
-        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None
+        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None, trigger: str = "click"
     ) -> Dict[str, Any]:
         return {
             "rule_id": f"RL{_stable_hex(f'rule:{property_id}:{name}')}",
+            "event_component_id": f"EC{_stable_hex(f'evt:{property_id}:{name}:{trigger}')}",
             "name": name,
+            "trigger": trigger,
             "data_element_refs": list(data_element_refs or []),
             "mock": True,
         }
@@ -106,6 +139,27 @@ class MockTagsClient(TagsClient):
             "environment": environment,
             "mock": True,
         }
+
+    async def delete_resources(self, property_id: str, resource_ids: Dict[str, List[str]]) -> Dict[str, Any]:
+        return {
+            "deleted": {
+                "rules": list((resource_ids or {}).get("rules") or []),
+                "data_elements": list((resource_ids or {}).get("data_elements") or []),
+            },
+            "errors": [],
+            "mock": True,
+        }
+
+    async def correct_firing_rule(self, property_id: str, rule_name: str, correction: str) -> Dict[str, Any]:
+        return {
+            "rule_id": f"RL{_stable_hex(f'fix:{property_id}:{rule_name}')}",
+            "correction": correction,
+            "applied": True,
+            "mock": True,
+        }
+
+    async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
+        return {"rule_id": rule_id, "restored": True, "mock": True}
 
 
 class RealTagsClient(TagsClient):
@@ -132,22 +186,51 @@ class RealTagsClient(TagsClient):
         self._extension_id = str((result or {}).get("extension_id") or "")
         return result
 
+    async def find_websdk_extension(self, property_id: str) -> Dict[str, Any]:
+        result = await self._service.find_websdk_extension(self._token, self._credentials, property_id)
+        # Data elements / rules need the alloy extension id; capture it from the lookup.
+        self._extension_id = str((result or {}).get("extension_id") or "")
+        return result
+
     async def create_xdm_data_element(self, property_id: str, name: str, xdm_path: str) -> Dict[str, Any]:
         return await self._service.create_xdm_data_element(
             self._token, self._credentials, property_id, self._extension_id, name, xdm_path
         )
 
     async def create_websdk_rule(
-        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None
+        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None, trigger: str = "click"
     ) -> Dict[str, Any]:
         return await self._service.create_websdk_rule(
-            self._token, self._credentials, property_id, self._extension_id, name, data_element_refs
+            self._token, self._credentials, property_id, self._extension_id, name, data_element_refs, trigger
         )
 
     async def build_and_publish(self, property_id: str, environment: str = "staging") -> Dict[str, Any]:
         return await self._service.build_and_publish_websdk(
             self._token, self._credentials, property_id, environment
         )
+
+    async def delete_resources(self, property_id: str, resource_ids: Dict[str, List[str]]) -> Dict[str, Any]:
+        deleted: Dict[str, List[str]] = {"rules": [], "data_elements": []}
+        errors: List[str] = []
+        for resource_type in ("rules", "data_elements"):
+            for rid in (resource_ids or {}).get(resource_type) or []:
+                ok = await self._service.delete_launch_resource(
+                    self._token, self._credentials, resource_type, str(rid)
+                )
+                if ok:
+                    deleted[resource_type].append(str(rid))
+                else:
+                    errors.append(f"{resource_type} {rid}: delete failed")
+        return {"deleted": deleted, "errors": errors}
+
+    async def correct_firing_rule(self, property_id: str, rule_name: str, correction: str) -> Dict[str, Any]:
+        raise NotImplementedError(
+            "Live AEP firing-correction (Tier-2) is not implemented yet — it needs the live rule "
+            "inventory to identify the misfiring rule. Use TAGS_MODE=mock for now."
+        )
+
+    async def restore_firing_rule(self, property_id: str, rule_id: str) -> Dict[str, Any]:
+        raise NotImplementedError("Live AEP firing-correction rollback is not implemented yet.")
 
 
 # --------------------------------------------------------------------------- #

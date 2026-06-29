@@ -89,3 +89,83 @@ def extract_rule_id(body: Any) -> str:
 
 def extract_rule_component_id(body: Any) -> str:
     return _extract_id(body)
+
+
+# --------------------------------------------------------------------------- #
+# Rule trigger (event) components (B1)
+# --------------------------------------------------------------------------- #
+# The send-event ACTION above does nothing until an EVENT (trigger) fires the rule.
+# Web SDK rules trigger off the **Core** extension's events (click / page load). Delegate
+# ids + selectors are built to Adobe's documented spec but are **not yet live-validated**
+# (no test property), like the rest of this module.
+CORE_CLICK_EVENT_DELEGATE = "core::events::click"
+CORE_PAGE_LOAD_EVENT_DELEGATE = "core::events::windowLoaded"
+CORE_SUBMIT_EVENT_DELEGATE = "core::events::submit"
+CORE_ENTERS_VIEWPORT_EVENT_DELEGATE = "core::events::entersViewport"
+CORE_HOVER_EVENT_DELEGATE = "core::events::hover"
+
+# Trigger -> Core extension event delegate. click / submit / window-loaded / enters-viewport /
+# hover are confirmed Core events. Scroll depth has no native Core event, so it maps to
+# enters-viewport (fire when a near-bottom element scrolls into view); an unknown trigger (e.g.
+# "focus") falls back to click. Delegate ids are best-effort to Adobe's spec, NOT yet live-validated.
+TRIGGER_EVENT_DELEGATES = {
+    "click": CORE_CLICK_EVENT_DELEGATE,
+    "pageload": CORE_PAGE_LOAD_EVENT_DELEGATE,
+    "submit": CORE_SUBMIT_EVENT_DELEGATE,
+    "scroll": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
+    "mouseover": CORE_HOVER_EVENT_DELEGATE,
+}
+
+
+def event_delegate_for_trigger(trigger: str) -> str:
+    """Map a recipe trigger to a Core event delegate id (default: click)."""
+    return TRIGGER_EVENT_DELEGATES.get(str(trigger or "").strip().lower(), CORE_CLICK_EVENT_DELEGATE)
+
+
+def default_event_settings(trigger: str) -> Dict[str, Any]:
+    """Default Core event settings for a trigger. Click/submit need an element selector; scroll
+    (enters-viewport) targets a near-bottom sentinel. Best-effort to spec, not live-validated."""
+    t = str(trigger or "").strip().lower()
+    if t == "click":
+        return {
+            "elementSelector": 'a, button, [role="button"], input[type="submit"], input[type="button"]',
+            "bubbleFireIfParent": True,
+            "bubbleFireIfChildFired": True,
+        }
+    if t == "submit":
+        return {"elementSelector": "form"}
+    if t == "scroll":
+        # enters-viewport: fire when a near-bottom element scrolls into view.
+        return {"elementSelector": "footer, .footer, [data-scroll-sentinel]", "frequency": "firstEntry"}
+    if t == "mouseover":
+        return {"elementSelector": 'a, button, [role="button"]', "delay": 0}
+    return {}
+
+
+def build_rule_event_component_payload(
+    rule_id: str,
+    extension_id: str,
+    name: str,
+    delegate_descriptor_id: str,
+    settings: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """POST body for an EVENT (trigger) rule component, bound to the Core extension + the rule.
+
+    This is what actually makes a Web SDK send-event rule *fire* (e.g. on a click). ``order`` is
+    0 so the trigger evaluates before the send-event action.
+    """
+    return {
+        "data": {
+            "type": "rule_components",
+            "attributes": {
+                "name": name,
+                "delegate_descriptor_id": delegate_descriptor_id,
+                "settings": json.dumps(settings or {}),
+                "order": 0,
+            },
+            "relationships": {
+                "extension": {"data": {"id": extension_id, "type": "extensions"}},
+                "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+            },
+        }
+    }

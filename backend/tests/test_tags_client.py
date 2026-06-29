@@ -137,7 +137,21 @@ def test_real_websdk_rule_delegates_with_extension_id():
     client._extension_id = "EXalloy"
     res = _run(client.create_websdk_rule("PR1", "Form Rule", ["DE1"]))
     assert res == {"rule_id": "RL1"}
-    service.create_websdk_rule.assert_awaited_once_with("tok", _CREDS, "PR1", "EXalloy", "Form Rule", ["DE1"])
+    # B1: the trigger ("click" by default) is passed through to the service.
+    service.create_websdk_rule.assert_awaited_once_with(
+        "tok", _CREDS, "PR1", "EXalloy", "Form Rule", ["DE1"], "click"
+    )
+
+
+def test_real_delete_resources_delegates_per_id():
+    service = AsyncMock()
+    service.delete_launch_resource.return_value = True
+    client = _real(service)
+    res = _run(client.delete_resources("PR1", {"rules": ["RL1"], "data_elements": ["DE1", "DE2"]}))
+    assert res["deleted"]["rules"] == ["RL1"]
+    assert res["deleted"]["data_elements"] == ["DE1", "DE2"]
+    assert res["errors"] == []
+    assert service.delete_launch_resource.await_count == 3
 
 
 def test_real_build_and_publish_delegates():

@@ -100,3 +100,23 @@ def find_installed_extension_id(
         if str(attrs.get("delegate_descriptor_id") or "") == delegate_descriptor_id and row.get("id"):
             return str(row["id"])
     return ""
+
+
+CORE_EXTENSION_NAME = "core"
+
+
+def find_core_extension_id(body: Any) -> str:
+    """Find the Core extension id on a property — Core owns the click / page-load events that
+    trigger Web SDK rules (B1). Matches by name ``core`` or a ``core::`` delegate descriptor."""
+    rows = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        return ""
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        attrs = row.get("attributes") or {}
+        name = str(attrs.get("name") or "").strip().lower()
+        delegate = str(attrs.get("delegate_descriptor_id") or "")
+        if (name == CORE_EXTENSION_NAME or delegate.startswith("core::")) and row.get("id"):
+            return str(row["id"])
+    return ""

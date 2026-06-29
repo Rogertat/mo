@@ -389,6 +389,60 @@ export async function runAuditAutoHealDeploy(
     }
   }
 
+  if (deployPlatform === "aep_websdk") {
+    // AEP Web SDK Auto-Heal: send the heal scenarios to the dedicated heal endpoint (with
+    // heal_context) so the backend routes through the AEP Web SDK heal branch. Mirrors the
+    // Adobe/GTM triggers; mock by default, live via TAGS_MODE.
+    const configId = Number(latestConfig.id)
+    const healRows = options?.rows || []
+    const mergedIssueTypes = collectIssueTypesFromHealContext(
+      issueTypes,
+      options?.scenarioIds || []
+    )
+
+    const triggerResp = await fetch(
+      `${API_CONFIG.AUTOTAG_API_BASE}/aep/trigger-implementation`,
+      {
+        method: "POST",
+        headers: getAuthRequestHeaders(),
+        body: JSON.stringify({
+          config_id: configId,
+          project_id: projectId,
+          issue_types: mergedIssueTypes,
+          categories: auditCategories,
+          scenario_ids: options?.scenarioIds || [],
+          row_keys: options?.rowKeys || [],
+          heal_rows: healRows.map((row) => ({
+            scenario_id: row.scenario_id,
+            category: row.category,
+            scenario_title: row.scenario_title,
+          })),
+          publish_environment: options?.publishEnvironment || "staging",
+          original_audit_id: options?.originalAuditId,
+        }),
+      }
+    )
+
+    if (!triggerResp.ok) {
+      const errorData = await triggerResp.json().catch(() => ({}))
+      throw new Error(
+        (errorData as { detail?: string }).detail ||
+          `Failed to start AEP Web SDK Auto-Heal: ${triggerResp.status}`
+      )
+    }
+
+    const triggerData = await triggerResp.json()
+    const implementationId = String(triggerData.implementation_id || "")
+    if (!implementationId) {
+      throw new Error("AEP Web SDK Auto-Heal started but no implementation id was returned.")
+    }
+
+    return {
+      implementationId,
+      configId,
+    }
+  }
+
   const schemaDetails = parseAutotagSchema(autotagRes) || {}
   const projectDetails =
     (latestConfig.auto_tag_project_details as Record<string, unknown>) || {}
@@ -504,6 +558,44 @@ export async function rollbackAdobeAutoHealDeploy(
   if (!response.ok) {
     throw new Error(
       data.detail || data.message || `Failed to roll back Adobe Launch deploy: ${response.status}`
+    )
+  }
+
+  return data
+}
+
+export type AepRollbackResult = {
+  status?: string
+  aep_rollback_status?: string
+  publish_status?: string
+  warning?: string
+  message?: string
+}
+
+export async function rollbackAepAutoHealDeploy(
+  projectId: number,
+  configId: number,
+  implementationId: string,
+  options?: { includeBase?: boolean }
+): Promise<AepRollbackResult> {
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/aep/rollback`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      project_id: projectId,
+      config_id: configId,
+      implementation_id: implementationId,
+      include_base: options?.includeBase === true,
+    }),
+  })
+
+  const data = (await response.json().catch(() => ({}))) as AepRollbackResult & {
+    detail?: string
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      data.detail || data.message || `Failed to roll back AEP Web SDK deploy: ${response.status}`
     )
   }
 

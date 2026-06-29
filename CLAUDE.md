@@ -2,6 +2,25 @@
 
 Project context for Claude Code. Auto-loaded each session.
 
+---
+
+## ▶ CURRENT TASK (set 2026-06-29) — Build AEP Web SDK Auto-Heal
+
+**Goal:** make **AEP (Adobe Experience Platform Web SDK) auto-heal** work the same way the mature **Adobe Analytics / Launch auto-heal** already works — detect an AEP issue on a site, then **deploy the fix into Adobe (Launch `sendEvent` rules / XDM data elements / the alloy extension) and publish it**; a few fixes also touch the AEP Platform side (datastream / schema).
+
+**START HERE → read [`docs/AEP-AutoHeal-Gap.md`](docs/AEP-AutoHeal-Gap.md)** — that is the build spec for this task. Then explore the code (symbols in the AEP section below), re-establish the test baseline, **summarize the plan back to the user for confirmation**, and build **behind mocks first**.
+
+**Where it stands:**
+- **Detection of AEP issues = DONE.** The audit already scores ~25 `aep_*` signals (see `frontend/components/audit-results-real.tsx`).
+- **Auto-heal of those issues = NOT done.** Only ~1 recipe (`aep_button_click_tracking`) exists, and the fix-apply path (`backend/services/deploy_fix.py`) is **mock / "live-deferred."** Most detected AEP issues have **no fix recipe yet**.
+- **The template to copy** is the working **Adobe Analytics/Launch heal** (symbols in the AEP section + the gap doc). Most AEP fixes happen in the **same place, same way** (Launch via Reactor → build → publish).
+
+**Recent repo state (don't re-discover):**
+- **Merged `origin/develop` into `feature/r_ui` on 2026-06-29** — branch now contains ALL of the colleague's work. Backup branch: `backup-before-develop-merge` (use `git reset --hard` to it only as a last resort).
+- **Deploy/Configure UI entry points were intentionally removed** (the per-row "rocket" button + the "Deploy Requests" page/sidebar item). The deploy/configure **screen + route still exist**, and the **backend deploy-request routes are kept**. AEP/heal is reached via **Audit → results → "Connect with AEP Web SDK" → "Auto Heal Now"** (`audit-results-real.tsx`, `lib/audit-deploy-connection.ts`).
+
+---
+
 ## Project basics
 - **Backend:** FastAPI (`backend/`). Run: `python main.py` (or `python start_backend.py`). **No auto-reload — restart after backend changes.**
 - **Frontend:** Vite + React 18 + React Router (`frontend/`); tests via Jest + ts-jest in `frontend/tests/`. (Earlier docs said "Next.js 16" — stale; the `app/` dir is not Next routing.)
@@ -22,9 +41,10 @@ Project context for Claude Code. Auto-loaded each session.
   ```
 
 ## Regression baseline (the gate)
-- **Current full-suite baseline: exactly `67 failed / 995 passed / 9 skipped`.** The 67 are **PRE-EXISTING** (auth/bcrypt incompatibility + stale `get_db` mocks), unrelated to AEP work — do NOT try to "fix" them as part of feature work.
-- After every change the **failed count must stay exactly 67**. If it moves, STOP — you introduced a regression.
-- Frontend has a separate pre-existing **22 failures** (`import.meta.env` not parsed by ts-jest/CommonJS).
+- ✅ **Post-merge baseline (re-established 2026-06-29): `68 failed / 1275 passed / 9 skipped`** (1352 tests, 66.6s). Captured to `backend/pytest-baseline-postmerge.txt`. This replaces the stale pre-merge `67 failed / 995 passed`. **Hold ≤ 68** — failures must not exceed this. (Was `67/995` before merging the colleague's 35 commits / 321 files; +281 tests, +1 failure = flat.)
+- The pre-existing failures were **auth/bcrypt incompatibility + stale `get_db` mocks**, unrelated to AEP work — do NOT try to "fix" them as part of feature work.
+- After every change the **failed count must not increase** vs the re-established baseline. If it grows, STOP — you introduced a regression.
+- Frontend has a separate pre-existing batch of failures (`import.meta.env` not parsed by ts-jest/CommonJS) — also re-measure post-merge.
 
 ## Live-call safety (CRITICAL — client production)
 - The **25 visible Adobe Launch (Reactor) properties are LIVE CLIENT PRODUCTION** (banks/enterprises). NEVER deploy/write to them.

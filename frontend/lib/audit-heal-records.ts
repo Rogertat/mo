@@ -67,7 +67,7 @@ export type AuditHealRecord = {
   issueTypes: string[]
   categories: string[]
   scenarioIds?: string[]
-  platform?: "gtm" | "adobe_launch"
+  platform?: "gtm" | "adobe_launch" | "aep_websdk"
   rolledBack?: boolean
   rolledBackAt?: string
   verificationStatus?: HealVerificationStatus
@@ -315,7 +315,7 @@ export function saveHealRecordsForBatch(
     issueTypes: string[]
     categories: string[]
     scenarioIds?: string[]
-    platform?: "gtm" | "adobe_launch"
+    platform?: "gtm" | "adobe_launch" | "aep_websdk"
     beforeSnapshots?: Record<
       string,
       { scenarioId: string; status: string; url: string; category?: string }
@@ -526,7 +526,7 @@ function pruneOrphanLocalHealRecords(
 export function mergeHealRecordsFromBackend(
   projectId: number,
   autotagRes: unknown,
-  options?: { historyKey?: "gtm_heal_history" | "adobe_heal_history"; platform?: "gtm" | "adobe_launch" }
+  options?: { historyKey?: "gtm_heal_history" | "adobe_heal_history"; platform?: "gtm" | "adobe_launch" | "aep_websdk" }
 ): Record<string, AuditHealRecord> {
   const historyKey = options?.historyKey || "gtm_heal_history"
   const platform = options?.platform || (historyKey === "adobe_heal_history" ? "adobe_launch" : "gtm")

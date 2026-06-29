@@ -1746,6 +1746,32 @@ class AutotagService:
             detail=f"Failed to install Web SDK extension: {body_text}",
         )
 
+    async def find_websdk_extension(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+    ) -> Dict[str, Any]:
+        """Find the already-installed alloy extension on a property (heal attaches to it).
+
+        Read-only — no install attempt (mirrors the idempotent reuse path of
+        ``install_websdk_extension``). Returns ``{extension_id, reused}``; ``extension_id`` is
+        "" when alloy is not present on the property.
+        """
+        from services.websdk_extension import find_installed_extension_id
+
+        read_headers = self._reactor_request_headers(access_token, credentials)
+        ext_url = f"{self.base_url}/properties/{property_id}/extensions"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            listing = await client.get(ext_url, headers=read_headers)
+        if listing.status_code != 200:
+            raise HTTPException(
+                status_code=listing.status_code,
+                detail=f"Failed to list extensions for property {property_id}: {listing.text}",
+            )
+        existing_id = find_installed_extension_id(listing.json() if listing.text else {})
+        return {"extension_id": existing_id, "property_id": property_id, "reused": bool(existing_id)}
+
     async def create_xdm_data_element(
         self,
         access_token: str,
@@ -1779,18 +1805,31 @@ class AutotagService:
         extension_id: str,
         name: str,
         data_element_refs: Optional[List[str]] = None,
+        trigger: str = "click",
     ) -> Dict[str, Any]:
-        """Create a Web SDK rule + alloy send-event action component (WBS 2.2)."""
+        """Create a Web SDK rule: a trigger (event) + an alloy send-event action (WBS 2.2 / B1).
+
+        The rule fires on ``trigger`` ("click" / "pageload", owned by the **Core** extension) and
+        then runs the alloy send-event action with the XDM data element. Without the trigger the
+        rule would never fire — that was the B1 gap. Event delegate ids/selectors are built to
+        Adobe's spec but not yet live-validated.
+        """
+        from services.websdk_extension import find_core_extension_id
         from services.websdk_rules import (
+            build_rule_event_component_payload,
             build_send_event_component_payload,
             build_websdk_rule_payload,
+            default_event_settings,
+            event_delegate_for_trigger,
             extract_rule_component_id,
             extract_rule_id,
         )
 
         headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        read_headers = self._reactor_request_headers(access_token, credentials)
         rule_url = f"{self.base_url}/properties/{property_id}/rules"
         component_url = f"{self.base_url}/properties/{property_id}/rule_components"
+        ext_url = f"{self.base_url}/properties/{property_id}/extensions"
 
         async with httpx.AsyncClient(timeout=60.0) as client:
             rule_response = await client.post(rule_url, headers=headers, json=build_websdk_rule_payload(name))
@@ -1801,6 +1840,36 @@ class AutotagService:
             )
         rule_id = extract_rule_id(rule_response.json() if rule_response.text else {})
 
+        # B1: trigger (event) component — owned by the Core extension; this makes the rule fire.
+        event_component_id = ""
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            ext_listing = await client.get(ext_url, headers=read_headers)
+        core_extension_id = (
+            find_core_extension_id(ext_listing.json() if ext_listing.text else {})
+            if ext_listing.status_code == 200
+            else ""
+        )
+        if core_extension_id:
+            event_payload = build_rule_event_component_payload(
+                rule_id,
+                core_extension_id,
+                f"{name} - {trigger} trigger",
+                event_delegate_for_trigger(trigger),
+                default_event_settings(trigger),
+            )
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                event_response = await client.post(component_url, headers=headers, json=event_payload)
+            if event_response.status_code in (200, 201):
+                event_component_id = extract_rule_component_id(event_response.json() if event_response.text else {})
+            else:
+                logger.warning(
+                    "Web SDK rule '%s': failed to create %s trigger: %s",
+                    name, trigger, event_response.text,
+                )
+        else:
+            logger.warning("Web SDK rule '%s': Core extension not found; rule created without a trigger.", name)
+
+        # Send-event ACTION component (alloy), referencing the XDM data element.
         ref = ""
         refs = list(data_element_refs or [])
         if refs:
@@ -1817,7 +1886,14 @@ class AutotagService:
             )
         component_id = extract_rule_component_id(component_response.json() if component_response.text else {})
 
-        return {"rule_id": rule_id, "component_id": component_id, "name": name, "data_element_refs": refs}
+        return {
+            "rule_id": rule_id,
+            "component_id": component_id,
+            "event_component_id": event_component_id,
+            "trigger": trigger,
+            "name": name,
+            "data_element_refs": refs,
+        }
 
     async def build_and_publish_websdk(
         self,
@@ -7306,6 +7382,65 @@ async def execute_implementation(
                 )
 
         if use_aep_websdk_flow:
+            if is_heal_deploy:
+                # AEP Web SDK targeted auto-heal (parallel branch — leaves the from-scratch
+                # setup below untouched). Maps detected aep_* scenarios -> Web SDK fixes and
+                # applies them to the connected property via the TagsClient. Mock by default
+                # (TAGS_MODE=mock); flips to live Reactor writes under TAGS_MODE=live + a
+                # designated test property — the same switch the from-scratch flow uses.
+                from services.adobe_deploy_manifest import new_adobe_deploy_manifest
+                from services.aep_heal_plan import build_aep_heal_plan
+                from services.aep_heal_setup import run_aep_heal_fix
+                from services.tags_client import get_tags_client
+
+                heal_config_data = autotag_service._get_config_data(request.xdr_config)
+                aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
+                aep_manifest = new_adobe_deploy_manifest(
+                    issue_types=list(heal_context.get("issue_types") or []),
+                    categories=list(heal_context.get("categories") or []),
+                    scenario_ids=list(heal_context.get("scenario_ids") or []),
+                    row_keys=list(heal_context.get("row_keys") or []),
+                    property_id=str(request.existing_property_id or "").strip() or None,
+                )
+                heal_tags_client = get_tags_client(
+                    service=autotag_service,
+                    access_token=access_token,
+                    credentials=request.credentials,
+                )
+                aep_heal_result = await run_aep_heal_fix(
+                    heal_tags_client,
+                    heal_plan=aep_heal_plan,
+                    manifest=aep_manifest,
+                    property_id=str(request.existing_property_id or "").strip(),
+                    environment=normalize_launch_publish_environment(
+                        heal_context.get("publish_environment")
+                    ),
+                )
+                with DatabaseSessionManager() as db:
+                    config = db.get(AutotagConfigureDB, config_id)
+                    if config:
+                        config.auto_tag_status = StepStatus.COMPLETED.value
+                        config.rules_count = len(aep_manifest.get("created", {}).get("rules") or [])
+                        config.data_elements_count = len(
+                            aep_manifest.get("created", {}).get("data_elements") or []
+                        )
+                        config.completion_details = {
+                            "flow": "aep_websdk_heal",
+                            "heal_plan": aep_heal_plan,
+                            "heal_result": aep_heal_result,
+                            "aep_heal_manifest": aep_manifest,
+                            "implementation_completed_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                        config.updated_at = datetime.now(timezone.utc)
+                        db.add(config)
+                logger.info(
+                    "AEP Web SDK heal implementation %s completed (mock=%s, fixes=%s).",
+                    implementation_id,
+                    aep_heal_result.get("mock"),
+                    len(aep_heal_result.get("applied") or []),
+                )
+                return
+
             # WBS 1.4: route AEP cloud calls through the AEPClient (mock vs live per
             # AEP_MODE / preflight). With the current key (AEP Platform 403) `auto`
             # resolves to MockAEPClient, so these steps are *simulated* and the deploy

@@ -112,6 +112,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   rollbackAdobeAutoHealDeploy,
+  rollbackAepAutoHealDeploy,
   rollbackGtmAutoHealDeploy,
   runAuditAutoHealDeploy,
   persistAdobeHealVerification,
@@ -497,7 +498,7 @@ function isRowActiveHealReadyForRollback(
   rowKey: string,
   deployPlatform: string
 ): boolean {
-  if (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch") return false
+  if (!["gtm", "adobe_launch", "aep_websdk"].includes(deployPlatform)) return false
   const record = healRecords[healRecordStorageKey(url, rowKey)]
   return Boolean(record?.implementationId && !record.rolledBack)
 }
@@ -2895,6 +2896,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       return
     }
 
+    if (deployPlatform === "aep_websdk") {
+      saveHealRecordsForBatch(pid, {
+        rowKeys: payload.batch.rowKeys,
+        url: payload.batch.url,
+        implementationId: payload.result.implementationId,
+        configId: payload.result.configId,
+        issueTypes: payload.batch.issueTypes,
+        categories: payload.batch.categories,
+        scenarioIds: payload.batch.scenarioIds,
+        platform: "aep_websdk",
+      })
+      setHealRecords(readHealRecords(pid))
+      setSelectedIssuesByUrl({})
+      lastHealDeployRef.current = null
+      return
+    }
+
     if (deployPlatform === "adobe_launch") {
       saveHealRecordsForBatch(pid, {
         rowKeys: payload.batch.rowKeys,
@@ -3214,6 +3232,51 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           if (warnings.length > 0) {
             setRollbackError(warnings[0])
           }
+        }
+      } finally {
+        setRollingBackRowKey(null)
+      }
+      return
+    }
+
+    if (deployPlatform === "aep_websdk") {
+      let hadError = false
+      try {
+        for (const [implementationId, group] of implGroups) {
+          try {
+            const result = await rollbackAepAutoHealDeploy(
+              pid,
+              group.configId,
+              implementationId,
+              { includeBase: group.includeBase }
+            )
+            const rollbackOk =
+              result.aep_rollback_status === "completed" ||
+              result.status === "completed"
+            if (rollbackOk) {
+              finalizeRollbackBatchUi(pid, implementationId)
+              continue
+            }
+            hadError = true
+            setRollbackError(result.message || "Failed to roll back AEP Web SDK Auto Heal.")
+            break
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : "Failed to roll back AEP Web SDK Auto Heal."
+            if (isAlreadyRolledBackMessage(message)) {
+              finalizeRollbackBatchUi(pid, implementationId)
+              continue
+            }
+            hadError = true
+            setRollbackError(message)
+            break
+          }
+        }
+        if (!hadError) {
+          setRollbackConfirmOpen(false)
+          setPendingBulkRollbackKeys(null)
+          setPendingRollbackKey(null)
+          setPendingRollback(null)
         }
       } finally {
         setRollingBackRowKey(null)

@@ -21,12 +21,19 @@ def _scope_runner(engine) -> Any:
 
 
 async def _merge_data_layer(ctx: StageContext, _value: Any) -> None:
-    await ctx.engine._merge_data_layer_pushes_from_page()
+    # Optional hook: only the Analytics/Launch+GTM engine captures data-layer pushes
+    # (window.__healProofPushes). The AEP Web SDK engine is XDM/event-based and does not
+    # implement it, so guard defensively — calling it unconditionally crashed AEP audits.
+    merge = getattr(ctx.engine, "_merge_data_layer_pushes_from_page", None)
+    if merge is not None:
+        await merge()
 
 
 async def _merge_if_value(ctx: StageContext, value: Any) -> None:
     if value:
-        await ctx.engine._merge_data_layer_pushes_from_page()
+        merge = getattr(ctx.engine, "_merge_data_layer_pushes_from_page", None)
+        if merge is not None:
+            await merge()
 
 
 def _discovery_count(value: Any) -> Optional[int]:
