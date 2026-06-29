@@ -10,6 +10,13 @@ import os
 # Add parent directory to path to allow imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# jwt_auth.py (from the develop merge) now REQUIRES a JWT signing secret at import time. Provide a
+# test-only default so the suite is self-contained, but ONLY if no real secret is configured — a
+# real JWT_SECRET / SECRET_KEY from the environment or .env always wins. Production is untouched
+# (this runs only under pytest).
+if not (os.getenv("JWT_SECRET") or os.getenv("SECRET_KEY")):
+    os.environ["JWT_SECRET"] = "test-only-jwt-secret-not-for-production"
+
 
 class _HealMappingRow:
     def __init__(self, data: dict):

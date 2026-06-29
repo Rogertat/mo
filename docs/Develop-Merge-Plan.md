@@ -100,4 +100,16 @@ The merged `feature/r_ui` should contain **BOTH**:
 - ✅ **All of our AEP auto-heal work** (detect → heal → rollback, 9 recipes, routes, frontend, the `presets.py` pipeline fix, tests, docs) — nothing lost.
 - ✅ Backend suite green at the new baseline; AEP heal/rollback + detection verified; frontend compiles.
 
-_This document is updated with the actual results after the merge + debug._
+---
+
+## 7. Post-merge results (2026-06-29) — ✅ DONE
+
+- **Merge: CLEAN.** Our work committed first as `3501caa2`; backup branch `backup-before-develop-merge-2`; merge commit `c99996aa`. **0 conflicts.**
+- **Both sides intact:** all of the colleague's 59 files + all of our AEP work present; the `presets.py` shared-pipeline fix verified present.
+- **Our AEP tests:** **62 pass** post-merge (heal plan / apply / rollback / routes / triggers / tags) — nothing of ours lost.
+- **2 issues found + fixed during debug** (both his-side, *surfaced* by the merge — not caused by our code):
+  1. **JWT secret (his auth rework):** `jwt_auth.py` now requires `JWT_SECRET`/`SECRET_KEY`; 4 test files errored at collection. **Fix:** `tests/conftest.py` sets a *test-only* JWT secret **only when none is configured** — a real `JWT_SECRET`/`SECRET_KEY` always wins; production untouched.
+  2. **Stale collector test (his new collectors):** he added 3 collectors (`image_link`, `hover_subtype`, `scroll_signal`) but `test_collector_registry.py` still asserted the old 4. **Fix:** updated the test to the actual 7 + new `DEFAULT_COLLECTOR_ORDER` (we did not delete his collectors — we aligned his test to them).
+- **Frontend:** `tsc --noEmit` = **0 errors** (our frontend compiles against his `api-config.ts` / auth changes).
+- **New post-merge baseline:** **`68 failed · 1341 passed · 9 skipped`** — same 68 *pre-existing* failures (auth/bcrypt + stale `get_db` mocks, unrelated to either of our work). Hold ≤ 68.
+- **To RUN the app locally** (not just tests): set `JWT_SECRET` (or `SECRET_KEY`) in `backend/.env` — the colleague's new auth requirement (documented in `env_example.txt`).
