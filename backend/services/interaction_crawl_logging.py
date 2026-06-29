@@ -9,9 +9,17 @@ CRAWL_LOG_PREFIX = "INTERACTION_CRAWL"
 
 # Pipeline stage → primary subtype keys (for crawl verification in logs).
 _STAGE_SUBTYPE_KEYS: Dict[str, List[str]] = {
+    "infrastructure_audit": ["page_load"],
     "discovery": [],
     "hover_probe": ["hover"],
-    "cta_tracking": ["cta", "text_link", "logo_home", "hero_banner", "popup"],
+    "cta_tracking": [
+        "button_click",
+        "text_link",
+        "logo_home",
+        "cta",
+        "hero_banner",
+        "popup",
+    ],
     "form_tracking": ["form"],
     "scroll_depth": ["scroll"],
     "interaction_probes": [
@@ -23,6 +31,21 @@ _STAGE_SUBTYPE_KEYS: Dict[str, List[str]] = {
     ],
     "internal_search": ["search"],
 }
+
+# Category 2 click subtypes that participate in discovery / CTA crawl logging.
+_CLICK_SUBTYPE_KEYS = frozenset(
+    {
+        "button_click",
+        "text_link",
+        "logo_home",
+        "click_phone",
+        "click_whatsapp",
+        "cta",
+        "click_to_top",
+        "card_click",
+        "image_click",
+    }
+)
 
 # Collector registry name → typical DOM source label.
 _COLLECTOR_METHOD_LABELS: Dict[str, str] = {
@@ -330,3 +353,157 @@ def inventory_samples(
     limit: int = 3,
 ) -> List[Dict[str, Any]]:
     return [element_crawl_sample(item) for item in list(items)[:limit]]
+
+
+def _group_inventory_by_subtype(
+    inventory: Sequence[Dict[str, Any]],
+    *,
+    subtype_keys: Optional[Sequence[str]] = None,
+) -> Dict[str, List[Dict[str, Any]]]:
+    allowed = set(subtype_keys) if subtype_keys else None
+    groups: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
+    for item in inventory:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("interaction_filter_key") or "").strip()
+        if not key:
+            continue
+        if allowed is not None and key not in allowed:
+            continue
+        groups[key].append(item)
+    return dict(groups)
+
+
+def log_inventory_subtype_probe_crawls(
+    audit_logger,
+    *,
+    url: Optional[str] = None,
+    stage: str,
+    inventory: Sequence[Dict[str, Any]],
+    method: str = "interaction_inventory",
+    subtype_keys: Optional[Sequence[str]] = None,
+    probed_count: Optional[int] = None,
+    session=None,
+) -> None:
+    """Emit one probe_crawl log per subtype present in the interaction inventory."""
+    if audit_logger is None:
+        return
+    groups = _group_inventory_by_subtype(inventory, subtype_keys=subtype_keys)
+    if not groups:
+        return
+    for subtype_key in sorted(groups):
+        items = groups[subtype_key]
+        log_probe_crawl(
+            audit_logger,
+            url=url,
+            stage=stage,
+            subtype_key=subtype_key,
+            method=method,
+            matched_count=len(items),
+            probed_count=probed_count if probed_count is not None else 0,
+            samples=inventory_samples(items),
+            session=session,
+        )
+
+
+def log_page_load_crawl(
+    audit_logger,
+    *,
+    url: str,
+    method: str = "page_navigation",
+    tags_detected: Optional[Dict[str, Any]] = None,
+    beacon_count: int = 0,
+    extra: Optional[Dict[str, Any]] = None,
+    session=None,
+) -> None:
+    """Category 1 — page lifecycle crawl verification log."""
+    if audit_logger is None:
+        return
+    detected = tags_detected or {}
+    has_signal = bool(beacon_count) or any(bool(v) for v in detected.values())
+    fields: Dict[str, Any] = {
+        "tags_detected": detected,
+        "beacon_count": beacon_count,
+    }
+    if extra:
+        fields.update(extra)
+    log_probe_crawl(
+        audit_logger,
+        url=url,
+        stage="infrastructure_audit",
+        subtype_key="page_load",
+        method=method,
+        matched_count=1,
+        probed_count=1 if has_signal else 0,
+        extra=fields,
+        session=session,
+    )
+
+
+def log_scroll_depth_crawl(
+    audit_logger,
+    *,
+    url: str,
+    scroll_result: Dict[str, Any],
+    method: str = "page_scroll_milestones",
+    session=None,
+) -> None:
+    """Category 4 — vertical scroll crawl verification log."""
+    if audit_logger is None:
+        return
+    scroll_events = int(scroll_result.get("scroll_events_count") or 0)
+    log_probe_crawl(
+        audit_logger,
+        url=url,
+        stage="scroll_depth",
+        subtype_key="scroll",
+        method=method,
+        matched_count=5,
+        probed_count=scroll_events,
+        extra={
+            "result": scroll_result.get("result"),
+            "scroll_events_count": scroll_events,
+            "adobe_analytics_scroll_count": scroll_result.get(
+                "adobe_analytics_scroll_count"
+            ),
+            "ga4_scroll_count": scroll_result.get("ga4_scroll_count"),
+            "websdk_scroll_count": scroll_result.get("websdk_scroll_count"),
+            "milestones": ["25%", "50%", "75%", "90%", "100%"],
+        },
+        session=session,
+    )
+
+
+def log_cta_click_completion_crawls(
+    audit_logger,
+    *,
+    url: str,
+    matched_by_subtype: Dict[str, int],
+    probed_count: int,
+    session=None,
+) -> None:
+    """Category 2 — log CTA click completion counts per heavy-click subtype."""
+    if audit_logger is None or not matched_by_subtype:
+        log_probe_crawl(
+            audit_logger,
+            url=url,
+            stage="cta_tracking",
+            subtype_key="cta",
+            method="cta_click_sequence",
+            matched_count=0,
+            probed_count=probed_count,
+            session=session,
+        )
+        return
+    for subtype_key in sorted(matched_by_subtype):
+        matched_count = int(matched_by_subtype.get(subtype_key) or 0)
+        log_probe_crawl(
+            audit_logger,
+            url=url,
+            stage="cta_tracking",
+            subtype_key=subtype_key,
+            method="cta_click_sequence",
+            matched_count=matched_count,
+            probed_count=min(probed_count, matched_count) if matched_count else 0,
+            session=session,
+        )

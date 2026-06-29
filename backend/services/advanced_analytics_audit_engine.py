@@ -977,6 +977,21 @@ class AdvancedAnalyticsAuditEngine:
                     ga4_hits=self._page_load_ga4_hits,
                     beacon_urls=[h.get("url") for h in self._page_load_ga4_hits if isinstance(h, dict) and h.get("url")],
                 )
+                try:
+                    from services.interaction_crawl_logging import log_page_load_crawl
+
+                    log_page_load_crawl(
+                        audit_logger,
+                        url=url,
+                        method="page_navigation",
+                        tags_detected={
+                            "gtm_script_loaded": bool(self.gtm_script_loaded),
+                            "ga4_page_view": bool(self._page_load_ga4_hits),
+                        },
+                        beacon_count=len(self._page_load_ga4_hits),
+                    )
+                except Exception:
+                    pass
                 from services.audit_pipeline.helpers import run_interaction_pipeline
                 from services.audit_pipeline.presets import build_gtm_interaction_specs
 
@@ -1249,6 +1264,34 @@ class AdvancedAnalyticsAuditEngine:
                 page_title=detection_results.get("page_title"),
                 challenge_detected=bool(detection_results.get("challenge_detected")),
             )
+            try:
+                from services.interaction_crawl_logging import log_page_load_crawl
+
+                log_page_load_crawl(
+                    audit_logger,
+                    url=url,
+                    method="page_navigation",
+                    tags_detected={
+                        "adobe_launch": bool(detection_results.get("adobe_launch")),
+                        "adobe_analytics_beacons": bool(
+                            detection_results.get("adobe_analytics_beacons")
+                        ),
+                        "rsid_detected": bool(detection_results.get("rsid_detected")),
+                        "pagename_detected": bool(
+                            detection_results.get("pagename_detected")
+                        ),
+                    },
+                    beacon_count=len(
+                        getattr(self, "_live_ss_call_timestamps", None) or []
+                    ),
+                    extra={
+                        "challenge_detected": bool(
+                            detection_results.get("challenge_detected")
+                        ),
+                    },
+                )
+            except Exception:
+                pass
 
             # Check for cancellation after Adobe Analytics detection
             if audit_session_id and self._is_audit_cancelled(audit_session_id):

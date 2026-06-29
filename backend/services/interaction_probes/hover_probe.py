@@ -118,7 +118,7 @@ async def _run_hover_from_inventory(
             )
             continue
 
-    if audit_logger and tested:
+    if audit_logger:
         from services.interaction_crawl_logging import inventory_samples, log_probe_crawl
 
         log_probe_crawl(

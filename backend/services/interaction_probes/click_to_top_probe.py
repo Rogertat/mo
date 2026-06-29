@@ -28,6 +28,8 @@ async def run_click_to_top_probe(
     cfg = probe_config_for_project(project_config)
     scenarios: List[Dict[str, Any]] = []
     tested = 0
+    matched_count = 0
+    matched_samples: List[Dict[str, Any]] = []
 
     try:
         await page.evaluate("window.scrollTo(0, document.body.scrollHeight / 2)")
@@ -50,6 +52,16 @@ async def run_click_to_top_probe(
             try:
                 if not await control.is_visible():
                     continue
+                matched_count += 1
+                if len(matched_samples) < 3:
+                    matched_samples.append(
+                        {
+                            "tag": "control",
+                            "selector": selector,
+                            "text": label,
+                            "interaction_filter_key": "click_to_top",
+                        }
+                    )
 
                 async def _click(target=control) -> None:
                     await target.click(timeout=3000)
@@ -76,5 +88,24 @@ async def run_click_to_top_probe(
             except Exception as exc:
                 logger.debug("Click-to-top probe failed for %s: %s", selector, exc)
                 continue
+
+    if audit_logger:
+        from services.interaction_crawl_logging import log_probe_crawl
+
+        page_url = None
+        try:
+            page_url = page.url
+        except Exception:
+            pass
+        log_probe_crawl(
+            audit_logger,
+            url=page_url,
+            stage="interaction_probes",
+            subtype_key="click_to_top",
+            method="dom_locator",
+            matched_count=matched_count,
+            probed_count=tested,
+            samples=matched_samples,
+        )
 
     return scenarios

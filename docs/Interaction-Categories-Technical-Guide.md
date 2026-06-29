@@ -698,6 +698,8 @@ When scope is set and a gate has no matching keys, the engine logs e.g. `Skippin
 | Scroll reveal animation | Planned | Planned | Planned |
 | Parallax scroll | Planned | Planned | Planned |
 
+> **Implementation guide for all Planned rows:** [Interaction-Planned-Subtypes-Implementation.md](./Interaction-Planned-Subtypes-Implementation.md) — wave plan, file touchpoints, acceptance criteria per subtype.
+
 > **Backend logic detail:** See [Interaction-Categories-Backend-Logic.md](./Interaction-Categories-Backend-Logic.md) for the Python modules, functions, and step-by-step runtime flow behind each row above.
 
 ---
@@ -730,6 +732,7 @@ Architecture is strong on **correctness and separation** (orchestration, discove
 
 | Document | Content |
 |----------|---------|
+| [Interaction-Planned-Subtypes-Implementation.md](./Interaction-Planned-Subtypes-Implementation.md) | **Implementing** 11 planned subtypes — card/image click, hover variants, scroll variants |
 | [Interaction-Categories-Backend-Logic.md](./Interaction-Categories-Backend-Logic.md) | Backend program logic — modules, functions, runtime flow per subtype (§13) |
 | [Interaction-Engine-Performance-Improvements.md](./Interaction-Engine-Performance-Improvements.md) | Performance & scalability — browser reuse, inventory, parallel pipeline |
 | [crawl-flow.md](./crawl-flow.md) | Full URL crawl + all 15 interaction keys |

@@ -133,7 +133,7 @@ async def _probe_links_from_inventory(
         except Exception as exc:
             logger.debug("%s link probe failed (inventory): %s", link_kind, exc)
 
-    if audit_logger and probed:
+    if audit_logger:
         from services.interaction_crawl_logging import inventory_samples, log_probe_crawl
 
         log_probe_crawl(

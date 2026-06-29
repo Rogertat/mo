@@ -600,9 +600,15 @@ async def _resolve_cta_buttons_for_page(
     interaction_inventory=None,
     include_nav_ctas=False,
     audit_logger=None,
+    url: Optional[str] = None,
 ):
-    """Prefer discovery inventory CTA locators; fall back to full DOM scan."""
+    """Prefer discovery inventory CTA locators; fall back to full DOM scan.
+
+    Returns (buttons, matched_by_subtype) for crawl logging.
+    """
     from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
+
+    matched_by_subtype: Dict[str, int] = {}
 
     if interaction_inventory:
         inventory_pairs = await collect_cta_locators_from_inventory(page, interaction_inventory)
@@ -610,12 +616,30 @@ async def _resolve_cta_buttons_for_page(
             if audit_logger:
                 from services.interaction_crawl_logging import (
                     inventory_samples,
+                    log_inventory_subtype_probe_crawls,
                     log_probe_crawl,
                 )
 
+                groups = {}
+                for item in interaction_inventory:
+                    if not isinstance(item, dict):
+                        continue
+                    key = str(item.get("interaction_filter_key") or "").strip()
+                    if key:
+                        groups[key] = groups.get(key, 0) + 1
+                matched_by_subtype = groups
+                log_inventory_subtype_probe_crawls(
+                    audit_logger,
+                    url=url or getattr(page, "url", None),
+                    stage="cta_tracking",
+                    inventory=interaction_inventory,
+                    method="interaction_inventory",
+                    subtype_keys=sorted(groups.keys()),
+                )
                 items = [pair[1] for pair in inventory_pairs]
                 log_probe_crawl(
                     audit_logger,
+                    url=url or getattr(page, "url", None),
                     stage="cta_tracking",
                     subtype_key="cta",
                     method="interaction_inventory",
@@ -627,14 +651,44 @@ async def _resolve_cta_buttons_for_page(
             if not include_nav_ctas:
                 buttons = await filter_menu_elements(buttons, page)
             buttons = await filter_hashtag_style_links(buttons)
-            return buttons
+            return buttons, matched_by_subtype
 
+    button_selector = (
+        "button, input[type='button'], input[type='submit'], [role='button']"
+    )
+    link_selector = "a.button, a.btn, a[href]"
     buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
     if audit_logger:
         from services.interaction_crawl_logging import log_probe_crawl
 
+        button_count = await page.locator(button_selector).count()
+        link_count = await page.locator(link_selector).count()
+        page_url = url or getattr(page, "url", None)
+        if button_count:
+            matched_by_subtype["button_click"] = button_count
+            log_probe_crawl(
+                audit_logger,
+                url=page_url,
+                stage="cta_tracking",
+                subtype_key="button_click",
+                method="dom_locator",
+                matched_count=button_count,
+                extra={"selector": button_selector},
+            )
+        if link_count:
+            matched_by_subtype["text_link"] = link_count
+            log_probe_crawl(
+                audit_logger,
+                url=page_url,
+                stage="cta_tracking",
+                subtype_key="text_link",
+                method="dom_locator",
+                matched_count=link_count,
+                extra={"selector": link_selector},
+            )
         log_probe_crawl(
             audit_logger,
+            url=page_url,
             stage="cta_tracking",
             subtype_key="cta",
             method="dom_locator",
@@ -645,7 +699,7 @@ async def _resolve_cta_buttons_for_page(
     if not include_nav_ctas:
         buttons = await filter_menu_elements(buttons, page)
     buttons = await filter_hashtag_style_links(buttons)
-    return buttons
+    return buttons, matched_by_subtype
 
 # ============================================================================
 # WORKER FUNCTION - Core Iteration Logic
@@ -737,11 +791,12 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
 
         initial_load_complete = True
 
-        buttons = await _resolve_cta_buttons_for_page(
+        buttons, matched_by_subtype = await _resolve_cta_buttons_for_page(
             page,
             interaction_inventory=interaction_inventory,
             include_nav_ctas=include_nav_ctas,
             audit_logger=audit_logger,
+            url=url,
         )
 
         print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
@@ -1198,11 +1253,12 @@ async def run_launch_cta_tracking_with_page(
         await asyncio.sleep(1.5)
         capture_enabled = True
 
-        buttons = await _resolve_cta_buttons_for_page(
+        buttons, matched_by_subtype = await _resolve_cta_buttons_for_page(
             page,
             interaction_inventory=interaction_inventory,
             include_nav_ctas=include_nav_ctas,
             audit_logger=audit_logger,
+            url=url,
         )
         if audit_logger:
             audit_logger.info("Launch CTA ready with %s button candidates", len(buttons))
@@ -1313,6 +1369,16 @@ async def run_launch_cta_tracking_with_page(
                 )
             )
             await asyncio.sleep(0.5)
+
+        if audit_logger:
+            from services.interaction_crawl_logging import log_cta_click_completion_crawls
+
+            log_cta_click_completion_crawls(
+                audit_logger,
+                url=url,
+                matched_by_subtype=matched_by_subtype,
+                probed_count=len(tested_buttons),
+            )
 
         return _aggregate_launch_cta_worker_results(worker_results)
     finally:
@@ -1867,8 +1933,38 @@ async def run_cta_tracking_analysis_with_page(
         from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
 
         inventory_pairs = await collect_cta_locators_from_inventory(page, interaction_inventory)
+        matched_by_subtype: Dict[str, int] = {}
         if inventory_pairs:
             if audit_logger:
+                from services.interaction_crawl_logging import (
+                    inventory_samples,
+                    log_inventory_subtype_probe_crawls,
+                    log_probe_crawl,
+                )
+
+                for item in interaction_inventory or []:
+                    if not isinstance(item, dict):
+                        continue
+                    key = str(item.get("interaction_filter_key") or "").strip()
+                    if key:
+                        matched_by_subtype[key] = matched_by_subtype.get(key, 0) + 1
+                log_inventory_subtype_probe_crawls(
+                    audit_logger,
+                    url=url,
+                    stage="cta_tracking",
+                    inventory=interaction_inventory or [],
+                    method="interaction_inventory",
+                    subtype_keys=sorted(matched_by_subtype.keys()),
+                )
+                log_probe_crawl(
+                    audit_logger,
+                    url=url,
+                    stage="cta_tracking",
+                    subtype_key="cta",
+                    method="interaction_inventory",
+                    matched_count=len(inventory_pairs),
+                    samples=inventory_samples([pair[1] for pair in inventory_pairs]),
+                )
                 audit_logger.info(
                     "AEP CTA using interaction inventory (%s visible candidates)",
                     len(inventory_pairs),
@@ -1876,6 +1972,18 @@ async def run_cta_tracking_analysis_with_page(
             buttons = [pair[0] for pair in inventory_pairs]
         else:
             buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
+            if audit_logger:
+                from services.interaction_crawl_logging import log_probe_crawl
+
+                log_probe_crawl(
+                    audit_logger,
+                    url=url,
+                    stage="cta_tracking",
+                    subtype_key="cta",
+                    method="dom_locator",
+                    matched_count=len(buttons),
+                    extra={"selector": CTA_LOCATOR_SELECTOR},
+                )
             buttons = await filter_clickable_elements(buttons)
             if not include_nav_ctas:
                 buttons = await filter_menu_elements(buttons, page)
@@ -2080,6 +2188,15 @@ async def run_cta_tracking_analysis_with_page(
         failed = len(buttons) - successful
         if audit_logger:
             audit_logger.info(f"AEP CTA: {successful} calls, {with_payload} with web.webInteraction, {failed} failed")
+            from services.interaction_crawl_logging import log_cta_click_completion_crawls
+
+            completion_map = matched_by_subtype or {"cta": len(buttons)}
+            log_cta_click_completion_crawls(
+                audit_logger,
+                url=url,
+                matched_by_subtype=completion_map,
+                probed_count=len(scenarios),
+            )
         return {
             "cta_scenarios": scenarios,
             "total_interactions": len(buttons),

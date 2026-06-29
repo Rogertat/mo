@@ -421,6 +421,22 @@ class AepWebSdkAuditEngine:
                 final_url=landed_url_after_detection or url,
             )
             interact_urls = detection_results.get("interact_ee_requests") or []
+            try:
+                from services.interaction_crawl_logging import log_page_load_crawl
+
+                log_page_load_crawl(
+                    audit_logger,
+                    url=url,
+                    method="page_navigation",
+                    tags_detected={
+                        "aep_alloy": bool(detection_results.get("aep_alloy_detected")),
+                        "aep_page_view": bool(detection_results.get("page_view_detected")),
+                        "interact_requests": bool(interact_urls),
+                    },
+                    beacon_count=len(interact_urls),
+                )
+            except Exception:
+                pass
             log_beacon_capture_step(
                 audit_logger,
                 url,

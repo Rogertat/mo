@@ -1230,8 +1230,18 @@ async def run_scroll_depth_analysis(
 
         # Build and return result
         result_dict = _build_analysis_result(page_load_events, scroll_events, audit_mode=audit_mode)
-        
+
         if logger:
+            try:
+                from services.interaction_crawl_logging import log_scroll_depth_crawl
+
+                log_scroll_depth_crawl(
+                    logger,
+                    url=url,
+                    scroll_result=result_dict,
+                )
+            except Exception:
+                pass
             logger.info(
                 f"[ScrollDepth] Result={result_dict['result']}, scroll_events={result_dict['scroll_events_count']}, "
                 f"AA={result_dict['adobe_analytics_scroll_count']}, "
