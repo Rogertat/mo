@@ -15,6 +15,7 @@ import owaspLogo from '../OWASP_black_logo 1.png';
 import leftPanelBg from '../image 1.png';
 import trueMeasureLoginPanelLogo from '@/src/assets/xerago-truemeasure-lockup.svg';
 import { joinApiPath, resolveApiBaseUrl } from "@/lib/api-config";
+import { getAuthToken, persistAuthSession } from "@/lib/auth";
 
 // Validation functions
 const validateEmailInline = (email: string): { isValid: boolean; message?: string } => {
@@ -183,49 +184,13 @@ const NewLogin = () => {
   const ssoSectionRef = useRef<HTMLDivElement>(null);
   const hasLoadedSSO = useRef(false);
 
-  const persistAuthSession = useCallback((authResponse: any) => {
-    const accessToken = authResponse?.access_token as string | undefined;
-    const userData = authResponse?.user ?? authResponse;
-    if (!accessToken) {
-      throw new Error('Login succeeded but no access token was returned.');
-    }
-
-    sessionStorage.setItem('authToken', accessToken);
-    sessionStorage.setItem('user', JSON.stringify({
-      id: userData.id,
-      name: userData.name,
-      email: userData.email,
-      role: userData.role,
-      allowed_domain: userData.allowed_domain
-    }));
-    sessionStorage.setItem('loginTime', new Date().toISOString());
-
-    const expiryTime = new Date();
-    expiryTime.setHours(expiryTime.getHours() + 8);
-    sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
-
-    if (rememberMe) {
-      localStorage.setItem('authToken', accessToken);
-      localStorage.setItem('user', JSON.stringify({
-        id: userData.id,
-        name: userData.name,
-        email: userData.email,
-        role: userData.role,
-        allowed_domain: userData.allowed_domain
-      }));
-    }
-    const mustChangePassword = Boolean(authResponse?.must_change_password);
-    if (mustChangePassword) {
-      sessionStorage.setItem('mustChangePassword', 'true');
-    } else {
-      sessionStorage.removeItem('mustChangePassword');
-    }
+  const persistAuthSessionForLogin = useCallback((authResponse: any) => {
+    persistAuthSession(authResponse, { rememberMe });
   }, [rememberMe]);
 
-  // Check if already logged in
+  // Check if already logged in with a usable JWT
   useEffect(() => {
-    const authToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
-    if (authToken) {
+    if (getAuthToken()) {
       navigate('/');
     }
   }, [navigate]);
@@ -254,19 +219,16 @@ const NewLogin = () => {
           window.history.replaceState({}, '', url.pathname);
           return;
         }
-        sessionStorage.setItem('authToken', accessToken);
-        sessionStorage.setItem('user', JSON.stringify({
-          id: userData.id,
-          name: userData.name,
-          email: userData.email,
-          role: userData.role,
-          allowed_domain: userData.allowed_domain
-        }));
-        sessionStorage.setItem('loginTime', new Date().toISOString());
-        
-        const expiryTime = new Date();
-        expiryTime.setHours(expiryTime.getHours() + 8);
-        sessionStorage.setItem('sessionExpiry', expiryTime.toISOString());
+        persistAuthSession({
+          access_token: accessToken,
+          user: {
+            id: userData.id,
+            name: userData.name,
+            email: userData.email,
+            role: userData.role,
+            allowed_domain: userData.allowed_domain,
+          },
+        });
         
         setTimeout(() => {
           navigate('/', { replace: true });
@@ -438,7 +400,7 @@ const NewLogin = () => {
 
       if (response.ok) {
         const authResponse = await response.json();
-        persistAuthSession(authResponse);
+        persistAuthSessionForLogin(authResponse);
         navigate('/');
       } else {
         const errorData = await response.json().catch(() => ({}));
@@ -502,7 +464,7 @@ const NewLogin = () => {
       });
       const result = await response.json().catch(() => ({}));
       if (!response.ok) throw new Error(result?.detail || 'OTP verification failed');
-      persistAuthSession(result);
+      persistAuthSessionForLogin(result);
       setOtpModalOpen(false);
       navigate('/');
     } catch (error: any) {

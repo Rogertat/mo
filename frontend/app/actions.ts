@@ -2,6 +2,7 @@
 import { ProjectsApi, ReferenceDataApi } from "@/lib/api/projects-api"
 import { AnalyticsApi } from "@/lib/api/analytics-api"
 import { KpiApi } from "@/lib/api/kpi-api"
+import { getAuthToken } from "@/lib/auth"
 
 // This is a mock database for demonstration purposes.
 // In a real application, you would use a proper database.
@@ -546,8 +547,7 @@ export async function changeOwnPassword(
 }
 
 function getStoredAuthToken(): string | null {
-  if (typeof window === "undefined") return null;
-  return window.sessionStorage.getItem("authToken") || window.localStorage.getItem("authToken");
+  return getAuthToken();
 }
 
 export type WebProxyIntegrationSettings = {
