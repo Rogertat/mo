@@ -32,6 +32,8 @@ backend/har_logs/
 # Scratch / one-off debug artifacts
 backend/scripts/_*
 backend/scripts/.last_audit_session.txt
+backend/.cache/
+discovered_urls_recursive_fast.csv
 md-files/
 adobe_aep_intergration.log
 adobe_aep_intergration.jsonl
