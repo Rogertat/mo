@@ -7,13 +7,14 @@ import { useNavigate, useLocation } from 'react-router-dom';
  * Custom hook to prevent users from navigating back to login page after authentication
  * This hook should be used in components where back navigation should be restricted
  */
+import { getAuthToken } from '@/lib/auth';
+
 export const usePreventBackNavigation = (redirectPath: string = '/') => {
   const navigate = useNavigate();
 
   useEffect(() => {
     const handlePopState = () => {
-      const authToken = sessionStorage.getItem('authToken') || localStorage.getItem('authToken');
-      if (authToken) {
+      if (getAuthToken()) {
         window.history.pushState(null, '', redirectPath);
         navigate(redirectPath);
       }

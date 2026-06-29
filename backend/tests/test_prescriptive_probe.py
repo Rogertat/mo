@@ -1,7 +1,7 @@
 """Tests for shared prescriptive probe helpers."""
 
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from services.interaction_discovery.platform_utils import prescriptive_probe_context
 from services.interaction_probes.prescriptive_probe import (
@@ -17,6 +17,7 @@ from services.tracking_contract_comparator import GAP_MISSING_TRACKING
 class _WorkerStub:
     tracking_calls: int = 0
     link_beacons: List[Dict[str, str]] = field(default_factory=list)
+    inventory_item: Optional[Dict] = None
 
 
 def test_prescriptive_probe_context_launch():
@@ -126,6 +127,34 @@ def test_enrich_cta_scenario_defaults_to_cta_filter_key():
     )
     assert enriched["interaction_filter_key"] == "cta"
     assert enriched["prescriptive_mode"] is True
+
+
+def test_enrich_cta_scenario_uses_inventory_metadata_for_card_click():
+    scenario = {
+        "scenario_id": "cta_interaction_2",
+        "scenario_title": "Learn more",
+        "status": "FAIL",
+        "evidence": [],
+    }
+    enriched = enrich_cta_scenario_prescriptive(
+        scenario,
+        worker_result=_WorkerStub(
+            tracking_calls=0,
+            inventory_item={
+                "discovery_id": "abc123",
+                "element_metadata": {
+                    "placement_id": "card_listing",
+                    "interaction_kind": "cta",
+                },
+                "element": {"selector": "button.card-cta"},
+            },
+        ),
+        platform="adobe_launch",
+        link_beacons=[],
+    )
+    assert enriched["interaction_filter_key"] == "card_click"
+    assert enriched["element_metadata"]["placement_id"] == "card_listing"
+    assert enriched["element_metadata"]["discovery_id"] == "abc123"
 
 
 def test_enrich_form_scenario_missing_tracking():

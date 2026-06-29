@@ -417,11 +417,37 @@ def enrich_cta_scenario_prescriptive(
         if text.startswith("Placement:"):
             placement = text.split(":", 1)[-1].strip().strip('"')
 
-    filter_key = _resolve_cta_filter_key(button_name, section, placement)
+    inventory_item = getattr(worker_result, "inventory_item", None)
+    inv_meta: Dict[str, Any] = {}
+    inv_element: Dict[str, Any] = {}
+    discovery_id = None
+    if isinstance(inventory_item, dict):
+        inv_meta = dict(inventory_item.get("element_metadata") or {})
+        inv_element = dict(inventory_item.get("element") or {})
+        discovery_id = inventory_item.get("discovery_id")
+
+    element_metadata = {
+        "control_label": button_name,
+        "placement_id": placement or inv_meta.get("placement_id") or inv_element.get("placement_id") or "",
+        "section_heading": section or inv_meta.get("section_heading") or "",
+        "link_kind": inv_meta.get("link_kind"),
+        "interaction_kind": inv_meta.get("interaction_kind"),
+        "discovery_id": discovery_id,
+        "selector": inv_element.get("selector"),
+    }
+    element_metadata = {k: v for k, v in element_metadata.items() if v not in (None, "")}
+
+    filter_key = _resolve_cta_filter_key(
+        button_name,
+        section,
+        placement,
+        element_metadata=element_metadata,
+        session=session,
+    )
     element = {
         "text": button_name.replace("Button Click - Interaction", "").strip() or button_name,
         "control_label": button_name,
-        "placement_id": placement or section,
+        "placement_id": element_metadata.get("placement_id") or placement or section,
         "nearest_heading": section,
     }
     expected = generate_contract(filter_key, platform, element, session=session)
@@ -430,6 +456,7 @@ def enrich_cta_scenario_prescriptive(
         scenario["gap_code"] = "no_blueprint"
         scenario["interaction_filter_key"] = filter_key
         scenario["status"] = "FAIL"
+        scenario["element_metadata"] = element_metadata
         return scenario
 
     beacons = list(link_beacons or [])
@@ -445,15 +472,31 @@ def enrich_cta_scenario_prescriptive(
         prescriptive_mode=True,
     )
     scenario["interaction_filter_key"] = filter_key
-    scenario["element_metadata"] = {
-        "control_label": element["text"],
-        "placement_id": placement,
-        "section_heading": section,
-    }
+    scenario["element_metadata"] = element_metadata
     return scenario
 
 
-def _resolve_cta_filter_key(button_name: str, section: str, placement: str) -> str:
+def _resolve_cta_filter_key(
+    button_name: str,
+    section: str,
+    placement: str,
+    *,
+    element_metadata: Optional[Dict[str, Any]] = None,
+    session=None,
+) -> str:
+    from services.interaction_discovery.classifier import classify_interaction
+
+    meta = dict(element_metadata or {})
+    meta.setdefault("control_label", button_name)
+    if placement and not meta.get("placement_id"):
+        meta["placement_id"] = placement
+    if section and not meta.get("section_heading"):
+        meta["section_heading"] = section
+
+    classified_key, _, _ = classify_interaction(meta, session=session)
+    if classified_key:
+        return classified_key
+
     haystack = f"{button_name} {section} {placement}".lower()
     if "hero" in haystack or "banner" in haystack:
         return "hero_banner"

@@ -10,7 +10,11 @@ from services.interaction_probes.inventory_utils import (
     filter_inventory_for_hover,
     resolve_locator_from_discovery,
 )
-from services.interaction_probes.probe_common import ProbeTimer, log_probe_failure
+from services.interaction_probes.probe_common import (
+    ProbeTimer,
+    log_probe_failure,
+    scroll_control_into_view_if_needed,
+)
 from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
 
 MAX_HOVER_PROBES = 3
@@ -40,7 +44,7 @@ async def _probe_hover_control(
     audit_logger,
 ) -> Dict[str, Any]:
     async def _hover(target=control) -> None:
-        await target.scroll_into_view_if_needed(timeout=5000)
+        await scroll_control_into_view_if_needed(target, timeout=3000)
         if not await target.is_enabled():
             raise RuntimeError("control is not enabled for hover")
         await target.hover(timeout=5000)
@@ -219,6 +223,7 @@ async def run_hover_probe(
 
     try:
         await page.evaluate("window.scrollTo(0, 0)")
+        await page.wait_for_load_state("domcontentloaded", timeout=5000)
         await page.wait_for_timeout(200)
     except Exception:
         pass

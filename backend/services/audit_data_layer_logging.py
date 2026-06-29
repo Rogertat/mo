@@ -54,6 +54,12 @@ def load_active_project_goals(project_id: Optional[int]) -> List[Any]:
         return []
 
 
+def project_requires_data_layer_capture(goals: List[Any]) -> bool:
+    """True when Define Goals maps at least one datalayer_event_name for auditing."""
+    specs = list_metric_specs_from_goals(goals)
+    return any(str(spec.get("event_name") or "").strip() for spec in specs)
+
+
 def _scenario_row(scenario: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "scenario_id": scenario.get("scenario_id"),

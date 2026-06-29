@@ -2,9 +2,16 @@
 
 import React, { useEffect, useState, useMemo } from 'react';
 import { useNavigate, useLocation, useSearchParams } from 'react-router-dom';
+import { getAuthToken } from '@/lib/auth';
 
 interface AuthGuardProps {
   readonly children: React.ReactNode;
+}
+
+const AUDIT_ROUTE_PREFIX = '/audit';
+
+function isAuditRoute(pathname: string): boolean {
+  return pathname === AUDIT_ROUTE_PREFIX || pathname.startsWith(`${AUDIT_ROUTE_PREFIX}/`);
 }
 
 const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
@@ -13,33 +20,26 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
   const pathname = location.pathname;
   const [searchParams] = useSearchParams();
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
-  // Ensure server and client render the same initial output to avoid hydration mismatch
   const [mounted, setMounted] = useState(false);
+
+  const isPublicAuthPage = useMemo(
+    () => pathname === '/login' || pathname === '/signup',
+    [pathname]
+  );
 
   useEffect(() => {
     setMounted(true);
   }, []);
 
   useEffect(() => {
-    // Helper: Check if session is expired
-    const isSessionExpired = (sessionExpiry: string | null): boolean => {
-      if (!sessionExpiry) return false;
-      const expiryTime = new Date(sessionExpiry);
-      const currentTime = new Date();
-      return currentTime > expiryTime;
-    };
-
-    // Helper: Clear authentication storage
-    const clearAuthStorage = () => {
-      sessionStorage.clear();
-      localStorage.removeItem('authToken');
-    };
-
-    // Helper: Handle audit session from URL params
     const handleAuditSessionFromUrl = (): boolean => {
+      if (!isAuditRoute(pathname)) {
+        return false;
+      }
+
       const auditSessionId = searchParams.get('auditSessionId');
       const auditId = searchParams.get('auditId');
-      
+
       if (!auditSessionId && !auditId) {
         return false;
       }
@@ -51,68 +51,35 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
       if (auditId) {
         sessionStorage.setItem('auditId', auditId);
       }
-      setIsAuthenticated(true);
+
+      const token = getAuthToken();
+      setIsAuthenticated(!!token);
+      if (!token) {
+        navigate('/login', { replace: true });
+      }
       return true;
     };
 
-    // Helper: Check for existing audit session
-    const hasExistingAuditSession = (): boolean => {
-      const hasAuditSession = sessionStorage.getItem('hasAuditSession');
-      if (hasAuditSession === 'true') {
-        setIsAuthenticated(true);
-        return true;
-      }
-      return false;
-    };
-
-    // Helper: Get auth token from storage
-    const getAuthToken = (): { token: string | null; expiry: string | null } => {
-      let authToken = sessionStorage.getItem('authToken');
-      let sessionExpiry = sessionStorage.getItem('sessionExpiry');
-      
-      if (!authToken) {
-        authToken = localStorage.getItem('authToken');
-      }
-      
-      return { token: authToken, expiry: sessionExpiry };
-    };
-
-    // Helper: Handle public auth pages authentication logic
-    const handleLoginPageAuth = (authToken: string | null, sessionExpiry: string | null): boolean => {
-      const isPublicAuthPage = pathname === '/login' || pathname === '/signup';
+    const handleLoginPageAuth = (): boolean => {
       if (!isPublicAuthPage) {
         return false;
       }
 
-      if (!authToken) {
+      const token = getAuthToken();
+      if (!token) {
         setIsAuthenticated(true);
         return true;
       }
 
-      // User is on a public auth page but has token - check expiry
-      if (isSessionExpired(sessionExpiry)) {
-        clearAuthStorage();
-        setIsAuthenticated(true);
-        return true;
-      }
-
-      // User is authenticated, redirect away from login
       navigate('/', { replace: true });
       setIsAuthenticated(true);
       return true;
     };
 
-    // Helper: Handle protected route authentication
-    const handleProtectedRouteAuth = (authToken: string | null, sessionExpiry: string | null): void => {
-      if (!authToken) {
-        navigate('/login');
-        setIsAuthenticated(false);
-        return;
-      }
-
-      if (isSessionExpired(sessionExpiry)) {
-        clearAuthStorage();
-        navigate('/login');
+    const handleProtectedRouteAuth = (): void => {
+      const token = getAuthToken();
+      if (!token) {
+        navigate('/login', { replace: true });
         setIsAuthenticated(false);
         return;
       }
@@ -121,44 +88,26 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     };
 
     const checkAuth = () => {
-      // Check audit session from URL first
       if (handleAuditSessionFromUrl()) {
         return;
       }
 
-      // Check for existing audit session
-      if (hasExistingAuditSession()) {
+      if (handleLoginPageAuth()) {
         return;
       }
 
-      // Get authentication token
-      const { token: authToken, expiry: sessionExpiry } = getAuthToken();
-
-      // Handle login page separately
-      if (handleLoginPageAuth(authToken, sessionExpiry)) {
-        return;
-      }
-
-      // Handle protected routes
-      handleProtectedRouteAuth(authToken, sessionExpiry);
+      handleProtectedRouteAuth();
     };
 
     checkAuth();
-  }, [navigate, pathname, searchParams]);
+  }, [navigate, pathname, searchParams, isPublicAuthPage]);
 
-  // Optimize public auth pages: Skip loading state to improve performance
-  const isPublicAuthPage = pathname === '/login' || pathname === '/signup';
-
-  // Before mount: render same placeholder on server and client to prevent hydration mismatch.
-  // After mount: show loading spinner or content based on auth state.
   if (!mounted) {
-    // Single consistent placeholder (no spinner) so server HTML matches client initial render
     return (
       <div className="flex items-center justify-center min-h-screen" suppressHydrationWarning />
     );
   }
 
-  // Show loading while checking authentication (client-only, after mount)
   if (isAuthenticated === null && !isPublicAuthPage) {
     return (
       <div className="flex items-center justify-center min-h-screen">
@@ -167,17 +116,14 @@ const AuthGuard: React.FC<AuthGuardProps> = ({ children }) => {
     );
   }
 
-  // On public auth pages, render immediately (AuthGuard will handle redirect if needed)
   if (isPublicAuthPage && isAuthenticated === null) {
     return <>{children}</>;
   }
 
-  // Don't render children if not authenticated (redirect is in progress)
   if (!isAuthenticated) {
     return null;
   }
 
-  // Render children if authenticated
   return <>{children}</>;
 };
 

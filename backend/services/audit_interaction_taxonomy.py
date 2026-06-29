@@ -9,6 +9,15 @@ from sqlmodel import Session
 from services.audit_interaction_filter_service import get_audit_interaction_filters
 
 
+def _merge_interaction_filter_key(
+    scenario: Dict[str, Any],
+    resolved: Optional[str],
+) -> None:
+    """Prefer resolver result; preserve probe/enrich key when resolver returns None."""
+    existing = str(scenario.get("interaction_filter_key") or "").strip()
+    scenario["interaction_filter_key"] = resolved or existing or None
+
+
 def apply_interaction_filter_key(
     scenario: Dict[str, Any],
     session: Optional[Session] = None,
@@ -19,17 +28,15 @@ def apply_interaction_filter_key(
     if not isinstance(element_metadata, dict):
         element_metadata = {}
 
+    scenario_id = str(scenario.get("scenario_id") or "")
     if classification_cache is not None:
-        scenario["interaction_filter_key"] = classification_cache.resolve(
-            filters,
-            str(scenario.get("scenario_id") or ""),
-            element_metadata,
-        )
+        resolved = classification_cache.resolve(filters, scenario_id, element_metadata)
     else:
-        scenario["interaction_filter_key"] = filters.resolve_filter_key(
-            scenario_id=str(scenario.get("scenario_id") or ""),
+        resolved = filters.resolve_filter_key(
+            scenario_id=scenario_id,
             element_metadata=element_metadata,
         )
+    _merge_interaction_filter_key(scenario, resolved)
     return scenario
 
 
@@ -43,15 +50,13 @@ def apply_interaction_filter_keys(
         element_metadata = scenario.get("element_metadata")
         if not isinstance(element_metadata, dict):
             element_metadata = {}
+        scenario_id = str(scenario.get("scenario_id") or "")
         if classification_cache is not None:
-            scenario["interaction_filter_key"] = classification_cache.resolve(
-                filters,
-                str(scenario.get("scenario_id") or ""),
-                element_metadata,
-            )
+            resolved = classification_cache.resolve(filters, scenario_id, element_metadata)
         else:
-            scenario["interaction_filter_key"] = filters.resolve_filter_key(
-                scenario_id=str(scenario.get("scenario_id") or ""),
+            resolved = filters.resolve_filter_key(
+                scenario_id=scenario_id,
                 element_metadata=element_metadata,
             )
+        _merge_interaction_filter_key(scenario, resolved)
     return scenarios

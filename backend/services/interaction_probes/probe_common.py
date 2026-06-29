@@ -118,6 +118,25 @@ class ProbeTimer:
         return (time.perf_counter() - self._started) * 1000.0
 
 
+async def scroll_control_into_view_if_needed(locator, *, timeout: float = 3000) -> None:
+    """Scroll only when the control is outside the current viewport."""
+    box = await locator.bounding_box()
+    if box is not None:
+        viewport = locator.page.viewport_size
+        if viewport:
+            viewport_height = viewport.get("height") or 0
+            viewport_width = viewport.get("width") or 0
+            in_viewport = (
+                box["y"] >= 0
+                and box["x"] >= 0
+                and box["y"] < viewport_height
+                and box["x"] < viewport_width
+            )
+            if in_viewport:
+                return
+    await locator.scroll_into_view_if_needed(timeout=timeout)
+
+
 def build_probe_scenario(
     scenario_id: str,
     scenario_title: str,

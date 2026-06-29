@@ -85,6 +85,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 from pydantic import BaseModel
 
+from jwt_auth import _jwt_secret
 from core.exception_handlers import register_exception_handlers
 from logging_config import setup_application_logging
 
@@ -803,7 +804,7 @@ app.add_middleware(ApiRequestLoggingMiddleware)
 # Add Session middleware (required for SQLAdmin authentication)
 app.add_middleware(
     SessionMiddleware,
-    secret_key=os.getenv("SECRET_KEY", "supersecretkey-change-in-production"),
+    secret_key=_jwt_secret(),
     max_age=86400,  # 24 hours
     same_site="lax"
 )

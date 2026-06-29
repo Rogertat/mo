@@ -2,21 +2,28 @@ import os
 from datetime import datetime, timedelta, timezone
 from typing import Optional
 
+from dotenv import load_dotenv
 from fastapi import Depends, HTTPException
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from jose import JWTError, jwt
+from jose import ExpiredSignatureError, JWTError, jwt
 from sqlmodel import Session, select
 
 from database import get_db
 from models import UserDB
 
+load_dotenv()
 
 _bearer = HTTPBearer(auto_error=False)
 
 
 def _jwt_secret() -> str:
-    # Prefer an explicit JWT secret; fall back to SECRET_KEY to keep deployment simple.
-    return os.getenv("JWT_SECRET") or os.getenv("SECRET_KEY") or "change-me-in-production"
+    secret = os.getenv("JWT_SECRET") or os.getenv("SECRET_KEY")
+    if secret and str(secret).strip():
+        return str(secret).strip()
+    raise RuntimeError(
+        "JWT signing secret is not configured. Set JWT_SECRET or SECRET_KEY in the environment "
+        "for every backend instance that issues or validates API tokens."
+    )
 
 
 def create_access_token(*, sub: str, expires_minutes: int = 60 * 24) -> str:
@@ -88,6 +95,8 @@ def resolve_user_from_token(token: str, db: Session) -> UserDB:
         sub = payload.get("sub")
         if not sub:
             raise HTTPException(status_code=401, detail="Invalid token")
+    except ExpiredSignatureError:
+        raise HTTPException(status_code=401, detail="Token expired")
     except JWTError:
         raise HTTPException(status_code=401, detail="Invalid token")
 

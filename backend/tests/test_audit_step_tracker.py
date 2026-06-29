@@ -2,9 +2,11 @@ from services.audit_logger import AuditLogger
 from services.audit_step_tracker import (
     AuditStepTracker,
     STEP_BEACON_CAPTURE,
+    STEP_DATA_LAYER_CAPTURE,
     STEP_PAGE_LOAD,
     STEP_VALIDATION,
     STATUS_FAILURE,
+    STATUS_SKIPPED,
     STATUS_SUCCESS,
     log_beacon_capture_step,
     log_data_layer_capture_step,
@@ -89,9 +91,17 @@ def test_summarize_interaction_detection_counts_probes():
 
 def test_log_data_layer_capture_step_marks_failure_without_pushes():
     logger = AuditLogger("test-session-3", project_id=1)
-    log_data_layer_capture_step(logger, "https://example.com", [])
+    log_data_layer_capture_step(logger, "https://example.com", [], capture_required=True)
     failure_entries = [entry for entry in logger.logs if entry["data"].get("status") == STATUS_FAILURE]
     assert failure_entries
+
+
+def test_log_data_layer_capture_step_skipped_when_not_required():
+    logger = AuditLogger("test-session-3b", project_id=1)
+    log_data_layer_capture_step(logger, "https://example.com", [], capture_required=False)
+    skipped = [entry for entry in logger.logs if entry["data"].get("status") == STATUS_SKIPPED]
+    assert skipped
+    assert logger.step_tracker_for("https://example.com").build_manifest()["url"] == "https://example.com"
 
 
 def test_log_validation_step_success_when_no_failures():
@@ -107,3 +117,36 @@ def test_log_validation_step_success_when_no_failures():
         overall_status="COMPLETED",
     )
     assert logger.logs[-1]["data"]["status"] == STATUS_SUCCESS
+    assert logger.logs[-1]["level"] == "SUCCESS"
+
+
+def test_log_validation_step_warning_when_scenarios_fail():
+    logger = AuditLogger("test-session-4b", project_id=1)
+    log_validation_step(
+        logger,
+        "https://example.com",
+        health_score=40,
+        total_scenarios=10,
+        passed_scenarios=4,
+        failed_scenarios=6,
+        warning_scenarios=0,
+        overall_status="WARN",
+    )
+    assert logger.logs[-1]["data"]["status"] == STATUS_SUCCESS
+    assert logger.logs[-1]["level"] == "WARNING"
+    failure_entries = [entry for entry in logger.logs if entry["data"].get("audit_step_failure")]
+    assert not failure_entries
+
+
+def test_parallel_url_step_trackers_remain_isolated():
+    logger = AuditLogger("test-session-parallel", project_id=1)
+    log_page_load_step(logger, "https://example.com/a", success=True)
+    log_page_load_step(logger, "https://example.com/b", success=True)
+
+    manifest_a = logger.step_tracker_for("https://example.com/a").build_manifest()
+    manifest_b = logger.step_tracker_for("https://example.com/b").build_manifest()
+
+    assert manifest_a["url"] == "https://example.com/a"
+    assert manifest_b["url"] == "https://example.com/b"
+    assert manifest_a["steps"][0]["url"] == "https://example.com/a"
+    assert manifest_b["steps"][0]["url"] == "https://example.com/b"
