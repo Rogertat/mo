@@ -601,6 +601,7 @@ async def _resolve_cta_buttons_for_page(
     include_nav_ctas=False,
     audit_logger=None,
     url: Optional[str] = None,
+    cta_filter_keys: Optional[List[str]] = None,
 ):
     """Prefer discovery inventory CTA locators; fall back to full DOM scan.
 
@@ -611,7 +612,11 @@ async def _resolve_cta_buttons_for_page(
     matched_by_subtype: Dict[str, int] = {}
 
     if interaction_inventory:
-        inventory_pairs = await collect_cta_locators_from_inventory(page, interaction_inventory)
+        inventory_pairs = await collect_cta_locators_from_inventory(
+            page,
+            interaction_inventory,
+            filter_keys=cta_filter_keys,
+        )
         if inventory_pairs:
             if audit_logger:
                 from services.interaction_crawl_logging import (
@@ -797,6 +802,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
             include_nav_ctas=include_nav_ctas,
             audit_logger=audit_logger,
             url=url,
+            cta_filter_keys=cta_filter_keys,
         )
 
         print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
@@ -1195,6 +1201,7 @@ async def run_launch_cta_tracking_with_page(
     include_nav_ctas: bool = False,
     interaction_inventory=None,
     max_iterations: int = MAX_ITERATIONS,
+    cta_filter_keys: Optional[List[str]] = None,
 ) -> AggregatedResults:
     """
     Adobe Launch CTA on an existing audit page — no parallel workers or extra contexts.
@@ -1259,6 +1266,7 @@ async def run_launch_cta_tracking_with_page(
             include_nav_ctas=include_nav_ctas,
             audit_logger=audit_logger,
             url=url,
+            cta_filter_keys=cta_filter_keys,
         )
         if audit_logger:
             audit_logger.info("Launch CTA ready with %s button candidates", len(buttons))
@@ -1492,6 +1500,7 @@ async def run_cta_tracking_analysis(
     shared_browser=None,
     shared_page=None,
     interaction_inventory=None,
+    cta_filter_keys: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Integration function for CTA tracking analysis
@@ -1542,6 +1551,7 @@ async def run_cta_tracking_analysis(
                 audit_logger=audit_logger,
                 include_nav_ctas=include_nav_ctas,
                 interaction_inventory=interaction_inventory,
+                cta_filter_keys=cta_filter_keys,
             )
         else:
             results = await run_parallel_analysis(
@@ -1932,7 +1942,11 @@ async def run_cta_tracking_analysis_with_page(
 
         from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
 
-        inventory_pairs = await collect_cta_locators_from_inventory(page, interaction_inventory)
+        inventory_pairs = await collect_cta_locators_from_inventory(
+            page,
+            interaction_inventory,
+            filter_keys=cta_filter_keys,
+        )
         matched_by_subtype: Dict[str, int] = {}
         if inventory_pairs:
             if audit_logger:

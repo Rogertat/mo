@@ -37,6 +37,30 @@ def test_classify_form_and_search_kinds():
     assert search_key == "search"
 
 
+def test_classify_card_click_from_placement():
+    key, confidence, signals = classify_interaction(
+        {"placement_id": "card_listing", "control_label": "Learn more"}
+    )
+    assert key == "card_click"
+    assert confidence > 0.8
+    assert signals["rule"] == "placement_filter_key"
+
+
+def test_classify_image_click_from_link_kind():
+    key, confidence, _ = classify_interaction(
+        {"link_kind": "image_click", "interaction_kind": "image_click"}
+    )
+    assert key == "image_click"
+    assert confidence > 0.9
+
+
+def test_classify_hover_and_scroll_subtypes():
+    hover_key, _, _ = classify_interaction({"interaction_kind": "hover_tooltip"})
+    scroll_key, _, _ = classify_interaction({"interaction_kind": "infinite_scroll"})
+    assert hover_key == "hover_tooltip"
+    assert scroll_key == "infinite_scroll"
+
+
 def test_build_discovery_id_is_stable():
     element = {"tag": "a", "selector": "a.tel", "href": "tel:+1", "text": "Call"}
     first = build_discovery_id("https://example.com", element)

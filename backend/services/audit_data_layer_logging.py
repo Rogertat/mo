@@ -8,40 +8,9 @@ from typing import Any, Dict, List, Optional
 
 from services.adobe_heal_metrics import find_matching_metric_for_row, list_metric_specs_from_goals
 from services.adobe_heal_runtime_proof import push_matches_event_key
+from services.audit_data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT
 
 logger = logging.getLogger(__name__)
-
-AUDIT_DATA_LAYER_HOOK_SCRIPT = """
-() => {
-  window.__healProofPushes = window.__healProofPushes || [];
-  const hookPush = (target) => {
-    if (!target || typeof target.push !== "function" || target.__healProofHooked) return;
-    const original = target.push.bind(target);
-    target.push = function (...args) {
-      try {
-        const payload = args[0];
-        if (payload && typeof payload === "object") {
-          window.__healProofPushes.push(JSON.parse(JSON.stringify(payload)));
-        }
-      } catch (e) {}
-      return original(...args);
-    };
-    target.__healProofHooked = true;
-  };
-  hookPush(window.adobeDataLayer);
-  hookPush(window.dataLayer);
-  hookPush(window.digitalData);
-  for (const target of [window.adobeDataLayer, window.dataLayer, window.digitalData]) {
-    if (Array.isArray(target)) {
-      target.forEach((entry) => {
-        if (entry && typeof entry === "object") {
-          window.__healProofPushes.push(JSON.parse(JSON.stringify(entry)));
-        }
-      });
-    }
-  }
-}
-"""
 
 
 def resolve_goals_from_payload(project_data: Any) -> List[Any]:

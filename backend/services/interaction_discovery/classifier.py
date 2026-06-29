@@ -29,6 +29,21 @@ def classify_interaction(
     if interaction_kind == "search":
         signals["rule"] = "interaction_kind:search"
         return "search", 0.9, signals
+    _HOVER_SCROLL_KINDS = {
+        "hover_animation",
+        "hover_tooltip",
+        "hover_dropdown",
+        "hover_zoom",
+        "horizontal_scroll",
+        "infinite_scroll",
+        "sticky_scroll",
+        "scroll_reveal_animation",
+        "parallax_scroll",
+        "image_click",
+    }
+    if interaction_kind in _HOVER_SCROLL_KINDS:
+        signals["rule"] = "interaction_kind_filter_key"
+        return interaction_kind, 0.92, signals
 
     filters = get_audit_interaction_filters(session)
     if classification_cache is not None:
