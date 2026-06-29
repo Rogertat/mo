@@ -73,22 +73,22 @@
     {
       "key": "card_click",
       "label": "Card click",
-      "engine_gate": "planned",
+      "engine_gate": "cta_tracking",
       "taxonomy_category_key": "click",
       "taxonomy_category_label": "Click Interactions",
       "taxonomy_category_sort_order": 1,
       "sort_order": 7,
-      "execution_profile": "planned"
+      "execution_profile": "heavy"
     },
     {
       "key": "image_click",
       "label": "Image click",
-      "engine_gate": "planned",
+      "engine_gate": "image_click_probe",
       "taxonomy_category_key": "click",
       "taxonomy_category_label": "Click Interactions",
       "taxonomy_category_sort_order": 1,
       "sort_order": 8,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "hover",
@@ -103,42 +103,42 @@
     {
       "key": "hover_animation",
       "label": "Hover animation",
-      "engine_gate": "planned",
+      "engine_gate": "hover_probe",
       "taxonomy_category_key": "hover",
       "taxonomy_category_label": "Hover Interactions",
       "taxonomy_category_sort_order": 2,
       "sort_order": 1,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "hover_tooltip",
       "label": "Hover tooltip",
-      "engine_gate": "planned",
+      "engine_gate": "hover_probe",
       "taxonomy_category_key": "hover",
       "taxonomy_category_label": "Hover Interactions",
       "taxonomy_category_sort_order": 2,
       "sort_order": 2,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "hover_dropdown",
       "label": "Hover dropdown",
-      "engine_gate": "planned",
+      "engine_gate": "hover_probe",
       "taxonomy_category_key": "hover",
       "taxonomy_category_label": "Hover Interactions",
       "taxonomy_category_sort_order": 2,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "hover_zoom",
       "label": "Hover zoom",
-      "engine_gate": "planned",
+      "engine_gate": "hover_probe",
       "taxonomy_category_key": "hover",
       "taxonomy_category_label": "Hover Interactions",
       "taxonomy_category_sort_order": 2,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "scroll",
@@ -153,52 +153,52 @@
     {
       "key": "horizontal_scroll",
       "label": "Horizontal scroll",
-      "engine_gate": "planned",
+      "engine_gate": "scroll_depth",
       "taxonomy_category_key": "scroll",
       "taxonomy_category_label": "Scroll Interactions",
       "taxonomy_category_sort_order": 3,
       "sort_order": 1,
-      "execution_profile": "planned"
+      "execution_profile": "medium"
     },
     {
       "key": "infinite_scroll",
       "label": "Infinite scroll",
-      "engine_gate": "planned",
+      "engine_gate": "scroll_depth",
       "taxonomy_category_key": "scroll",
       "taxonomy_category_label": "Scroll Interactions",
       "taxonomy_category_sort_order": 3,
       "sort_order": 2,
-      "execution_profile": "planned"
+      "execution_profile": "medium"
     },
     {
       "key": "sticky_scroll",
       "label": "Sticky scroll",
-      "engine_gate": "planned",
+      "engine_gate": "scroll_depth",
       "taxonomy_category_key": "scroll",
       "taxonomy_category_label": "Scroll Interactions",
       "taxonomy_category_sort_order": 3,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "medium"
     },
     {
       "key": "scroll_reveal_animation",
       "label": "Scroll reveal animation",
-      "engine_gate": "planned",
+      "engine_gate": "scroll_depth",
       "taxonomy_category_key": "scroll",
       "taxonomy_category_label": "Scroll Interactions",
       "taxonomy_category_sort_order": 3,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "medium"
     },
     {
       "key": "parallax_scroll",
       "label": "Parallax scroll",
-      "engine_gate": "planned",
+      "engine_gate": "scroll_depth",
       "taxonomy_category_key": "scroll",
       "taxonomy_category_label": "Scroll Interactions",
       "taxonomy_category_sort_order": 3,
       "sort_order": 5,
-      "execution_profile": "planned"
+      "execution_profile": "medium"
     },
     {
       "key": "text_input",
@@ -1060,6 +1060,94 @@
       "mapping_kind": "placement_filter_key",
       "source_key": "carousel",
       "target_key": "carousel_slider",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "placement_filter_key",
+      "source_key": "card_listing",
+      "target_key": "card_click",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "link_kind_filter_key",
+      "source_key": "image_click",
+      "target_key": "image_click",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "hover_animation",
+      "target_key": "hover_animation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "hover_tooltip",
+      "target_key": "hover_tooltip",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "hover_dropdown",
+      "target_key": "hover_dropdown",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "hover_zoom",
+      "target_key": "hover_zoom",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "horizontal_scroll",
+      "target_key": "horizontal_scroll",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "infinite_scroll",
+      "target_key": "infinite_scroll",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "sticky_scroll",
+      "target_key": "sticky_scroll",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "scroll_reveal_animation",
+      "target_key": "scroll_reveal_animation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "parallax_scroll",
+      "target_key": "parallax_scroll",
       "canonical_trigger": null,
       "is_active": true,
       "sort_order": 0
