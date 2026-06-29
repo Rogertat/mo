@@ -1,5 +1,6 @@
 import logging
 import warnings
+from fastapi import HTTPException
 from sqlmodel import SQLModel, create_engine, Session
 from sqlalchemy import text, inspect
 from sqlalchemy.exc import OperationalError, DisconnectionError
@@ -285,7 +286,14 @@ def get_db() -> Generator[Session, None, None]:
         if session and session.is_active:
             try:
                 session.rollback()
-                logger.error(f"🔄 Database session rolled back due to error: {str(e)}")
+                if isinstance(e, HTTPException):
+                    logger.debug(
+                        "Database session rolled back after HTTP %s: %s",
+                        e.status_code,
+                        e.detail,
+                    )
+                else:
+                    logger.error(f"🔄 Database session rolled back due to error: {str(e)}")
             except Exception as rollback_error:
                 logger.warning(f"⚠️ Could not rollback - connection lost: {rollback_error}")
         raise

@@ -42,6 +42,32 @@ class WorkerResult:
     popup_detected: bool
     timeout_occurred: bool
     link_beacons: List[Dict[str, str]] = field(default_factory=list)
+    inventory_item: Optional[Dict[str, Any]] = None
+
+
+def _unpack_cta_button_entry(entry) -> Tuple[Any, Optional[Dict[str, Any]]]:
+    if isinstance(entry, tuple) and len(entry) >= 2:
+        return entry[0], entry[1]
+    return entry, None
+
+
+def _pack_cta_button_entry(locator, inventory_item: Optional[Dict[str, Any]] = None):
+    if inventory_item is not None:
+        return (locator, inventory_item)
+    return locator
+
+
+async def _filter_cta_button_entries(entries, filter_fn, page=None):
+    filtered = []
+    for entry in entries:
+        button, inventory_item = _unpack_cta_button_entry(entry)
+        if page is not None:
+            result = await filter_fn([button], page)
+        else:
+            result = await filter_fn([button])
+        if result:
+            filtered.append(_pack_cta_button_entry(button, inventory_item))
+    return filtered
 
 @dataclass
 class AggregatedResults:
@@ -601,6 +627,7 @@ async def _resolve_cta_buttons_for_page(
     include_nav_ctas=False,
     audit_logger=None,
     url: Optional[str] = None,
+    cta_filter_keys: Optional[List[str]] = None,
 ):
     """Prefer discovery inventory CTA locators; fall back to full DOM scan.
 
@@ -611,7 +638,11 @@ async def _resolve_cta_buttons_for_page(
     matched_by_subtype: Dict[str, int] = {}
 
     if interaction_inventory:
-        inventory_pairs = await collect_cta_locators_from_inventory(page, interaction_inventory)
+        inventory_pairs = await collect_cta_locators_from_inventory(
+            page,
+            interaction_inventory,
+            filter_keys=cta_filter_keys,
+        )
         if inventory_pairs:
             if audit_logger:
                 from services.interaction_crawl_logging import (
@@ -646,18 +677,27 @@ async def _resolve_cta_buttons_for_page(
                     matched_count=len(inventory_pairs),
                     samples=inventory_samples(items),
                 )
-            buttons = [pair[0] for pair in inventory_pairs]
-            buttons = await filter_clickable_elements(buttons)
+            button_entries = [
+                _pack_cta_button_entry(pair[0], pair[1]) for pair in inventory_pairs
+            ]
+            button_entries = await _filter_cta_button_entries(
+                button_entries, filter_clickable_elements
+            )
             if not include_nav_ctas:
-                buttons = await filter_menu_elements(buttons, page)
-            buttons = await filter_hashtag_style_links(buttons)
-            return buttons, matched_by_subtype
+                button_entries = await _filter_cta_button_entries(
+                    button_entries, filter_menu_elements, page
+                )
+            button_entries = await _filter_cta_button_entries(
+                button_entries, filter_hashtag_style_links
+            )
+            return button_entries, matched_by_subtype
 
     button_selector = (
         "button, input[type='button'], input[type='submit'], [role='button']"
     )
     link_selector = "a.button, a.btn, a[href]"
     buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
+    button_entries = [_pack_cta_button_entry(button) for button in buttons]
     if audit_logger:
         from services.interaction_crawl_logging import log_probe_crawl
 
@@ -695,11 +735,17 @@ async def _resolve_cta_buttons_for_page(
             matched_count=len(buttons),
             extra={"selector": CTA_LOCATOR_SELECTOR},
         )
-    buttons = await filter_clickable_elements(buttons)
+    button_entries = await _filter_cta_button_entries(
+        button_entries, filter_clickable_elements
+    )
     if not include_nav_ctas:
-        buttons = await filter_menu_elements(buttons, page)
-    buttons = await filter_hashtag_style_links(buttons)
-    return buttons, matched_by_subtype
+        button_entries = await _filter_cta_button_entries(
+            button_entries, filter_menu_elements, page
+        )
+    button_entries = await _filter_cta_button_entries(
+        button_entries, filter_hashtag_style_links
+    )
+    return button_entries, matched_by_subtype
 
 # ============================================================================
 # WORKER FUNCTION - Core Iteration Logic
@@ -797,6 +843,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
             include_nav_ctas=include_nav_ctas,
             audit_logger=audit_logger,
             url=url,
+            cta_filter_keys=cta_filter_keys,
         )
 
         print(f"[Worker {worker_id}] Ready with {len(buttons)} buttons")
@@ -814,12 +861,17 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                 print(f"[Worker {worker_id}] Processing iteration {iteration + 1}")
 
                 # Select random untested button
-                available_buttons = [b for b in buttons if b not in tested_buttons]
+                available_buttons = [
+                    entry
+                    for entry in buttons
+                    if _unpack_cta_button_entry(entry)[0] not in tested_buttons
+                ]
                 if not available_buttons:
                     print(f"[Worker {worker_id}] No more untested buttons")
                     continue
 
-                button = random.choice(available_buttons)
+                entry = random.choice(available_buttons)
+                button, inventory_item = _unpack_cta_button_entry(entry)
                 tested_buttons.append(button)
 
                 button_info = await get_comprehensive_button_info(button)
@@ -924,6 +976,7 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                     popup_detected=popup_detected,
                     timeout_occurred=timeout_occurred,
                     link_beacons=link_beacons,
+                    inventory_item=inventory_item,
                 )
 
                 await result_queue.put(result)
@@ -1195,6 +1248,7 @@ async def run_launch_cta_tracking_with_page(
     include_nav_ctas: bool = False,
     interaction_inventory=None,
     max_iterations: int = MAX_ITERATIONS,
+    cta_filter_keys: Optional[List[str]] = None,
 ) -> AggregatedResults:
     """
     Adobe Launch CTA on an existing audit page — no parallel workers or extra contexts.
@@ -1259,17 +1313,23 @@ async def run_launch_cta_tracking_with_page(
             include_nav_ctas=include_nav_ctas,
             audit_logger=audit_logger,
             url=url,
+            cta_filter_keys=cta_filter_keys,
         )
         if audit_logger:
             audit_logger.info("Launch CTA ready with %s button candidates", len(buttons))
 
         tested_buttons = []
         for iteration in range(max_iterations):
-            available_buttons = [b for b in buttons if b not in tested_buttons]
+            available_buttons = [
+                entry
+                for entry in buttons
+                if _unpack_cta_button_entry(entry)[0] not in tested_buttons
+            ]
             if not available_buttons:
                 break
 
-            button = random.choice(available_buttons)
+            entry = random.choice(available_buttons)
+            button, inventory_item = _unpack_cta_button_entry(entry)
             tested_buttons.append(button)
             button_info = await get_comprehensive_button_info(button)
             interaction_calls.clear()
@@ -1366,6 +1426,7 @@ async def run_launch_cta_tracking_with_page(
                     popup_detected=popup_detected,
                     timeout_occurred=timeout_occurred,
                     link_beacons=link_beacons,
+                    inventory_item=inventory_item,
                 )
             )
             await asyncio.sleep(0.5)
@@ -1492,6 +1553,7 @@ async def run_cta_tracking_analysis(
     shared_browser=None,
     shared_page=None,
     interaction_inventory=None,
+    cta_filter_keys: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """
     Integration function for CTA tracking analysis
@@ -1542,6 +1604,7 @@ async def run_cta_tracking_analysis(
                 audit_logger=audit_logger,
                 include_nav_ctas=include_nav_ctas,
                 interaction_inventory=interaction_inventory,
+                cta_filter_keys=cta_filter_keys,
             )
         else:
             results = await run_parallel_analysis(
@@ -1932,7 +1995,11 @@ async def run_cta_tracking_analysis_with_page(
 
         from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
 
-        inventory_pairs = await collect_cta_locators_from_inventory(page, interaction_inventory)
+        inventory_pairs = await collect_cta_locators_from_inventory(
+            page,
+            interaction_inventory,
+            filter_keys=cta_filter_keys,
+        )
         matched_by_subtype: Dict[str, int] = {}
         if inventory_pairs:
             if audit_logger:

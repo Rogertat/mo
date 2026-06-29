@@ -16,6 +16,7 @@ GATE_HOVER_PROBE = "hover_probe"
 GATE_DROPDOWN_PROBE = "dropdown_probe"
 GATE_LOCATION_PROBE = "location_probe"
 GATE_CLICK_TO_TOP_PROBE = "click_to_top_probe"
+GATE_IMAGE_CLICK_PROBE = "image_click_probe"
 
 ALL_INTERACTION_GATES = {
     GATE_INFRASTRUCTURE,
@@ -27,6 +28,7 @@ ALL_INTERACTION_GATES = {
     GATE_DROPDOWN_PROBE,
     GATE_LOCATION_PROBE,
     GATE_CLICK_TO_TOP_PROBE,
+    GATE_IMAGE_CLICK_PROBE,
 }
 
 _PROBE_ENGINE_GATES = {
@@ -34,6 +36,7 @@ _PROBE_ENGINE_GATES = {
     GATE_LOCATION_PROBE,
     GATE_CLICK_TO_TOP_PROBE,
     GATE_HOVER_PROBE,
+    GATE_IMAGE_CLICK_PROBE,
 }
 
 
@@ -79,6 +82,41 @@ def _filter_key_to_gate(session=None) -> Dict[str, str]:
         for item in _active_filter_keys(session)
         if (item.engine_gate or "").strip()
     }
+
+
+def scoped_cta_filter_keys(
+    runner: Optional["InteractionScopeRunner"],
+    session=None,
+) -> Optional[List[str]]:
+    """When scope restricts CTA keys, return them for inventory filtering."""
+    if not runner or not runner.is_scoped:
+        return None
+    cta_keys = _scope_keys_for_gate(GATE_CTA_TRACKING, session)
+    scoped = sorted(set(runner.interaction_scope or []) & set(cta_keys))
+    return scoped or None
+
+
+def scoped_hover_subtype_keys(
+    runner: Optional["InteractionScopeRunner"],
+) -> Optional[Set[str]]:
+    _HOVER_SUBTYPES = {
+        "hover_animation",
+        "hover_tooltip",
+        "hover_dropdown",
+        "hover_zoom",
+    }
+    if not runner or not runner.is_scoped:
+        return None
+    scoped = set(runner.interaction_scope or []) & _HOVER_SUBTYPES
+    return scoped if scoped else None
+
+
+def should_run_generic_hover(
+    runner: Optional["InteractionScopeRunner"],
+) -> bool:
+    if not runner or not runner.is_scoped:
+        return True
+    return "hover" in set(runner.interaction_scope or [])
 
 
 def scope_includes_key(

@@ -11,8 +11,17 @@ from services.interaction_discovery.collectors.button_collector import (
 from services.interaction_discovery.collectors.form_collector import (
     collect_form_candidates,
 )
+from services.interaction_discovery.collectors.hover_subtype_collector import (
+    collect_hover_subtype_candidates,
+)
+from services.interaction_discovery.collectors.image_link_collector import (
+    collect_image_link_candidates,
+)
 from services.interaction_discovery.collectors.link_collector import (
     collect_link_candidates,
+)
+from services.interaction_discovery.collectors.scroll_signal_collector import (
+    collect_scroll_signal_candidates,
 )
 from services.interaction_discovery.collectors.search_collector import (
     collect_search_candidates,
@@ -49,9 +58,29 @@ COLLECTOR_REGISTRY: Dict[str, InteractionCollector] = {
         name="search",
         collect=collect_search_candidates,
     ),
+    "image_link": InteractionCollector(
+        name="image_link",
+        collect=collect_image_link_candidates,
+    ),
+    "hover_subtype": InteractionCollector(
+        name="hover_subtype",
+        collect=collect_hover_subtype_candidates,
+    ),
+    "scroll_signal": InteractionCollector(
+        name="scroll_signal",
+        collect=collect_scroll_signal_candidates,
+    ),
 }
 
-DEFAULT_COLLECTOR_ORDER: Sequence[str] = ("link", "button", "form", "search")
+DEFAULT_COLLECTOR_ORDER: Sequence[str] = (
+    "link",
+    "button",
+    "image_link",
+    "hover_subtype",
+    "scroll_signal",
+    "form",
+    "search",
+)
 
 
 def collectors_for_names(

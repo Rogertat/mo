@@ -1931,7 +1931,7 @@ class ComprehensiveAuditService:
                 from services.audit_step_tracker import STEP_VALIDATION
 
                 error_msg = f"Failed to process URL {url_index}/{total_urls} ({normalized_url}): {str(e)}"
-                failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+                failing_step = audit_logger.step_tracker_for(normalized_url).current_step or STEP_VALIDATION
                 audit_logger.log_flow_failure(
                     failing_step,
                     reason=error_msg,

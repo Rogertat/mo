@@ -5,6 +5,23 @@ from __future__ import annotations
 import pytest
 
 from services.audit_diagnosis_capabilities import get_diagnosis_capabilities
+from services.audit_interaction_filter_defaults import default_filter_keys
+from services.audit_interaction_filter_service import sync_registry_audit_interaction_filters
+from services.audit_interaction_scope import validate_interaction_scope_for_audit_type
+
+_PROMOTED_SUBTYPE_KEYS = (
+    "card_click",
+    "image_click",
+    "hover_animation",
+    "hover_tooltip",
+    "hover_dropdown",
+    "hover_zoom",
+    "horizontal_scroll",
+    "infinite_scroll",
+    "sticky_scroll",
+    "scroll_reveal_animation",
+    "parallax_scroll",
+)
 
 
 def test_get_diagnosis_capabilities_launch():
@@ -45,3 +62,23 @@ def test_get_diagnosis_capabilities_page_load_heal_partial():
 def test_get_diagnosis_capabilities_rejects_unknown_audit_type():
     with pytest.raises(ValueError):
         get_diagnosis_capabilities("unknown_platform")
+
+
+def test_registry_seed_promotes_planned_subtypes():
+    by_key = {item["key"]: item for item in default_filter_keys()}
+    for key in _PROMOTED_SUBTYPE_KEYS:
+        item = by_key[key]
+        assert item.get("engine_gate") not in (None, "", "planned"), key
+        assert item.get("execution_profile") not in (None, "", "planned"), key
+
+
+def test_launch_capabilities_include_promoted_subtypes_after_registry_sync():
+    sync_registry_audit_interaction_filters()
+    caps = get_diagnosis_capabilities("launch")
+    for key in _PROMOTED_SUBTYPE_KEYS:
+        assert key in caps["supported_interaction_keys"], key
+
+
+def test_validate_interaction_scope_accepts_promoted_subtypes_for_launch():
+    sync_registry_audit_interaction_filters()
+    validate_interaction_scope_for_audit_type(list(_PROMOTED_SUBTYPE_KEYS), "launch")

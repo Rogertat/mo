@@ -530,6 +530,10 @@ class AepWebSdkAuditEngine:
             if search_scenarios:
                 scenario_results.extend(search_scenarios)
 
+            extra_scroll = getattr(self, "_scroll_subtype_scenario_results", None) or []
+            if extra_scroll:
+                scenario_results.extend(extra_scroll)
+
             log_interaction_detection_step(
                 audit_logger,
                 url,
@@ -664,7 +668,7 @@ class AepWebSdkAuditEngine:
         except Exception as e:
             from services.audit_step_tracker import STEP_VALIDATION
 
-            failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+            failing_step = audit_logger.step_tracker_for(url).current_step or STEP_VALIDATION
             audit_logger.log_flow_failure(
                 failing_step,
                 reason=f"AEP Web SDK audit failed: {str(e)}",
@@ -1422,9 +1426,35 @@ class AepWebSdkAuditEngine:
         """Run scroll depth analysis (reuses existing engine with Web SDK support)."""
         try:
             from services.scroll_depth_analyzer import run_scroll_depth_analysis
-            return await run_scroll_depth_analysis(
-                self.page, url, self.audit_logger, audit_mode="aep_websdk"
+            from services.scroll_probes.scroll_subtype_probes import (
+                run_scroll_subtype_audits,
+                scroll_subtype_keys_for_scope,
             )
+
+            self._scroll_subtype_scenario_results = []
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            scope_keys = (
+                set(scope_runner.interaction_scope or [])
+                if scope_runner and scope_runner.is_scoped
+                else None
+            )
+            run_vertical = scope_keys is None or "scroll" in scope_keys
+            results = None
+            if run_vertical:
+                results = await run_scroll_depth_analysis(
+                    self.page, url, self.audit_logger, audit_mode="aep_websdk"
+                )
+            subtype_keys = scroll_subtype_keys_for_scope(scope_keys)
+            if scope_keys is not None:
+                subtype_keys = {k for k in subtype_keys if k in scope_keys}
+            if subtype_keys:
+                self._scroll_subtype_scenario_results = await run_scroll_subtype_audits(
+                    self.page,
+                    url=url,
+                    audit_logger=self.audit_logger,
+                    subtype_keys=subtype_keys,
+                )
+            return results
         except Exception as e:
             self.audit_logger.error(f"Scroll depth analysis failed: {e}")
             return None
@@ -1453,21 +1483,56 @@ class AepWebSdkAuditEngine:
     async def _run_hover_probe(self, url: str) -> List[Dict[str, Any]]:
         """Run hover probe before CTA/form stages mutate the page."""
         try:
+            from services.audit_interaction_scope import (
+                scoped_hover_subtype_keys,
+                should_run_generic_hover,
+            )
             from services.interaction_discovery.platform_utils import prescriptive_probe_context
             from services.interaction_probes.hover_probe import run_hover_probe
+            from services.interaction_probes.hover_subtype_probes import run_hover_subtype_probes
 
+            scope_runner = getattr(self, "interaction_scope_runner", None)
             prescriptive_mode, platform = prescriptive_probe_context(
                 getattr(self, "discovery_mode", "off") or "off",
                 "aep_websdk",
             )
-            scenarios = await run_hover_probe(
-                self.page,
-                audit_logger=self.audit_logger,
-                audit_type="aep_websdk",
-                prescriptive_mode=prescriptive_mode,
-                platform=platform,
-                interaction_inventory=getattr(self, "_interaction_inventory", None),
-            )
+            inventory = getattr(self, "_interaction_inventory", None)
+            scenarios: List[Dict[str, Any]] = []
+
+            subtype_keys = scoped_hover_subtype_keys(scope_runner)
+            if subtype_keys:
+                scenarios.extend(
+                    await run_hover_subtype_probes(
+                        self.page,
+                        subtype_keys=subtype_keys,
+                        audit_logger=self.audit_logger,
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        interaction_inventory=inventory,
+                    )
+                )
+            elif not scope_runner or not scope_runner.is_scoped:
+                scenarios.extend(
+                    await run_hover_subtype_probes(
+                        self.page,
+                        audit_logger=self.audit_logger,
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        interaction_inventory=inventory,
+                    )
+                )
+
+            if should_run_generic_hover(scope_runner):
+                scenarios.extend(
+                    await run_hover_probe(
+                        self.page,
+                        audit_logger=self.audit_logger,
+                        audit_type="aep_websdk",
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        interaction_inventory=inventory,
+                    )
+                )
             return self._apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"AEP hover probe failed: {exc}")

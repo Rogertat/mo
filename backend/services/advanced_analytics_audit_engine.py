@@ -1060,6 +1060,9 @@ class AdvancedAnalyticsAuditEngine:
                             session_ga4_scroll_evidence=session_scroll_evidence,
                         )
                     )
+                extra_scroll = getattr(self, "_scroll_subtype_scenario_results", None) or []
+                if extra_scroll:
+                    scenario_results.extend(extra_scroll)
                 if probe_scenarios:
                     scenario_results.extend(probe_scenarios)
                 if search_scenarios:
@@ -1625,7 +1628,7 @@ class AdvancedAnalyticsAuditEngine:
             mode_label = "GTM/GA4" if self.audit_type == "gtm" else "Adobe Analytics"
             from services.audit_step_tracker import STEP_VALIDATION
 
-            failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+            failing_step = audit_logger.step_tracker_for(url).current_step or STEP_VALIDATION
             audit_logger.log_flow_failure(
                 failing_step,
                 reason=f"{mode_label} audit failed: {str(e)}",
@@ -1660,6 +1663,7 @@ class AdvancedAnalyticsAuditEngine:
             # This avoids cross-page interference and context-wide detach/close issues.
             self.audit_logger.info("Using shared browser with isolated context (stealth enabled)")
             self.context = await new_audit_browser_context(self.browser, audit_logger=self.audit_logger)
+            self._data_layer_hook_installed = True
             self.page = await self.context.new_page()
         else:
             from services.audit_browser_pool import audit_browser_pool
@@ -1675,6 +1679,7 @@ class AdvancedAnalyticsAuditEngine:
             self.context = await new_audit_browser_context(
                 self.browser, audit_logger=self.audit_logger
             )
+            self._data_layer_hook_installed = True
             self.page = await self.context.new_page()
         await self._ensure_data_layer_hook_installed()
 
@@ -1685,7 +1690,7 @@ class AdvancedAnalyticsAuditEngine:
         if not self.context or self._data_layer_hook_installed:
             return
         try:
-            from services.audit_data_layer_logging import AUDIT_DATA_LAYER_HOOK_SCRIPT
+            from services.audit_data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT
 
             await self.context.add_init_script(AUDIT_DATA_LAYER_HOOK_SCRIPT)
             self._data_layer_hook_installed = True
@@ -1694,9 +1699,20 @@ class AdvancedAnalyticsAuditEngine:
         except Exception as exc:
             logger.debug("Data Layer hook install skipped: %s", exc)
 
+    async def _resync_data_layer_hooks_on_page(self) -> None:
+        if not self.page:
+            return
+        try:
+            await self.page.evaluate(
+                "() => window.__healProofResyncLayers && window.__healProofResyncLayers()"
+            )
+        except Exception as exc:
+            logger.debug("Data Layer hook resync skipped: %s", exc)
+
     async def _merge_data_layer_pushes_from_page(self) -> None:
         if not self.page:
             return
+        await self._resync_data_layer_hooks_on_page()
         try:
             pushes = await self.page.evaluate("() => window.__healProofPushes || []")
         except Exception as exc:
@@ -1750,8 +1766,21 @@ class AdvancedAnalyticsAuditEngine:
         log_interaction_detection_step(audit_logger, url, **kwargs)
 
     def _log_data_layer_capture_step(self, audit_logger, url, **kwargs):
+        from services.audit_data_layer_logging import (
+            load_active_project_goals,
+            project_requires_data_layer_capture,
+        )
         from services.audit_step_tracker import log_data_layer_capture_step
-        log_data_layer_capture_step(audit_logger, url, self._audit_data_layer_pushes, **kwargs)
+
+        goals = load_active_project_goals(getattr(audit_logger, "project_id", None))
+        capture_required = project_requires_data_layer_capture(goals)
+        log_data_layer_capture_step(
+            audit_logger,
+            url,
+            self._audit_data_layer_pushes,
+            capture_required=capture_required,
+            **kwargs,
+        )
 
     def _log_validation_step(self, audit_logger, url, **kwargs):
         from services.audit_step_tracker import log_validation_step
@@ -5434,6 +5463,9 @@ class AdvancedAnalyticsAuditEngine:
         scope_runner = getattr(self, "interaction_scope_runner", None)
         if scroll_results or should_emit_scroll_tracking_scenario(scope_runner):
             scenarios.append(self._build_scroll_depth_scenario(scroll_results))
+        extra_scroll = getattr(self, "_scroll_subtype_scenario_results", None) or []
+        if extra_scroll:
+            scenarios.extend(extra_scroll)
         
         return scenarios
 
@@ -5748,18 +5780,54 @@ class AdvancedAnalyticsAuditEngine:
             from services.interaction_discovery.platform_utils import prescriptive_probe_context
             from services.interaction_probes.hover_probe import run_hover_probe
 
+            from services.audit_interaction_scope import (
+                scoped_hover_subtype_keys,
+                should_run_generic_hover,
+            )
+            from services.interaction_probes.hover_subtype_probes import run_hover_subtype_probes
+
+            scope_runner = getattr(self, "interaction_scope_runner", None)
             prescriptive_mode, platform = prescriptive_probe_context(
                 getattr(self, "discovery_mode", "off") or "off",
                 self.audit_type or "launch",
             )
-            scenarios = await run_hover_probe(
-                self.page,
-                audit_logger=self.audit_logger,
-                audit_type=self.audit_type,
-                prescriptive_mode=prescriptive_mode,
-                platform=platform,
-                interaction_inventory=getattr(self, "_interaction_inventory", None),
-            )
+            inventory = getattr(self, "_interaction_inventory", None)
+            scenarios: List[Dict[str, Any]] = []
+
+            subtype_keys = scoped_hover_subtype_keys(scope_runner)
+            if subtype_keys:
+                scenarios.extend(
+                    await run_hover_subtype_probes(
+                        self.page,
+                        subtype_keys=subtype_keys,
+                        audit_logger=self.audit_logger,
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        interaction_inventory=inventory,
+                    )
+                )
+            elif not scope_runner or not scope_runner.is_scoped:
+                scenarios.extend(
+                    await run_hover_subtype_probes(
+                        self.page,
+                        audit_logger=self.audit_logger,
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        interaction_inventory=inventory,
+                    )
+                )
+
+            if should_run_generic_hover(scope_runner):
+                scenarios.extend(
+                    await run_hover_probe(
+                        self.page,
+                        audit_logger=self.audit_logger,
+                        audit_type=self.audit_type,
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        interaction_inventory=inventory,
+                    )
+                )
             return self._apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"Hover probe failed: {exc}")
@@ -5810,6 +5878,9 @@ class AdvancedAnalyticsAuditEngine:
                 getattr(self, "discovery_mode", "off") or "off",
                 self.audit_type or "launch",
             )
+            from services.audit_interaction_scope import scoped_cta_filter_keys
+
+            scope_runner = getattr(self, "interaction_scope_runner", None)
             cta_results = await run_cta_tracking_analysis(
                 url,
                 self.audit_logger,
@@ -5819,6 +5890,7 @@ class AdvancedAnalyticsAuditEngine:
                 platform=platform,
                 shared_page=self.page,
                 interaction_inventory=getattr(self, "_interaction_inventory", None),
+                cta_filter_keys=scoped_cta_filter_keys(scope_runner),
             )
             
             self.audit_logger.info(f"CTA tracking analysis completed: {cta_results['successful_interactions']} successful interactions")
@@ -5931,10 +6003,40 @@ class AdvancedAnalyticsAuditEngine:
                 if self.audit_type == "aep_websdk"
                 else "adobe_launch"
             )
-            results = await run_scroll_depth_analysis(self.page, url, self.audit_logger, audit_mode=mode)
-            self.audit_logger.info(
-                f"Scroll depth analysis completed: result={results.get('result')} events={results.get('scroll_events_count', 0)}"
+            self._scroll_subtype_scenario_results = []
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            scope_keys = (
+                set(scope_runner.interaction_scope or [])
+                if scope_runner and scope_runner.is_scoped
+                else None
             )
+            run_vertical = (
+                scope_keys is None or "scroll" in scope_keys
+            )
+            results = None
+            if run_vertical:
+                results = await run_scroll_depth_analysis(
+                    self.page, url, self.audit_logger, audit_mode=mode
+                )
+            from services.scroll_probes.scroll_subtype_probes import (
+                run_scroll_subtype_audits,
+                scroll_subtype_keys_for_scope,
+            )
+
+            subtype_keys = scroll_subtype_keys_for_scope(scope_keys)
+            if scope_keys is not None:
+                subtype_keys = {k for k in subtype_keys if k in scope_keys}
+            if subtype_keys:
+                self._scroll_subtype_scenario_results = await run_scroll_subtype_audits(
+                    self.page,
+                    url=url,
+                    audit_logger=self.audit_logger,
+                    subtype_keys=subtype_keys,
+                )
+            if results is not None:
+                self.audit_logger.info(
+                    f"Scroll depth analysis completed: result={results.get('result')} events={results.get('scroll_events_count', 0)}"
+                )
             return results
         except Exception as e:
             self.audit_logger.error(f"Scroll depth analysis failed: {str(e)}")

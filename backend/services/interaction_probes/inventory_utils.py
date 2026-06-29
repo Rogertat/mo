@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
 
 _HOVER_SKIP_KEYS = frozenset(
     {
@@ -20,9 +20,12 @@ _HOVER_TAGS = frozenset({"button", "input", "a"})
 _FILTER_KEY_BY_LINK_KIND = {
     "tel": "click_phone",
     "whatsapp": "click_whatsapp",
+    "image_click": "image_click",
 }
 
-_CTA_FILTER_KEYS = frozenset({"cta", "logo_home", "hero_banner"})
+_CTA_FILTER_KEYS = frozenset(
+    {"cta", "logo_home", "hero_banner", "card_click", "button_click", "text_link"}
+)
 _CTA_SKIP_KEYS = frozenset(
     {
         "click_phone",
@@ -81,7 +84,9 @@ def filter_inventory_for_link_kind(
     if not inventory:
         return []
 
-    target_key = _FILTER_KEY_BY_LINK_KIND.get(str(link_kind or "").strip().lower())
+    target_key = _FILTER_KEY_BY_LINK_KIND.get(str(link_kind or "").strip().lower()) or str(
+        link_kind or ""
+    ).strip().lower()
     if not target_key:
         return []
 
@@ -129,6 +134,28 @@ def discovery_href(item: Dict[str, Any]) -> str:
 def discovery_selector(item: Dict[str, Any]) -> str:
     element = item.get("element") or {}
     return str(element.get("selector") or "").strip()
+
+
+def filter_inventory_for_filter_key(
+    inventory: Optional[List[Dict[str, Any]]],
+    filter_key: str,
+    *,
+    limit: int = 12,
+) -> List[Dict[str, Any]]:
+    if not inventory:
+        return []
+    target = str(filter_key or "").strip().lower()
+    matched: List[Dict[str, Any]] = []
+    for item in inventory:
+        if not isinstance(item, dict):
+            continue
+        key = str(item.get("interaction_filter_key") or "").strip().lower()
+        meta_kind = str((item.get("element_metadata") or {}).get("interaction_kind") or "").strip().lower()
+        if key == target or meta_kind == target:
+            matched.append(item)
+        if len(matched) >= limit:
+            break
+    return matched
 
 
 def filter_inventory_for_cta(
@@ -207,13 +234,23 @@ async def collect_cta_locators_from_inventory(
     inventory: Optional[List[Dict[str, Any]]],
     *,
     limit: int = 80,
+    filter_keys: Optional[Sequence[str]] = None,
 ) -> List[tuple]:
     """Return (locator, discovery_item) pairs for visible CTA inventory entries."""
     if page is None or not inventory:
         return []
 
+    if filter_keys:
+        scoped: List[Dict[str, Any]] = []
+        allowed = {str(k).strip().lower() for k in filter_keys if str(k).strip()}
+        for key in allowed:
+            scoped.extend(filter_inventory_for_filter_key(inventory, key, limit=limit))
+        source_items = scoped
+    else:
+        source_items = filter_inventory_for_cta(inventory, limit=limit)
+
     pairs: List[tuple] = []
-    for item in filter_inventory_for_cta(inventory, limit=limit):
+    for item in source_items:
         locator = await resolve_locator_from_discovery(page, item)
         if locator is None:
             continue

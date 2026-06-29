@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import logging
 from threading import Lock
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 from sqlmodel import Session
 
@@ -71,11 +74,18 @@ def update_audit_interaction_filters(
 
 
 def bootstrap_audit_interaction_filters() -> int:
-    """Seed defaults and warm cache during application startup."""
+    """Seed defaults, sync bundled registry metadata, and warm cache at startup."""
     with DatabaseSessionManager() as session:
         inserted = seed_default_audit_interaction_filters(session)
+        stats = sync_audit_interaction_filters_from_registry(session)
         refresh_audit_interaction_filters(session)
-        return inserted
+        if any(stats.values()):
+            logger.info("Audit interaction registry sync: %s", stats)
+        return (
+            inserted
+            + int(stats.get("filter_keys_inserted") or 0)
+            + int(stats.get("mappings_inserted") or 0)
+        )
 
 
 def sync_registry_audit_interaction_filters() -> dict:

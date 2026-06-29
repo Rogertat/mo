@@ -1,3 +1,5 @@
+import { clearAuthSession, getAuthToken } from "./auth"
+
 // API configuration and base URL with environment-specific settings
 type Environment = 'local' | 'development' | 'test' | 'production';
 
@@ -257,6 +259,7 @@ function isSessionAuthFailureDetail(detail: string): boolean {
   return (
     d === 'Invalid token' ||
     d === 'Invalid token subject' ||
+    d === 'Token expired' ||
     d === 'Missing bearer token' ||
     d === 'User not found' ||
     d === 'User is inactive'
@@ -267,12 +270,7 @@ function tryClearAuthSessionAfter401(detail: string): boolean {
   if (!isSessionAuthFailureDetail(detail)) return false;
   if (typeof window === 'undefined') return false;
   try {
-    localStorage.removeItem('authToken');
-    localStorage.removeItem('user');
-    sessionStorage.removeItem('authToken');
-    sessionStorage.removeItem('user');
-    sessionStorage.removeItem('sessionExpiry');
-    sessionStorage.removeItem('loginTime');
+    clearAuthSession();
     console.warn('[api] Cleared auth storage after session/auth failure. Detail:', detail);
     if (!authSessionRedirectScheduled) {
       const path = window.location.pathname;
@@ -294,17 +292,9 @@ export function getAuthRequestHeaders(
     "Content-Type": "application/json",
     ...(extra || {}),
   }
-  try {
-    const raw =
-      sessionStorage.getItem("authToken") ||
-      localStorage.getItem("authToken") ||
-      ""
-    const token = raw.replace(/^Bearer\s+/i, "").trim()
-    if (token) {
-      headers.Authorization = `Bearer ${token}`
-    }
-  } catch {
-    // ignore storage access errors
+  const token = getAuthToken()
+  if (token) {
+    headers.Authorization = `Bearer ${token}`
   }
   return headers
 }
@@ -340,18 +330,9 @@ export class ApiClient {
       signal: controller.signal,
     };
 
-    // Attach auth token automatically when available.
-    try {
-      const raw =
-        sessionStorage.getItem("authToken") ||
-        localStorage.getItem("authToken") ||
-        ""
-      const token = raw.replace(/^Bearer\s+/i, "").trim() || undefined
-      if (token) {
-        ;(requestConfig.headers as Record<string, string>)["Authorization"] = `Bearer ${token}`
-      }
-    } catch {
-      // ignore storage access errors
+    const token = getAuthToken()
+    if (token) {
+      ;(requestConfig.headers as Record<string, string>)["Authorization"] = `Bearer ${token}`
     }
 
     try {

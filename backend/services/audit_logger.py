@@ -7,6 +7,7 @@ Provides structured logging for audit operations
 import logging
 import json
 import uuid
+import threading
 from datetime import datetime, timezone
 from typing import Dict, List, Any, Optional
 from pathlib import Path
@@ -29,10 +30,45 @@ class AuditLogger:
         self.logs: List[Dict[str, Any]] = []
         self.start_time = datetime.now(timezone.utc)
         self.current_url = None
-        self.step_tracker = AuditStepTracker()
+        self._step_trackers: Dict[str, AuditStepTracker] = {}
+        self._step_tracker_lock = threading.Lock()
         
         # Setup file logging
         self.setup_file_logging()
+
+    def _tracker_key(self, url: Optional[str]) -> str:
+        return (url or "").strip()
+
+    def step_tracker_for(self, url: Optional[str] = None) -> AuditStepTracker:
+        """Return the step tracker isolated to a single URL (safe for parallel audits)."""
+        resolved_url = url if url is not None else self.current_url
+        key = self._tracker_key(resolved_url)
+        with self._step_tracker_lock:
+            tracker = self._step_trackers.get(key)
+            if tracker is None:
+                tracker = AuditStepTracker()
+                if resolved_url:
+                    tracker.set_url(resolved_url)
+                self._step_trackers[key] = tracker
+            return tracker
+
+    @property
+    def step_tracker(self) -> AuditStepTracker:
+        """Step tracker for the active URL (creates an empty tracker when unset)."""
+        return self.step_tracker_for(self.current_url)
+
+    def _resolve_log_url(
+        self,
+        url: Optional[str],
+        data: Optional[Dict[str, Any]],
+    ) -> Optional[str]:
+        if url:
+            return url
+        if isinstance(data, dict):
+            data_url = data.get("url")
+            if isinstance(data_url, str) and data_url.strip():
+                return data_url.strip()
+        return self.current_url
     
     def _sanitize_message_for_db(self, message: Any, *, max_len: int = 1000) -> str:
         """
@@ -135,14 +171,23 @@ class AuditLogger:
         self.logger.addHandler(file_handler)
         self.logger.addHandler(console_handler)
     
-    def log(self, level: str, message: str, data: Dict[str, Any] = None):
+    def log(
+        self,
+        level: str,
+        message: str,
+        data: Dict[str, Any] = None,
+        *,
+        url: Optional[str] = None,
+    ):
         """Log a message with structured data"""
+        effective_url = self._resolve_log_url(url, data)
         log_entry = {
             "timestamp": datetime.now(timezone.utc).isoformat(),
             "audit_session_id": self.audit_session_id,
             "level": level.upper(),
             "message": message,
-            "data": data or {}
+            "data": data or {},
+            "url": effective_url,
         }
         
         self.logs.append(log_entry)
@@ -170,14 +215,22 @@ class AuditLogger:
             pass
         
         # Log to database for real-time access
-        self.log_to_database(level, message, data)
+        self.log_to_database(level, message, data, url=effective_url)
     
-    def log_to_database(self, level: str, message: str, data: Dict[str, Any] = None):
+    def log_to_database(
+        self,
+        level: str,
+        message: str,
+        data: Dict[str, Any] = None,
+        *,
+        url: Optional[str] = None,
+    ):
         """Log to database for real-time access"""
         try:
             from models import AuditSessionLogDB
             from database import get_db_session
             
+            effective_url = self._resolve_log_url(url, data)
             safe_message = self._sanitize_message_for_db(message, max_len=1000)
             safe_data = data
             if safe_data is not None:
@@ -197,14 +250,14 @@ class AuditLogger:
                     project_id=self.project_id,
                     level=level.upper(),
                     message=safe_message,
-                    url=self.current_url,
+                    url=effective_url,
                     data=safe_data or None,
                 )
                 db.add(audit_log)
                 # Session will be committed and closed automatically by context manager
             
             # Send WebSocket update for real-time progress
-            self.send_websocket_update(level, message, data)
+            self.send_websocket_update(level, message, data, url=effective_url)
             
         except Exception as e:
             # Don't fail the audit if database logging fails
@@ -216,11 +269,19 @@ class AuditLogger:
             except Exception:
                 pass
     
-    def send_websocket_update(self, level: str, message: str, data: Dict[str, Any] = None):
+    def send_websocket_update(
+        self,
+        level: str,
+        message: str,
+        data: Dict[str, Any] = None,
+        *,
+        url: Optional[str] = None,
+    ):
         """Send real-time update via WebSocket"""
         try:
             from websocket_manager import websocket_manager
 
+            effective_url = self._resolve_log_url(url, data)
             websocket_message = {
                 "type": "audit_status_update",
                 "payload": {
@@ -229,7 +290,7 @@ class AuditLogger:
                     "timestamp": datetime.now(timezone.utc).isoformat(),
                     "audit_session_id": self.audit_session_id,
                     "project_id": self.project_id,
-                    "url": self.current_url,
+                    "url": effective_url,
                     "data": data or {},
                 },
             }
@@ -254,36 +315,36 @@ class AuditLogger:
             message = message % args
         return message, None
 
-    def info(self, message: str, *args: Any, data: Dict[str, Any] = None):
+    def info(self, message: str, *args: Any, data: Dict[str, Any] = None, url: Optional[str] = None):
         """Log info message (supports ``message % args`` formatting)."""
         message, data = self._coerce_message_and_data(message, *args, data=data)
-        self.log("INFO", message, data)
+        self.log("INFO", message, data, url=url)
 
-    def warning(self, message: str, *args: Any, data: Dict[str, Any] = None):
+    def warning(self, message: str, *args: Any, data: Dict[str, Any] = None, url: Optional[str] = None):
         """Log warning message (supports ``message % args`` formatting)."""
         message, data = self._coerce_message_and_data(message, *args, data=data)
-        self.log("WARNING", message, data)
+        self.log("WARNING", message, data, url=url)
 
-    def error(self, message: str, *args: Any, data: Dict[str, Any] = None):
+    def error(self, message: str, *args: Any, data: Dict[str, Any] = None, url: Optional[str] = None):
         """Log error message (supports ``message % args`` formatting)."""
         message, data = self._coerce_message_and_data(message, *args, data=data)
-        self.log("ERROR", message, data)
+        self.log("ERROR", message, data, url=url)
 
-    def success(self, message: str, *args: Any, data: Dict[str, Any] = None):
+    def success(self, message: str, *args: Any, data: Dict[str, Any] = None, url: Optional[str] = None):
         """Log success message (supports ``message % args`` formatting)."""
         message, data = self._coerce_message_and_data(message, *args, data=data)
-        self.log("SUCCESS", message, data)
+        self.log("SUCCESS", message, data, url=url)
 
     def set_current_url(self, url: Optional[str]) -> None:
-        """Set the active URL for structured step logs and DB rows."""
+        """Set the active URL for unstructured log rows (single-URL flows)."""
         self.current_url = url
-        self.step_tracker.set_url(url)
+        if url:
+            self.step_tracker_for(url).set_url(url)
 
     def begin_audit_step(self, step: str, *, url: Optional[str] = None) -> None:
         """Mark the start of a major audit pipeline step."""
-        if url:
-            self.set_current_url(url)
-        self.step_tracker.begin_step(step)
+        resolved_url = url or self.current_url
+        self.step_tracker_for(resolved_url).begin_step(step)
 
     def log_audit_step(
         self,
@@ -294,47 +355,61 @@ class AuditLogger:
         reason: Optional[str] = None,
         payload_samples: Optional[Dict[str, Any]] = None,
         evidence: Optional[Any] = None,
+        emit_level: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Record a structured audit pipeline step (success, failure, or skipped)."""
-        if url:
-            self.set_current_url(url)
-        record = self.step_tracker.record_step(
+        resolved_url = url or self.current_url
+        tracker = self.step_tracker_for(resolved_url)
+        record = tracker.record_step(
             step,
             status=status,
             reason=reason,
             payload_samples=payload_samples,
             evidence=evidence,
-            url=url or self.current_url,
+            url=resolved_url,
         )
-        message = self.step_tracker.format_step_message(record)
+        message = tracker.format_step_message(record)
+        step_url = record.get("url") or resolved_url
         data = {
             "audit_step": True,
             "step": step,
             "step_label": record.get("label"),
             "status": status,
-            "url": record.get("url") or self.current_url,
+            "url": step_url,
             "timestamp": record.get("timestamp"),
             "reason": reason,
             "payload_samples": record.get("payload_samples"),
             "evidence": record.get("evidence"),
-            "step_manifest": self.step_tracker.build_manifest(),
+            "step_manifest": tracker.build_manifest(),
         }
-        if status == STATUS_SUCCESS:
-            self.success(message, data)
-        elif status == STATUS_FAILURE:
-            context = self.step_tracker.build_failure_context(
+        if emit_level is None:
+            if status == STATUS_SUCCESS:
+                emit_level = "SUCCESS"
+            elif status == STATUS_FAILURE:
+                emit_level = "ERROR"
+            else:
+                emit_level = "INFO"
+        emit_level = emit_level.upper()
+        if status == STATUS_FAILURE:
+            context = tracker.build_failure_context(
                 step,
                 reason=reason or "Step failed",
                 evidence=evidence,
             )
             data["failure_context"] = context
-            self.error(message, data)
-            self.error(self.step_tracker.format_failure_message(context), {
+            self.error(message, data, url=step_url)
+            self.error(tracker.format_failure_message(context), {
                 "audit_step_failure": True,
                 **context,
-            })
+            }, url=step_url)
+        elif emit_level == "SUCCESS":
+            self.success(message, data, url=step_url)
+        elif emit_level == "WARNING":
+            self.warning(message, data, url=step_url)
+        elif emit_level == "ERROR":
+            self.error(message, data, url=step_url)
         else:
-            self.info(message, data)
+            self.info(message, data, url=step_url)
         return record
 
     def log_flow_failure(
@@ -346,27 +421,27 @@ class AuditLogger:
         url: Optional[str] = None,
     ) -> Dict[str, Any]:
         """Log a top-level flow failure with last-successful-step context."""
-        if url:
-            self.set_current_url(url)
-        self.step_tracker.record_step(
+        resolved_url = url or self.current_url
+        tracker = self.step_tracker_for(resolved_url)
+        tracker.record_step(
             failing_step,
             status=STATUS_FAILURE,
             reason=reason,
             evidence=evidence,
-            url=url or self.current_url,
+            url=resolved_url,
         )
-        context = self.step_tracker.build_failure_context(
+        context = tracker.build_failure_context(
             failing_step,
             reason=reason,
             evidence=evidence,
         )
-        message = self.step_tracker.format_failure_message(context)
-        self.error(message, {"audit_flow_failure": True, **context})
+        message = tracker.format_failure_message(context)
+        self.error(message, {"audit_flow_failure": True, **context}, url=resolved_url)
         return context
 
-    def get_step_manifest(self) -> Dict[str, Any]:
-        """Return the structured step manifest for the current audit session."""
-        return self.step_tracker.build_manifest()
+    def get_step_manifest(self, url: Optional[str] = None) -> Dict[str, Any]:
+        """Return the structured step manifest for one audited URL."""
+        return self.step_tracker_for(url or self.current_url).build_manifest()
     
     def start_audit(self, url: str, project_id: int):
         """Log audit start"""

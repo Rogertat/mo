@@ -30,11 +30,61 @@ def test_classify_generic_button_unclassified():
     assert signals["reason"] == "no_matching_rule"
 
 
+def test_classify_nav_dropdown_toggle_from_interaction_kind():
+    key, confidence, signals = classify_interaction(
+        {
+            "placement_id": "header_nav",
+            "interaction_kind": "hover_dropdown",
+            "control_label": "Products",
+        }
+    )
+    assert key == "hover_dropdown"
+    assert confidence > 0.9
+    assert signals["rule"] == "interaction_kind_filter_key"
+
+
+def test_classify_search_toggle_from_interaction_kind():
+    key, confidence, signals = classify_interaction(
+        {
+            "placement_id": "header_nav",
+            "interaction_kind": "search",
+            "control_label": "Open search",
+        }
+    )
+    assert key == "search"
+    assert confidence >= 0.9
+    assert signals["rule"] == "interaction_kind:search"
+
+
 def test_classify_form_and_search_kinds():
     form_key, _, _ = classify_interaction({"interaction_kind": "form"})
     search_key, _, _ = classify_interaction({"interaction_kind": "search"})
     assert form_key == "form"
     assert search_key == "search"
+
+
+def test_classify_card_click_from_placement():
+    key, confidence, signals = classify_interaction(
+        {"placement_id": "card_listing", "control_label": "Learn more"}
+    )
+    assert key == "card_click"
+    assert confidence > 0.8
+    assert signals["rule"] == "placement_filter_key"
+
+
+def test_classify_image_click_from_link_kind():
+    key, confidence, _ = classify_interaction(
+        {"link_kind": "image_click", "interaction_kind": "image_click"}
+    )
+    assert key == "image_click"
+    assert confidence > 0.9
+
+
+def test_classify_hover_and_scroll_subtypes():
+    hover_key, _, _ = classify_interaction({"interaction_kind": "hover_tooltip"})
+    scroll_key, _, _ = classify_interaction({"interaction_kind": "infinite_scroll"})
+    assert hover_key == "hover_tooltip"
+    assert scroll_key == "infinite_scroll"
 
 
 def test_build_discovery_id_is_stable():
