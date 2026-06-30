@@ -311,33 +311,59 @@ _(Updated as the re-runs return.)_
 Observed on **two** sites now. (1) homedepot.com (Akamai bot-challenge, lands on `/s/test?NCNI-5`):
 the **AEP** audit's interaction-probe phase ran **unbounded** — two attempts exceeded ~40 min and ~16
 min and had to be killed — while the **Adobe** engine and the **oracle** finished the same URL in
-minutes. (2) lenovo.com (wave-2 coverage attempt): the AEP run exceeded ~15 min with no output and had
-to be killed (PID terminated manually). The hang is in the hover/zoom probe loop iterating a
-pathological DOM with per-element 5 s timeouts and no overall phase cap. This is a robustness issue (a
-bot wall / heavy SPA should yield a fast, clean FAIL, not a multi-hour hang), distinct from the
-documented hover *noise*. **Not fixed unattended** (adding a wall-clock cap to the probe loop is a broad
-change that could shift many tests); flagged HIGH-priority for a human: add an overall deadline to the
-interaction-probe phase (`aep_websdk_audit_engine` interaction-probe stage / `hover_subtype_probes`) and
-short-circuit when a bot challenge is detected (the `page_load` step already flags `challenge_detected`).
+minutes. (2) lenovo.com (wave-2, killed twice ~12–15 min). **Precise root cause (pinpointed wave-2):**
+`hover_probe` is **unbounded** and runs **before** the cta/form/search/commerce stages; on a
+content-heavy page it enumerates every hover candidate (lenovo: **166 elements**, each behind a
+`bluecoreOverlay` popup that intercepts pointer events → the full **5 s timeout per element**), so it
+burns 10–15+ min and **starves the very goal-interaction stages this sweep targets** (they never run).
+Even on the tiny Luma root, `hover_probe` alone was ~8.7 min (`524558 ms`). This is a robustness issue
+(a bot wall / heavy SPA should yield a fast clean FAIL, not a multi-hour hang), distinct from the
+documented hover *noise*. **Not fixed unattended** (a probe-phase wall-clock cap is a broad change that
+could shift many tests). Flagged HIGH-priority for a human, concrete direction: (a) overall deadline +
+per-element cap on the hover/zoom loop (`hover_subtype_probes` / the `aep_websdk_audit_engine`
+interaction-probe stage); (b) **skip overlay-intercepted elements** instead of waiting the full timeout;
+(c) run hover **after** the goal stages so a hover stall can't starve cta/form/search; (d) short-circuit
+on a detected bot challenge (`page_load` already flags `challenge_detected`).
 
-### 4.6 Wave-2 coverage attempt (commerce / search / form) — limited by site availability
+### 4.6 Wave-2 coverage (commerce / search / form / cta) — Luma root + lenovo + adobe.com
 
-To get the under-covered **commerce / product-view / search / form** interactions on a known-good AEP
-e-commerce site, a wave-2 sweep targeted Adobe's **Luma** Web SDK demo and **lenovo.com**. Outcome:
-- **Luma demo (`luma.enablementadobe.com/...`): dead URL** — unreachable across all three tools (the
-  hosted demo appears to have been retired). The canonical AEP e-commerce reference is gone.
-- **lenovo.com:** the AEP run **hung** (see §4.5) and was killed without producing scenarios; Adobe/oracle
-  partial only. No clean AEP commerce/search data obtained.
+A wave-2 sweep targeted Adobe's **Luma** Web SDK demo, **lenovo.com**, and **adobe.com** for the
+under-covered interactions. All runs were on the **patched** code.
 
-**Honest coverage statement:** the campaign achieved strong, multi-site live coverage of **page_load,
-the click family (button/link/logo/card/image/cta), dropdown, the hover family, and the scroll family**
-(5 reachable AEP sites, triangulated). **commerce, internal search, form-submit, location, popup,
-hero_banner, click_phone, click_whatsapp, click_to_top** are **under-covered live** — most need an AEP
-e-commerce / contact-page site, and the usual candidates either bot-block (homedepot, marriott, dicks)
-or hang (lenovo), and the Luma demo is retired. These interactions ARE detected in code (the classifier
-and probes exist and are unit-tested) and were partially observed (bofa search PASS post-fix; usbank
-`click_to_phone` PASS via the Adobe cross-check), but did not reach ~5 live confirmations each. A future
-run should use a *non-bot-protected* AEP-tagged storefront (or a local AEP test page) to close this gap.
+- **Luma demo deep path (`/content/luma/us/en.html`): DEAD** (`WebContentNotFound`) — retired; dead by
+  all three tools, MISMATCHES none (not a bug).
+- **Luma ROOT (`luma.enablementadobe.com/`): REACHABLE + AEP** (config `fbb4bc11…`, alloy 2.30/2.33).
+  This is the clean coverage run and it **re-confirms the fixes a third time**:
+  - **`aep_cta_6` = PASS key=`cta`, `aep_cta_7` = PASS key=`cta`** — BUG 4 fixed (CTA detected, correctly
+    labelled, no "Unclassified"); CTAs fired a `web.webInteraction` and were classified.
+  - **search / form / commerce probes ran and classified correctly as INFO** — the Luma landing page
+    fires page-views only (oracle confirms scroll/hover/form/search/click all not-tracked, **MISMATCHES
+    none**), so INFO ("present but N/A here") is the *correct* verdict, and (post-S1) it is now neutral
+    in the score. `aep_form_submit_classified` found 2 forms.
+  - **0 ValueError / 0 UnicodeDecodeError / 0 tracebacks** — BUG 1/BUG 3 fixes confirmed on a fresh AEP site.
+  - No null-key rows, no page-view-as-click, no `aep_cta_error`.
+- **lenovo.com: REACHABLE + AEP but the AEP run HUNG in `hover_probe` (~12 min, killed)** before the
+  cta/form/search stages — see the root-caused §4.5. So lenovo yielded no AEP goal-interaction data
+  (oracle confirms it *does* track form/link/button, so the data exists; the engine just never reached
+  it). Oracle flagged `click_to_whatsapp_tracking` + `image_click_tracking`×2 as false_negative, but
+  these are the **per-family coarseness artifact** the oracle documents (it credits the whole click
+  family when any click tracks), not confirmed per-element AEP defects.
+- **adobe.com: UNREACHABLE** (`net::ERR_HTTP2_PROTOCOL_ERROR` → `about:blank`). It surfaced an
+  `aep_cta_error` row, but **only because the page never loaded** (peer engines degraded silently) — this
+  is NOT the Bug E NameError regression (that fired on *every* run; this fires only on a hard nav
+  failure). Minor inconsistency worth a human nit: the CTA engine emits a hard error row on nav failure
+  while form/scroll/search degrade quietly.
+
+**Honest coverage statement:** strong, multi-site live coverage of **page_load, the click family
+(button/link/logo/card/image/cta), dropdown, the hover family, the scroll family** (5+ reachable AEP
+sites). **cta** is now confirmed PASS on a non-bank site (Luma). **search / form / commerce** probes are
+confirmed to *run and classify correctly* (Luma: present→INFO; bofa search PASS post-fix), but a site
+that *actively tracks* them during the audit window was not reached — the AEP e-commerce candidates
+either bot-block (homedepot, marriott, dicks), **hang in `hover_probe`** (lenovo), or are retired (Luma
+demo). **location, popup, hero_banner, click_whatsapp, click_to_top** remain under-covered live. These
+are detected in code (classifier + probes exist, unit-tested); closing the live gap needs a
+non-bot-protected, actively-tracking AEP storefront **and** the §4.5 hover-probe deadline fix (without
+it, content-heavy storefronts hang before the goal stages run).
 
 ## 5. Exact reproduce commands
 
