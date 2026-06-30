@@ -66,6 +66,17 @@ export function applyCapabilitySupport(
   return keys.filter((item) => allowed.has(item.key))
 }
 
+/** Keep only keys the backend accepts for the given audit type. */
+export function filterSupportedInteractionScope(
+  scope: readonly string[],
+  supportedKeys: readonly string[] | undefined
+): string[] {
+  if (!scope.length) return []
+  if (!supportedKeys?.length) return [...scope]
+  const allowed = new Set(supportedKeys)
+  return scope.filter((key) => allowed.has(key))
+}
+
 /** Filter keys by diagnosis support (falls back to legacy `supported` list). */
 export function applyDiagnosisCapabilitySupport(
   keys: AuditInteractionFilterKeySpec[],
