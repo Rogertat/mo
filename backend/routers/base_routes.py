@@ -1455,7 +1455,15 @@ def update_project(
         else db_project.project_analytics_tool
     )
 
-    if resolved_domain and resolved_tool:
+    domain_changing = (
+        "project_domain_url" in update_payload
+        and update_payload.get("project_domain_url") is not None
+    )
+    tool_changing = (
+        "project_analytics_tool" in update_payload
+        and update_payload.get("project_analytics_tool") is not None
+    )
+    if (domain_changing or tool_changing) and resolved_domain and resolved_tool:
         owner_value = str(db_project.owner or "").strip()
         existing = find_conflicting_project(
             db,

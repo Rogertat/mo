@@ -17,7 +17,11 @@ import { ProjectsApi, Project } from "@/lib/api/projects-api"
 import { AuditApiService } from "@/lib/audit-api"
 import { enrichProjectFromAudits } from "@/lib/audit-project-status"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
-import { AuditDepthDialog } from "@/components/audit-depth-dialog"
+import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
+import {
+  persistProjectSelectedTool,
+  resolveProjectAnalyticsToolFromSelection,
+} from "@/lib/project-analytics-tool"
 import { CustomUrlAuditDialog } from "@/components/custom-url-audit-dialog"
 import { EditProjectUrlsDialog } from "@/components/edit-project-urls-dialog"
 import {
@@ -263,17 +267,22 @@ export default function EnvironmentDetailsPage() {
     }
   }
 
-  const handleDepthConfirm = async (payload: {
-    depth: string
-    auditType: string
-    interactionScope: string[]
-    showInfrastructureIssues: boolean
-    discoveryMode?: "off" | "inventory_only" | "prescriptive"
-    urls?: string[]
-  }) => {
+  const handleDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
     if (!selectedEnvironment?.url) return
 
     setShowDepthDialog(false)
+
+    const analyticsTool = resolveProjectAnalyticsToolFromSelection({
+      selectedToolIds: payload.selectedToolIds,
+      auditType: payload.auditType,
+    })
+    if (analyticsTool && selectedEnvironment.projectId) {
+      try {
+        await persistProjectSelectedTool(selectedEnvironment.projectId, analyticsTool)
+      } catch (error) {
+        console.warn("Failed to persist selected analytics tool:", error)
+      }
+    }
 
     try {
       const cleanDepth =

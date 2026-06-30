@@ -43,11 +43,16 @@ import { useToast } from "@/components/ui/use-toast";
 import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
 import { DashboardSectionDivider } from "@/components/dashboard-section-divider";
 import { getStoredUserFirstName } from "@/lib/dashboard-ui";
-import { AuditDepthDialog } from "@/components/audit-depth-dialog";
+import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
 import { AuditApiService } from "@/lib/audit-api";
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
+import {
+  persistProjectSelectedTool,
+  resolveProjectAnalyticsToolFromSelection,
+} from "@/lib/project-analytics-tool";
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog";
 import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
 import {
@@ -388,6 +393,7 @@ export default function Dashboard() {
 
   const { enableTips } = useTips();
   const { toast } = useToast();
+  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog();
 
   // Fetch industries on mount
   useEffect(() => {
@@ -636,7 +642,7 @@ export default function Dashboard() {
             const resolvedDetectedTools = detectedTools.count > 0
               ? detectedTools.tools.map((tool) => tool.value).join(", ")
               : "No analytics implemented";
-            // Multiple stacks: tool selection happens in the audit wizard.
+            // Multiple stacks: user picks tool in audit wizard; persist detected list now.
             if (detectedTools.count > 1) {
               try {
                 await ProjectsApi.updateProject(projectId, {
@@ -696,6 +702,10 @@ export default function Dashboard() {
                   )
                 );
               } catch (toolUpdateError) {
+                if (handleConflict(toolUpdateError)) {
+                  setIsCreatingProject(false);
+                  return;
+                }
                 console.warn("Failed to persist detected analytics tool:", toolUpdateError);
               }
             }
@@ -893,6 +903,37 @@ export default function Dashboard() {
       project_detected_tools: createdProject.detectedTools,
     });
   }, [createdProject, scanResults]);
+
+  const applySelectedAnalyticsTool = useCallback(
+    async (projectId: number, analyticsTool: string) => {
+      const trimmed = String(analyticsTool || "").trim();
+      if (!projectId || !trimmed) return;
+      try {
+        await persistProjectSelectedTool(projectId, trimmed);
+        setCreatedProject((prev) =>
+          prev?.id === projectId ? { ...prev, analyticsTool: trimmed } : prev
+        );
+        setProjects((prev) =>
+          prev.map((p) => (p.id === projectId ? { ...p, analyticsTool: trimmed } : p))
+        );
+      } catch (error) {
+        if (handleConflict(error)) {
+          throw error;
+        }
+        console.error("Failed to persist selected analytics tool:", error);
+        toast({
+          title: "Could not save selected tool",
+          description:
+            error instanceof Error
+              ? error.message
+              : "The selected analytics tool could not be saved to this project.",
+          variant: "destructive",
+        });
+        throw error;
+      }
+    },
+    [toast, handleConflict]
+  );
 
   /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */
   const runDashboardPresenceAudit = useCallback(
@@ -1094,14 +1135,21 @@ export default function Dashboard() {
   };
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
-  const handleAuditDepthConfirm = async (payload: {
-    depth: string
-    auditType: string
-    interactionScope: string[]
-    showInfrastructureIssues: boolean
-    discoveryMode?: "off" | "inventory_only" | "prescriptive"
-    urls?: string[]
-  }) => {
+  const handleAuditDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
+    if (createdProject) {
+      const analyticsTool = resolveProjectAnalyticsToolFromSelection({
+        selectedToolIds: payload.selectedToolIds,
+        auditType: payload.auditType,
+      });
+      if (analyticsTool) {
+        try {
+          await applySelectedAnalyticsTool(createdProject.id, analyticsTool);
+        } catch {
+          return;
+        }
+      }
+    }
+
     const ok = await runDashboardPresenceAudit(
       payload.depth,
       payload.auditType,
@@ -1679,6 +1727,7 @@ export default function Dashboard() {
         }
       />
 
+      {duplicateProjectDialog}
     </div>
   );
 }

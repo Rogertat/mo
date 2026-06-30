@@ -12,7 +12,10 @@ import {
   getFilterKeyLabelSync,
   type InteractionTaxonomyGroup,
 } from "@/lib/audit-interaction-filter-taxonomy"
-import { fetchDiagnosisCapabilities } from "@/lib/diagnosis-capabilities"
+import {
+  fetchDiagnosisCapabilities,
+  type DiagnosisCapabilitiesResponse,
+} from "@/lib/diagnosis-capabilities"
 import {
   groupIncludesInfrastructureInteraction,
   scopeIncludesInfrastructureInteraction,
@@ -53,6 +56,7 @@ export function AuditWizardInteractionPicker({
   className,
 }: AuditWizardInteractionPickerProps) {
   const [filterOptions, setFilterOptions] = useState<AuditInteractionFilterKeySpec[]>([])
+  const [capabilities, setCapabilities] = useState<DiagnosisCapabilitiesResponse | null>(null)
   const [filtersLoading, setFiltersLoading] = useState(false)
   const [searchQuery, setSearchQuery] = useState("")
   const [activeCategoryKey, setActiveCategoryKey] = useState<string | null>(null)
@@ -64,16 +68,18 @@ export function AuditWizardInteractionPicker({
       try {
         await ensureAuditInteractionFiltersLoaded()
         const { getActiveFilterKeysSync } = await import("@/lib/audit-interaction-filter-taxonomy")
-        let keys = getActiveFilterKeysSync()
+        const keys = getActiveFilterKeysSync()
+        let caps: DiagnosisCapabilitiesResponse | null = null
         if (auditType?.trim()) {
           try {
-            await fetchDiagnosisCapabilities(auditType.trim())
+            caps = await fetchDiagnosisCapabilities(auditType.trim())
           } catch (error) {
             console.warn("Failed to load diagnosis capabilities", error)
           }
         }
         if (cancelled) return
         setFilterOptions(keys)
+        setCapabilities(caps)
       } catch (error) {
         console.warn("Failed to load interaction filter options", error)
       } finally {
@@ -84,6 +90,42 @@ export function AuditWizardInteractionPicker({
       cancelled = true
     }
   }, [auditType])
+
+  const capabilityByKey = useMemo(() => {
+    const map = new Map<string, { supported: boolean; notes?: string }>()
+    for (const row of capabilities?.filter_keys ?? []) {
+      const supported = row.diagnosis_supported ?? row.supported ?? true
+      map.set(row.key, { supported, notes: row.notes })
+    }
+    if (capabilities?.supported_interaction_keys?.length) {
+      const allowed = new Set(capabilities.supported_interaction_keys)
+      for (const item of filterOptions) {
+        if (!map.has(item.key)) {
+          map.set(item.key, { supported: allowed.has(item.key) })
+        }
+      }
+    }
+    return map
+  }, [capabilities, filterOptions])
+
+  const isKeySupported = (key: string) => {
+    const entry = capabilityByKey.get(key)
+    if (!entry) return true
+    return entry.supported
+  }
+
+  const supportedFilterOptions = useMemo(
+    () => filterOptions.filter((item) => isKeySupported(item.key)),
+    [filterOptions, capabilityByKey]
+  )
+
+  useEffect(() => {
+    if (!capabilities) return
+    const filtered = value.filter((key) => isKeySupported(key))
+    if (filtered.length !== value.length) {
+      onChange(filtered)
+    }
+  }, [capabilities, capabilityByKey])
 
   const taxonomyGroups = useMemo(
     () => groupFilterKeysByCategory(filterOptions),
@@ -135,12 +177,19 @@ export function AuditWizardInteractionPicker({
   }
 
   const toggleInteraction = (key: string) => {
+    if (!isKeySupported(key)) return
     applyScope(value.includes(key) ? value.filter((item) => item !== key) : [...value, key])
   }
 
   const toggleCategory = (group: InteractionTaxonomyGroup) => {
-    const keys = group.interactions.map((item) => item.key)
-    const state = getCategorySelectionState(group, selectedSet)
+    const keys = group.interactions
+      .map((item) => item.key)
+      .filter((key) => isKeySupported(key))
+    if (keys.length === 0) return
+    const state = getCategorySelectionState(
+      { ...group, interactions: group.interactions.filter((item) => isKeySupported(item.key)) },
+      selectedSet
+    )
     if (state === "all") {
       applyScope(value.filter((key) => !keys.includes(key)))
       return
@@ -149,8 +198,10 @@ export function AuditWizardInteractionPicker({
   }
 
   const toggleSelectAll = () => {
-    const allKeys = filterOptions.map((item) => item.key)
-    if (value.length === allKeys.length) {
+    const allKeys = supportedFilterOptions.map((item) => item.key)
+    const allSupportedSelected =
+      allKeys.length > 0 && allKeys.every((key) => selectedSet.has(key))
+    if (allSupportedSelected) {
       onShowInfrastructureIssuesChange?.(false)
       onChange([])
       return
@@ -158,7 +209,9 @@ export function AuditWizardInteractionPicker({
     applyScope(allKeys)
   }
 
-  const allSelected = filterOptions.length > 0 && value.length === filterOptions.length
+  const allSelected =
+    supportedFilterOptions.length > 0 &&
+    supportedFilterOptions.every((item) => selectedSet.has(item.key))
   const someSelected = value.length > 0 && !allSelected
   const infrastructureSelected = scopeIncludesInfrastructureInteraction(value, filterOptions)
 
@@ -195,7 +248,7 @@ export function AuditWizardInteractionPicker({
           <span className="text-sm font-medium text-gray-800">Select all interactions</span>
         </label>
         <span className="text-sm font-medium text-[#9A6B3A]">
-          {value.length}/{filterOptions.length}
+          {value.length}/{supportedFilterOptions.length}
         </span>
       </div>
 
@@ -203,8 +256,14 @@ export function AuditWizardInteractionPicker({
         <div className="flex min-h-[320px] max-h-[360px]">
           <div className="w-[220px] flex-shrink-0 overflow-y-auto border-r border-gray-200 bg-white">
             {filteredGroups.map((group) => {
-              const state = getCategorySelectionState(group, selectedSet)
-              const selectedInGroup = group.interactions.filter((item) =>
+              const supportedInteractions = group.interactions.filter((item) =>
+                isKeySupported(item.key)
+              )
+              const state = getCategorySelectionState(
+                { ...group, interactions: supportedInteractions },
+                selectedSet
+              )
+              const selectedInGroup = supportedInteractions.filter((item) =>
                 selectedSet.has(item.key)
               ).length
               const isActive = activeGroup?.categoryKey === group.categoryKey
@@ -255,7 +314,11 @@ export function AuditWizardInteractionPicker({
                       state === "all" ? "text-[#1B7A49]" : "text-gray-400"
                     )}
                   >
-                    {formatCategoryCount(state, selectedInGroup, group.interactions.length)}
+                    {formatCategoryCount(
+                      state,
+                      selectedInGroup,
+                      supportedInteractions.length
+                    )}
                   </span>
                 </button>
               )
@@ -268,25 +331,36 @@ export function AuditWizardInteractionPicker({
                 <div className="mb-3 flex items-center gap-2">
                   <h4 className="text-sm font-semibold text-gray-900">{activeGroup.categoryLabel}</h4>
                   <span className="rounded-md bg-[#E8F5EE] px-1.5 py-0.5 text-xs font-semibold text-[#1B7A49]">
-                    {activeGroup.interactions.length}
+                    {activeGroup.interactions.filter((item) => isKeySupported(item.key)).length}
                   </span>
                 </div>
 
                 <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                   {activeGroup.interactions.map((option) => {
                     const selected = selectedSet.has(option.key)
+                    const supported = isKeySupported(option.key)
+                    const notes = capabilityByKey.get(option.key)?.notes
+                    const disabledTitle = supported
+                      ? undefined
+                      : notes ||
+                        `Not supported on ${capabilities?.audit_type ?? auditType ?? "this platform"}`
                     return (
                       <label
                         key={option.key}
+                        title={disabledTitle}
                         className={cn(
-                          "flex cursor-pointer items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all",
+                          "flex items-center gap-2.5 rounded-xl border px-3 py-2.5 transition-all",
+                          supported ? "cursor-pointer" : "cursor-not-allowed opacity-60",
                           selected
                             ? "border-[#249E5E] bg-[#F7FBF9] ring-1 ring-[#249E5E]/15"
-                            : "border-gray-200 bg-white hover:border-gray-300"
+                            : supported
+                              ? "border-gray-200 bg-white hover:border-gray-300"
+                              : "border-gray-200 bg-gray-50"
                         )}
                       >
                         <Checkbox
                           checked={selected}
+                          disabled={!supported}
                           onCheckedChange={() => toggleInteraction(option.key)}
                           className="border-gray-300 data-[state=checked]:border-[#249E5E] data-[state=checked]:bg-[#249E5E]"
                         />

@@ -306,7 +306,28 @@ export class AuditApiService {
 
   // Run analytics presence audit (Adobe or GTM based on audit_type)
   static async runAnalyticsPresenceAudit(request: AuditRequest): Promise<AuditResponse> {
-    return ApiClient.post<AuditResponse>('/analytics-presence-audit/run', request)
+    let payload = request
+    if (request.interaction_scope?.length && request.audit_type) {
+      try {
+        const { fetchDiagnosisCapabilities, filterSupportedInteractionScope } = await import(
+          "@/lib/diagnosis-capabilities"
+        )
+        const caps = await fetchDiagnosisCapabilities(request.audit_type)
+        const filtered = filterSupportedInteractionScope(
+          request.interaction_scope,
+          caps.supported_interaction_keys
+        )
+        if (filtered.length === 0) {
+          const { interaction_scope: _removed, ...rest } = request
+          payload = rest
+        } else if (filtered.length !== request.interaction_scope.length) {
+          payload = { ...request, interaction_scope: filtered }
+        }
+      } catch (error) {
+        console.warn("Could not filter interaction_scope by capabilities", error)
+      }
+    }
+    return ApiClient.post<AuditResponse>('/analytics-presence-audit/run', payload)
   }
 
   // Get audit by session ID
