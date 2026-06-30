@@ -36,6 +36,7 @@ import {
   persistProjectSelectedTool,
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool"
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
 
 function normalizeProjectProductionUrl(project: {
   project_domain_url?: string
@@ -112,6 +113,7 @@ export default function AuditPage() {
   )
   const hasRestoredFromStorageRef = useRef(false)
   const canAuditAnySiteUser = canAuditAnySite(getStoredUserRole())
+  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
   const AUDIT_TYPE_BY_SESSION_STORAGE_KEY = "audit_type_by_session_id"
 
@@ -731,6 +733,10 @@ export default function AuditPage() {
         setSelectedProject({ ...selectedProject, project_analytics_tool: analyticsTool })
         void loadProjects()
       } catch (error) {
+        if (handleConflict(error)) {
+          setShowDepthDialog(true)
+          return
+        }
         console.warn("Failed to persist selected analytics tool:", error)
       }
     }
@@ -1032,6 +1038,8 @@ export default function AuditPage() {
         onConfirm={handleProjectSelected}
         projects={Array.from(new Map(projects.map((p: any) => [p.id, p])).values())}
       />
+
+      {duplicateProjectDialog}
     </div>
   )
 }

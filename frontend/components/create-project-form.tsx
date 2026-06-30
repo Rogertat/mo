@@ -23,6 +23,7 @@ import {
   persistProjectSelectedTool,
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool"
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
 
 // Form validation schema based on backend requirements
 // const formSchema = z.object({
@@ -104,6 +105,7 @@ interface SelectOption {
 export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProjectFormProps) {
   const navigate = useNavigate()
   const { toast } = useToast()
+  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
   const [currentStep, setCurrentStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
   const [createdProject, setCreatedProject] = useState<{
@@ -218,11 +220,18 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const handleToolSelected = useCallback(
     async (tool: string) => {
       if (!createdProject?.id) return
-      await persistProjectSelectedTool(createdProject.id, tool)
-      setCreatedProject((prev) => (prev ? { ...prev, analyticsTool: tool } : prev))
-      onProjectCreated?.()
+      try {
+        await persistProjectSelectedTool(createdProject.id, tool)
+        setCreatedProject((prev) => (prev ? { ...prev, analyticsTool: tool } : prev))
+        onProjectCreated?.()
+      } catch (error) {
+        if (handleConflict(error)) {
+          throw error
+        }
+        throw error
+      }
     },
-    [createdProject?.id, onProjectCreated]
+    [createdProject?.id, onProjectCreated, handleConflict]
   )
 
   const handleRunAudit = () => {
@@ -288,6 +297,10 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           setCreatedProject((prev) => (prev ? { ...prev, analyticsTool } : prev))
           onProjectCreated?.()
         } catch (toolError) {
+          if (handleConflict(toolError)) {
+            setIsLoading(false)
+            return
+          }
           console.warn("Failed to persist selected analytics tool:", toolError)
         }
       }
@@ -573,6 +586,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           maxManualUrls={100}
         />
       )}
+      {duplicateProjectDialog}
     </div>
   )
 }

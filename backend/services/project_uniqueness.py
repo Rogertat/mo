@@ -17,6 +17,9 @@ def canonical_analytics_tool_key(tool: Optional[str]) -> Optional[str]:
     normalized = str(tool).strip().lower()
     if not normalized or normalized in {"none", "not detected", "no analytics implemented"}:
         return None
+    # Multi-tool wizard selections are stored as comma-separated catalog labels.
+    if "," in normalized:
+        return f"multi:{normalized}"
     if "google tag manager" in normalized or normalized == "gtm":
         return "gtm"
     if "google analytics" in normalized or normalized == "ga":

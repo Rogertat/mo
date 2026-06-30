@@ -4,28 +4,30 @@ import {
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
 
-const WIZARD_ID_TO_PROJECT_TOOL: Record<AuditWizardToolId, string> = {
-  gtm: "Google Tag Manager",
-  ga4: "Google Analytics",
-  tealium: "Tealium iQ",
-  adobe_analytics: "Adobe Analytics",
-  aep_websdk: "Adobe Experience Platform Web SDK",
-  segment: "Segment",
-  meta_pixel: "Meta Pixel",
+function wizardToolIdToProjectLabel(id: AuditWizardToolId): string | null {
+  const tool = AUDIT_WIZARD_TOOL_CATALOG.find((entry) => entry.id === id)
+  return tool?.name?.trim() || null
 }
 
 /** Map audit wizard tool selection to the project `analyticsTool` string. */
 export function wizardToolIdsToProjectAnalyticsTool(
   ids: AuditWizardToolId[]
 ): string | null {
+  const labels: string[] = []
+  const seen = new Set<AuditWizardToolId>()
+
   for (const id of ids) {
-    const mapped = WIZARD_ID_TO_PROJECT_TOOL[id]
-    if (mapped) return mapped
+    if (!id || seen.has(id)) continue
+    seen.add(id)
+    const label = wizardToolIdToProjectLabel(id)
+    if (label) labels.push(label)
   }
-  return null
+
+  if (labels.length === 0) return null
+  return labels.join(", ")
 }
 
-/** Fallback when wizard tool ids are unavailable (e.g. non-admin quick audit). */
+/** When wizard tool ids are unavailable (e.g. non-admin quick audit). */
 export function auditTypeToProjectAnalyticsTool(auditType: string): string | null {
   const normalized = String(auditType || "").trim().toLowerCase()
   if (normalized === "gtm") return "Google Tag Manager"
@@ -38,9 +40,8 @@ export function resolveProjectAnalyticsToolFromSelection(input: {
   selectedToolIds?: AuditWizardToolId[]
   auditType?: string
 }): string | null {
-  if (input.selectedToolIds?.length) {
-    const fromWizard = wizardToolIdsToProjectAnalyticsTool(input.selectedToolIds)
-    if (fromWizard) return fromWizard
+  if (input.selectedToolIds && input.selectedToolIds.length > 0) {
+    return wizardToolIdsToProjectAnalyticsTool(input.selectedToolIds)
   }
   if (input.auditType) {
     return auditTypeToProjectAnalyticsTool(input.auditType)
@@ -68,7 +69,17 @@ export async function persistProjectSelectedTool(
   await ProjectsApi.updateProject(projectId, { analyticsTool: trimmed })
 }
 
+export async function persistProjectSelectedToolsFromWizardIds(
+  projectId: number,
+  selectedToolIds?: AuditWizardToolId[]
+): Promise<string | null> {
+  const analyticsTool = wizardToolIdsToProjectAnalyticsTool(selectedToolIds ?? [])
+  if (!projectId || !analyticsTool) return null
+  await persistProjectSelectedTool(projectId, analyticsTool)
+  return analyticsTool
+}
+
 /** Primary display name for a wizard tool id (audit catalog). */
 export function wizardToolIdToDisplayName(id: AuditWizardToolId): string {
-  return AUDIT_WIZARD_TOOL_CATALOG.find((t) => t.id === id)?.name ?? id
+  return wizardToolIdToProjectLabel(id) ?? id
 }

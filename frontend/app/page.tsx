@@ -52,6 +52,7 @@ import {
   persistProjectSelectedTool,
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool";
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog";
 import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
 import {
@@ -392,6 +393,7 @@ export default function Dashboard() {
 
   const { enableTips } = useTips();
   const { toast } = useToast();
+  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog();
 
   // Fetch industries on mount
   useEffect(() => {
@@ -700,6 +702,10 @@ export default function Dashboard() {
                   )
                 );
               } catch (toolUpdateError) {
+                if (handleConflict(toolUpdateError)) {
+                  setIsCreatingProject(false);
+                  return;
+                }
                 console.warn("Failed to persist detected analytics tool:", toolUpdateError);
               }
             }
@@ -911,10 +917,22 @@ export default function Dashboard() {
           prev.map((p) => (p.id === projectId ? { ...p, analyticsTool: trimmed } : p))
         );
       } catch (error) {
-        console.warn("Failed to persist selected analytics tool:", error);
+        if (handleConflict(error)) {
+          throw error;
+        }
+        console.error("Failed to persist selected analytics tool:", error);
+        toast({
+          title: "Could not save selected tool",
+          description:
+            error instanceof Error
+              ? error.message
+              : "The selected analytics tool could not be saved to this project.",
+          variant: "destructive",
+        });
+        throw error;
       }
     },
-    []
+    [toast, handleConflict]
   );
 
   /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */
@@ -1124,7 +1142,11 @@ export default function Dashboard() {
         auditType: payload.auditType,
       });
       if (analyticsTool) {
-        await applySelectedAnalyticsTool(createdProject.id, analyticsTool);
+        try {
+          await applySelectedAnalyticsTool(createdProject.id, analyticsTool);
+        } catch {
+          return;
+        }
       }
     }
 
@@ -1705,6 +1727,7 @@ export default function Dashboard() {
         }
       />
 
+      {duplicateProjectDialog}
     </div>
   );
 }

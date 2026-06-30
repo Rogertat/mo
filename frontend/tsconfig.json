@@ -20,5 +20,5 @@
     "types": ["vite/client"]
   },
   "include": ["**/*.ts", "**/*.tsx", "src"],
-  "exclude": ["node_modules", ".next", "app/layout.tsx", "app/login/layout.tsx", "app/api"]
+  "exclude": ["node_modules", ".next", "app/layout.tsx", "app/login/layout.tsx", "app/api", "tests"]
 }

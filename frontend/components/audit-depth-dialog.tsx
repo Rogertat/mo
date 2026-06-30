@@ -30,6 +30,8 @@ import {
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
 import type { AuditType } from "@/lib/audit-api"
+import { persistProjectSelectedToolsFromWizardIds } from "@/lib/project-analytics-tool"
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
 import { cn } from "@/lib/utils"
 
 export type { DiscoveryMode }
@@ -101,6 +103,7 @@ export function AuditDepthDialog({
   onClose,
   onConfirm,
   projectName,
+  projectId,
   defaultAuditType,
   allowedAuditTypes,
   detectedToolsRaw,
@@ -122,6 +125,7 @@ export function AuditDepthDialog({
   const [manualUrlError, setManualUrlError] = useState("")
   const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("off")
   const manualEntryUploadRef = useRef<HTMLDivElement>(null)
+  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
   const resolvedAllowedAuditTypes = useMemo(
     () =>
@@ -226,7 +230,19 @@ export function AuditDepthDialog({
     return true
   }
 
-  const handleNext = () => {
+  const persistWizardToolSelection = async (): Promise<boolean> => {
+    if (!projectId || selectedToolIds.length === 0) return true
+    try {
+      await persistProjectSelectedToolsFromWizardIds(projectId, selectedToolIds)
+      return true
+    } catch (error) {
+      if (handleConflict(error)) return false
+      console.warn("Failed to persist selected analytics tools:", error)
+      return false
+    }
+  }
+
+  const handleNext = async () => {
     if (step === 2 && isManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
         maxUrls: maxManualUrls,
@@ -240,10 +256,14 @@ export function AuditDepthDialog({
       setManualUrlError("")
       setManualUrls(result.urls)
     }
+    if (step === 1) {
+      const saved = await persistWizardToolSelection()
+      if (!saved) return
+    }
     setStep((s) => Math.min(s + 1, totalSteps) as AuditWizardStep)
   }
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     let urls: string[] | undefined
     if (isManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
@@ -258,6 +278,9 @@ export function AuditDepthDialog({
       }
       urls = result.urls
     }
+
+    const saved = await persistWizardToolSelection()
+    if (!saved) return
 
     onConfirm({
       depth: selectedDepth,
@@ -294,6 +317,7 @@ export function AuditDepthDialog({
   )
 
   return (
+    <>
     <Dialog open={open} onOpenChange={onClose}>
       <DialogContent
         className={cn(
@@ -437,5 +461,7 @@ export function AuditDepthDialog({
         </div>
       </DialogContent>
     </Dialog>
+    {duplicateProjectDialog}
+  </>
   )
 }
