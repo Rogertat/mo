@@ -41,6 +41,7 @@ export type AuditDepthConfirmPayload = {
   showInfrastructureIssues: boolean
   discoveryMode?: DiscoveryMode
   urls?: string[]
+  selectedToolIds?: AuditWizardToolId[]
 }
 
 interface AuditDepthDialogProps {
@@ -269,6 +270,7 @@ export function AuditDepthDialog({
       ),
       discoveryMode,
       urls,
+      selectedToolIds,
     })
     onClose()
   }
