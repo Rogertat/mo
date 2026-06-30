@@ -567,6 +567,36 @@ def get_novnc_status() -> Dict[str, Any]:
     
     return status
 
+
+def _novnc_linux_supported() -> bool:
+    return platform.system() != "Windows"
+
+
+def _novnc_unavailable_status() -> Dict[str, Any]:
+    """Stable noVNC status payload when the service is not available on this host."""
+    return {
+        "active": False,
+        "available": False,
+        "platform": platform.system().lower(),
+        "reason": "noVNC remote desktop is only supported on Linux hosts",
+        "processes_running": 0,
+        "total_processes": 0,
+        "vnc_server": False,
+        "display": os.getenv("DISPLAY"),
+        "server_ip": SERVER_IP,
+        "ports": {
+            f"vnc_{VNC_PORT}": False,
+            f"novnc_{NOVNC_PORT}": False,
+        },
+        "urls": {
+            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
+            "novnc_web": NOVNC_URL,
+        },
+        "novnc_path": None,
+        "bash_commands_used": False,
+    }
+
+
 # Register cleanup on exit
 atexit.register(cleanup_processes)
 if platform.system() != "Windows":
@@ -1183,100 +1213,128 @@ if analytics_available:
 
     logger.info("Analytics endpoints with validation fix and debugging included successfully")
 
-# Enhanced noVNC Management Endpoints with Linux Commands
-if platform.system() != "Windows":
-    @app.post("/api/v1/novnc/start", tags=["🖥️ noVNC Management"])
-    async def start_novnc_endpoint():
-        """🚀 Start noVNC environment using Linux commands"""
-        success = setup_novnc()
-        status = get_novnc_status()
-        
+# Enhanced noVNC Management Endpoints (always registered; Linux-only actions)
+@app.post("/api/v1/novnc/start", tags=["🖥️ noVNC Management"])
+async def start_novnc_endpoint():
+    """🚀 Start noVNC environment using Linux commands"""
+    if not _novnc_linux_supported():
         return {
-            "success": success,
-            "message": "noVNC environment started using Linux commands" if success else "Failed to start noVNC",
-            "status": status,
-            "linux_commands_used": True,
-            "access_urls": {
-                "web_interface": NOVNC_URL,
-                "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
-            }
+            "success": False,
+            "message": "noVNC is not available on Windows hosts",
+            "status": _novnc_unavailable_status(),
+            "linux_commands_used": False,
         }
-    
-    @app.post("/api/v1/novnc/restart", tags=["🖥️ noVNC Management"])
-    async def restart_novnc_endpoint():
-        """🔄 Restart noVNC environment using Linux commands"""
-        cleanup_processes()
-        time.sleep(3)
-        success = setup_novnc()
-        status = get_novnc_status()
-        
-        return {
-            "success": success,
-            "message": "noVNC environment restarted using Linux commands" if success else "Failed to restart noVNC",
-            "status": status,
-            "linux_commands_used": True
-        }
-    
-    @app.post("/api/v1/novnc/stop", tags=["🖥️ noVNC Management"])
-    async def stop_novnc_endpoint():
-        """🛑 Stop noVNC environment using Linux commands"""
-        cleanup_processes()
-        return {
-            "success": True,
-            "message": "noVNC environment stopped using Linux commands",
-            "status": get_novnc_status(),
-            "linux_commands_used": True
-        }
-    
-    @app.get("/api/v1/novnc/status", tags=["🖥️ noVNC Management"])
-    async def novnc_status_endpoint():
-        """📊 Get noVNC environment status"""
-        return get_novnc_status()
-    
-    @app.get("/api/v1/novnc/info", tags=["🖥️ noVNC Management"])
-    async def novnc_info_endpoint():
-        """ℹ️ Get noVNC environment information"""
-        return {
-            "service": "Enhanced noVNC Remote Desktop Service with Linux Commands",
-            "description": "Provides web-based VNC access to virtual display using Linux commands for setup",
-            "novnc_installation": find_novnc_path(),
-            "display": os.getenv("DISPLAY"),
-            "server_ip": SERVER_IP,
-            "status": get_novnc_status(),
-            "urls": {
-                "web_interface": NOVNC_URL,
-                "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
-            },
-            "linux_commands_integration": True,
-            "endpoints": {
-                "start": "/api/v1/novnc/start",
-                "restart": "/api/v1/novnc/restart", 
-                "stop": "/api/v1/novnc/stop",
-                "status": "/api/v1/novnc/status",
-                "info": "/api/v1/novnc/info",
-                "connect": "/api/v1/novnc/connect"
-            }
-        }
-    
-    @app.get("/api/v1/novnc/connect", tags=["🖥️ noVNC Management"])
-    async def novnc_connect_endpoint():
-        """🔗 Get noVNC connection information"""
-        status = get_novnc_status()
-        
-        return {
-            "server_ip": SERVER_IP,
-            "novnc_url": NOVNC_URL,
-            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
-            "status": status,
-            "linux_commands_used": True,
-            "instructions": {
-                "web_access": f"Open {NOVNC_URL} in your browser",
-                "vnc_client": f"Connect VNC client to {SERVER_IP}:{VNC_PORT}",
-                "note": "No password required for VNC connection"
-            }
-        }
+    success = setup_novnc()
+    status = get_novnc_status()
 
-    logger.info("Enhanced noVNC management endpoints with Linux commands included successfully")
+    return {
+        "success": success,
+        "message": "noVNC environment started using Linux commands" if success else "Failed to start noVNC",
+        "status": status,
+        "linux_commands_used": True,
+        "access_urls": {
+            "web_interface": NOVNC_URL,
+            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
+        }
+    }
+
+
+@app.post("/api/v1/novnc/restart", tags=["🖥️ noVNC Management"])
+async def restart_novnc_endpoint():
+    """🔄 Restart noVNC environment using Linux commands"""
+    if not _novnc_linux_supported():
+        return {
+            "success": False,
+            "message": "noVNC is not available on Windows hosts",
+            "status": _novnc_unavailable_status(),
+            "linux_commands_used": False,
+        }
+    cleanup_processes()
+    time.sleep(3)
+    success = setup_novnc()
+    status = get_novnc_status()
+
+    return {
+        "success": success,
+        "message": "noVNC environment restarted using Linux commands" if success else "Failed to restart noVNC",
+        "status": status,
+        "linux_commands_used": True
+    }
+
+
+@app.post("/api/v1/novnc/stop", tags=["🖥️ noVNC Management"])
+async def stop_novnc_endpoint():
+    """🛑 Stop noVNC environment using Linux commands"""
+    if not _novnc_linux_supported():
+        return {
+            "success": False,
+            "message": "noVNC is not available on Windows hosts",
+            "status": _novnc_unavailable_status(),
+            "linux_commands_used": False,
+        }
+    cleanup_processes()
+    return {
+        "success": True,
+        "message": "noVNC environment stopped using Linux commands",
+        "status": get_novnc_status(),
+        "linux_commands_used": True
+    }
+
+
+@app.get("/api/v1/novnc/status", tags=["🖥️ noVNC Management"])
+async def novnc_status_endpoint():
+    """📊 Get noVNC environment status"""
+    if not _novnc_linux_supported():
+        return _novnc_unavailable_status()
+    return get_novnc_status()
+
+
+@app.get("/api/v1/novnc/info", tags=["🖥️ noVNC Management"])
+async def novnc_info_endpoint():
+    """ℹ️ Get noVNC environment information"""
+    status = _novnc_unavailable_status() if not _novnc_linux_supported() else get_novnc_status()
+    return {
+        "service": "Enhanced noVNC Remote Desktop Service with Linux Commands",
+        "description": "Provides web-based VNC access to virtual display using Linux commands for setup",
+        "novnc_installation": find_novnc_path() if _novnc_linux_supported() else None,
+        "display": os.getenv("DISPLAY"),
+        "server_ip": SERVER_IP,
+        "status": status,
+        "urls": {
+            "web_interface": NOVNC_URL,
+            "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}"
+        },
+        "linux_commands_integration": _novnc_linux_supported(),
+        "endpoints": {
+            "start": "/api/v1/novnc/start",
+            "restart": "/api/v1/novnc/restart",
+            "stop": "/api/v1/novnc/stop",
+            "status": "/api/v1/novnc/status",
+            "info": "/api/v1/novnc/info",
+            "connect": "/api/v1/novnc/connect"
+        }
+    }
+
+
+@app.get("/api/v1/novnc/connect", tags=["🖥️ noVNC Management"])
+async def novnc_connect_endpoint():
+    """🔗 Get noVNC connection information"""
+    status = _novnc_unavailable_status() if not _novnc_linux_supported() else get_novnc_status()
+
+    return {
+        "server_ip": SERVER_IP,
+        "novnc_url": NOVNC_URL,
+        "vnc_direct": f"vnc://{SERVER_IP}:{VNC_PORT}",
+        "status": status,
+        "linux_commands_used": _novnc_linux_supported(),
+        "instructions": {
+            "web_access": f"Open {NOVNC_URL} in your browser",
+            "vnc_client": f"Connect VNC client to {SERVER_IP}:{VNC_PORT}",
+            "note": "No password required for VNC connection"
+        }
+    }
+
+logger.info("Enhanced noVNC management endpoints included successfully")
 
 # Try to mount Adobe AEP app
 try:
@@ -1323,7 +1381,7 @@ def read_root():
         "validation_test": "/api/v1/analytics/validation-test" if analytics_status == "active" else None,
         "debug_validation": "/api/v1/analytics/debug-validation" if analytics_status == "active" else None,
         "xrapper_validation": "/api/validation" if validation_status == "active" else None,
-        "novnc_management": "/api/v1/novnc" if novnc_status == "active" else None,
+        "novnc_management": "/api/v1/novnc/status",
         "remote_desktop": NOVNC_URL if novnc_status == "active" else None,
         "status": "running",
         "linux_commands_integration": True,
@@ -1352,7 +1410,11 @@ def read_root():
 @app.get("/health", tags=["Health"])
 def health_check():
     """Health check endpoint for monitoring with all integration statuses."""
-    current_novnc_status = get_novnc_status() if platform.system() != "Windows" else {"active": False}
+    current_novnc_status = (
+        get_novnc_status()
+        if _novnc_linux_supported()
+        else _novnc_unavailable_status()
+    )
     
     return {
         "status": "healthy",
