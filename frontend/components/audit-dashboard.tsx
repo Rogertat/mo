@@ -384,6 +384,43 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     new Set<string>([...FIXED_ANALYTICS_TOOL_FILTERS, ...uniqueAnalyticsTools])
   )
 
+  const dashboardStats = useMemo(() => {
+    const now = new Date()
+    const monthStart = new Date(now.getFullYear(), now.getMonth(), 1)
+    const quarterStart = new Date(now.getFullYear(), Math.floor(now.getMonth() / 3) * 3, 1)
+
+    const completed = projects.filter((p) => getResolvedProjectStatus(p) === "Completed")
+    const yetToStart = projects.filter((p) => getResolvedProjectStatus(p) === "Yet to start")
+    const cancelled = projects.filter((p) => getResolvedProjectStatus(p) === "Cancelled")
+    const actionNeeded = projects.filter(
+      (p) =>
+        getResolvedProjectStatus(p) === "Completed" &&
+        Number(p.latest_health_score ?? 100) < 60
+    )
+
+    const completedThisMonth = completed.filter((p) => {
+      if (!p.created_date) return false
+      return new Date(String(p.created_date)) >= monthStart
+    }).length
+
+    const cancelledThisQuarter = cancelled.filter((p) => {
+      if (!p.created_date) return false
+      return new Date(String(p.created_date)) >= quarterStart
+    }).length
+
+    return {
+      completed: completed.length,
+      completedThisMonth,
+      yetToStart: yetToStart.length,
+      cancelled: cancelled.length,
+      cancelledThisQuarter,
+      actionNeeded: actionNeeded.length,
+    }
+  }, [projects])
+
+  const auditActionButtonClass =
+    "border-primary/30 text-primary hover:bg-primary/5 hover:text-primary disabled:opacity-50"
+
   // Reset to first page when filters change
   useEffect(() => {
     setCurrentPage(1)
@@ -1190,25 +1227,25 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
     return (
       <TableRow 
         key={project.audit_row_id || `${project.id || "project"}-${project.latest_audit_session_id || project.created_date || project.title}`}
-        className="group hover:bg-gray-50"
+        className="group border-b border-[#E8ECEF] hover:bg-[#F8F9FA]"
       >
-        <TableCell className="font-medium max-w-[200px]">
+        <TableCell className="max-w-[200px] px-5 py-3.5 font-medium text-[#202124]">
           <div className="flex items-center gap-1.5">
             <span className="truncate flex-1">{project.title || project.project_name}</span>
           </div>
         </TableCell>
-        <TableCell className="text-center break-words">
+        <TableCell className="break-words px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
           {getDetectedToolsLabel(project)}
         </TableCell>
-        <TableCell className="text-center break-words">
+        <TableCell className="break-words px-5 py-3.5 text-left text-[13px] text-[#5F6368]">
           {getSelectedToolLabel(project)}
         </TableCell>
-        <TableCell className="text-center">{project.project_platform || 'Web'}</TableCell>
-        <TableCell className="text-center">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
-        <TableCell className="text-center">
+        <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.project_platform || 'Web'}</TableCell>
+        <TableCell className="px-5 py-3.5 text-left text-[13px] text-[#5F6368]">{project.created_date ? new Date(project.created_date).toLocaleDateString() : 'N/A'}</TableCell>
+        <TableCell className="px-5 py-3.5 text-left">
           {renderHealthScoreCell(project)}
         </TableCell>
-        <TableCell className="text-center">
+        <TableCell className="px-5 py-3.5 text-left">
           <Badge className={`${getStatusColor(projectStatus)} whitespace-nowrap`} variant="secondary">
             {projectStatus}
           </Badge>
@@ -1220,10 +1257,10 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </div>
           )}
         </TableCell>
-        <TableCell className="text-center">
+        <TableCell className="px-5 py-3.5 text-center">
           {renderAuditResultButton(project)}
         </TableCell>
-        <TableCell className="text-center overflow-visible px-2 sticky right-0 bg-inherit z-10">
+        <TableCell className="sticky right-0 z-10 overflow-visible bg-inherit px-5 py-3.5 text-center">
           <div
             className={cn(
               "mx-auto inline-flex w-max flex-nowrap items-center justify-center",
@@ -1233,7 +1270,11 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             <Button
               size={showCancel ? "icon-sm" : "sm"}
               variant="outline"
-              className={cn(!showCancel && "w-[95px] shrink-0 justify-center", showCancel && "shrink-0 gap-0")}
+              className={cn(
+                auditActionButtonClass,
+                !showCancel && "w-[95px] shrink-0 justify-center",
+                showCancel && "shrink-0 gap-0"
+              )}
               onClick={(e) => {
                 e.stopPropagation()
                 onStartAudit(project.title || project.project_name, project.project_domain_url, {
@@ -1257,6 +1298,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
               size={showCancel ? "icon-sm" : "xsmall"}
               variant="outline"
               className={cn(
+                auditActionButtonClass,
                 !showCancel && "shrink-0 justify-center gap-1 px-2.5 whitespace-nowrap",
                 showCancel && "shrink-0 gap-0"
               )}
@@ -1274,7 +1316,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                   ? "No analytics implementation detected for this site"
                   : isSchedulerLockedForUser
                     ? "Available under licensed plans"
-                    : "Scheduler"
+                    : "Schedule"
               }
               aria-disabled={noAnalytics}
             >
@@ -1282,7 +1324,7 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
                 className={cn("shrink-0", showCancel ? "h-4 w-4" : "h-3.5 w-3.5")}
                 aria-hidden
               />
-              {!showCancel ? "Scheduler" : <span className="sr-only">Scheduler</span>}
+              {!showCancel ? "Schedule" : <span className="sr-only">Schedule</span>}
             </Button>
             {showCancel && (
               <Button
@@ -1308,138 +1350,127 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   return (
-    <div className="flex-1 space-y-4 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
-      {/* Header */}
-      <div className="flex items-center justify-between space-y-2">
-        <div>
-          <div className="flex items-center space-x-2">
-            <h2 className="text-xl md:text-2xl font-bold tracking-tight">
-               Audit Dashboard
-            </h2>
-          </div>
-          <div className="flex items-center space-x-2 mt-1">
-            <p className="text-sm text-muted-foreground">
-            </p>
-          </div>
-        </div>
-      </div>
+    <div className="flex-1 space-y-6 overflow-x-hidden p-4 pt-6 md:p-8 max-w-full">
+      <h2 className="text-xl font-bold tracking-tight text-[#202124] md:text-2xl">
+        Audit Dashboard
+      </h2>
 
       {/* Summary Stats */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        <Card 
-          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
-            statusFilter === 'completed' && !actionNeededFilter ? 'ring-2 ring-green-500' : ''
-          }`}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
+            "bg-[#E9F8EF]",
+            statusFilter === "completed" && !actionNeededFilter && "ring-2 ring-[#198754]"
+          )}
           onClick={() => {
-            // Toggle: if already active, clear filter; otherwise set it
-            if (statusFilter === 'completed' && !actionNeededFilter) {
-              setStatusFilter('all-status')
+            if (statusFilter === "completed" && !actionNeededFilter) {
+              setStatusFilter("all-status")
             } else {
-              setStatusFilter('completed')
+              setStatusFilter("completed")
               setActionNeededFilter(false)
             }
           }}
         >
-          <CardContent className="flex h-full flex-col p-5">
-            <div className="flex items-center justify-between">
-              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
-                Audit Completed
-              </div>
-              <CheckCircle className="h-6 w-6 text-green-600" />
-            </div>
-            <StatCardValue
-              isLoading={isLoading}
-              value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Completed').length}
-              className="mt-3 text-3xl leading-tight font-extrabold"
-            />
-          </CardContent>
-        </Card>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Audit Completed</span>
+            <CheckCircle className="h-6 w-6 text-[#198754]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isLoading}
+            value={dashboardStats.completed}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#198754]">
+            {dashboardStats.completedThisMonth > 0
+              ? `+${dashboardStats.completedThisMonth} this month`
+              : "this month"}
+          </p>
+        </button>
 
-        <Card 
-          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
-            statusFilter === 'yet-to-start' && !actionNeededFilter ? 'ring-2 ring-gray-500' : ''
-          }`}
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
+            "bg-[#EEF3FF]",
+            statusFilter === "yet-to-start" && !actionNeededFilter && "ring-2 ring-[#4F7FFF]"
+          )}
           onClick={() => {
-            // Toggle: if already active, clear filter; otherwise set it
-            if (statusFilter === 'yet-to-start' && !actionNeededFilter) {
-              setStatusFilter('all-status')
+            if (statusFilter === "yet-to-start" && !actionNeededFilter) {
+              setStatusFilter("all-status")
             } else {
-              setStatusFilter('yet-to-start')
+              setStatusFilter("yet-to-start")
               setActionNeededFilter(false)
             }
           }}
         >
-          <CardContent className="flex h-full flex-col p-5">
-            <div className="flex items-center justify-between">
-              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
-                Audit Yet to Start
-              </div>
-              <Clock className="h-6 w-6 text-gray-600" />
-            </div>
-            <StatCardValue
-              isLoading={isLoading}
-              value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Yet to start').length}
-              className="mt-3 text-3xl leading-tight font-extrabold"
-            />
-          </CardContent>
-        </Card>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Audit Yet to Start</span>
+            <Clock className="h-6 w-6 text-[#4F7FFF]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isLoading}
+            value={dashboardStats.yetToStart}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#5F6368]">in queue</p>
+        </button>
 
-        <Card 
-          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
-            statusFilter === 'cancelled' && !actionNeededFilter ? 'ring-2 ring-orange-500' : ''
-          }`}
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-transparent p-5 text-left transition-all hover:shadow-md",
+            "bg-[#F3F4F4]",
+            statusFilter === "cancelled" && !actionNeededFilter && "ring-2 ring-orange-500"
+          )}
           onClick={() => {
-            // Toggle: if already active, clear filter; otherwise set it
-            if (statusFilter === 'cancelled' && !actionNeededFilter) {
-              setStatusFilter('all-status')
+            if (statusFilter === "cancelled" && !actionNeededFilter) {
+              setStatusFilter("all-status")
             } else {
-              setStatusFilter('cancelled')
+              setStatusFilter("cancelled")
               setActionNeededFilter(false)
             }
           }}
         >
-          <CardContent className="flex h-full flex-col p-5">
-            <div className="flex items-center justify-between">
-              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
-                Audit Cancelled
-              </div>
-              <XCircle className="h-6 w-6 text-orange-600" />
-            </div>
-            <StatCardValue
-              isLoading={isLoading}
-              value={projects.filter((project: any) => getResolvedProjectStatus(project) === 'Cancelled').length}
-              className="mt-3 text-3xl leading-tight font-extrabold"
-            />
-          </CardContent>
-        </Card>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Audit Cancelled</span>
+            <XCircle className="h-6 w-6 text-[#6B7280]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isLoading}
+            value={dashboardStats.cancelled}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#5F6368]">
+            {dashboardStats.cancelledThisQuarter > 0
+              ? `${dashboardStats.cancelledThisQuarter} this quarter`
+              : "this quarter"}
+          </p>
+        </button>
 
-        <Card 
-          className={`h-[130px] cursor-pointer transition-all hover:shadow-md ${
-            actionNeededFilter ? 'ring-2 ring-red-500' : ''
-          }`}
+        <button
+          type="button"
+          className={cn(
+            "flex h-[130px] flex-col rounded-xl border border-[#D1D5DB] bg-white p-5 text-left transition-all hover:shadow-md",
+            actionNeededFilter && "ring-2 ring-[#DC3545]"
+          )}
           onClick={() => {
-            // Toggle: if already active, clear filter; otherwise set it
             setActionNeededFilter(!actionNeededFilter)
-            setStatusFilter('all-status')
+            setStatusFilter("all-status")
           }}
         >
-          <CardContent className="flex h-full flex-col p-5">
-            <div className="flex items-center justify-between">
-              <div className="text-h3 tracking-tight text-sm font-bold leading-5">
-                Audit Action Needed
-              </div>
-              <AlertTriangle className="h-6 w-6 text-red-600" />
-            </div>
-            <StatCardValue
-              isLoading={isLoading}
-              value={projects.filter((project: any) => 
-                getResolvedProjectStatus(project) === 'Completed' && 
-                project.latest_health_score < 60
-              ).length}
-              className="mt-3 text-3xl leading-tight font-extrabold"
-            />
-          </CardContent>
-        </Card>
+          <div className="flex items-center justify-between">
+            <span className="text-sm font-bold leading-5 text-[#202124]">Audit Action Needed</span>
+            <AlertTriangle className="h-6 w-6 text-[#F59E0B]" strokeWidth={1.5} />
+          </div>
+          <StatCardValue
+            isLoading={isLoading}
+            value={dashboardStats.actionNeeded}
+            className="mt-3 text-3xl font-extrabold leading-tight text-[#202124]"
+          />
+          <p className="mt-1 text-xs font-medium text-[#DC3545]">needs review</p>
+        </button>
 
         {/* Audit Score - Commented out for future reuse */}
         {/* <Card>
@@ -1538,21 +1569,19 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
       </div> */}
 
       {/* Projects Table */}
-      <div className="space-y-4 border border-gray-200 rounded-md p-4">
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-2">
-          <div className="space-y-1">
-            <h3 className="text-lg font-semibold tracking-tight">
-              Website Audit Results
-            </h3>
-            
-          </div>
-          <div className="flex items-center gap-2 w-full sm:w-auto">
-            <div className="relative flex-1">
-              <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
+      <div className="website-list-panel space-y-4">
+        <div className="flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
+          <h3 className="text-base font-semibold text-[#202124]">Website Audit Results</h3>
+          <div className="flex w-full items-center gap-2 sm:w-auto">
+            <div className="relative min-w-[200px] flex-1 sm:w-[240px] sm:flex-none">
+              <Search
+                className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#9AA0A6]"
+                strokeWidth={1.5}
+              />
               <Input
                 type="search"
                 placeholder="Search projects..."
-                className="w-full rounded-lg bg-background pl-8"
+                className="h-10 w-full rounded-lg border-[#E8ECEF] bg-white pl-9 text-[13px] shadow-none placeholder:text-[#9AA0A6] focus-visible:ring-1 focus-visible:ring-primary/20"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
               />
@@ -1560,8 +1589,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="shrink-0">
-                  <Filter className="h-4 w-4" />
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-10 w-10 shrink-0 rounded-lg border-[#E8ECEF] bg-white shadow-none"
+                >
+                  <Filter className="h-4 w-4 text-[#5F6368]" strokeWidth={1.5} />
                   <span className="sr-only">Filter projects</span>
                 </Button>
               </DropdownMenuTrigger>
@@ -1627,8 +1660,12 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
 
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" className="shrink-0">
-                  <ArrowDownWideNarrow className="h-4 w-4" />
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="h-10 w-10 shrink-0 rounded-lg border-[#E8ECEF] bg-white shadow-none"
+                >
+                  <ArrowDownWideNarrow className="h-4 w-4 text-[#5F6368]" strokeWidth={1.5} />
                   <span className="sr-only">Sort projects</span>
                 </Button>
               </DropdownMenuTrigger>
@@ -1659,37 +1696,37 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
             </DropdownMenu>
           </div>
         </div>
-        <div className="rounded-md border border-gray-200">
+        <div className="overflow-x-auto rounded-lg border border-[#D1D5DB] bg-white">
           <Table className="table-fixed">
             <TableHeader>
-              <TableRow>
-                <TableHead className="w-[12%] text-center">Website Name</TableHead>
-                <TableHead className="w-[11%] text-center">Detected Tools</TableHead>
-                <TableHead className="w-[11%] text-center">Selected Tool</TableHead>
-                <TableHead className="w-[8%] text-center">Platform</TableHead>
-                <TableHead className="w-[9%] text-center">Audited On</TableHead>
-              <TableHead className="w-[9%] text-center">
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-1 mx-auto"
-                  onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
-                  title="Sort by Tag Health"
-                >
-                  Overall Score
-                  {healthSort === 'none' && (
-                    <ArrowUpDown className="ml-1 h-4 w-4 text-gray-400" />
-                  )}
-                  {healthSort === 'asc' && (
-                    <ArrowUp className="ml-1 h-4 w-4 text-gray-600" />
-                  )}
-                  {healthSort === 'desc' && (
-                    <ArrowDown className="ml-1 h-4 w-4 text-gray-600" />
-                  )}
-                </button>
-              </TableHead>
-                <TableHead className="w-[9%] text-center">Audit Status</TableHead>
-                <TableHead className="w-[7%] text-center">Result</TableHead>
-                <TableHead className="w-[24%] text-center sticky right-0 bg-gray-50 z-20">Actions</TableHead>
+              <TableRow className="border-b border-[#D1D5DB] hover:bg-transparent">
+                <TableHead className="dashboard-table-head w-[12%] px-5 py-3.5 text-left font-semibold">Website Name</TableHead>
+                <TableHead className="dashboard-table-head w-[11%] px-5 py-3.5 text-left font-semibold">Detected Tools</TableHead>
+                <TableHead className="dashboard-table-head w-[11%] px-5 py-3.5 text-left font-semibold">Selected Tool</TableHead>
+                <TableHead className="dashboard-table-head w-[8%] px-5 py-3.5 text-left font-semibold">Platform</TableHead>
+                <TableHead className="dashboard-table-head w-[9%] px-5 py-3.5 text-left font-semibold">Audited On</TableHead>
+                <TableHead className="dashboard-table-head w-[9%] px-5 py-3.5 text-left font-semibold">
+                  <button
+                    type="button"
+                    className="inline-flex items-center gap-1"
+                    onClick={() => setHealthSort(prev => prev === 'none' ? 'desc' : prev === 'desc' ? 'asc' : 'none')}
+                    title="Sort by Overall Score"
+                  >
+                    Overall Score
+                    {healthSort === 'none' && (
+                      <ArrowUpDown className="ml-1 h-4 w-4 text-gray-400" />
+                    )}
+                    {healthSort === 'asc' && (
+                      <ArrowUp className="ml-1 h-4 w-4 text-gray-600" />
+                    )}
+                    {healthSort === 'desc' && (
+                      <ArrowDown className="ml-1 h-4 w-4 text-gray-600" />
+                    )}
+                  </button>
+                </TableHead>
+                <TableHead className="dashboard-table-head w-[9%] px-5 py-3.5 text-left font-semibold">Audit Status</TableHead>
+                <TableHead className="dashboard-table-head w-[7%] px-5 py-3.5 text-center font-semibold">Result</TableHead>
+                <TableHead className="dashboard-table-head sticky right-0 z-20 w-[24%] bg-white px-5 py-3.5 text-center font-semibold">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

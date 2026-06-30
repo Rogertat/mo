@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Import icons individually for better tree-shaking
-import { Tag, Target, Trash2, CheckCircle } from "lucide-react";
+import { Tag, Target, Trash2, CheckCircle, Globe, Sparkles } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import {
@@ -41,13 +41,18 @@ import { ProjectsApi } from "@/lib/api/projects-api";
 import { useTips } from "@/context/tips-context";
 import { useToast } from "@/components/ui/use-toast";
 import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
-import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup";
-import { ScanResultStep } from "@/components/scan-result-step";
-import { AuditDepthDialog } from "@/components/audit-depth-dialog";
+import { DashboardSectionDivider } from "@/components/dashboard-section-divider";
+import { getStoredUserFirstName } from "@/lib/dashboard-ui";
+import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
 import { AuditApiService } from "@/lib/audit-api";
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
+import {
+  persistProjectSelectedTool,
+  resolveProjectAnalyticsToolFromSelection,
+} from "@/lib/project-analytics-tool";
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog";
 import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
 import {
@@ -68,8 +73,10 @@ const RecentProjectsSummary = React.lazy(() =>
     default: mod?.RecentProjectsSummary || mod?.default || (() => <div className="p-4 text-center text-muted-foreground">Failed to load.</div>),
   }))
 );
+const RecentAuditResults = React.lazy(() =>
+  import("@/components/recent-audit-results").then((mod) => ({ default: mod.RecentAuditResults }))
+);
 const TipCard = React.lazy(() => import("@/components/ui/tip-card").then((mod) => ({ default: mod.TipCard })));
-const BentoGridItem = React.lazy(() => import("@/components/ui/bento-grid").then((mod) => ({ default: mod.BentoGridItem })));
 
 const LoadingFallback = () => <div className="p-4 text-center text-muted-foreground"><div className="animate-pulse space-y-4"><div className="h-4 bg-gray-200 rounded w-32 mx-auto" /><div className="h-32 bg-gray-200 rounded" /></div></div>;
 
@@ -186,8 +193,6 @@ export default function Dashboard() {
 
   const navigate = useNavigate();
   
-  // State for dynamic container
-  const [containerStep, setContainerStep] = useState<1 | 2>(1);
   const [domainUrl, setDomainUrl] = useState("");
   const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string; analyticsTool?: string; detectedTools?: string } | null>(null);
   const [selectedAnalyticsType, setSelectedAnalyticsType] = useState<"adobe_analytics" | "aep_websdk">("adobe_analytics");
@@ -388,6 +393,7 @@ export default function Dashboard() {
 
   const { enableTips } = useTips();
   const { toast } = useToast();
+  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog();
 
   // Fetch industries on mount
   useEffect(() => {
@@ -488,7 +494,6 @@ export default function Dashboard() {
 
     // Clear previous scan results when starting a new scan
     setScanResults(null);
-    setContainerStep(1);
     setIsCreatingProject(true);
     console.info("[diagnose] Starting smart scan for URL:", url);
     try {
@@ -637,7 +642,7 @@ export default function Dashboard() {
             const resolvedDetectedTools = detectedTools.count > 0
               ? detectedTools.tools.map((tool) => tool.value).join(", ")
               : "No analytics implemented";
-            // Multiple stacks: do not persist a "selected" tool until the user picks one in ScanResultStep.
+            // Multiple stacks: user picks tool in audit wizard; persist detected list now.
             if (detectedTools.count > 1) {
               try {
                 await ProjectsApi.updateProject(projectId, {
@@ -646,6 +651,14 @@ export default function Dashboard() {
               } catch (toolUpdateError) {
                 console.warn("Failed to persist detected analytics tools:", toolUpdateError);
               }
+              setCreatedProject((prev) =>
+                prev ? { ...prev, detectedTools: resolvedDetectedTools } : prev
+              );
+              const multiToolResolution = resolveReAuditDialogTypesFromProject({
+                id: projectId,
+                project_detected_tools: resolvedDetectedTools,
+              });
+              setDetectedAuditType(multiToolResolution.alignedReAuditType);
             } else {
               const resolvedAnalyticsTool =
                 detectedTools.count === 1 && detectedTools.tools[0]?.value
@@ -689,6 +702,10 @@ export default function Dashboard() {
                   )
                 );
               } catch (toolUpdateError) {
+                if (handleConflict(toolUpdateError)) {
+                  setIsCreatingProject(false);
+                  return;
+                }
                 console.warn("Failed to persist detected analytics tool:", toolUpdateError);
               }
             }
@@ -704,7 +721,7 @@ export default function Dashboard() {
               });
             }
             setIsCreatingProject(false);
-            setContainerStep(2); // Move to Step 2 (Scan Results)
+            setShowAuditDepthDialog(true);
             return;
           }
 
@@ -732,8 +749,6 @@ export default function Dashboard() {
                   : `The domain could not be found. Please check that the domain name is correct and exists.`,
                 variant: "default",
               });
-              // Reset to step 1 so user can enter a correct domain
-              setContainerStep(1);
               setDomainUrl("");
               setCreatedProject(null);
               setScanResults(null);
@@ -795,8 +810,7 @@ export default function Dashboard() {
                 "The scan session is no longer available. Please try starting a new scan.",
               variant: "default",
             });
-            // Reset to step 1 so user can start a new scan
-            setContainerStep(1);
+            // Reset so user can start a new scan
             setDomainUrl("");
             setCreatedProject(null);
             setScanResults(null);
@@ -819,8 +833,7 @@ export default function Dashboard() {
                 : "The domain could not be found. Please check that the domain name is correct and exists.",
               variant: "default",
             });
-            // Reset to step 1 so user can enter a correct domain
-            setContainerStep(1);
+            // Reset so user can enter a correct domain
             setDomainUrl("");
             setCreatedProject(null);
             setScanResults(null);
@@ -848,12 +861,6 @@ export default function Dashboard() {
       });
     }
   };
-
-  // Handle Smart Scan completion (no longer used as separate step, but kept for compatibility)
-  const handleSmartScanComplete = useCallback((results: any) => {
-    setScanResults(results);
-    setContainerStep(2);
-  }, []);
 
   const persistDetectedAuditTypes = useCallback((projectId: number, results: any) => {
     if (!projectId) return;
@@ -895,7 +902,38 @@ export default function Dashboard() {
       project_analytics_tool: createdProject.analyticsTool,
       project_detected_tools: createdProject.detectedTools,
     });
-  }, [createdProject, containerStep, scanResults]);
+  }, [createdProject, scanResults]);
+
+  const applySelectedAnalyticsTool = useCallback(
+    async (projectId: number, analyticsTool: string) => {
+      const trimmed = String(analyticsTool || "").trim();
+      if (!projectId || !trimmed) return;
+      try {
+        await persistProjectSelectedTool(projectId, trimmed);
+        setCreatedProject((prev) =>
+          prev?.id === projectId ? { ...prev, analyticsTool: trimmed } : prev
+        );
+        setProjects((prev) =>
+          prev.map((p) => (p.id === projectId ? { ...p, analyticsTool: trimmed } : p))
+        );
+      } catch (error) {
+        if (handleConflict(error)) {
+          throw error;
+        }
+        console.error("Failed to persist selected analytics tool:", error);
+        toast({
+          title: "Could not save selected tool",
+          description:
+            error instanceof Error
+              ? error.message
+              : "The selected analytics tool could not be saved to this project.",
+          variant: "destructive",
+        });
+        throw error;
+      }
+    },
+    [toast, handleConflict]
+  );
 
   /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */
   const runDashboardPresenceAudit = useCallback(
@@ -904,7 +942,8 @@ export default function Dashboard() {
       auditType?: string,
       interactionScope?: string[],
       showInfrastructureIssues = true,
-      urls?: string[]
+      urls?: string[],
+      discoveryMode: "off" | "inventory_only" | "prescriptive" = "off"
     ): Promise<boolean> => {
       if (!createdProject) {
         toast({
@@ -953,6 +992,7 @@ export default function Dashboard() {
                 show_infrastructure_issues: showInfrastructureIssues,
               }
             : {}),
+          discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
         });
 
         toast({
@@ -994,59 +1034,6 @@ export default function Dashboard() {
     },
     [createdProject, navigate, toast],
   );
-
-  // Open audit depth dialog (single / 10 / 25 / …; admins also see 50 / 100 / all).
-  // Non-admins skip the dialog and start a 25-page audit using the detected platform.
-  const handleRunAudit = () => {
-    if (!createdProject) {
-      toast({
-        title: "Error",
-        description: "Project information is missing. Please try again.",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    const resolvedType =
-      inferAuditTypeFromProjectTool({ project_analytics_tool: createdProject.analyticsTool }) ||
-      dashboardAuditDialogResolution.alignedReAuditType;
-    setDetectedAuditType(resolvedType);
-
-    if (!canAuditAnySiteUser) {
-      void runDashboardPresenceAudit("25", resolvedType, diagnosisInteractionScope);
-      return;
-    }
-    setShowAuditDepthDialog(true);
-  };
-
-  const handleOpenUrlListAudit = () => {
-    if (!createdProject) {
-      toast({
-        title: "Error",
-        description: "Project information is missing. Please try again.",
-        variant: "destructive",
-      });
-      return;
-    }
-    setUrlListFromWizard(false);
-    setDetectedAuditType(
-      inferAuditTypeFromProjectTool({ project_analytics_tool: createdProject.analyticsTool }) ||
-        dashboardAuditDialogResolution.alignedReAuditType
-    );
-    setShowUrlListAuditDialog(true);
-  };
-
-  const handleStartWithKpi = useCallback(() => {
-    if (!createdProject?.id) {
-      toast({
-        title: "Error",
-        description: "Project information is missing. Please try again.",
-        variant: "destructive",
-      });
-      return;
-    }
-    navigate(`/audit?projectId=${createdProject.id}`);
-  }, [createdProject, navigate, toast]);
 
   const handleUrlListAuditConfirm = async (
     urls: string[],
@@ -1148,53 +1135,34 @@ export default function Dashboard() {
   };
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
-  const handleAuditDepthConfirm = async (payload: {
-    depth: string
-    auditType: string
-    interactionScope: string[]
-    showInfrastructureIssues: boolean
-    urls?: string[]
-  }) => {
+  const handleAuditDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
+    if (createdProject) {
+      const analyticsTool = resolveProjectAnalyticsToolFromSelection({
+        selectedToolIds: payload.selectedToolIds,
+        auditType: payload.auditType,
+      });
+      if (analyticsTool) {
+        try {
+          await applySelectedAnalyticsTool(createdProject.id, analyticsTool);
+        } catch {
+          return;
+        }
+      }
+    }
+
     const ok = await runDashboardPresenceAudit(
       payload.depth,
       payload.auditType,
       payload.interactionScope,
       payload.showInfrastructureIssues,
-      payload.urls
+      payload.urls,
+      payload.discoveryMode || "off"
     );
     if (ok) {
       setShowAuditDepthDialog(false);
     }
   };
 
-  // Handle create new project button (Step 2 -> Reset to Step 1)
-  const handleCreateNewProject = () => {
-    setContainerStep(1);
-    setDomainUrl("");
-    setCreatedProject(null);
-    setScanResults(null);
-    setIsScanning(false);
-    setScanProgress(0);
-    setCurrentActivity("");
-    projectForm.reset();
-  };
-
-  // Helper function to get dynamic heading based on step
-  const getStepHeading = (step: typeof containerStep) => {
-    switch (step) {
-      case 1:
-        return {
-          title: "website onboarding",
-          description: "Enter your website details to begin with analytics detection",
-        };
-      case 2:
-        return { title: "Diagnostic Report" };
-      default:
-        return { title: "Project Setup", description: "" };
-    }
-  };
-
-  // Circular Progress Component
   const CircularProgress = ({ progress, size = 40 }: { progress: number; size?: number }) => {
     const radius = (size - 8) / 2;
     const circumference = 2 * Math.PI * radius;
@@ -1244,50 +1212,6 @@ export default function Dashboard() {
     const updatedProjects = await getProjects();
     setProjects(updatedProjects);
   }, []);
-
-  // After refreshProjectsList: used by scan step for multi-tool pick or implicit Google stack resolution
-  const handleToolSelected = useCallback(async (toolValue: string) => {
-    if (!createdProject) return;
-
-    if (createdProject.analyticsTool === toolValue) {
-      return;
-    }
-
-    try {
-      await ProjectsApi.updateProject(createdProject.id, {
-        analyticsTool: toolValue
-      });
-
-      setCreatedProject({
-        ...createdProject,
-        analyticsTool: toolValue
-      });
-
-      const alignedAuditType = inferAuditTypeFromProjectTool({ project_analytics_tool: toolValue });
-      if (alignedAuditType) {
-        setDetectedAuditType(alignedAuditType);
-      }
-
-      setProjects(prevProjects =>
-        prevProjects.map(p =>
-          p.id === createdProject.id ? { ...p, analyticsTool: toolValue } : p
-        )
-      );
-
-      setTimeout(async () => {
-        await refreshProjectsList();
-      }, 500);
-    } catch (error: any) {
-      console.error("Failed to update project:", error);
-      await refreshProjectsList();
-      toast({
-        title: "Error",
-        description: error?.message || "Failed to update project. Please try again.",
-        variant: "destructive",
-      });
-      throw error;
-    }
-  }, [createdProject, toast, refreshProjectsList]);
 
   const handleViewProject = useCallback(async (projectId: number) => {
     setLoadingDetails(true);
@@ -1496,132 +1420,105 @@ export default function Dashboard() {
     return null;
   }, [loadingDetails, detailsError, selectedProject, handleDeleteProject]);
 
+  const userFirstName = getStoredUserFirstName();
+
   return (
-    <div className="flex-1 space-y-6 p-4 md:p-8 pt-6 overflow-x-hidden max-w-full">
-      {/* Bento Grid Layout */}
-      <div className="grid grid-cols-12 gap-6">
-        {/* Combined Container: Project Setup */}
-        <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
-            {/* Project Setup Container - Dynamic */}
-            <div className="px-6 pb-6 pt-6">
-              {isProjectsLoading ? (
-                <div className="flex min-h-[220px] flex-col justify-center">
-                  <h2 className="text-2xl font-semibold mb-2">Loading Dashboard</h2>
-                  <p className="text-sm text-muted-foreground mb-6">
-                    Loading projects and dashboard details...
-                  </p>
-                  <div className="space-y-4">
-                    <div className="h-4 w-40 animate-pulse rounded bg-muted" />
-                    <div className="h-10 w-full animate-pulse rounded-md bg-muted" />
-                    <div className="h-10 w-36 animate-pulse rounded-md bg-muted" />
-                  </div>
-                </div>
-              ) : (
-                <>
-                  {/* Step 1: Enter URL Input - Always visible */}
-                  <div className="flex flex-col">
-                    <div className="flex items-end gap-2 mb-4">
-                      <span className="text-2xl font-bold tracking-tight leading-none">Welcome to</span>
-                      <div className="relative top-[1px] min-w-0">
-                        <TrueMeasureBrandLockup variant="welcome-inline" />
-                      </div>
-                    </div>
-                    <div className="flex flex-wrap items-center gap-3 sm:gap-4">
-                      <div className="min-w-0 flex-1">
-                        <input
-                          id="domainUrl"
-                          name="domainUrl"
-                          type="text"
-                          placeholder="Enter URL"
-                          autoComplete="off"
-                          autoCapitalize="none"
-                          spellCheck={false}
-                          value={domainUrl}
-                          onChange={(e) => setDomainUrl(e.target.value)}
-                          disabled={isScanning || isCreatingProject}
-                          className="h-10 w-full box-border px-4 text-sm leading-none rounded-md border border-gray-400 bg-white shadow-sm hover:border-gray-500 focus:outline-none focus:ring-2 focus:ring-primary/25 focus:ring-offset-2 focus:border-primary disabled:bg-gray-50 disabled:cursor-not-allowed"
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !isScanning && !isCreatingProject) {
-                              handleStartSmartScan();
-                            }
-                          }}
-                        />
-                      </div>
-                      <div className="flex shrink-0 items-center gap-3">
-                        {isScanning && (
-                          <CircularProgress progress={scanProgress} size={40} />
-                        )}
-                        <Button 
-                          onClick={handleStartSmartScan}
-                          disabled={!domainUrl.trim() || isCreatingProject || isScanning}
-                          className="h-10 shrink-0 px-6 text-sm leading-none rounded-md shadow-sm disabled:opacity-50 disabled:cursor-not-allowed"
-                        >
-                          {isCreatingProject ? "Diagnosing..." : isScanning ? "Scanning..." : "Diagnose"}
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
+    <div className="flex-1 overflow-x-hidden bg-page-bg">
+      <div className="mx-auto max-w-[1280px] space-y-10 px-6 py-8 md:px-8">
+        {/* Diagnose hero banner */}
+        <header className="diagnose-hero-banner flex flex-col gap-5 md:flex-row md:items-center md:justify-between md:gap-8">
+          <div className="min-w-0 md:shrink-0">
+            {isProjectsLoading ? (
+              <>
+                <div className="h-4 w-32 animate-pulse rounded bg-gray-200/80" />
+                <div className="mt-2 h-10 w-72 max-w-full animate-pulse rounded bg-gray-200/80" />
+              </>
+            ) : (
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-primary">
+                  Welcome back, {userFirstName}
+                </p>
+                <h1 className="text-[26px] font-bold leading-snug tracking-tight text-[#202124] sm:text-[30px] lg:text-[34px] lg:whitespace-nowrap">
+                  What site should we{" "}
+                  <span className="text-primary">diagnose</span>?
+                </h1>
+              </div>
+            )}
+          </div>
 
-                  {/* Step 2: Scan Results - Shown below Step 1 when scan is complete */}
-                  {containerStep === 2 && scanResults && (
-                    <div className="flex flex-col mt-6">
-                      <div className="mb-4">
-                        <h2 className="text-2xl font-semibold mb-2">{getStepHeading(2).title}</h2>
-                        <p className="text-sm text-muted-foreground">
-                          {getStepHeading(2).description}
-                        </p>
-                      </div>
-                      <ScanResultStep 
-                        scanResults={scanResults}
-                        onRunAudit={handleRunAudit}
-                        onUrlListAudit={handleOpenUrlListAudit}
-                        hideUrlListAudit={isAdminUser}
-                        isAdminUser={isAdminUser}
-                        onStartWithKpi={handleStartWithKpi}
-                        analyticsImplementationType={
-                          scanResults?.websdk_detected ? "aep_websdk" : "adobe_analytics"
-                        }
-                        projectId={createdProject?.id}
-                        onToolSelected={handleToolSelected}
-                      />
-                    </div>
-                  )}
-                </>
-              )}
-
-        </div>
-        </div>
-
-        {/* Stats Section - Metrics Cards */}
-        {dashboardCounts.total_projects > 0 && (
-          <div className="col-span-12 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
-            <div className="px-6 pb-6 pt-6">
-              <Suspense fallback={<LoadingFallback />}>
-                <WelcomeCard 
-                  dashboardCounts={dashboardCounts}
-                  deployCount={deployCount}
-                  validatedCount={validatedCount}
-                  isLoading={isProjectCountsLoading || isValidatedCountLoading || isDeployCountLoading}
-                />
-              </Suspense>
+          <div className="w-full md:min-w-[360px] md:max-w-[520px] md:flex-1 md:flex md:justify-end">
+            <div className="flex h-12 w-full items-center gap-2 rounded-full border border-[#E8ECEF] bg-white py-1 pl-4 pr-1 shadow-sm">
+              <Globe className="h-5 w-5 shrink-0 text-[#9AA0A6]" strokeWidth={1.5} />
+              <input
+                id="domainUrl"
+                name="domainUrl"
+                type="text"
+                placeholder="https://www.example.com"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={domainUrl}
+                onChange={(e) => setDomainUrl(e.target.value)}
+                disabled={isScanning || isCreatingProject}
+                className="min-w-0 flex-1 bg-transparent text-[15px] text-[#5F6368] placeholder:text-[#9AA0A6] focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" && !isScanning && !isCreatingProject) {
+                    handleStartSmartScan();
+                  }
+                }}
+              />
+              {isScanning && <CircularProgress progress={scanProgress} size={32} />}
+              <Button
+                onClick={handleStartSmartScan}
+                disabled={!domainUrl.trim() || isCreatingProject || isScanning}
+                className="h-10 shrink-0 gap-1.5 rounded-full bg-primary px-5 text-sm font-medium text-white shadow-none hover:bg-primary-600 disabled:opacity-50"
+              >
+                <Sparkles className="h-4 w-4" strokeWidth={1.5} />
+                {isCreatingProject ? "Diagnosing..." : isScanning ? "Scanning..." : "Diagnose"}
+              </Button>
             </div>
           </div>
+        </header>
+
+        {/* Activity stats */}
+        {dashboardCounts.total_projects > 0 && (
+          <section className="space-y-6">
+            <DashboardSectionDivider title="YOUR ACTIVITY" />
+            <Suspense fallback={<LoadingFallback />}>
+              <WelcomeCard
+                dashboardCounts={dashboardCounts}
+                deployCount={deployCount}
+                validatedCount={validatedCount}
+                isLoading={
+                  isProjectCountsLoading || isValidatedCountLoading || isDeployCountLoading
+                }
+              />
+            </Suspense>
+          </section>
         )}
 
-        {/* Recent Projects Summary — only after at least one project exists */}
+        {/* Recent audits */}
         {dashboardCounts.total_projects > 0 && (
-          <div className="col-span-12 min-w-0 rounded-lg border border-gray-200 bg-white relative transition-all duration-200 hover:border-primary/40 hover:border-t-[3px] hover:border-t-primary hover:shadow-card-hover hover:-translate-y-0.5">
-            <div className="min-w-0 px-6 pb-6 pt-6">
-              <Suspense fallback={<LoadingFallback />}>
-                <RecentProjectsSummary 
-                  projects={projects} 
-                  isLoading={isProjectsLoading}
-                  onViewProject={handleViewProject}
-                  isAdminUser={isAdminUser}
-                />
-              </Suspense>
-            </div>
-          </div>
+          <section>
+            <Suspense fallback={<LoadingFallback />}>
+              <RecentAuditResults limit={5} />
+            </Suspense>
+          </section>
+        )}
+
+        {/* Website list */}
+        {dashboardCounts.total_projects > 0 && (
+          <section className="space-y-6">
+            <DashboardSectionDivider title="YOUR WEBSITES" />
+            <Suspense fallback={<LoadingFallback />}>
+              <RecentProjectsSummary
+                projects={projects}
+                isLoading={isProjectsLoading}
+                onViewProject={handleViewProject}
+                isAdminUser={isAdminUser}
+              />
+            </Suspense>
+          </section>
         )}
       </div>
 
@@ -1685,11 +1582,8 @@ export default function Dashboard() {
 <Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
         <DialogContent className="sm:max-w-[500px]">
           <DialogHeader>
-            <DialogTitle className="flex items-center justify-between text-xl font-semibold">
-              <div className="flex items-end gap-2">
-                <span>Welcome to</span>
-                <TrueMeasureBrandLockup variant="welcome-inline" className="max-w-[min(100%,20rem)]" />
-              </div>
+            <DialogTitle className="text-xl font-semibold">
+              Welcome to TrueMeasure
             </DialogTitle>
             <DialogDescription className="text-base text-muted-foreground mb-6">
               Start by selecting or creating a project. Once your project is
@@ -1791,6 +1685,8 @@ export default function Dashboard() {
         projectId={createdProject?.id}
         defaultAuditType={detectedAuditType}
         allowedAuditTypes={[...dashboardAuditDialogResolution.resolvedAllowedTypes]}
+        detectedToolsRaw={createdProject?.detectedTools}
+        projectAnalyticsTool={createdProject?.analyticsTool}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
         skipReviewStep
@@ -1831,6 +1727,7 @@ export default function Dashboard() {
         }
       />
 
+      {duplicateProjectDialog}
     </div>
   );
 }

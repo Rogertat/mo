@@ -9,12 +9,19 @@ from sqlmodel import Session, select
 
 from models import AuditInteractionFilterKeyDB, AuditInteractionFilterMappingDB
 from services.audit_interaction_filter_defaults import (
-    DEFAULT_FILTER_KEYS,
+    clear_interaction_registry_cache,
     default_audit_interaction_filter_mapping_rows,
+    default_filter_keys,
+    seed_filter_key_defaults_by_key,
 )
 from services.audit_interaction_filter_mappings import AuditInteractionFilters
 
-_TAXONOMY_BY_KEY = {item["key"]: item for item in DEFAULT_FILTER_KEYS}
+_TAXONOMY_BY_KEY = seed_filter_key_defaults_by_key()
+
+
+def _refresh_seed_defaults() -> None:
+    global _TAXONOMY_BY_KEY
+    _TAXONOMY_BY_KEY = seed_filter_key_defaults_by_key()
 
 
 def _filter_key_defaults(key: str) -> Dict[str, Any]:
@@ -96,11 +103,13 @@ def count_audit_interaction_filter_keys(session: Session) -> int:
 
 
 def seed_default_audit_interaction_filters(session: Session) -> int:
+    _refresh_seed_defaults()
     inserted = 0
     now = datetime.now(timezone.utc)
+    seed_keys = default_filter_keys()
 
     if count_audit_interaction_filter_keys(session) == 0:
-        for item in DEFAULT_FILTER_KEYS:
+        for item in seed_keys:
             fields = _db_fields_from_defaults(item)
             session.add(
                 AuditInteractionFilterKeyDB(
@@ -116,7 +125,7 @@ def seed_default_audit_interaction_filters(session: Session) -> int:
             row.key
             for row in session.exec(select(AuditInteractionFilterKeyDB)).all()
         }
-        for item in DEFAULT_FILTER_KEYS:
+        for item in seed_keys:
             key = str(item["key"])
             if key in existing_keys:
                 continue
@@ -153,6 +162,128 @@ def seed_default_audit_interaction_filters(session: Session) -> int:
 
     inserted += backfill_taxonomy_on_existing_keys(session)
     return inserted
+
+
+def _mapping_natural_key(
+    mapping_kind: str,
+    source_key: str,
+    target_key: Optional[str],
+    canonical_trigger: Optional[str],
+) -> tuple[str, str, Optional[str], Optional[str]]:
+    return (
+        str(mapping_kind or "").strip(),
+        str(source_key or "").strip(),
+        target_key,
+        canonical_trigger,
+    )
+
+
+def _mapping_row_needs_update(
+    row: AuditInteractionFilterMappingDB,
+    seed: Dict[str, Any],
+) -> bool:
+    return (
+        row.target_key != seed.get("target_key")
+        or row.canonical_trigger != seed.get("canonical_trigger")
+        or row.is_active != bool(seed.get("is_active", True))
+        or row.sort_order != int(seed.get("sort_order") or 0)
+    )
+
+
+def _filter_key_row_needs_update(
+    row: AuditInteractionFilterKeyDB,
+    fields: Dict[str, Any],
+) -> bool:
+    return any(getattr(row, name) != value for name, value in fields.items())
+
+
+def sync_audit_interaction_filters_from_registry(session: Session) -> Dict[str, int]:
+    """Upsert all filter keys and mappings from audit_interaction_registry.json."""
+    clear_interaction_registry_cache()
+    _refresh_seed_defaults()
+
+    stats = {
+        "filter_keys_inserted": 0,
+        "filter_keys_updated": 0,
+        "mappings_inserted": 0,
+        "mappings_updated": 0,
+    }
+    now = datetime.now(timezone.utc)
+
+    existing_keys = {
+        row.key: row
+        for row in session.exec(select(AuditInteractionFilterKeyDB)).all()
+    }
+    for item in default_filter_keys():
+        key = str(item["key"])
+        fields = _db_fields_from_defaults(item)
+        existing = existing_keys.get(key)
+        if existing is None:
+            session.add(
+                AuditInteractionFilterKeyDB(
+                    **fields,
+                    created_at=now,
+                    updated_at=now,
+                )
+            )
+            stats["filter_keys_inserted"] += 1
+            continue
+        if not _filter_key_row_needs_update(existing, fields):
+            continue
+        for field_name, value in fields.items():
+            setattr(existing, field_name, value)
+        existing.updated_at = now
+        session.add(existing)
+        stats["filter_keys_updated"] += 1
+
+    existing_mappings = {
+        _mapping_natural_key(
+            str(row.mapping_kind or ""),
+            str(row.source_key or ""),
+            row.target_key,
+            row.canonical_trigger,
+        ): row
+        for row in session.exec(select(AuditInteractionFilterMappingDB)).all()
+    }
+    for seed in default_audit_interaction_filter_mapping_rows():
+        kind = str(seed.get("mapping_kind") or "").strip()
+        source = str(seed.get("source_key") or "").strip()
+        if not kind or not source:
+            continue
+        natural_key = _mapping_natural_key(
+            kind,
+            source,
+            seed.get("target_key"),
+            seed.get("canonical_trigger"),
+        )
+        existing = existing_mappings.get(natural_key)
+        if existing is None:
+            session.add(
+                AuditInteractionFilterMappingDB(
+                    mapping_kind=kind,
+                    source_key=source,
+                    target_key=seed.get("target_key"),
+                    canonical_trigger=seed.get("canonical_trigger"),
+                    is_active=bool(seed.get("is_active", True)),
+                    sort_order=int(seed.get("sort_order") or 0),
+                    updated_at=now,
+                )
+            )
+            stats["mappings_inserted"] += 1
+            continue
+        if not _mapping_row_needs_update(existing, seed):
+            continue
+        existing.target_key = seed.get("target_key")
+        existing.canonical_trigger = seed.get("canonical_trigger")
+        existing.is_active = bool(seed.get("is_active", True))
+        existing.sort_order = int(seed.get("sort_order") or 0)
+        existing.updated_at = now
+        session.add(existing)
+        stats["mappings_updated"] += 1
+
+    if any(stats.values()):
+        session.commit()
+    return stats
 
 
 def backfill_missing_default_audit_interaction_mappings(session: Session) -> int:

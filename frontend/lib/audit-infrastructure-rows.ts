@@ -1,4 +1,9 @@
 import type { AuditTableRow } from "@/lib/audit-results-filters"
+import {
+  areAuditInteractionFiltersLoaded,
+  getAuditInteractionFilters,
+} from "@/lib/audit-interaction-filter-config"
+import { resolveInfrastructureInteractionKeys } from "@/lib/audit-validation-scope"
 
 /** Scenario ids treated as page-load / infrastructure (Module 23). */
 const INFRASTRUCTURE_SCENARIO_IDS = new Set([
@@ -33,6 +38,13 @@ const INFRASTRUCTURE_SCENARIO_PREFIXES = [
   "gtm_error_",
 ]
 
+function infrastructureInteractionKeys(): Set<string> {
+  if (!areAuditInteractionFiltersLoaded()) return new Set()
+  return new Set(
+    resolveInfrastructureInteractionKeys(getAuditInteractionFilters().filterKeys)
+  )
+}
+
 function scenarioIdLooksInfrastructure(scenarioId: string): boolean {
   const sid = scenarioId.trim().toLowerCase()
   if (!sid) return false
@@ -43,7 +55,8 @@ function scenarioIdLooksInfrastructure(scenarioId: string): boolean {
 /** True when a row is infrastructure / page-load and controlled by show_infrastructure_issues. */
 export function isInfrastructureAuditRow(row: AuditTableRow): boolean {
   const filterKey = row.interactionFilterKey
-  if (filterKey === "infrastructure" || filterKey === "page_load") return true
+  if (filterKey === "infrastructure") return true
+  if (filterKey && infrastructureInteractionKeys().has(filterKey)) return true
   if (filterKey) return false
   const scenarioId = String(row.scenario_id || "").trim()
   return scenarioIdLooksInfrastructure(scenarioId)

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { persistAuthSession } from "@/lib/auth";
 import { useNavigate } from "react-router-dom";
 import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup";
 import { joinApiPath, resolveApiBaseUrl } from "@/lib/api-config";
@@ -126,17 +127,10 @@ export default function SignupPage() {
         throw new Error("Signup succeeded but login response is incomplete");
       }
 
-      sessionStorage.setItem("authToken", accessToken);
-      sessionStorage.setItem(
-        "user",
-        JSON.stringify({
-          id: userData.id,
-          name: userData.name,
-          email: userData.email,
-          role: userData.role,
-          allowed_domain: userData.allowed_domain,
-        }),
-      );
+      persistAuthSession({
+        access_token: accessToken,
+        user: userData,
+      });
       navigate("/");
     } catch (err: any) {
       setError(err.message || "Form submission failed");

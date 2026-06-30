@@ -304,9 +304,64 @@ class AepWebSdkAuditEngine:
         self.context = shared_context
         self.page = None
         self.owns_browser = shared_browser is None
+        self._browser_lease = None
         self.audit_session_id = None
         # Base URL for multi-page audits; used for "first page only" rules (e.g., nav CTAs).
         self.base_url: Optional[str] = None
+        self._stage_timer = None
+        self._interaction_inventory: List[Dict[str, Any]] = []
+
+    def _init_stage_timer(self) -> None:
+        from services.audit_stage_timing import AuditStageTimer
+
+        self._stage_timer = AuditStageTimer()
+
+    def _init_classification_cache(self) -> None:
+        from services.audit_interaction_classification_cache import InteractionClassificationCache
+
+        self._classification_cache = InteractionClassificationCache()
+
+    def _apply_interaction_filter_keys(self, scenarios):
+        from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+
+        return apply_interaction_filter_keys(
+            scenarios,
+            session=getattr(self, "session", None),
+            classification_cache=getattr(self, "_classification_cache", None),
+        )
+
+    async def _run_timed_stage(self, stage: str, coro):
+        if self._stage_timer is None:
+            self._init_stage_timer()
+        return await self._stage_timer.run(stage, coro)
+
+    def _skip_timed_stage(self, stage: str, *, reason: str = "not_scoped") -> None:
+        if self._stage_timer is None:
+            self._init_stage_timer()
+        self._stage_timer.skip(stage, reason=reason)
+
+    def _merge_stage_timings(self, technical_details: Dict[str, Any], url: str) -> None:
+        timer = self._stage_timer
+        if not timer:
+            return
+        technical_details.update(timer.build_payload())
+        inventory = getattr(self, "_interaction_inventory", None) or []
+        if inventory:
+            technical_details["interaction_inventory_count"] = len(inventory)
+        if self.audit_logger:
+            timer.log_summary(self.audit_logger, url)
+
+    async def _run_interaction_discovery(self, url: str, audit_logger: AuditLogger) -> List[Dict[str, Any]]:
+        try:
+            from services.interaction_discovery.engine_hooks import run_interaction_discovery_for_engine
+
+            discoveries = await run_interaction_discovery_for_engine(self, url, audit_logger)
+            self._interaction_inventory = list(discoveries or [])
+            return self._interaction_inventory
+        except Exception as exc:
+            audit_logger.warning(f"Interaction discovery failed for {url}: {exc}")
+            self._interaction_inventory = []
+            return []
 
     async def run_comprehensive_audit(
         self,
@@ -321,9 +376,13 @@ class AepWebSdkAuditEngine:
         self.audit_logger = audit_logger
         self.audit_session_id = audit_session_id
         self.base_url = base_url or url
+        self._init_stage_timer()
+        self._init_classification_cache()
+        self._interaction_inventory = []
         audit_logger.set_current_url(url)
 
         audit_logger.info(f"Starting AEP Web SDK audit for {url}")
+        discovered_interactions: List[Dict[str, Any]] = []
 
         try:
             if audit_session_id and self._is_audit_cancelled(audit_session_id):
@@ -362,6 +421,22 @@ class AepWebSdkAuditEngine:
                 final_url=landed_url_after_detection or url,
             )
             interact_urls = detection_results.get("interact_ee_requests") or []
+            try:
+                from services.interaction_crawl_logging import log_page_load_crawl
+
+                log_page_load_crawl(
+                    audit_logger,
+                    url=url,
+                    method="page_navigation",
+                    tags_detected={
+                        "aep_alloy": bool(detection_results.get("aep_alloy_detected")),
+                        "aep_page_view": bool(detection_results.get("page_view_detected")),
+                        "interact_requests": bool(interact_urls),
+                    },
+                    beacon_count=len(interact_urls),
+                )
+            except Exception:
+                pass
             log_beacon_capture_step(
                 audit_logger,
                 url,
@@ -379,46 +454,40 @@ class AepWebSdkAuditEngine:
                 await self._cleanup_browser()
                 return self._create_cancelled_result(url)
 
+            from services.audit_pipeline.helpers import run_interaction_pipeline
+            from services.audit_pipeline.presets import build_aep_interaction_specs
+
+            pipeline_results, pipeline = await run_interaction_pipeline(
+                self,
+                url,
+                audit_logger,
+                build_aep_interaction_specs,
+            )
+            discovered_interactions = pipeline.get_value(
+                pipeline_results, "discovery", []
+            ) or []
+            cta_results = pipeline.get_value(pipeline_results, "cta_tracking")
+            form_results = pipeline.get_value(pipeline_results, "form_tracking")
+            scroll_results = pipeline.get_value(pipeline_results, "scroll_depth")
+            probe_scenarios = pipeline.get_value(
+                pipeline_results, "interaction_probes", []
+            ) or []
+            hover_scenarios = pipeline.get_value(
+                pipeline_results, "hover_probe", []
+            ) or []
+            probe_scenarios = hover_scenarios + probe_scenarios
+            search_scenarios = pipeline.get_value(
+                pipeline_results, "internal_search", []
+            ) or []
+
             scope_runner = getattr(self, "interaction_scope_runner", None)
             from services.audit_interaction_scope import (
                 filter_out_of_scope_interaction_scenarios,
-                form_tracking_enabled,
-                full_cta_tracking_enabled,
                 infrastructure_enabled,
-                interaction_probes_enabled,
-                internal_search_enabled,
-                scroll_depth_enabled,
             )
             from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
 
             run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
-
-            cta_results = (
-                await self._run_cta_tracking_analysis(url)
-                if full_cta_tracking_enabled(scope_runner, audit_logger)
-                else None
-            )
-            form_results = (
-                await self._run_form_tracking_analysis(url)
-                if form_tracking_enabled(scope_runner, audit_logger)
-                else None
-            )
-            scroll_results = (
-                await self._run_scroll_depth_analysis(url)
-                if scroll_depth_enabled(scope_runner, audit_logger)
-                else None
-            )
-
-            probe_scenarios = (
-                await self._run_interaction_probes(url)
-                if interaction_probes_enabled(scope_runner, audit_logger)
-                else []
-            )
-            search_scenarios = (
-                await self._run_internal_search_probe(url)
-                if internal_search_enabled(scope_runner, audit_logger)
-                else []
-            )
 
             page404_results = None
             if run_infrastructure and base_url:
@@ -426,7 +495,12 @@ class AepWebSdkAuditEngine:
                 normalized_base = base_url.replace("https://", "").replace("http://", "").rstrip("/")
                 if normalized_current == normalized_base:
                     audit_logger.info("Running 404 error page tagging analysis (base URL only)...")
-                    page404_results = await self._run_404_tracking_analysis(base_url)
+                    page404_results = await self._run_timed_stage(
+                        "page404_tracking",
+                        self._run_404_tracking_analysis(base_url),
+                    )
+                else:
+                    self._skip_timed_stage("page404_tracking")
 
             # Generate scenario results
             scenario_results = self._generate_aep_scenario_results(
@@ -456,6 +530,10 @@ class AepWebSdkAuditEngine:
             if search_scenarios:
                 scenario_results.extend(search_scenarios)
 
+            extra_scroll = getattr(self, "_scroll_subtype_scenario_results", None) or []
+            if extra_scroll:
+                scenario_results.extend(extra_scroll)
+
             log_interaction_detection_step(
                 audit_logger,
                 url,
@@ -466,9 +544,7 @@ class AepWebSdkAuditEngine:
                 search_scenarios=search_scenarios,
             )
 
-            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
-
-            scenario_results = apply_interaction_filter_keys(scenario_results)
+            scenario_results = self._apply_interaction_filter_keys(scenario_results)
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,
@@ -526,6 +602,13 @@ class AepWebSdkAuditEngine:
                 "landed_url_after_detection": landed_url_after_detection,
                 "requested_url_matched_landed_url": requested_url_matched_landed_url,
             }
+            if discovered_interactions:
+                from services.interaction_discovery.discovery_engine import (
+                    attach_discovery_metadata,
+                )
+
+                attach_discovery_metadata(technical_details, discovered_interactions)
+            self._merge_stage_timings(technical_details, url)
             # Store per-URL scroll depth metrics so exports can show different values per page
             if scroll_results:
                 technical_details["scroll_depth_analysis"] = {
@@ -579,12 +662,13 @@ class AepWebSdkAuditEngine:
                 "evidence_summary": evidence_summary,
                 "technical_details": technical_details,
                 "recommendations": recommendations,
+                "discovered_interactions": discovered_interactions,
             }
 
         except Exception as e:
             from services.audit_step_tracker import STEP_VALIDATION
 
-            failing_step = audit_logger.step_tracker.current_step or STEP_VALIDATION
+            failing_step = audit_logger.step_tracker_for(url).current_step or STEP_VALIDATION
             audit_logger.log_flow_failure(
                 failing_step,
                 reason=f"AEP Web SDK audit failed: {str(e)}",
@@ -662,26 +746,33 @@ class AepWebSdkAuditEngine:
 
     async def _initialize_browser(self):
         """Initialize Playwright browser and context."""
-        if self.context:
+        if self.browser and self.context:
             self.page = await self.context.new_page()
             self.audit_logger.info("Using shared browser context")
             return
 
-        self.playwright = await async_playwright().start()
-        self.browser = await self.playwright.chromium.launch(
-            headless=True,
-            args=[
-                "--ignore-certificate-errors",
-                "--disable-web-security",
-            ],
-        )
-        self.context = await self.browser.new_context(
-            ignore_https_errors=True,
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            viewport={"width": 1920, "height": 1080},
+        if self.browser and not self.context:
+            from services.playwright_audit_browser import new_audit_browser_context
+
+            self.audit_logger.info("Using shared browser with isolated audit context")
+            self.context = await new_audit_browser_context(
+                self.browser, audit_logger=self.audit_logger
+            )
+            self.page = await self.context.new_page()
+            return
+
+        from services.audit_browser_pool import audit_browser_pool
+        from services.playwright_audit_browser import new_audit_browser_context
+
+        self._browser_lease = await audit_browser_pool.checkout()
+        self.playwright = self._browser_lease.playwright
+        self.browser = self._browser_lease.browser
+        self.owns_browser = False
+        self.context = await new_audit_browser_context(
+            self.browser, audit_logger=self.audit_logger
         )
         self.page = await self.context.new_page()
-        self.audit_logger.info("Browser initialized successfully")
+        self.audit_logger.info("Browser initialized from audit pool")
 
     async def _cleanup_browser(self):
         """Clean up browser resources."""
@@ -690,12 +781,17 @@ class AepWebSdkAuditEngine:
         try:
             if self.page:
                 await self.page.close()
-            if self.context and self.owns_browser:
+                self.page = None
+            if self.context:
                 await self.context.close()
-            if self.browser and self.owns_browser:
-                await self.browser.close()
-            if hasattr(self, "playwright") and self.playwright:
-                await self.playwright.stop()
+                self.context = None
+            if self._browser_lease is not None:
+                from services.audit_browser_pool import audit_browser_pool
+
+                await audit_browser_pool.checkin(self._browser_lease)
+                self._browser_lease = None
+                self.browser = None
+                self.playwright = None
         except Exception as e:
             logger.debug(f"Error during browser cleanup: {e}")
 
@@ -1284,13 +1380,22 @@ class AepWebSdkAuditEngine:
         """Run AEP Web SDK CTA tracking (web.webInteraction) with page-based analyzer."""
         try:
             from services.cta_tracking_engine import run_cta_tracking_analysis_with_page
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+
             normalize = lambda u: (u or "").replace("https://", "").replace("http://", "").rstrip("/")
             include_nav_ctas = normalize(url) == normalize(self.base_url or url)
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
             return await run_cta_tracking_analysis_with_page(
                 url,
                 self.page,
                 self.audit_logger,
                 include_nav_ctas=include_nav_ctas,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
             )
         except Exception as e:
             self.audit_logger.error(f"CTA tracking analysis failed: {e}")
@@ -1300,7 +1405,19 @@ class AepWebSdkAuditEngine:
         """Run form tracking analysis (reuses existing engine with AEP support)."""
         try:
             from services.form_tracking_engine import run_form_tracking_analysis
-            return await run_form_tracking_analysis(url, self.page, self.audit_logger)
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
+            return await run_form_tracking_analysis(
+                url,
+                self.page,
+                self.audit_logger,
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+            )
         except Exception as e:
             self.audit_logger.error(f"Form tracking analysis failed: {e}")
             return None
@@ -1309,17 +1426,42 @@ class AepWebSdkAuditEngine:
         """Run scroll depth analysis (reuses existing engine with Web SDK support)."""
         try:
             from services.scroll_depth_analyzer import run_scroll_depth_analysis
-            return await run_scroll_depth_analysis(
-                self.page, url, self.audit_logger, audit_mode="aep_websdk"
+            from services.scroll_probes.scroll_subtype_probes import (
+                run_scroll_subtype_audits,
+                scroll_subtype_keys_for_scope,
             )
+
+            self._scroll_subtype_scenario_results = []
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            scope_keys = (
+                set(scope_runner.interaction_scope or [])
+                if scope_runner and scope_runner.is_scoped
+                else None
+            )
+            run_vertical = scope_keys is None or "scroll" in scope_keys
+            results = None
+            if run_vertical:
+                results = await run_scroll_depth_analysis(
+                    self.page, url, self.audit_logger, audit_mode="aep_websdk"
+                )
+            subtype_keys = scroll_subtype_keys_for_scope(scope_keys)
+            if scope_keys is not None:
+                subtype_keys = {k for k in subtype_keys if k in scope_keys}
+            if subtype_keys:
+                self._scroll_subtype_scenario_results = await run_scroll_subtype_audits(
+                    self.page,
+                    url=url,
+                    audit_logger=self.audit_logger,
+                    subtype_keys=subtype_keys,
+                )
+            return results
         except Exception as e:
             self.audit_logger.error(f"Scroll depth analysis failed: {e}")
             return None
 
     async def _run_interaction_probes(self, url: str) -> List[Dict[str, Any]]:
-        """Run lightweight interaction probes (phone, dropdown, hover, etc.) for AEP audits."""
+        """Run lightweight interaction probes (phone, dropdown, etc.) for AEP audits."""
         try:
-            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
             from services.interaction_probes.runner import run_interaction_probes
 
             scope_runner = getattr(self, "interaction_scope_runner", None)
@@ -1328,25 +1470,94 @@ class AepWebSdkAuditEngine:
                 audit_logger=self.audit_logger,
                 scope_runner=scope_runner,
                 audit_type="aep_websdk",
+                discovery_mode=getattr(self, "discovery_mode", "off") or "off",
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
+                include_hover=False,
             )
-            return apply_interaction_filter_keys(scenarios)
+            return self._apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"AEP interaction probes failed: {exc}")
             logger.warning("AEP interaction probes failed for %s: %s", url, exc)
             return []
 
+    async def _run_hover_probe(self, url: str) -> List[Dict[str, Any]]:
+        """Run hover probe before CTA/form stages mutate the page."""
+        try:
+            from services.audit_interaction_scope import (
+                scoped_hover_subtype_keys,
+                should_run_generic_hover,
+            )
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+            from services.interaction_probes.hover_probe import run_hover_probe
+            from services.interaction_probes.hover_subtype_probes import run_hover_subtype_probes
+
+            scope_runner = getattr(self, "interaction_scope_runner", None)
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
+            inventory = getattr(self, "_interaction_inventory", None)
+            scenarios: List[Dict[str, Any]] = []
+
+            subtype_keys = scoped_hover_subtype_keys(scope_runner)
+            if subtype_keys:
+                scenarios.extend(
+                    await run_hover_subtype_probes(
+                        self.page,
+                        subtype_keys=subtype_keys,
+                        audit_logger=self.audit_logger,
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        interaction_inventory=inventory,
+                    )
+                )
+            elif not scope_runner or not scope_runner.is_scoped:
+                scenarios.extend(
+                    await run_hover_subtype_probes(
+                        self.page,
+                        audit_logger=self.audit_logger,
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        interaction_inventory=inventory,
+                    )
+                )
+
+            if should_run_generic_hover(scope_runner):
+                scenarios.extend(
+                    await run_hover_probe(
+                        self.page,
+                        audit_logger=self.audit_logger,
+                        audit_type="aep_websdk",
+                        prescriptive_mode=prescriptive_mode,
+                        platform=platform,
+                        interaction_inventory=inventory,
+                    )
+                )
+            return self._apply_interaction_filter_keys(scenarios)
+        except Exception as exc:
+            self.audit_logger.warning(f"AEP hover probe failed: {exc}")
+            logger.warning("AEP hover probe failed for %s: %s", url, exc)
+            return []
+
     async def _run_internal_search_probe(self, url: str) -> List[Dict[str, Any]]:
         """Run internal site search probe for AEP audits (parity with Launch/GTM)."""
         try:
-            from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
             from services.interaction_probes.internal_search_probe import run_internal_search_probe
 
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
             scenarios = await run_internal_search_probe(
                 self.page,
                 audit_logger=self.audit_logger,
                 audit_type="aep_websdk",
+                prescriptive_mode=prescriptive_mode,
+                platform=platform,
+                interaction_inventory=getattr(self, "_interaction_inventory", None),
             )
-            return apply_interaction_filter_keys(scenarios)
+            return self._apply_interaction_filter_keys(scenarios)
         except Exception as exc:
             self.audit_logger.warning(f"AEP internal search probe failed: {exc}")
             logger.warning("AEP internal search probe failed for %s: %s", url, exc)
@@ -1848,6 +2059,20 @@ class AepWebSdkAuditEngine:
                 "details": details,
                 "recommendation": recommendation,
             })
+            from services.interaction_discovery.platform_utils import prescriptive_probe_context
+
+            prescriptive_mode, platform = prescriptive_probe_context(
+                getattr(self, "discovery_mode", "off") or "off",
+                "aep_websdk",
+            )
+            if prescriptive_mode:
+                from services.interaction_probes.prescriptive_probe import enrich_scroll_scenario_prescriptive
+
+                scenarios[-1] = enrich_scroll_scenario_prescriptive(
+                    scenarios[-1],
+                    scroll_events=scroll_results.get("scroll_events") or [],
+                    platform=platform,
+                )
 
         # Tag Firing Behavior Analysis (button/form-agnostic)
         tag_firing = detection.get("tag_firing_analysis", {})

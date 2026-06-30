@@ -1,6 +1,5 @@
 import asyncio
 from collections import deque
-import csv
 import gzip
 import json
 import logging
@@ -451,71 +450,55 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
             },
         )
 
-    # 1. Attempt to load pre-discovered URLs from local CSV file to bypass crawl phase
-    import os
-    candidate_paths = [
-        "discovered_urls_recursive_fast.csv",
-        os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "discovered_urls_recursive_fast.csv"),
-        "e:\\truemeasure\\kauvery_crawl4ai\\discovered_urls_recursive_fast.csv",
-        "e:\\truemeasure\\discovered_urls_recursive_fast.csv",
-        "..\\kauvery_crawl4ai\\discovered_urls_recursive_fast.csv"
-    ]
-    
-    found_csv_path = None
-    for path in candidate_paths:
-        if os.path.exists(path):
-            found_csv_path = path
-            break
-            
-    if found_csv_path:
+    # Attempt to load cached URLs for this host (backend/.cache/url_discovery)
+    from services.url_crawler_cache import load_cached_urls
+
+    cached_urls = load_cached_urls(input_host)
+    if cached_urls:
         try:
-            logger.info("Crawler: Found pre-discovered CSV cache at %s. Importing URLs...", found_csv_path)
+            logger.info(
+                "Crawler: using cached URL discovery for host=%s (%s URLs)",
+                input_host,
+                len(cached_urls),
+            )
             if audit_logger:
                 audit_logger.info(
-                    "Crawler: Found pre-discovered CSV cache. Importing URLs and bypassing crawl phase...",
+                    "Crawler: using cached URL discovery for host",
                     {
-                        "event": "crawler_csv_import_start",
-                        "csv_path": found_csv_path,
-                    }
+                        "event": "crawler_cache_hit",
+                        "host": input_host,
+                        "url_count": len(cached_urls),
+                    },
                 )
-            
+
             imported_urls = set()
-            with open(found_csv_path, mode="r", newline="", encoding="utf-8") as f:
-                reader = csv.reader(f)
-                header = next(reader, None) # Skip header if present
-                for row in reader:
-                    if len(row) >= 2:
-                        url_cand = row[1].strip()
-                    elif len(row) == 1:
-                        url_cand = row[0].strip()
-                    else:
-                        continue
-                        
-                    if url_cand.startswith(("http://", "https://")):
-                        # Clean and normalize
-                        clean_url = remove_tracking_params(url_cand)
-                        normalized_url = normalize_url(clean_url)
-                        
-                        # Verify domain scope
-                        parsed_cand = urlparse(normalized_url)
-                        cand_host = normalize_host(parsed_cand.netloc)
-                        if host_matches_scope(cand_host, input_host) and is_analyzable_url(normalized_url):
-                            imported_urls.add(normalized_url)
-            
+            for url_cand in cached_urls:
+                if not url_cand.startswith(("http://", "https://")):
+                    continue
+                clean_url = remove_tracking_params(url_cand)
+                normalized_url = normalize_url(clean_url)
+                parsed_cand = urlparse(normalized_url)
+                cand_host = normalize_host(parsed_cand.netloc)
+                if host_matches_scope(cand_host, input_host) and is_analyzable_url(normalized_url):
+                    imported_urls.add(normalized_url)
+
             if imported_urls:
-                # Add base seed URL
                 clean_seed = remove_tracking_params(url)
                 imported_urls.add(normalize_url(clean_seed))
-                
-                url_list = sorted(list(imported_urls))
+
+                url_list = sorted(imported_urls)
                 if len(url_list) > max_links:
                     url_list = url_list[:max_links]
-                    
+
                 elapsed_ms = int((time.time() - start) * 1000)
-                logger.info("Crawler: Successfully imported %s URLs from CSV in %sms", len(url_list), elapsed_ms)
+                logger.info(
+                    "Crawler: URL discovery completed via cache in %sms (%s URLs)",
+                    elapsed_ms,
+                    len(url_list),
+                )
                 if audit_logger:
                     audit_logger.info(
-                        "Crawler: URL discovery completed via local CSV",
+                        "Crawler: URL discovery completed via cache",
                         {
                             "event": "crawler_done",
                             "crawl_url": url,
@@ -532,11 +515,15 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                             },
                             "elapsed_ms": elapsed_ms,
                             "sample_urls": url_list[:10],
+                            "cache_hit": True,
                         },
                     )
                 return url_list
-        except Exception as csv_err:
-            logger.warning("Crawler: Failed to read pre-discovered CSV file: %s. Falling back to live crawl.", csv_err)
+        except Exception as cache_err:
+            logger.warning(
+                "Crawler: failed to use URL discovery cache: %s. Falling back to live crawl.",
+                cache_err,
+            )
 
     sitemap_urls = await _discover_sitemap_urls(url, input_host, max_links, audit_logger=audit_logger)
     unique_urls.update(sitemap_urls)
@@ -671,17 +658,6 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                         },
                     )
 
-                # Save the discovered URLs dynamically to a local cache file on every batch
-                csv_file = "discovered_urls_recursive_fast.csv"
-                try:
-                    with open(csv_file, mode="w", newline="", encoding="utf-8") as f:
-                        writer = csv.writer(f)
-                        writer.writerow(["#", "URL"])
-                        for idx, u in enumerate(sorted(unique_urls), 1):
-                            writer.writerow([idx, u])
-                except Exception as csv_err:
-                    logger.warning("Crawler: could not write local cache file: %s", csv_err)
-
                 # Avoid overwhelming the host server
                 await asyncio.sleep(0.05)
 
@@ -744,6 +720,10 @@ async def crawl_page(url, audit_logger=None, *, max_links: int = 500):
                 "sample_urls": url_list[:10],
             },
         )
+
+    from services.url_crawler_cache import save_cached_urls
+
+    save_cached_urls(input_host, url, url_list)
 
     return url_list
 

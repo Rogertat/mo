@@ -3,16 +3,13 @@
 import React from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { clearAuthSession } from '@/lib/auth';
+
 const Logout: React.FC = () => {
   const navigate = useNavigate();
 
   const handleLogout = () => {
-    // Remove auth data from storage
-    localStorage.removeItem('authToken');
-    localStorage.removeItem('user');
-    sessionStorage.removeItem('authToken');
-    
-    // Redirect to login page
+    clearAuthSession();
     navigate('/login');
   };
 

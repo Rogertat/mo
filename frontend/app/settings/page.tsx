@@ -7,7 +7,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { SidebarTrigger } from "@/components/ui/sidebar"
 import { Separator } from "@/components/ui/separator"
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog"
-import { Shield, Pencil, Eye, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Filter } from "lucide-react"
+import { Shield, Pencil, Trash2, Check, Search, Users, Settings, Save, ChevronLeft, ChevronDown, ChevronUp, ScrollText, Network, KeyRound, GitBranch, Filter } from "lucide-react"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { Checkbox } from "@/components/ui/checkbox"
 import { useState, useEffect } from "react"
@@ -372,20 +372,20 @@ export default function SettingsPage() {
 
   return (
     <div className="flex-1 space-y-4 p-4 md:p-8 pt-6">
-      <div className="flex items-center space-x-2">
-        <SidebarTrigger />
-        <div className="flex flex-col gap-3">
-          <div>
-            <h2 className="text-3xl font-bold tracking-tight">Settings</h2>
-          </div>
+      <div className="space-y-3">
+        <div className="flex items-center gap-2">
+          <SidebarTrigger />
+          <h2 className="text-3xl font-bold tracking-tight">Settings</h2>
+        </div>
 
-          <div className="inline-flex items-center rounded-lg border bg-muted/30 p-1 w-fit">
+        <div className="overflow-x-auto">
+          <div className="inline-flex items-center rounded-lg border bg-muted/30 p-1 w-fit min-w-0">
             {isAdmin && (
               <button
                 type="button"
                 onClick={() => setSettingsTab("users")}
                 className={[
-                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "users"
                     ? "bg-green-600 text-white shadow"
                     : "text-muted-foreground hover:text-foreground",
@@ -400,7 +400,7 @@ export default function SettingsPage() {
               type="button"
               onClick={() => setSettingsTab("integrations")}
               className={[
-                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                 settingsTab === "integrations"
                   ? "bg-green-600 text-white shadow"
                   : "text-muted-foreground hover:text-foreground",
@@ -415,7 +415,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => setSettingsTab("interaction_filters")}
                 className={[
-                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "interaction_filters"
                     ? "bg-green-600 text-white shadow"
                     : "text-muted-foreground hover:text-foreground",
@@ -431,7 +431,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => setSettingsTab("heal_mappings")}
                 className={[
-                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "heal_mappings"
                     ? "bg-green-600 text-white shadow"
                     : "text-muted-foreground hover:text-foreground",
@@ -446,7 +446,7 @@ export default function SettingsPage() {
               type="button"
               onClick={() => setSettingsTab("activity")}
               className={[
-                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                 settingsTab === "activity"
                   ? "bg-green-600 text-white shadow"
                   : "text-muted-foreground hover:text-foreground",
@@ -461,7 +461,7 @@ export default function SettingsPage() {
                 type="button"
                 onClick={() => setSettingsTab("password")}
                 className={[
-                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors",
+                  "inline-flex items-center gap-2 px-4 py-2 text-sm font-medium rounded-md transition-colors whitespace-nowrap shrink-0",
                   settingsTab === "password"
                     ? "bg-green-600 text-white shadow"
                     : "text-muted-foreground hover:text-foreground",
@@ -572,81 +572,100 @@ export default function SettingsPage() {
                   </div>
                 )}
 
-                <div className="rounded-md border">
+                <div className="overflow-x-auto rounded-lg border border-[#D1D5DB] bg-white">
                   <Table>
                     <TableHeader>
-                      <TableRow>
-                        <TableHead className="w-[40px]">
+                      <TableRow className="website-list-table-head border-b border-[#D1D5DB] hover:bg-transparent">
+                        <TableHead className="dashboard-table-head w-[44px] px-4 py-3.5">
                           <Checkbox checked={allVisibleSelected} onCheckedChange={(v) => toggleSelectAllVisible(!!v)} />
                         </TableHead>
-                        <TableHead>USER</TableHead>
-                        <TableHead>ROLE</TableHead>
-                        <TableHead>STATUS</TableHead>
-                        <TableHead>CREATED</TableHead>
-                        <TableHead className="text-right">ACTIONS</TableHead>
+                        <TableHead className="dashboard-table-head px-4 py-3.5 text-left font-semibold">User</TableHead>
+                        <TableHead className="dashboard-table-head px-4 py-3.5 text-left font-semibold">Role</TableHead>
+                        <TableHead className="dashboard-table-head px-4 py-3.5 text-left font-semibold">Status</TableHead>
+                        <TableHead className="dashboard-table-head px-4 py-3.5 text-left font-semibold">Created</TableHead>
+                        <TableHead className="dashboard-table-head w-[140px] px-4 py-3.5 text-right font-semibold">Actions</TableHead>
                       </TableRow>
                     </TableHeader>
                     <TableBody>
-                      {paginatedUsers.map((user) => (
-                        <TableRow key={user.id}>
-                          <TableCell>
-                            <Checkbox
-                              checked={!!selectedIds[normalizeId(user.id)]}
-                              onCheckedChange={(v) =>
-                                setSelectedIds((prev) => ({ ...prev, [normalizeId(user.id)]: !!v }))
-                              }
-                            />
-                          </TableCell>
-                          <TableCell>
-                            <div className="flex items-center gap-3">
-                              <div className="h-8 w-8 rounded-full bg-green-600/10 border border-green-600/20 flex items-center justify-center text-green-700 font-semibold text-xs">
-                                {getInitials(user.name)}
-                              </div>
-                              <div className="flex flex-col">
-                                <span className="font-medium">{user.name}</span>
-                                <span className="text-xs text-muted-foreground">{user.email}</span>
-                              </div>
-                            </div>
-                          </TableCell>
-                          <TableCell>
-                            <Badge variant="outline">{user.role.charAt(0).toUpperCase() + user.role.slice(1)}</Badge>
-                          </TableCell>
-                          <TableCell>
-                            <Badge
-                              className={
-                                user.status === "active"
-                                  ? "bg-green-600/10 text-green-700 border border-green-600/20 hover:bg-green-600/10"
-                                  : "bg-red-600/10 text-red-700 border border-red-600/20 hover:bg-red-600/10"
-                              }
-                              variant="outline"
-                            >
-                              {user.status === "active" ? "Active" : "Deactivated"}
-                            </Badge>
-                          </TableCell>
-                          <TableCell>{formatCreated(user)}</TableCell>
-                          <TableCell>
-                            <div className="flex items-center justify-end gap-2">
-                              <Button variant="ghost" size="icon" className="h-8 w-8" onClick={() => openEdit(user)}>
-                                <Pencil className="h-4 w-4" />
-                                <span className="sr-only">Edit user</span>
-                              </Button>
-                              <Button variant="ghost" size="icon" className="h-8 w-8">
-                                <Eye className="h-4 w-4" />
-                                <span className="sr-only">View user</span>
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-8 w-8 text-red-600 hover:text-red-700"
-                                onClick={() => openDelete(user)}
-                              >
-                                <Trash2 className="h-4 w-4" />
-                                <span className="sr-only">Delete user</span>
-                              </Button>
-                            </div>
+                      {paginatedUsers.length === 0 ? (
+                        <TableRow>
+                          <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                            No users match your filters.
                           </TableCell>
                         </TableRow>
-                      ))}
+                      ) : (
+                        paginatedUsers.map((user, rowIndex) => (
+                          <TableRow
+                            key={user.id}
+                            className={[
+                              "border-b border-[#E5E7EB] hover:bg-muted/30",
+                              rowIndex % 2 === 1 ? "bg-muted/10" : "",
+                            ].join(" ")}
+                          >
+                            <TableCell className="px-4 py-3.5">
+                              <Checkbox
+                                checked={!!selectedIds[normalizeId(user.id)]}
+                                onCheckedChange={(v) =>
+                                  setSelectedIds((prev) => ({ ...prev, [normalizeId(user.id)]: !!v }))
+                                }
+                              />
+                            </TableCell>
+                            <TableCell className="px-4 py-3.5">
+                              <div className="flex items-center gap-3">
+                                <div className="h-9 w-9 rounded-full bg-green-600/10 border border-green-600/20 flex items-center justify-center text-green-700 font-semibold text-xs shrink-0">
+                                  {getInitials(user.name)}
+                                </div>
+                                <div className="flex flex-col min-w-0">
+                                  <span className="font-semibold truncate">{user.name}</span>
+                                  <span className="text-xs text-muted-foreground truncate">{user.email}</span>
+                                </div>
+                              </div>
+                            </TableCell>
+                            <TableCell className="px-4 py-3.5">
+                              <Badge variant="outline" className="font-medium">
+                                {user.role.charAt(0).toUpperCase() + user.role.slice(1)}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="px-4 py-3.5">
+                              <Badge
+                                className={
+                                  user.status === "active"
+                                    ? "bg-green-600/10 text-green-700 border border-green-600/20 hover:bg-green-600/10"
+                                    : "bg-red-600/10 text-red-700 border border-red-600/20 hover:bg-red-600/10"
+                                }
+                                variant="outline"
+                              >
+                                {user.status === "active" ? "Active" : "Deactivated"}
+                              </Badge>
+                            </TableCell>
+                            <TableCell className="px-4 py-3.5 text-sm text-muted-foreground whitespace-nowrap">
+                              {formatCreated(user)}
+                            </TableCell>
+                            <TableCell className="px-4 py-3.5">
+                              <div className="flex items-center justify-end gap-1.5">
+                                <Button
+                                  variant="outline"
+                                  size="icon"
+                                  className="h-8 w-8 rounded-lg"
+                                  onClick={() => openEdit(user)}
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                  <span className="sr-only">Edit user</span>
+                                </Button>
+                                <Button
+                                  variant="outline"
+                                  size="icon"
+                                  className="h-8 w-8 rounded-lg text-red-600 hover:text-red-700 hover:border-red-200"
+                                  onClick={() => openDelete(user)}
+                                >
+                                  <Trash2 className="h-4 w-4" />
+                                  <span className="sr-only">Delete user</span>
+                                </Button>
+                              </div>
+                            </TableCell>
+                          </TableRow>
+                        ))
+                      )}
                     </TableBody>
                   </Table>
                 </div>

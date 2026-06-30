@@ -1,0 +1,37 @@
+import pytest
+from unittest.mock import MagicMock
+
+from jwt_auth import create_access_token, resolve_user_from_token, _jwt_secret
+
+
+def test_jwt_secret_requires_configuration(monkeypatch):
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    with pytest.raises(RuntimeError):
+        _jwt_secret()
+
+
+def test_create_and_resolve_access_token(monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", "test-secret-for-jwt-auth")
+
+    user = MagicMock()
+    user.id = 42
+    user.is_active = True
+
+    db = MagicMock()
+    db.exec.return_value.first.return_value = user
+
+    token = create_access_token(sub=str(user.id))
+    resolved = resolve_user_from_token(token, db)
+    assert resolved.id == user.id
+
+
+def test_reject_non_jwt_token(monkeypatch):
+    monkeypatch.setenv("SECRET_KEY", "test-secret-for-jwt-auth")
+    from fastapi import HTTPException
+
+    db = MagicMock()
+    with pytest.raises(HTTPException) as exc:
+        resolve_user_from_token("demo-token-12345", db)
+    assert exc.value.status_code == 401
+    assert exc.value.detail == "Invalid token"

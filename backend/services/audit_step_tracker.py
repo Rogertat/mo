@@ -410,9 +410,22 @@ def log_data_layer_capture_step(
     pushes: List[Dict[str, Any]],
     *,
     reason: Optional[str] = None,
+    capture_required: bool = True,
 ) -> None:
     samples = sample_data_layer_pushes(pushes)
     audit_logger.begin_audit_step(STEP_DATA_LAYER_CAPTURE, url=url)
+    if not capture_required:
+        audit_logger.log_audit_step(
+            STEP_DATA_LAYER_CAPTURE,
+            status=STATUS_SKIPPED,
+            url=url,
+            reason=(
+                "Data Layer capture not required — no Define Goals metrics with "
+                "datalayer_event_name are configured for this project"
+            ),
+            payload_samples={"push_count": len(pushes), "push_samples": samples},
+        )
+        return
     audit_logger.log_audit_step(
         STEP_DATA_LAYER_CAPTURE,
         status=STATUS_SUCCESS if samples else STATUS_FAILURE,
@@ -434,13 +447,18 @@ def log_validation_step(
     warning_scenarios: int,
     overall_status: str,
 ) -> None:
-    status = STATUS_SUCCESS if failed_scenarios == 0 and overall_status != "FAIL" else STATUS_FAILURE
+    has_findings = failed_scenarios > 0 or overall_status == "FAIL"
     audit_logger.begin_audit_step(STEP_VALIDATION, url=url)
     audit_logger.log_audit_step(
         STEP_VALIDATION,
-        status=status,
+        status=STATUS_SUCCESS,
         url=url,
-        reason=None if status == STATUS_SUCCESS else f"{failed_scenarios} scenario(s) failed validation",
+        emit_level="WARNING" if has_findings else "SUCCESS",
+        reason=(
+            f"{failed_scenarios} scenario(s) failed validation"
+            if has_findings
+            else None
+        ),
         payload_samples={
             "health_score": health_score,
             "overall_status": overall_status,

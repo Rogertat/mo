@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useMemo, useState } from "react"
+import { useEffect, useMemo, useRef, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -83,6 +83,7 @@ interface ManualUrlEntryPanelProps {
   readonly errorMessage?: string
   readonly onErrorMessageChange?: (message: string) => void
   readonly uploadInputId?: string
+  readonly uploadSectionRef?: React.Ref<HTMLDivElement>
 }
 
 export function ManualUrlEntryPanel({
@@ -94,6 +95,7 @@ export function ManualUrlEntryPanel({
   errorMessage = "",
   onErrorMessageChange,
   uploadInputId = "manual-url-file-upload",
+  uploadSectionRef,
 }: ManualUrlEntryPanelProps) {
   const [bulkMode, setBulkMode] = useState(false)
   const [uploadedFile, setUploadedFile] = useState<File | null>(null)
@@ -286,19 +288,21 @@ export function ManualUrlEntryPanel({
             </Button>
           </div>
 
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => setBulkMode(true)}
-            className="w-full"
-          >
-            <Upload className="h-4 w-4 mr-2" />
-            Upload from Excel / CSV
-          </Button>
+          <div ref={uploadSectionRef}>
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setBulkMode(true)}
+              className="w-full"
+            >
+              <Upload className="h-4 w-4 mr-2" />
+              Upload from Excel / CSV
+            </Button>
+          </div>
         </>
       ) : (
         <>
-          <div>
+          <div ref={uploadSectionRef}>
             <Label className="text-sm font-medium mb-2 block">Upload file with URLs</Label>
             <div className="border-2 border-dashed border-gray-300 rounded-lg p-6 text-center hover:border-gray-400 transition-colors">
               <input

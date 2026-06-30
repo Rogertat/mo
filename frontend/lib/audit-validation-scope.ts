@@ -1,14 +1,44 @@
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
 
-export const PAGE_LOAD_INTERACTION_KEY = "page_load"
+/** Engine gate id for page-load / infrastructure checks (not an interaction key). */
+export const INFRASTRUCTURE_ENGINE_GATE = "infrastructure_audit"
 
-/** Infrastructure rows in results only when Page Load is scoped and the toggle is on. */
-export function resolveShowInfrastructureIssues(
+export function resolveInfrastructureInteractionKeys(
+  filterOptions: readonly AuditInteractionFilterKeySpec[]
+): string[] {
+  return filterOptions
+    .filter(
+      (item) => item.is_active && item.engine_gate === INFRASTRUCTURE_ENGINE_GATE
+    )
+    .map((item) => item.key)
+}
+
+export function scopeIncludesInfrastructureInteraction(
   interactionScope: readonly string[] | undefined,
-  showPageLoadInfrastructure: boolean
+  filterOptions: readonly AuditInteractionFilterKeySpec[]
 ): boolean {
   const scope = interactionScope ?? []
-  if (!scope.includes(PAGE_LOAD_INTERACTION_KEY)) return false
+  const infraKeys = new Set(resolveInfrastructureInteractionKeys(filterOptions))
+  return scope.some((key) => infraKeys.has(key))
+}
+
+export function groupIncludesInfrastructureInteraction(
+  interactions: readonly AuditInteractionFilterKeySpec[]
+): boolean {
+  return interactions.some(
+    (item) => item.is_active && item.engine_gate === INFRASTRUCTURE_ENGINE_GATE
+  )
+}
+
+/** Infrastructure rows in results only when an infrastructure interaction is scoped and toggle is on. */
+export function resolveShowInfrastructureIssues(
+  interactionScope: readonly string[] | undefined,
+  showPageLoadInfrastructure: boolean,
+  filterOptions: readonly AuditInteractionFilterKeySpec[] = []
+): boolean {
+  if (!scopeIncludesInfrastructureInteraction(interactionScope, filterOptions)) {
+    return false
+  }
   return showPageLoadInfrastructure
 }
 
@@ -43,7 +73,10 @@ export function buildAuditValidationSummary(
 ): AuditValidationSummary {
   const labelByKey = new Map(filterOptions.map((item) => [item.key, item.label]))
   const interactionLabels = interactionScope.map((key) => labelByKey.get(key) || key)
-  const includesPageLoad = interactionScope.includes(PAGE_LOAD_INTERACTION_KEY)
+  const includesPageLoad = scopeIncludesInfrastructureInteraction(
+    interactionScope,
+    filterOptions
+  )
 
   return {
     platformLabel: platformLabelForAuditType(auditType),
@@ -52,7 +85,8 @@ export function buildAuditValidationSummary(
     includesPageLoad,
     showPageLoadInfrastructure: resolveShowInfrastructureIssues(
       interactionScope,
-      showPageLoadInfrastructure
+      showPageLoadInfrastructure,
+      filterOptions
     ),
     validatesPlatform: true,
     validatesDepth: true,

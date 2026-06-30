@@ -271,8 +271,7 @@ export function SettingsActivityLog() {
         <div className="space-y-1 max-w-2xl">
           <h3 className="text-2xl font-semibold tracking-tight">Activity Log</h3>
           <p className="text-sm text-muted-foreground">
-            View actions performed by your account. Export logs for compliance audits. Live data will appear here when
-            the activity API is connected.
+            View actions performed by your account and export logs for compliance audits.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -314,14 +313,14 @@ export function SettingsActivityLog() {
         </Select>
       </div>
 
-      <div className="rounded-md border overflow-hidden">
+      <div className="overflow-x-auto rounded-lg border border-[#D1D5DB] bg-white">
         <Table>
           <TableHeader>
-            <TableRow className="bg-muted/30 hover:bg-muted/30">
-              <TableHead className="w-[72px]">ACTION</TableHead>
-              <TableHead>DESCRIPTION</TableHead>
-              <TableHead className="min-w-[200px]">DETAILS</TableHead>
-              <TableHead className="w-[140px] text-right">TIMESTAMP</TableHead>
+            <TableRow className="website-list-table-head border-b border-[#D1D5DB] hover:bg-transparent">
+              <TableHead className="dashboard-table-head w-[72px] px-4 py-3.5">Action</TableHead>
+              <TableHead className="dashboard-table-head px-4 py-3.5 text-left font-semibold">Description</TableHead>
+              <TableHead className="dashboard-table-head min-w-[200px] px-4 py-3.5 text-left font-semibold">Details</TableHead>
+              <TableHead className="dashboard-table-head w-[140px] px-4 py-3.5 text-right font-semibold">Timestamp</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -333,17 +332,23 @@ export function SettingsActivityLog() {
               </TableRow>
             ) : (
               paginatedRows.map((row, i) => (
-                <TableRow key={row.id} className={i % 2 === 1 ? "bg-muted/20" : undefined}>
-                  <TableCell className="align-middle">
+                <TableRow
+                  key={row.id}
+                  className={[
+                    "border-b border-[#E5E7EB] hover:bg-muted/30",
+                    i % 2 === 1 ? "bg-muted/10" : "",
+                  ].join(" ")}
+                >
+                  <TableCell className="px-4 py-3.5 align-middle">
                     <CategoryIcon category={row.category} />
                   </TableCell>
-                  <TableCell className="font-medium align-middle">{row.description}</TableCell>
-                  <TableCell className="align-middle">
+                  <TableCell className="px-4 py-3.5 font-medium align-middle">{row.description}</TableCell>
+                  <TableCell className="px-4 py-3.5 align-middle">
                     <pre className="text-xs font-mono text-muted-foreground whitespace-pre-wrap break-all max-w-xl">
                       {JSON.stringify(row.details)}
                     </pre>
                   </TableCell>
-                  <TableCell className="text-sm text-muted-foreground text-right align-middle whitespace-nowrap">
+                  <TableCell className="px-4 py-3.5 text-sm text-muted-foreground text-right align-middle whitespace-nowrap">
                     {formatActivityTimestamp(row.timestamp)}
                   </TableCell>
                 </TableRow>

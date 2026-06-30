@@ -1,6 +1,6 @@
 "use client"
 
-import { useEffect, useState } from "react"
+import { useEffect, useMemo, useState } from "react"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import { Label } from "@/components/ui/label"
@@ -8,10 +8,13 @@ import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-fil
 import type { AuditInteractionFilterKeySpec } from "@/lib/audit-interaction-filter-config"
 import { groupFilterKeysByCategory } from "@/lib/audit-interaction-filter-taxonomy"
 import {
-  applyDiagnosisCapabilitySupport,
   fetchDiagnosisCapabilities,
+  type DiagnosisCapabilitiesResponse,
 } from "@/lib/diagnosis-capabilities"
-import { PAGE_LOAD_INTERACTION_KEY } from "@/lib/audit-validation-scope"
+import {
+  groupIncludesInfrastructureInteraction,
+  scopeIncludesInfrastructureInteraction,
+} from "@/lib/audit-validation-scope"
 
 interface InteractionScopePickerProps {
   readonly value: string[]
@@ -19,7 +22,7 @@ interface InteractionScopePickerProps {
   readonly className?: string
   readonly label?: string
   readonly showActions?: boolean
-  /** When set, loads platform capabilities and hides unsupported subtype keys. */
+  /** When set, preloads platform capabilities for the selected audit type. */
   readonly auditType?: string
   /** When Page Load is selected — show infrastructure rows in audit results. */
   readonly showInfrastructureIssues?: boolean
@@ -38,6 +41,7 @@ export function InteractionScopePicker({
 }: InteractionScopePickerProps) {
   const [filterOptions, setFilterOptions] = useState<AuditInteractionFilterKeySpec[]>([])
   const [filtersLoading, setFiltersLoading] = useState(false)
+  const [capabilities, setCapabilities] = useState<DiagnosisCapabilitiesResponse | null>(null)
 
   useEffect(() => {
     let cancelled = false
@@ -46,17 +50,18 @@ export function InteractionScopePicker({
       try {
         await ensureAuditInteractionFiltersLoaded()
         const { getActiveFilterKeysSync } = await import("@/lib/audit-interaction-filter-taxonomy")
-        let keys = getActiveFilterKeysSync()
+        const keys = getActiveFilterKeysSync()
+        let caps: DiagnosisCapabilitiesResponse | null = null
         if (auditType?.trim()) {
           try {
-            const caps = await fetchDiagnosisCapabilities(auditType.trim())
-            keys = applyDiagnosisCapabilitySupport(keys, caps)
+            caps = await fetchDiagnosisCapabilities(auditType.trim())
           } catch (error) {
             console.warn("Failed to load diagnosis capabilities", error)
           }
         }
         if (cancelled) return
         setFilterOptions(keys)
+        setCapabilities(caps)
       } catch (error) {
         console.warn("Failed to load interaction filter options", error)
       } finally {
@@ -68,13 +73,39 @@ export function InteractionScopePicker({
     }
   }, [auditType])
 
+  const capabilityByKey = useMemo(() => {
+    const map = new Map<
+      string,
+      { supported: boolean; notes?: string }
+    >()
+    for (const row of capabilities?.filter_keys ?? []) {
+      const supported = row.diagnosis_supported ?? row.supported ?? true
+      map.set(row.key, { supported, notes: row.notes })
+    }
+    if (capabilities?.supported_interaction_keys?.length) {
+      const allowed = new Set(capabilities.supported_interaction_keys)
+      for (const item of filterOptions) {
+        if (!map.has(item.key)) {
+          map.set(item.key, { supported: allowed.has(item.key) })
+        }
+      }
+    }
+    return map
+  }, [capabilities, filterOptions])
+
+  const isKeySupported = (key: string) => {
+    const entry = capabilityByKey.get(key)
+    if (!entry) return true
+    return entry.supported
+  }
+
   const syncInfrastructureToggle = (nextScope: string[], prevScope: string[]) => {
     if (!onShowInfrastructureIssuesChange) return
-    const hadPageLoad = prevScope.includes(PAGE_LOAD_INTERACTION_KEY)
-    const hasPageLoad = nextScope.includes(PAGE_LOAD_INTERACTION_KEY)
-    if (hasPageLoad && !hadPageLoad) {
+    const hadInfra = scopeIncludesInfrastructureInteraction(prevScope, filterOptions)
+    const hasInfra = scopeIncludesInfrastructureInteraction(nextScope, filterOptions)
+    if (hasInfra && !hadInfra) {
       onShowInfrastructureIssuesChange(true)
-    } else if (!hasPageLoad && hadPageLoad) {
+    } else if (!hasInfra && hadInfra) {
       onShowInfrastructureIssuesChange(false)
     }
   }
@@ -89,15 +120,18 @@ export function InteractionScopePicker({
   }
 
   const selectAll = () => {
-    applyScope(filterOptions.map((item) => item.key))
+    applyScope(
+      filterOptions.filter((item) => isKeySupported(item.key)).map((item) => item.key)
+    )
   }
 
   const selectGroup = (keys: string[]) => {
-    const merged = new Set([...value, ...keys])
+    const supportedKeys = keys.filter((key) => isKeySupported(key))
+    const merged = new Set([...value, ...supportedKeys])
     applyScope([...merged])
   }
 
-  const pageLoadSelected = value.includes(PAGE_LOAD_INTERACTION_KEY)
+  const infrastructureSelected = scopeIncludesInfrastructureInteraction(value, filterOptions)
 
   const taxonomyGroups = groupFilterKeysByCategory(filterOptions)
 
@@ -152,26 +186,36 @@ export function InteractionScopePicker({
               <div className="flex flex-wrap gap-2">
                 {group.interactions.map((option) => {
                   const selected = value.includes(option.key)
+                  const supported = isKeySupported(option.key)
+                  const notes = capabilityByKey.get(option.key)?.notes
+                  const disabledTitle = supported
+                    ? undefined
+                    : notes ||
+                      `Not supported on ${capabilities?.audit_type ?? auditType ?? "this platform"}`
                   return (
                     <Button
                       key={option.key}
                       type="button"
                       size="sm"
                       variant={selected ? "default" : "outline"}
+                      disabled={!supported}
+                      title={disabledTitle}
                       className={
                         selected
                           ? "h-8 bg-primary text-white"
-                          : "h-8 border-gray-300 bg-white text-gray-800"
+                          : supported
+                            ? "h-8 border-gray-300 bg-white text-gray-800"
+                            : "h-8 border-gray-200 bg-gray-50 text-gray-400 cursor-not-allowed"
                       }
-                      onClick={() => toggleInteraction(option.key)}
+                      onClick={() => supported && toggleInteraction(option.key)}
                     >
                       {option.label}
                     </Button>
                   )
                 })}
               </div>
-              {group.categoryKey === "page_lifecycle" &&
-              pageLoadSelected &&
+              {groupIncludesInfrastructureInteraction(group.interactions) &&
+              infrastructureSelected &&
               onShowInfrastructureIssuesChange ? (
                 <label className="mt-2 flex items-start gap-2 rounded-md border border-gray-200 bg-gray-50 p-2.5 text-xs text-gray-700">
                   <Checkbox

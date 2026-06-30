@@ -444,6 +444,116 @@ describe("audit-interaction-utils", () => {
     expect(snippet).toContain("Step 2: Publish the Launch library")
   })
 
+  it("uses expected_contract for technical fix when prescriptive row has contract", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "click_to_phone_tracking",
+        scenario_title: "Click to Phone",
+        category: "Button / CTA",
+        status: "FAIL",
+        interaction_filter_key: "click_phone",
+        prescriptive_mode: true,
+        gap_code: "missing_tracking",
+        expected_contract: {
+          interaction_filter_key: "click_phone",
+          datalayer_event_name: "internalcampaignClick",
+          expected_datalayer_push: {
+            event: "internalcampaignClick",
+            internalCampaign: {
+              category: "Phone Click",
+              ctatext: "Call Us",
+              title: "Call Us",
+            },
+          },
+        },
+      },
+      "https://example.com/",
+      [],
+      "launch",
+      "Dark Data"
+    )
+    expect(enriched.technicalFix).toContain("internalcampaignClick")
+    expect(enriched.technicalFix).toContain("Phone Click")
+    expect(enriched.technicalFix).toContain("Call Us")
+    expect(enriched.technicalFix).not.toContain("cta_click")
+  })
+
+  it("uses filter-key fallback for phone click without expected_contract", () => {
+    setAuditInteractionFilters({
+      filterKeys: [
+        {
+          key: "click_phone",
+          label: "Click to Phone",
+          is_active: true,
+          sort_order: 0,
+        },
+      ],
+      scenarioFilterKey: {},
+      scenarioFilterKeyPrefix: {},
+      linkKindFilterKey: {},
+      placementFilterKey: {},
+      interactionKindFilterKey: {},
+      logoHomeRule: {},
+      defaultClickFilterKey: null,
+      filterKeyToIssueTypes: {},
+    })
+
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "click_to_phone_tracking",
+        scenario_title: "Click to Phone",
+        category: "Button / CTA",
+        status: "FAIL",
+        interaction_filter_key: "click_phone",
+        details: 'Phone link "Call Us" produced no tracking',
+      },
+      "https://example.com/",
+      [],
+      "launch",
+      "Dark Data"
+    )
+    expect(enriched.technicalFix).toContain("internalcampaignClick")
+    expect(enriched.technicalFix).toContain("Phone Click")
+  })
+
+  it("uses filter-key GTM scroll fallback without Define Goals", () => {
+    setAuditInteractionFilters({
+      filterKeys: [
+        {
+          key: "scroll",
+          label: "Scroll Depth",
+          is_active: true,
+          sort_order: 0,
+        },
+      ],
+      scenarioFilterKey: { scroll_depth_tracking: "scroll" },
+      scenarioFilterKeyPrefix: {},
+      linkKindFilterKey: {},
+      placementFilterKey: {},
+      interactionKindFilterKey: {},
+      logoHomeRule: {},
+      defaultClickFilterKey: null,
+      filterKeyToIssueTypes: {},
+    })
+
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "scroll_depth_tracking",
+        scenario_title: "Scroll Depth Tracking",
+        category: "Form & Engagement Tracking Audit",
+        status: "FAIL",
+        interaction_filter_key: "scroll",
+      },
+      "https://example.com/page",
+      [],
+      "gtm",
+      "Dark Data"
+    )
+    expect(enriched.technicalFix).toContain('"event": "scroll"')
+    expect(enriched.technicalFix).toContain("percent_scrolled")
+    expect(enriched.technicalFix).not.toContain("scrollDepth")
+  })
+
   it("builds fallback page-load technical fix for gtm error detection", () => {
     const enriched = enrichAuditRow(
       {
