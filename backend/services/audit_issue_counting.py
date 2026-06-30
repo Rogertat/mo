@@ -73,6 +73,11 @@ def map_scenario_to_category(scenario_title: str, scenario_id: str) -> str:
         or "aep_cta" in sid
         or "button_" in sid
         or "click_" in sid
+        # AEP shared/Web SDK interaction ids that carry no click_/button_ token
+        or "hover" in sid
+        or "dropdown" in sid
+        or "location" in sid
+        or "commerce" in sid
         or (
             "button" in title
             and ("success" in title or "failure" in title or "tracking" in title)
@@ -132,6 +137,10 @@ def map_scenario_to_category(scenario_title: str, scenario_id: str) -> str:
         or "pagename" in title
         or "page name" in title
         or "pagename" in sid
+        # AEP config/datastream/org validation (the Web SDK analog of rsid/pagename validation)
+        or "config_id" in sid
+        or "org_id" in sid
+        or "datastream_config" in sid
     ):
         return "Library Validation"
 
@@ -156,14 +165,24 @@ def map_scenario_to_category(scenario_title: str, scenario_id: str) -> str:
     return "Tag Presence Audit"
 
 
-# Match audit-results-real.tsx statusPriority for worst-status: FAIL > WARN > PASS
-_STATUS_PRIORITY = {"FAIL": 3, "WARN": 2, "PASS": 1}
+# Mirror audit-results-real.tsx statusPriority EXACTLY: ORPHAN > FAIL > WARN > PASS.
+# INFO / unknown are absent from the table -> priority 0 (below the PASS seed), so they can
+# never become the "worst" status of a category. This matches the frontend urlGroups reducer
+# `reduce((acc,s)=> (prio[s]??0) > (prio[acc]??0) ? s : acc, 'PASS')` used to decide the issue
+# list (failingCategories = categories.filter(c => c.groupStatus !== 'PASS')).
+_STATUS_PRIORITY = {"ORPHAN": 4, "FAIL": 3, "WARN": 2, "PASS": 1}
 
 
 def _worst_status(statuses: List[str]) -> str:
-    if not statuses:
-        return "PASS"
-    return max(statuses, key=lambda s: _STATUS_PRIORITY.get(s, 0))
+    # Seed at "PASS" and only replace on a STRICTLY-greater priority, exactly like the frontend
+    # reducer. This is why an INFO-only (or unknown-only) category resolves to "PASS" (priority 0
+    # never beats the PASS seed) and is therefore NOT counted as an issue, while an ORPHAN row
+    # (priority 4) wins and IS counted.
+    worst = "PASS"
+    for s in statuses:
+        if _STATUS_PRIORITY.get(s, 0) > _STATUS_PRIORITY.get(worst, 0):
+            worst = s
+    return worst
 
 
 def _failing_category_count_for_scenarios(scenarios: List[Dict[str, Any]]) -> int:
@@ -178,6 +197,12 @@ def _failing_category_count_for_scenarios(scenarios: List[Dict[str, Any]]) -> in
 
     n = 0
     for statuses in by_cat.values():
+        # An "issue" = a category whose worst status is not PASS, matching the frontend's
+        # `failingCategories = categories.filter(c => c.groupStatus !== 'PASS')`. Because
+        # _worst_status seeds at PASS and INFO/unknown have priority 0, an INFO-only category
+        # (e.g. "Internal Search Audit" on a site with no search box, or "Form & Engagement"
+        # when no form/commerce fires) resolves to PASS and is correctly NOT counted — fixing
+        # the prior over-count — while ORPHAN/FAIL/WARN categories are counted as before.
         if _worst_status(statuses) != "PASS":
             n += 1
     return n

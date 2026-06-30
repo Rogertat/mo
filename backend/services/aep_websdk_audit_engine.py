@@ -24,6 +24,21 @@ AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]
 
 EE_HOST_MARKER = "adobedc.net"
 EE_PATH_MARKER = "/ee"
+
+
+def _beacon_urls_for_capture(interact_urls: "List[Any]") -> "List[str]":
+    """Normalize captured /interact|/ee requests to URL strings for the beacon-capture log.
+
+    ``interact_ee_requests`` are stored as plain URL strings (occasionally dicts). Guards against
+    ``AttributeError: 'str' object has no attribute 'get'`` — which previously crashed the whole
+    AEP audit the moment any /ee request was captured (e.g. on qualcomm.com).
+    """
+    out: "List[str]" = []
+    for item in interact_urls or []:
+        if not item:
+            continue
+        out.append(str(item.get("url") or item) if isinstance(item, dict) else str(item))
+    return out
 ORG_ID_RE = re.compile(r"([A-Za-z0-9._-]+@AdobeOrg)")
 
 
@@ -440,7 +455,7 @@ class AepWebSdkAuditEngine:
             log_beacon_capture_step(
                 audit_logger,
                 url,
-                beacon_urls=[str(item.get("url") or item) for item in interact_urls if item],
+                beacon_urls=_beacon_urls_for_capture(interact_urls),
                 success=bool(interact_urls),
                 reason=None if interact_urls else "No AEP /interact or /ee requests captured",
             )
@@ -554,6 +569,12 @@ class AepWebSdkAuditEngine:
             passed_scenarios = len([s for s in scenario_results if s.get("status") == "PASS"])
             failed_scenarios = len([s for s in scenario_results if s.get("status") == "FAIL"])
             warning_scenarios = len([s for s in scenario_results if s.get("status") == "WARN"])
+            # Surface INFO/ORPHAN too so the buckets reconcile with total_scenarios
+            # (passed+failed+warning+info+orphan == total). INFO rows are neutral "N/A on this
+            # site" findings; previously they were silently dropped from the reported counts,
+            # leaving passed+failed+warning < total (e.g. coca-cola 13+9+4 = 26 vs total 29).
+            info_scenarios = len([s for s in scenario_results if s.get("status") == "INFO"])
+            orphan_scenarios = len([s for s in scenario_results if s.get("status") == "ORPHAN"])
 
             weighted_result = self._calculate_aep_weighted_score(scenario_results)
             health_score = weighted_result["health_score"]
@@ -593,6 +614,11 @@ class AepWebSdkAuditEngine:
                 "interact_ee_requests": detection_results.get("interact_ee_requests", []),
                 "launch_scripts_detected": detection_results.get("launch_scripts", []),
                 "category_scores": weighted_result.get("category_scores", {}),
+                # Parity with the Adobe engine so the dashboard's category breakdown + health label
+                # populate for AEP too (was missing -> AEP showed no numbers). category_breakdown uses
+                # the same per-status shape; score_interpretation gives the Critical/Poor/.../Excellent label.
+                "category_breakdown": weighted_result.get("category_scores", {}),
+                "score_interpretation": self._aep_score_interpretation(health_score),
                 # Per-page evidence to reduce "everything looks the same" in multi-URL exports
                 "event_type_counts": detection_results.get("event_type_counts") or {},
                 "page_names_found": detection_results.get("page_names_found") or [],
@@ -658,6 +684,8 @@ class AepWebSdkAuditEngine:
                 "passed_scenarios": passed_scenarios,
                 "failed_scenarios": failed_scenarios,
                 "warning_scenarios": warning_scenarios,
+                "info_scenarios": info_scenarios,
+                "orphan_scenarios": orphan_scenarios,
                 "scenario_results": scenario_results,
                 "evidence_summary": evidence_summary,
                 "technical_details": technical_details,
@@ -917,8 +945,11 @@ class AepWebSdkAuditEngine:
             url_lower = url_str.lower()
             request_time = datetime.now(timezone.utc)
 
-            # Strict Web SDK detection per requirement: any adobedc.net/ee request
-            if EE_HOST_MARKER in url_lower and EE_PATH_MARKER in url_lower:
+            # Web SDK Edge Network calls use the "/ee/" path. Match the PATH, not just the host, so
+            # first-party CNAME edges (e.g. analytics.<brand>.com/ee/.../interact — common in
+            # enterprise) count as active Web SDK, not only Adobe-hosted adobedc.net. Google's
+            # /pagead/interaction/ has no "/ee/" and is correctly excluded.
+            if (EE_PATH_MARKER + "/") in url_lower or (EE_HOST_MARKER in url_lower and EE_PATH_MARKER in url_lower):
                 websdk_detected_via_ee = True  # type: ignore[misc]
                 if "interact" in url_lower:
                     ee_interact_calls += 1  # type: ignore[misc]
@@ -2235,8 +2266,10 @@ class AepWebSdkAuditEngine:
         if "page_view" in id_lower or "xdm" in id_lower:
             return "Page View"
         
-        # Interaction (1.2×)
-        if "button" in id_lower or "cta" in id_lower:
+        # Interaction (1.2×) — clicks/links/hover/dropdown/location/commerce, not just button/cta
+        # (without these the click family fell through to the "Configuration" default, skewing the
+        # category_breakdown the dashboard now reads).
+        if any(k in id_lower for k in ("button", "cta", "click", "link", "hover", "dropdown", "location", "commerce")):
             return "Interaction"
         
         # Form (1.2×)
@@ -2284,11 +2317,43 @@ class AepWebSdkAuditEngine:
 
         for category, scenarios in category_scenarios.items():
             weight = CATEGORY_WEIGHTS.get(category, 1.0)
-            total_weight += weight
-            pts = sum(STATUS_POINTS.get(s.get("status", "FAIL"), 0) for s in scenarios)
-            cat_score = pts / len(scenarios) if scenarios else 0
-            category_scores[category] = {"score": cat_score, "weight": weight}
-            weighted_sum += cat_score * weight
+            total_scenarios = len(scenarios)
+            # INFO rows are NEUTRAL: an "N/A on this site" finding (e.g. no internal search box,
+            # not an e-commerce site, no form submitted during the audit) emits INFO and must NOT
+            # lower the health score. Exclude INFO from BOTH the numerator and the denominator.
+            # A category that is ENTIRELY INFO is dropped from the weighted average altogether
+            # (it neither adds weight nor sum) so a neutral category can't drag the score to 0.
+            # Bug fix 2026-06-30: previously INFO sat in the denominator (pts/len(scenarios)) and
+            # silently penalised the score (e.g. coca-cola 61 -> 80 once neutralised).
+            scored = [s for s in scenarios if s.get("status") != "INFO"]
+            scored_n = len(scored)
+            pts = sum(STATUS_POINTS.get(s.get("status", "FAIL"), 0) for s in scored)
+            if scored_n:
+                cat_score = pts / scored_n
+                total_weight += weight
+                weighted_sum += cat_score * weight
+                counts_toward_score = True
+            else:
+                # All-INFO (neutral): show full credit for display, exclude from the health score.
+                cat_score = 1.0
+                counts_toward_score = False
+            # Full per-status breakdown — mirrors the Adobe engine's _calculate_weighted_score shape
+            # (score_percentage / total / passed / warned / failed / orphaned / info) so AEP emits the
+            # same category_breakdown fields the UI/exports expect, instead of the thin {score, weight}.
+            # `total` stays the displayed row count (all statuses); `scored` is the scoring denominator.
+            category_scores[category] = {
+                "score": cat_score,
+                "score_percentage": round(cat_score * 100, 2),
+                "total": total_scenarios,
+                "passed": sum(1 for s in scenarios if s.get("status") == "PASS"),
+                "warned": sum(1 for s in scenarios if s.get("status") == "WARN"),
+                "failed": sum(1 for s in scenarios if s.get("status") == "FAIL"),
+                "orphaned": sum(1 for s in scenarios if s.get("status") == "ORPHAN"),
+                "info": sum(1 for s in scenarios if s.get("status") == "INFO"),
+                "scored": scored_n,
+                "counts_toward_score": counts_toward_score,
+                "weight": weight,
+            }
 
         health_score = int(round((weighted_sum / total_weight * 100) if total_weight > 0 else 0))
 
@@ -2296,6 +2361,23 @@ class AepWebSdkAuditEngine:
             "health_score": health_score,
             "category_scores": category_scores,
         }
+
+    @staticmethod
+    def _aep_score_interpretation(health_score: int) -> Dict[str, Any]:
+        """Health-score -> status/label/description, using the SAME bands + labels as the Adobe
+        engine's score_interpretation (advanced_analytics_audit_engine.py), so AEP emits the same
+        'Critical/Poor/Fair/Good/Excellent' health label Adobe does."""
+        if health_score >= 90:
+            status, label, desc = "EXCELLENT", "Excellent", "All core Web SDK components implemented successfully"
+        elif health_score >= 75:
+            status, label, desc = "GOOD", "Good", "Minor gaps or isolated missing elements"
+        elif health_score >= 60:
+            status, label, desc = "FAIR", "Fair", "Key areas incomplete or partially configured"
+        elif health_score >= 40:
+            status, label, desc = "POOR", "Poor", "Several components missing or misfiring"
+        else:
+            status, label, desc = "CRITICAL", "Critical", "Major tracking failure; AEP data unreliable"
+        return {"status": status, "label": label, "description": desc, "score": health_score}
 
     def _generate_evidence_summary(self, detection: Dict, url: str) -> Dict:
         """Generate evidence summary for AEP audit."""

@@ -12,6 +12,7 @@ from services.adobe_analytics_beacon import (
     check_link_tracking_in_payload,
     classify_ss_beacon,
 )
+from services.aep_xdm_utils import is_aep_tracking_url
 from services.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
 
 logger = logging.getLogger(__name__)
@@ -1645,18 +1646,27 @@ def _has_web_interaction_in_payload(post_data: str) -> Tuple[bool, Optional[str]
         if not isinstance(payload, dict):
             return False, None, None
 
+        # NOTE: this inner helper returns a 2-tuple (name, url). EVERY branch must return exactly
+        # two values to match the `n, u = check_xdm(...)` unpacking below. Previously the
+        # "not found" branches returned a 3-tuple (None, None, None), which raised an UNCAUGHT
+        # `ValueError: too many values to unpack (expected 2)` on every AEP beacon WITHOUT a
+        # web.webInteraction (page views, identity/consent, an empty webInteraction, etc.). The
+        # except clause below did not catch ValueError, so it propagated into the AEP on_request /
+        # sendBeacon listeners and aborted them — genuine click / CTA / dropdown beacons were
+        # never counted, producing intermittent false-negative FAILs (e.g. qualcomm dropdown,
+        # cross-confirmed by the Adobe run and the oracle). Keep all returns 2-arity.
         def check_xdm(xdm):
             if not isinstance(xdm, dict):
-                return None, None, None
+                return None, None
             web = xdm.get("web", {})
             wi = web.get("webInteraction") if isinstance(web, dict) else None
             if not isinstance(wi, dict):
-                return None, None, None
+                return None, None
             name = wi.get("name") or wi.get("linkName")
             url_val = wi.get("URL") or wi.get("linkUrl")
             if name or url_val:
                 return str(name) if name else None, str(url_val) if url_val else None
-            return None, None, None
+            return None, None
 
         events = payload.get("events", [])
         if isinstance(events, list):
@@ -1670,7 +1680,9 @@ def _has_web_interaction_in_payload(post_data: str) -> Tuple[bool, Optional[str]
             n, u = check_xdm(xdm)
             if n is not None or u is not None:
                 return True, n, u
-    except (json.JSONDecodeError, TypeError, KeyError):
+    # ValueError guarded too: a tuple-arity slip in a helper must degrade to "not found" rather
+    # than crash the (swallowed-exception) network listener and silently drop click beacons.
+    except (json.JSONDecodeError, TypeError, KeyError, ValueError):
         pass
     return False, None, None
 
@@ -1762,6 +1774,47 @@ def _extract_event_type_from_payload(post_data: str) -> Optional[str]:
     return None
 
 
+async def _read_sendbeacon_aep_hits(target_page, t0: float, t1: float) -> List[Dict]:
+    """AEP /collect link-click payloads sent via navigator.sendBeacon (Blob bodies the network layer
+    hides from Playwright), recovered from the in-page hook (services.audit_sendbeacon_hook) and shaped
+    like the network-captured hits so the existing [t0, t1] window picks them up. Returns [] when the
+    hook isn't installed. See docs/AEP-Interaction-Detection-Live-Findings-2026-06-30.md (Fix B)."""
+    try:
+        entries = await target_page.evaluate("() => window.__aepSendBeaconCapture || []")
+    except Exception:
+        return []
+    if not isinstance(entries, list):
+        return []
+    hits: List[Dict] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        url = str(entry.get("url") or "")
+        body = entry.get("body") or ""
+        if not (url and body and is_aep_tracking_url(url)):
+            continue
+        ts_ms = entry.get("t")
+        ts = (ts_ms / 1000.0) if isinstance(ts_ms, (int, float)) else time.time()
+        if not (t0 <= ts <= t1):
+            continue
+        has_wi, name, link_url = _has_web_interaction_in_payload(body)
+        d_name, d_url, lc_value, page_url = _extract_web_interaction_details_from_payload(body)
+        event_type = _extract_event_type_from_payload(body)
+        hits.append({
+            "ts": ts,
+            "url": url,
+            "post_data": body,
+            "has_web_interaction": has_wi,
+            "link_name": d_name or name,
+            "link_url": d_url or link_url,
+            "link_clicks_value": lc_value,
+            "page_url": page_url,
+            "event_type": event_type,
+            "via_sendbeacon": True,
+        })
+    return hits
+
+
 def _detect_duplicates_within_window(
     hits: List[Dict],
     window_secs: float = 1.0,
@@ -1816,11 +1869,11 @@ async def run_cta_tracking_analysis_with_page(
     platform: str = "aep_websdk",
     session=None,
     interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+    cta_filter_keys: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
     from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
 
-    AEP_PATHS = ("/interact", "/ee")
     EXPECTED_EVENT_TYPE = "web.webinteraction.linkClicks"
     captured = []
     SAME_PAGE_MODE = True
@@ -1829,7 +1882,9 @@ async def run_cta_tracking_analysis_with_page(
     DUPLICATE_WINDOW_SECS = 1.0
 
     def _is_aep_url(u: str) -> bool:
-        return any(p in u for p in AEP_PATHS)
+        # Fix C: strict Adobe Edge path match (services.aep_xdm_utils) — was a loose '/ee'/'/interact'
+        # substring that also matched Google Ads / CloudFront / Glassbox / Adobe housekeeping.
+        return is_aep_tracking_url(u)
 
     def _normalize_origin_path(raw_url: str) -> str:
         try:
@@ -1933,7 +1988,12 @@ async def run_cta_tracking_analysis_with_page(
     async def on_request(req):
         if req.method != "POST" or not _is_aep_url(req.url):
             return
-        post_data = req.post_data
+        # req.post_data decodes the body as UTF-8 and can raise UnicodeDecodeError on a gzip/binary
+        # body; guard so it can't crash this swallowed-exception listener and drop an AEP click beacon.
+        try:
+            post_data = req.post_data
+        except Exception:
+            post_data = None
         has_wi, name, link_url = _has_web_interaction_in_payload(post_data)
         d_name, d_url, lc_value, page_url = _extract_web_interaction_details_from_payload(post_data)
         event_type = _extract_event_type_from_payload(post_data)
@@ -2132,6 +2192,10 @@ async def run_cta_tracking_analysis_with_page(
                         if audit_logger:
                             audit_logger.info(f"AEP CTA button {i+1} popup close warning: {e}")
                 t1 = time.time()
+                # Recover sendBeacon /collect link-clicks (Blob bodies the network listener can't read)
+                # so a CTA tracked only via sendBeacon isn't a false negative. Shaped like network hits
+                # and time-windowed, so the filter below treats them identically.
+                captured.extend(await _read_sendbeacon_aep_hits(page, t0, t1))
                 hits = [c for c in captured if t0 <= c["ts"] <= t1]
                 has_call = len(hits) > 0
                 has_wi = any(h.get("has_web_interaction") for h in hits)
@@ -2223,6 +2287,15 @@ async def run_cta_tracking_analysis_with_page(
                 scenario_row = {
                     "scenario_id": f"aep_cta_{i+1}",
                     "scenario_title": f"AEP Button Click - {btn_label}",
+                    # Baseline interaction family so this CTA row is never "Unclassified" in the UI.
+                    # The default audit path runs with prescriptive_mode=False, which SKIPS
+                    # enrich_aep_cta_scenario_prescriptive() — the only place the key was otherwise set —
+                    # so aep_cta_* rows came out with a null interaction_filter_key on real sites
+                    # (usbank aep_cta_6, mlb aep_cta_4, qualcomm aep_cta_1/8). enrich (prescriptive mode)
+                    # overwrites this with a refined subtype (logo_home / hero_banner / popup), and the
+                    # taxonomy merge preserves a non-null existing key because resolve_filter_key has no
+                    # aep_cta_* rule (returns None). "cta" is a registered active filter_key.
+                    "interaction_filter_key": "cta",
                     "status": status,
                     "evidence": evidence[:6],
                     "details": details,
