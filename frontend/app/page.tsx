@@ -911,10 +911,19 @@ export default function Dashboard() {
           prev.map((p) => (p.id === projectId ? { ...p, analyticsTool: trimmed } : p))
         );
       } catch (error) {
-        console.warn("Failed to persist selected analytics tool:", error);
+        console.error("Failed to persist selected analytics tool:", error);
+        toast({
+          title: "Could not save selected tool",
+          description:
+            error instanceof Error
+              ? error.message
+              : "The selected analytics tool could not be saved to this project.",
+          variant: "destructive",
+        });
+        throw error;
       }
     },
-    []
+    [toast]
   );
 
   /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */

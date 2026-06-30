@@ -30,6 +30,7 @@ import {
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
 import type { AuditType } from "@/lib/audit-api"
+import { persistProjectSelectedToolsFromWizardIds } from "@/lib/project-analytics-tool"
 import { cn } from "@/lib/utils"
 
 export type { DiscoveryMode }
@@ -101,6 +102,7 @@ export function AuditDepthDialog({
   onClose,
   onConfirm,
   projectName,
+  projectId,
   defaultAuditType,
   allowedAuditTypes,
   detectedToolsRaw,
@@ -226,6 +228,15 @@ export function AuditDepthDialog({
     return true
   }
 
+  const persistWizardToolSelection = async () => {
+    if (!projectId || selectedToolIds.length === 0) return
+    try {
+      await persistProjectSelectedToolsFromWizardIds(projectId, selectedToolIds)
+    } catch (error) {
+      console.warn("Failed to persist selected analytics tools:", error)
+    }
+  }
+
   const handleNext = () => {
     if (step === 2 && isManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
@@ -240,10 +251,13 @@ export function AuditDepthDialog({
       setManualUrlError("")
       setManualUrls(result.urls)
     }
+    if (step === 1) {
+      void persistWizardToolSelection()
+    }
     setStep((s) => Math.min(s + 1, totalSteps) as AuditWizardStep)
   }
 
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     let urls: string[] | undefined
     if (isManualEntry) {
       const result = normalizeManualUrlList(manualUrls, {
@@ -258,6 +272,8 @@ export function AuditDepthDialog({
       }
       urls = result.urls
     }
+
+    await persistWizardToolSelection()
 
     onConfirm({
       depth: selectedDepth,

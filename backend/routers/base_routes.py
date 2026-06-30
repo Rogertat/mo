@@ -1455,7 +1455,13 @@ def update_project(
         else db_project.project_analytics_tool
     )
 
-    if resolved_domain and resolved_tool:
+    # Enforce owner+domain+tool uniqueness only when the domain changes.
+    # Selected-tool updates on an existing project must always persist (wizard / scan flow).
+    domain_changing = (
+        "project_domain_url" in update_payload
+        and update_payload.get("project_domain_url") is not None
+    )
+    if domain_changing and resolved_domain and resolved_tool:
         owner_value = str(db_project.owner or "").strip()
         existing = find_conflicting_project(
             db,

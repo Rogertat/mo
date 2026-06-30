@@ -14,6 +14,10 @@ def test_canonical_analytics_tool_key_normalizes_labels():
     assert canonical_analytics_tool_key("Adobe Analytics") == "adobe_launch"
     assert canonical_analytics_tool_key("Google Analytics") == "google_analytics"
     assert canonical_analytics_tool_key("Adobe Experience Platform Web SDK") == "aep_websdk"
+    assert (
+        canonical_analytics_tool_key("Google Tag Manager, Adobe Analytics")
+        == "multi:google tag manager, adobe analytics"
+    )
     assert canonical_analytics_tool_key(None) is None
     assert canonical_analytics_tool_key("No analytics implemented") is None
 
