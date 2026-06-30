@@ -9,6 +9,12 @@ import {
 } from "react-router-dom"
 import ConditionalProviders from "@/components/conditional-layout"
 import { RootErrorBoundary } from "@/src/RootErrorBoundary"
+import { retryDynamicImport } from "@/utils/retry-dynamic-import"
+
+function lazyPage(importFn: () => Promise<{ default: React.ComponentType }>) {
+  return () =>
+    retryDynamicImport(() => importFn().then((m) => ({ Component: m.default })))
+}
 
 function RedirectPreserveSearch({ to }: { to: string }) {
   const { search, hash } = useLocation()
@@ -48,19 +54,19 @@ const router = createBrowserRouter([
     element: <RootLayout />,
     errorElement: <RootErrorBoundary />,
     children: [
-      { index: true, lazy: () => import("@/app/page").then((m) => ({ Component: m.default })) },
-      { path: "login", lazy: () => import("@/app/login/page").then((m) => ({ Component: m.default })) },
-      { path: "signup", lazy: () => import("@/app/signup/page").then((m) => ({ Component: m.default })) },
-      { path: "audit", lazy: () => import("@/app/audit/page").then((m) => ({ Component: m.default })) },
-      { path: "audit/environments", lazy: () => import("@/app/audit/environments/page").then((m) => ({ Component: m.default })) },
-      { path: "audit/controller", lazy: () => import("@/app/audit/controller/page").then((m) => ({ Component: m.default })) },
+      { index: true, lazy: lazyPage(() => import("@/app/page")) },
+      { path: "login", lazy: lazyPage(() => import("@/app/login/page")) },
+      { path: "signup", lazy: lazyPage(() => import("@/app/signup/page")) },
+      { path: "audit", lazy: lazyPage(() => import("@/app/audit/page")) },
+      { path: "audit/environments", lazy: lazyPage(() => import("@/app/audit/environments/page")) },
+      { path: "audit/controller", lazy: lazyPage(() => import("@/app/audit/controller/page")) },
       {
         path: "audit-trends",
-        lazy: () => import("@/app/audit-trends/page").then((m) => ({ Component: m.default })),
+        lazy: lazyPage(() => import("@/app/audit-trends/page")),
       },
       {
         path: "audit-trends/:projectId",
-        lazy: () => import("@/app/audit-trends/page").then((m) => ({ Component: m.default })),
+        lazy: lazyPage(() => import("@/app/audit-trends/page")),
       },
 
       { path: "define-goal", element: <Navigate to="/audit" replace /> },
@@ -69,23 +75,23 @@ const router = createBrowserRouter([
       { path: "deploy", element: <Navigate to="/audit" replace /> },
       {
         path: "deploy/gtm-oauth-callback",
-        lazy: () => import("@/app/auto-tag/gtm-oauth-callback/page").then((m) => ({ Component: m.default })),
+        lazy: lazyPage(() => import("@/app/auto-tag/gtm-oauth-callback/page")),
       },
       {
         path: "deploy/configure/:id",
-        lazy: () => import("@/app/auto-tag/configure/[id]/page").then((m) => ({ Component: m.default })),
+        lazy: lazyPage(() => import("@/app/auto-tag/configure/[id]/page")),
       },
       {
         path: "deploy/process/:id",
-        lazy: () => import("@/app/auto-tag/process/[id]/page").then((m) => ({ Component: m.default })),
+        lazy: lazyPage(() => import("@/app/auto-tag/process/[id]/page")),
       },
 
-      { path: "validate", lazy: () => import("@/app/xrapper/page").then((m) => ({ Component: m.default })) },
+      { path: "validate", lazy: lazyPage(() => import("@/app/xrapper/page")) },
       {
         path: "validate/process/:id",
-        lazy: () => import("@/app/xrapper/process/[id]/page").then((m) => ({ Component: m.default })),
+        lazy: lazyPage(() => import("@/app/xrapper/process/[id]/page")),
       },
-      { path: "validate/results", lazy: () => import("@/app/xrapper/results/page").then((m) => ({ Component: m.default })) },
+      { path: "validate/results", lazy: lazyPage(() => import("@/app/xrapper/results/page")) },
 
       { path: "xdr", element: <Navigate to="/audit" replace /> },
       { path: "xdr/goals/:id", element: <LegacyDefineGoalGoalsRedirect /> },
@@ -100,9 +106,9 @@ const router = createBrowserRouter([
       { path: "xrapper/process/:id", element: <LegacyValidateProcessRedirect /> },
       { path: "xrapper/results", element: <Navigate to="/validate/results" replace /> },
 
-      { path: "settings", lazy: () => import("@/app/settings/page").then((m) => ({ Component: m.default })) },
-      { path: "debug", lazy: () => import("@/app/debug/page").then((m) => ({ Component: m.default })) },
-      { path: "*", lazy: () => import("@/app/not-found/page").then((m) => ({ Component: m.default })) },
+      { path: "settings", lazy: lazyPage(() => import("@/app/settings/page")) },
+      { path: "debug", lazy: lazyPage(() => import("@/app/debug/page")) },
+      { path: "*", lazy: lazyPage(() => import("@/app/not-found/page")) },
     ],
   },
 ])

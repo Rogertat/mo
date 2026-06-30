@@ -2,7 +2,6 @@
 
 import React, { Suspense, useEffect, useState } from "react"
 import { useLocation } from "react-router-dom"
-import { ChunkErrorHandler } from "@/components/chunk-error-handler"
 import { QueryProvider } from "@/components/query-provider"
 import { LayoutWrapper } from "@/components/layout-wrapper"
 import AuthGuard from "@/components/AuthGuard"
@@ -41,7 +40,6 @@ const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
   // Non-login: full component stack. ProgressProvider wraps routes that use useProgress (xdr/goals, auto-tag, xrapper).
   return (
     <Suspense fallback={getPlaceholder()}>
-      <ChunkErrorHandler />
       <QueryProvider>
         <AuthGuard>
           <ProgressProvider>
