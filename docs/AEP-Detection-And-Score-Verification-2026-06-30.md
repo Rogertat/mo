@@ -38,10 +38,21 @@ score honest**.
    issue, even though the on-screen UI does not. Fixed so the backend matches the UI exactly (an issue
    = a category whose worst status is ORPHAN/FAIL/WARN; INFO-only and PASS-only categories are not).
 
-**Detection — no regressions of the known bugs so far.** On coca-cola.com the audit correctly finds
-clicks, dropdowns, image clicks and scroll behaviour with the right interaction labels; there is **no
-`aep_cta_error`** (Bug E stays fixed) and **no "Unclassified" probe rows** (the key-overwrite fix from
-the Unclassified guide is in place and working). A wider live sweep is in progress (Section 4).
+**Detection — known bugs A/C/E stay fixed; THREE NEW bugs found and fixed.** Across a 6-site live sweep
+(coca-cola, qualcomm, usbank, mlb, bofa; homedepot bot-blocked) the prior Bugs A (page-view-as-click),
+C (phantom AEP), and E (`aep_cta_error`) did **not** reproduce. But triangulating AEP against the Adobe
+run and an independent oracle surfaced three real, code-confirmed defects, now fixed and re-verified
+live:
+- **BUG 1 (high):** a tuple-arity slip raised an *uncaught* `ValueError` that crashed the AEP click/CTA
+  beacon listener on every beacon without a `webInteraction` (seen firing live 3× on Bank of America).
+  This silently dropped batched click beacons. Fixed → 0 ValueErrors on re-run.
+- **BUG 4 (medium):** CTA rows (`aep_cta_*`) came out "Unclassified" (null label) on the default audit
+  path. Fixed → they now label as "cta" (qualcomm/usbank re-verified).
+- **BUG 3 (latent):** a binary/gzip POST body could crash the form/CTA listeners; guarded.
+
+Two more are **documented for human review, not changed** (ambiguous/risky): mlb's non-standard
+`page-view` page view reads as FAIL by the standard-only page-view check, and the AEP probe phase
+*hangs* (40+ min) on bot-challenge pages instead of failing fast.
 
 **Structural issues we are documenting, NOT silently refactoring** (deep, cross-cutting, need a human
 decision): there are **4 different scenario→category mappers** and **7 different "Total Issues"
@@ -297,15 +308,36 @@ _(Updated as the re-runs return.)_
 
 ### 4.5 Operational finding — AEP probe phase hangs on bot-challenge pages
 
-On homedepot.com (Akamai bot-challenge, lands on `/s/test?NCNI-5`) the **AEP** audit's interaction-probe
-phase ran **unbounded** — two attempts exceeded ~40 min and ~16 min and had to be killed — while the
-**Adobe** engine and the **oracle** finished the same URL in minutes. The hang is in the hover/zoom
-probe loop iterating a pathological DOM with per-element 5 s timeouts and no overall phase cap. This is
-a robustness issue (a bot wall should yield a fast, clean FAIL, not a multi-hour hang), distinct from
-the documented hover *noise*. **Not fixed unattended** (adding a wall-clock cap to the probe loop is a
-broad change that could shift many tests); flagged HIGH-priority for a human: add an overall deadline to
-the interaction-probe phase (`aep_websdk_audit_engine` interaction-probe stage / `hover_subtype_probes`)
-and short-circuit when a bot challenge is detected (the `page_load` step already flags `challenge_detected`).
+Observed on **two** sites now. (1) homedepot.com (Akamai bot-challenge, lands on `/s/test?NCNI-5`):
+the **AEP** audit's interaction-probe phase ran **unbounded** — two attempts exceeded ~40 min and ~16
+min and had to be killed — while the **Adobe** engine and the **oracle** finished the same URL in
+minutes. (2) lenovo.com (wave-2 coverage attempt): the AEP run exceeded ~15 min with no output and had
+to be killed (PID terminated manually). The hang is in the hover/zoom probe loop iterating a
+pathological DOM with per-element 5 s timeouts and no overall phase cap. This is a robustness issue (a
+bot wall / heavy SPA should yield a fast, clean FAIL, not a multi-hour hang), distinct from the
+documented hover *noise*. **Not fixed unattended** (adding a wall-clock cap to the probe loop is a broad
+change that could shift many tests); flagged HIGH-priority for a human: add an overall deadline to the
+interaction-probe phase (`aep_websdk_audit_engine` interaction-probe stage / `hover_subtype_probes`) and
+short-circuit when a bot challenge is detected (the `page_load` step already flags `challenge_detected`).
+
+### 4.6 Wave-2 coverage attempt (commerce / search / form) — limited by site availability
+
+To get the under-covered **commerce / product-view / search / form** interactions on a known-good AEP
+e-commerce site, a wave-2 sweep targeted Adobe's **Luma** Web SDK demo and **lenovo.com**. Outcome:
+- **Luma demo (`luma.enablementadobe.com/...`): dead URL** — unreachable across all three tools (the
+  hosted demo appears to have been retired). The canonical AEP e-commerce reference is gone.
+- **lenovo.com:** the AEP run **hung** (see §4.5) and was killed without producing scenarios; Adobe/oracle
+  partial only. No clean AEP commerce/search data obtained.
+
+**Honest coverage statement:** the campaign achieved strong, multi-site live coverage of **page_load,
+the click family (button/link/logo/card/image/cta), dropdown, the hover family, and the scroll family**
+(5 reachable AEP sites, triangulated). **commerce, internal search, form-submit, location, popup,
+hero_banner, click_phone, click_whatsapp, click_to_top** are **under-covered live** — most need an AEP
+e-commerce / contact-page site, and the usual candidates either bot-block (homedepot, marriott, dicks)
+or hang (lenovo), and the Luma demo is retired. These interactions ARE detected in code (the classifier
+and probes exist and are unit-tested) and were partially observed (bofa search PASS post-fix; usbank
+`click_to_phone` PASS via the Adobe cross-check), but did not reach ~5 live confirmations each. A future
+run should use a *non-bot-protected* AEP-tagged storefront (or a local AEP test page) to close this gap.
 
 ## 5. Exact reproduce commands
 
@@ -406,11 +438,15 @@ to decide whether to mirror the S1 fix there.
 | Checkpoint | failed | passed | skipped | note |
 |---|---|---|---|---|
 | Post-merge baseline (CLAUDE.md) | 68 | 1543 | 9 | working tree has since added tests |
-| After Method B fixes (S1–S3) | **68** | 1610 | 9 | `pytest-run` 2026-06-30, 89.7s — **HELD** |
-| Targeted score+count tests | 0 fail | 38 + 25 | — | all new tests green |
+| After Method B fixes (S1–S3) | **68** | 1610 | 9 | 89.7s — HELD |
+| After detection fixes (BUG 1/3/4) | **68** | **1622** | 9 | 82.1s — **HELD** (final) |
+| Targeted new tests | 0 fail | 48 new pass | — | category_breakdown +5, issue_counting +4, cta_web_interaction +10, … |
 
-**No regressions introduced.** Failed count held at 68 (the pre-existing auth/bcrypt + stale `get_db`
-mock failures, unrelated to this work).
+**No regressions introduced.** Final failed count = 68, identical pre-existing set (verified by
+file-level diff: all 68 are in `test_routers_comprehensive` / `test_services_comprehensive` /
+`test_integration_comprehensive` / `test_auth*` / `test_additional_coverage` / `test_database` /
+`test_playwright_audit_browser` / `test_adobe_*` — the known auth-bcrypt + stale `get_db` mocks).
+**ZERO failures in any file this campaign touched.** Committed locally as `bc565681` (not pushed).
 
 ---
 
