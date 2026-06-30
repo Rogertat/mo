@@ -5,7 +5,7 @@ import { useSearchParams, useNavigate } from "react-router-dom"
 import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
 import { AuditResults } from "@/components/audit-results-real"
-import { AuditDepthDialog } from "@/components/audit-depth-dialog"
+import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog"
 import { LauncherChoiceDialog } from "@/components/launcher-choice-dialog"
 import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
@@ -32,6 +32,10 @@ import {
   peekGtmOAuthResumeProjectId,
 } from "@/lib/audit-gtm-connection"
 import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
+import {
+  persistProjectSelectedTool,
+  resolveProjectAnalyticsToolFromSelection,
+} from "@/lib/project-analytics-tool"
 
 function normalizeProjectProductionUrl(project: {
   project_domain_url?: string
@@ -708,14 +712,7 @@ export default function AuditPage() {
     }
   }
 
-  const handleDepthConfirm = async (payload: {
-    depth: string
-    auditType: string
-    interactionScope: string[]
-    showInfrastructureIssues: boolean
-    discoveryMode?: "off" | "inventory_only" | "prescriptive"
-    urls?: string[]
-  }) => {
+  const handleDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
     if (!selectedProject) return
     setAuditDepth(payload.depth)
     setShowDepthDialog(false)
@@ -723,6 +720,20 @@ export default function AuditPage() {
 
     const auditType = payload.auditType as AuditType
     setReAuditType(auditType)
+
+    const analyticsTool = resolveProjectAnalyticsToolFromSelection({
+      selectedToolIds: payload.selectedToolIds,
+      auditType: payload.auditType,
+    })
+    if (analyticsTool && selectedProject.id) {
+      try {
+        await persistProjectSelectedTool(selectedProject.id, analyticsTool)
+        setSelectedProject({ ...selectedProject, project_analytics_tool: analyticsTool })
+        void loadProjects()
+      } catch (error) {
+        console.warn("Failed to persist selected analytics tool:", error)
+      }
+    }
 
     if (payload.depth === "manual_entry" && payload.urls && payload.urls.length > 0) {
       await doRunUrlListAudit(

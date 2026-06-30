@@ -19,6 +19,10 @@ import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/au
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
 import { AuditApiService } from "@/lib/audit-api"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
+import {
+  persistProjectSelectedTool,
+  resolveProjectAnalyticsToolFromSelection,
+} from "@/lib/project-analytics-tool"
 
 // Form validation schema based on backend requirements
 // const formSchema = z.object({
@@ -102,7 +106,13 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const { toast } = useToast()
   const [currentStep, setCurrentStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
-  const [createdProject, setCreatedProject] = useState<{ id: number; name: string; url: string } | null>(null)
+  const [createdProject, setCreatedProject] = useState<{
+    id: number
+    name: string
+    url: string
+    analyticsTool?: string
+    detectedTools?: string
+  } | null>(null)
   const [scanResults, setScanResults] = useState<any>(null)
   const [industries, setIndustries] = useState<SelectOption[]>([])
   const [platforms, setPlatforms] = useState<SelectOption[]>([])
@@ -205,6 +215,16 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
     setCurrentStep(3)
   }, []) // Empty deps since it only uses setState functions
 
+  const handleToolSelected = useCallback(
+    async (tool: string) => {
+      if (!createdProject?.id) return
+      await persistProjectSelectedTool(createdProject.id, tool)
+      setCreatedProject((prev) => (prev ? { ...prev, analyticsTool: tool } : prev))
+      onProjectCreated?.()
+    },
+    [createdProject?.id, onProjectCreated]
+  )
+
   const handleRunAudit = () => {
     if (!createdProject) {
       toast({
@@ -258,6 +278,20 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
 
     setIsLoading(true)
     try {
+      const analyticsTool = resolveProjectAnalyticsToolFromSelection({
+        selectedToolIds: payload.selectedToolIds,
+        auditType: payload.auditType,
+      })
+      if (analyticsTool) {
+        try {
+          await persistProjectSelectedTool(createdProject.id, analyticsTool)
+          setCreatedProject((prev) => (prev ? { ...prev, analyticsTool } : prev))
+          onProjectCreated?.()
+        } catch (toolError) {
+          console.warn("Failed to persist selected analytics tool:", toolError)
+        }
+      }
+
       const cleanAuditType =
         payload.auditType === "aep_websdk"
           ? "aep_websdk"
@@ -507,7 +541,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           onComplete={handleSmartScanComplete}
         />
       )}
-      {currentStep === 3 && (
+      {currentStep === 3 && createdProject && (
         <ScanResultStep 
           scanResults={scanResults}
           onRunAudit={handleRunAudit}
@@ -515,6 +549,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           hideUrlListAudit={true}
           isAdminUser={isAdminUser}
           onStartWithKpi={handleStartWithKpi}
+          projectId={createdProject.id}
+          onToolSelected={handleToolSelected}
         />
       )}
       {createdProject && (

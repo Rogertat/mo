@@ -63,3 +63,5 @@ backend/venv/*
 frontend/dist/index.html
 frontend/dist/*
 backend/venv1/*
+.kilo/*
+
