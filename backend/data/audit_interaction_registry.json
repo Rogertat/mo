@@ -1009,6 +1009,86 @@
       "sort_order": 0
     },
     {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "horizontal_scroll_tracking",
+      "target_key": "horizontal_scroll",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "infinite_scroll_tracking",
+      "target_key": "infinite_scroll",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "sticky_scroll_tracking",
+      "target_key": "sticky_scroll",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "parallax_scroll_tracking",
+      "target_key": "parallax_scroll",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "scroll_reveal_animation_tracking",
+      "target_key": "scroll_reveal_animation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "hover_animation_tracking",
+      "target_key": "hover_animation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "hover_dropdown_tracking",
+      "target_key": "hover_dropdown",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "hover_tooltip_tracking",
+      "target_key": "hover_tooltip",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "hover_zoom_tracking",
+      "target_key": "hover_zoom",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "image_click_tracking",
+      "target_key": "image_click",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
       "mapping_kind": "scenario_filter_key_prefix",
       "source_key": "form_tracking_",
       "target_key": "form",

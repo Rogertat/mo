@@ -271,3 +271,12 @@ class TestMainEndpoints:
         # Should return 503 or handle gracefully
         assert response.status_code in [200, 503]
 
+    def test_novnc_status_endpoint_available(self, client):
+        """noVNC status should always be reachable, even on Windows hosts."""
+        response = client.get("/api/v1/novnc/status")
+
+        assert response.status_code == 200
+        data = response.json()
+        assert data["active"] is False
+        assert "platform" in data or "ports" in data
+
