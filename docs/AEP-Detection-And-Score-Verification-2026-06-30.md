@@ -49,10 +49,13 @@ live:
 - **BUG 4 (medium):** CTA rows (`aep_cta_*`) came out "Unclassified" (null label) on the default audit
   path. Fixed → they now label as "cta" (qualcomm/usbank re-verified).
 - **BUG 3 (latent):** a binary/gzip POST body could crash the form/CTA listeners; guarded.
+- **BUG 5 (high — the audit HANG):** the hover probe iterated *every* matched element (166 on lenovo)
+  when hovers were overlay-stalled, because it capped on successes not attempts — so the AEP audit hung
+  10–15+ min and never reached the click/form/search stages. Fixed by bounding hover *attempts*.
 
-Two more are **documented for human review, not changed** (ambiguous/risky): mlb's non-standard
-`page-view` page view reads as FAIL by the standard-only page-view check, and the AEP probe phase
-*hangs* (40+ min) on bot-challenge pages instead of failing fast.
+One item remains **documented for human review, not changed** (genuinely ambiguous): mlb's non-standard
+`page-view` eventType reads as FAIL by the standard-only page-view check (is that a correct compliance
+finding or too strict?). A minor search-box selector gap (`name="q"`) is also noted.
 
 **Structural issues we are documenting, NOT silently refactoring** (deep, cross-cutting, need a human
 decision): there are **4 different scenario→category mappers** and **7 different "Total Issues"
@@ -318,12 +321,20 @@ content-heavy page it enumerates every hover candidate (lenovo: **166 elements**
 burns 10–15+ min and **starves the very goal-interaction stages this sweep targets** (they never run).
 Even on the tiny Luma root, `hover_probe` alone was ~8.7 min (`524558 ms`). This is a robustness issue
 (a bot wall / heavy SPA should yield a fast clean FAIL, not a multi-hour hang), distinct from the
-documented hover *noise*. **Not fixed unattended** (a probe-phase wall-clock cap is a broad change that
-could shift many tests). Flagged HIGH-priority for a human, concrete direction: (a) overall deadline +
-per-element cap on the hover/zoom loop (`hover_subtype_probes` / the `aep_websdk_audit_engine`
-interaction-probe stage); (b) **skip overlay-intercepted elements** instead of waiting the full timeout;
-(c) run hover **after** the goal stages so a hover stall can't starve cta/form/search; (d) short-circuit
-on a detected bot challenge (`page_load` already flags `challenge_detected`).
+documented hover *noise*.
+
+> **✅ FIXED 2026-07-01 (BUG 5).** The exact defect: both hover loops (`hover_subtype_probes._run_from_dom`
+> and `hover_probe._run_hover_from_dom`) capped on **`tested`**, which only increments on a *successful*
+> hover — so when every hover times out (overlay-intercepted elements), `tested` never advanced and the
+> loop iterated the **entire** selector match set (166 on lenovo × 5 s each). Fix: also cap on **attempts**
+> via `MAX_ATTEMPTS_PER_SUBTYPE` / `MAX_HOVER_ATTEMPTS` (= 2× the success target) — a real hover attempt
+> increments the counter whether or not it succeeds, so the phase is bounded to a handful of hovers
+> (~seconds) even when nothing hovers cleanly, and can no longer starve the cta/form/search stages that
+> follow. The inventory paths were already candidate-limited; the DOM paths were the unbounded ones.
+> Regression test `backend/tests/test_hover_probe_attempt_cap.py` (5 cases, incl. a 166-element all-fail
+> page asserting ≤ the attempt budget). Baseline held **68 failed / 1627 passed**. (Deeper polish still
+> available for a human: skip overlay-intercepted elements without waiting the full 5 s, and/or run hover
+> *after* the goal stages — but the attempt cap already removes the hang.)
 
 ### 4.6 Wave-2 coverage (commerce / search / form / cta) — Luma root + lenovo + adobe.com
 
