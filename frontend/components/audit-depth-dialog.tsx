@@ -68,6 +68,10 @@ interface AuditDepthDialogProps {
   readonly initialManualUrls?: string[]
   /** Pre-select depth on open (e.g. `manual_entry` for URL-list re-audits). */
   readonly initialDepth?: string
+  /** Fired when saving tools fails due to an existing domain+tool project. */
+  readonly onDuplicateToolConflict?: () => void
+  /** Fired when tools are persisted successfully (clears duplicate rollback). */
+  readonly onToolPersistSuccess?: () => void
 }
 
 type AuditWizardStep = 1 | 2 | 3 | 4 | 5
@@ -121,6 +125,8 @@ export function AuditDepthDialog({
   maxManualUrls = 100,
   initialManualUrls,
   initialDepth,
+  onDuplicateToolConflict,
+  onToolPersistSuccess,
 }: AuditDepthDialogProps) {
   const [step, setStep] = useState<AuditWizardStep>(startStep)
   const [selectedDepth, setSelectedDepth] = useState("single")
@@ -254,9 +260,13 @@ export function AuditDepthDialog({
     if (!projectId || selectedToolIds.length === 0) return true
     try {
       await persistProjectSelectedToolsFromWizardIds(projectId, selectedToolIds)
+      onToolPersistSuccess?.()
       return true
     } catch (error) {
-      if (handleConflict(error)) return false
+      if (handleConflict(error)) {
+        onDuplicateToolConflict?.()
+        return false
+      }
       console.warn("Failed to persist selected analytics tools:", error)
       return false
     }

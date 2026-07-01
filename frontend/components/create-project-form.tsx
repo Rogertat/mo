@@ -24,6 +24,7 @@ import {
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool"
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
+import { useDiagnoseProjectRollback } from "@/hooks/use-diagnose-project-rollback"
 
 // Form validation schema based on backend requirements
 // const formSchema = z.object({
@@ -105,7 +106,34 @@ interface SelectOption {
 export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProjectFormProps) {
   const navigate = useNavigate()
   const { toast } = useToast()
-  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
+  const {
+    beginFlow: beginDiagnoseFlow,
+    clearFlow: clearDiagnoseFlow,
+    markDuplicateBlocked: markDiagnoseDuplicateBlocked,
+    clearDuplicateBlocked: clearDiagnoseDuplicateBlocked,
+    setDepthDialogOpen,
+    handleDuplicateAcknowledge,
+    handleDepthDialogClose,
+  } = useDiagnoseProjectRollback({
+    onRolledBack: () => {
+      setCreatedProject(null)
+      setScanResults(null)
+      setCurrentStep(1)
+      onProjectCreated?.()
+    },
+  })
+  const { handleConflict: baseHandleConflict, dialog: duplicateProjectDialog } =
+    useDuplicateProjectToolDialog({
+      onAcknowledge: handleDuplicateAcknowledge,
+    })
+  const handleDiagnoseConflict = useCallback(
+    (error: unknown) => {
+      const handled = baseHandleConflict(error)
+      if (handled) markDiagnoseDuplicateBlocked()
+      return handled
+    },
+    [baseHandleConflict, markDiagnoseDuplicateBlocked]
+  )
   const [currentStep, setCurrentStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
   const [createdProject, setCreatedProject] = useState<{
@@ -121,6 +149,10 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const [analyticsTools, setAnalyticsTools] = useState<SelectOption[]>([])
   const [isAdminUser, setIsAdminUser] = useState(false)
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false)
+
+  useEffect(() => {
+    setDepthDialogOpen(showAuditDepthDialog)
+  }, [showAuditDepthDialog, setDepthDialogOpen])
 
   useEffect(() => {
     try {
@@ -188,6 +220,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         name: project.name ?? project.project_name ?? values.projectName,
         url: project.project_domain_url || values.prodUrl,
       })
+      beginDiagnoseFlow(project.id)
       toast({
         title: "Success!",
         description: "Project created successfully.",
@@ -222,16 +255,17 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       if (!createdProject?.id) return
       try {
         await persistProjectSelectedTool(createdProject.id, tool)
+        clearDiagnoseDuplicateBlocked()
         setCreatedProject((prev) => (prev ? { ...prev, analyticsTool: tool } : prev))
         onProjectCreated?.()
       } catch (error) {
-        if (handleConflict(error)) {
+        if (handleDiagnoseConflict(error)) {
           throw error
         }
         throw error
       }
     },
-    [createdProject?.id, onProjectCreated, handleConflict]
+    [createdProject?.id, onProjectCreated, handleDiagnoseConflict, clearDiagnoseDuplicateBlocked]
   )
 
   const handleRunAudit = () => {
@@ -294,10 +328,11 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       if (analyticsTool) {
         try {
           await persistProjectSelectedTool(createdProject.id, analyticsTool)
+          clearDiagnoseDuplicateBlocked()
           setCreatedProject((prev) => (prev ? { ...prev, analyticsTool } : prev))
           onProjectCreated?.()
         } catch (toolError) {
-          if (handleConflict(toolError)) {
+          if (handleDiagnoseConflict(toolError)) {
             setIsLoading(false)
             return
           }
@@ -356,6 +391,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       }
 
       setShowAuditDepthDialog(false)
+      clearDiagnoseFlow()
 
       // Small delay to show toast, then close modal and redirect
       setTimeout(() => {
@@ -569,7 +605,10 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       {createdProject && (
         <AuditDepthDialog
           open={showAuditDepthDialog}
-          onClose={() => setShowAuditDepthDialog(false)}
+          onClose={() => {
+            setShowAuditDepthDialog(false)
+            handleDepthDialogClose()
+          }}
           onConfirm={handleAuditDepthConfirm}
           projectName={createdProject.name}
           projectId={createdProject.id}
@@ -584,6 +623,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           baseUrl={createdProject.url}
           allowAnyDomain={isAdminUser}
           maxManualUrls={100}
+          onDuplicateToolConflict={markDiagnoseDuplicateBlocked}
+          onToolPersistSuccess={clearDiagnoseDuplicateBlocked}
         />
       )}
       {duplicateProjectDialog}

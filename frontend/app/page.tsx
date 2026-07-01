@@ -53,6 +53,7 @@ import {
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool";
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog";
+import { useDiagnoseProjectRollback } from "@/hooks/use-diagnose-project-rollback";
 import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
 import {
@@ -393,7 +394,37 @@ export default function Dashboard() {
 
   const { enableTips } = useTips();
   const { toast } = useToast();
-  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog();
+  const {
+    beginFlow: beginDiagnoseFlow,
+    clearFlow: clearDiagnoseFlow,
+    markDuplicateBlocked: markDiagnoseDuplicateBlocked,
+    clearDuplicateBlocked: clearDiagnoseDuplicateBlocked,
+    setDepthDialogOpen,
+    handleDuplicateAcknowledge,
+    handleDepthDialogClose,
+  } = useDiagnoseProjectRollback({
+    onRolledBack: (projectId) => {
+      setCreatedProject(null);
+      setScanResults(null);
+      setProjects((prev) => prev.filter((p) => p.id !== projectId));
+    },
+  });
+  const { handleConflict: baseHandleConflict, dialog: duplicateProjectDialog } =
+    useDuplicateProjectToolDialog({
+      onAcknowledge: handleDuplicateAcknowledge,
+    });
+  const handleDiagnoseConflict = useCallback(
+    (error: unknown) => {
+      const handled = baseHandleConflict(error);
+      if (handled) markDiagnoseDuplicateBlocked();
+      return handled;
+    },
+    [baseHandleConflict, markDiagnoseDuplicateBlocked]
+  );
+
+  useEffect(() => {
+    setDepthDialogOpen(showAuditDepthDialog);
+  }, [showAuditDepthDialog, setDepthDialogOpen]);
 
   // Fetch industries on mount
   useEffect(() => {
@@ -540,6 +571,7 @@ export default function Dashboard() {
         analyticsTool: project.project_analytics_tool,
         detectedTools: project.project_detected_tools,
       });
+      beginDiagnoseFlow(project.id);
 
       // Refresh list in background — do not block diagnose on slow remote DB
       void refreshProjectsList().catch(() => {});
@@ -702,7 +734,7 @@ export default function Dashboard() {
                   )
                 );
               } catch (toolUpdateError) {
-                if (handleConflict(toolUpdateError)) {
+                if (handleDiagnoseConflict(toolUpdateError)) {
                   setIsCreatingProject(false);
                   return;
                 }
@@ -910,6 +942,7 @@ export default function Dashboard() {
       if (!projectId || !trimmed) return;
       try {
         await persistProjectSelectedTool(projectId, trimmed);
+        clearDiagnoseDuplicateBlocked();
         setCreatedProject((prev) =>
           prev?.id === projectId ? { ...prev, analyticsTool: trimmed } : prev
         );
@@ -917,7 +950,7 @@ export default function Dashboard() {
           prev.map((p) => (p.id === projectId ? { ...p, analyticsTool: trimmed } : p))
         );
       } catch (error) {
-        if (handleConflict(error)) {
+        if (handleDiagnoseConflict(error)) {
           throw error;
         }
         console.error("Failed to persist selected analytics tool:", error);
@@ -932,7 +965,7 @@ export default function Dashboard() {
         throw error;
       }
     },
-    [toast, handleConflict]
+    [toast, handleDiagnoseConflict, clearDiagnoseDuplicateBlocked]
   );
 
   /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */
@@ -1020,6 +1053,7 @@ export default function Dashboard() {
           const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}${scopeParam}`;
           navigate(auditPageUrl);
         }, 500);
+        clearDiagnoseFlow();
         return true;
       } catch (error: unknown) {
         console.error("Failed to start audit:", error);
@@ -1032,7 +1066,7 @@ export default function Dashboard() {
         return false;
       }
     },
-    [createdProject, navigate, toast],
+    [createdProject, navigate, toast, clearDiagnoseFlow],
   );
 
   const handleUrlListAuditConfirm = async (
@@ -1679,7 +1713,10 @@ export default function Dashboard() {
       {/* Audit Depth Dialog */}
       <AuditDepthDialog
         open={showAuditDepthDialog}
-        onClose={() => setShowAuditDepthDialog(false)}
+        onClose={() => {
+          setShowAuditDepthDialog(false);
+          handleDepthDialogClose();
+        }}
         onConfirm={handleAuditDepthConfirm}
         projectName={createdProject?.name}
         projectId={createdProject?.id}
@@ -1693,6 +1730,8 @@ export default function Dashboard() {
         baseUrl={createdProject?.url || domainUrl}
         allowAnyDomain={canAuditAnySiteUser}
         maxManualUrls={100}
+        onDuplicateToolConflict={markDiagnoseDuplicateBlocked}
+        onToolPersistSuccess={clearDiagnoseDuplicateBlocked}
       />
 
       <UrlListAuditDialog
