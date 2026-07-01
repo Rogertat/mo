@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlmodel import Session
 
@@ -86,9 +86,10 @@ class AuditInteractionFiltersPayload(BaseModel):
 
 
 @router.get("/interaction-filters", response_model=Dict[str, Any])
-def read_audit_interaction_filters(db: Session = Depends(get_db)) -> Dict[str, Any]:
+def read_audit_interaction_filters(response: Response) -> Dict[str, Any]:
+    response.headers["Cache-Control"] = "private, max-age=300"
     try:
-        filters = refresh_audit_interaction_filters(db)
+        filters = get_audit_interaction_filters()
         return filters.to_api_dict()
     except AuditInteractionFilterConfigError as exc:
         raise HTTPException(status_code=500, detail=str(exc)) from exc
@@ -111,8 +112,9 @@ def _filter_key_response(row, heal_issue_types: Optional[List[str]] = None) -> D
 
 
 @router.get("/interaction-filters/keys", response_model=List[Dict[str, Any]])
-def read_active_filter_keys(db: Session = Depends(get_db)) -> List[Dict[str, Any]]:
-    filters = refresh_audit_interaction_filters(db)
+def read_active_filter_keys(response: Response) -> List[Dict[str, Any]]:
+    response.headers["Cache-Control"] = "private, max-age=300"
+    filters = get_audit_interaction_filters()
     return [
         _filter_key_response(item)
         for item in filters.filter_keys
@@ -125,7 +127,7 @@ def read_filter_key(key: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
     row = get_filter_key_row(db, key)
     if not row:
         raise HTTPException(status_code=404, detail=f"Filter key '{key}' not found")
-    filters = get_audit_interaction_filters(db)
+    filters = get_audit_interaction_filters()
     return _filter_key_response(
         row,
         heal_issue_types=filters.filter_key_to_issue_types.get(row.key, []),
@@ -224,5 +226,5 @@ def remove_filter_mapping(mapping_id: int, db: Session = Depends(get_db)) -> Dic
 @router.post("/interaction-filters/bootstrap")
 def bootstrap_filters(db: Session = Depends(get_db)) -> Dict[str, Any]:
     inserted = bootstrap_audit_interaction_filters()
-    filters = refresh_audit_interaction_filters(db)
+    filters = get_audit_interaction_filters()
     return {"inserted": inserted, "active_keys": filters.active_keys()}
