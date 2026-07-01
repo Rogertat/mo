@@ -117,7 +117,7 @@ async def evaluate_probe_interaction(
         )
         if audit_logger:
             audit_logger.info(
-                f"{scenario_title} prescriptive probe: {label} — "
+                f"{scenario_title} prescriptive probe: {label} - "
                 f"status={scenario['status']} gap={scenario.get('gap_code')}"
             )
         return scenario
@@ -135,7 +135,9 @@ async def evaluate_probe_interaction(
         tracking_count=tracking_count,
     )
     if audit_logger:
-        audit_logger.info(f"{scenario_title} probe: {label} — tracking calls={tracking_count}")
+        audit_logger.info(
+            f"{scenario_title} probe: {label} - tracking calls={tracking_count}"
+        )
     return scenario
 
 

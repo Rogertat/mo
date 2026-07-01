@@ -6,6 +6,7 @@ import { API_CONFIG } from "@/lib/api-config"
 import { extractGoalMetricsFromProject } from "@/lib/define-goals-contract"
 import { formatTechnicalFixWithDeploymentGuidance } from "@/lib/audit-interaction-utils"
 import type { HealScenarioRow } from "@/lib/audit-heal-scenario-registry"
+import { getLaunchInfrastructureScenarioIds } from "@/lib/heal-interaction-config"
 import type { GoalMetricSpec } from "@/lib/audit-interaction-utils"
 
 export type TrackingContract = {
@@ -261,6 +262,54 @@ export async function generateBlueprintGoalsFromContracts(
     goals,
     metricCount: Number(payload.metric_count ?? metrics.length),
   }
+}
+
+/** Build pageload Define Goals from the tracking blueprint for Launch infrastructure heals. */
+export async function generateInfrastructureBlueprintGoalsForHeal(
+  scenarioIds: string[],
+  platform: "adobe_launch" | "gtm" = "adobe_launch"
+): Promise<{
+  metrics: GoalMetricSpec[]
+  goals: unknown[]
+  metricCount: number
+}> {
+  const infrastructure = getLaunchInfrastructureScenarioIds()
+  const hasInfrastructure = scenarioIds.some((scenarioId) =>
+    infrastructure.has(String(scenarioId || "").trim().toLowerCase())
+  )
+  if (!hasInfrastructure) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  const previewResponse = await fetch(
+    `${API_CONFIG.BASE_URL}/api/tracking/contracts/preview`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        interaction_filter_key: "page_load",
+        platform: platform === "gtm" ? "gtm" : "adobe_launch",
+        element: {},
+      }),
+    }
+  )
+
+  if (!previewResponse.ok) {
+    const detail = await previewResponse.text().catch(() => "")
+    throw new Error(
+      detail || `Infrastructure blueprint preview failed (${previewResponse.status})`
+    )
+  }
+
+  const previewPayload = (await previewResponse.json()) as {
+    contract?: TrackingContract
+  }
+  const contract = previewPayload.contract
+  if (!contract?.datalayer_event_name) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  return generateBlueprintGoalsFromContracts([contract])
 }
 
 export function healRowsHavePrescriptiveContracts(rows: HealRowWithContract[]): boolean {

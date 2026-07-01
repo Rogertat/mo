@@ -314,6 +314,20 @@ def collect_allowed_metric_keys(
     return allowed
 
 
+def collect_pageload_metric_selection_keys(goals: List[Any]) -> Set[str]:
+    """Return selection keys for pageload metrics that can drive infrastructure heals."""
+    keys: Set[str] = set()
+    for spec in list_metric_specs_from_goals(goals):
+        if not spec.get("has_pageload_trigger"):
+            continue
+        if not str(spec.get("event_name") or "").strip():
+            continue
+        key = str(spec.get("selection_key") or "")
+        if key:
+            keys.add(key)
+    return keys
+
+
 def collect_allowed_metric_ids(
     goals: List[Any],
     heal_rows: List[Dict[str, Any]],

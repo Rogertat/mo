@@ -153,12 +153,14 @@ class AuditLogger:
         # Clear existing handlers
         self.logger.handlers.clear()
         
-        # File handler
-        file_handler = logging.FileHandler(log_file)
+        # File handler (UTF-8 preserves page labels with symbols/emoji)
+        file_handler = logging.FileHandler(log_file, encoding="utf-8")
         file_handler.setLevel(logging.INFO)
         
-        # Console handler
-        console_handler = logging.StreamHandler()
+        # Console handler (safe on Windows cp1252 terminals)
+        from logging_config import SafeUnicodeStreamHandler
+
+        console_handler = SafeUnicodeStreamHandler()
         console_handler.setLevel(logging.INFO)
         
         # Formatter

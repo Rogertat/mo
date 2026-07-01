@@ -36,6 +36,7 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
     Search: ["searches", "search"],
     Scroll: ["scroll"],
     Video: ["video"],
+    Hover: ["interaction"],
     "Page Load": ["page"],
   },
   scenario_issue_types: {
@@ -63,6 +64,10 @@ export const DEFAULT_HEAL_INTERACTION_MAPPINGS_API: HealInteractionMappingsApiPa
     gtm_hover_tracking: ["Hover"],
     aep_hover_tracking: ["Hover"],
     hover_interaction_tracking: ["Hover"],
+    hover_animation_tracking: ["Hover"],
+    hover_dropdown_tracking: ["Hover"],
+    hover_tooltip_tracking: ["Hover"],
+    hover_zoom_tracking: ["Hover"],
     page404_error_tagging: ["Error page"],
     gtm_tag_presence: ["Tag presence"],
     gtm_library_validation: ["Library validation"],

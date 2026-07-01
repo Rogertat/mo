@@ -61,7 +61,7 @@ def _configure_heal_validation_logging() -> None:
     heal_logger.propagate = False
     if heal_logger.handlers:
         return
-    handler = logging.StreamHandler()
+    handler = SafeUnicodeStreamHandler()
     handler.setLevel(logging.INFO)
     handler.setFormatter(
         logging.Formatter(
@@ -82,7 +82,7 @@ def _configure_api_access_logging() -> None:
     api_logger.propagate = False
     if api_logger.handlers:
         return
-    handler = logging.StreamHandler()
+    handler = SafeUnicodeStreamHandler()
     handler.setLevel(logging.INFO)
     handler.setFormatter(
         logging.Formatter(
@@ -91,6 +91,26 @@ def _configure_api_access_logging() -> None:
         )
     )
     api_logger.addHandler(handler)
+
+class SafeUnicodeStreamHandler(logging.StreamHandler):
+    """Stream handler that avoids UnicodeEncodeError on narrow Windows consoles (cp1252)."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            msg = self.format(record)
+            stream = self.stream
+            if stream is None:
+                return
+            try:
+                stream.write(msg + self.terminator)
+            except UnicodeEncodeError:
+                encoding = getattr(stream, "encoding", None) or "utf-8"
+                safe = msg.encode(encoding, errors="replace").decode(encoding, errors="replace")
+                stream.write(safe + self.terminator)
+            self.flush()
+        except Exception:
+            self.handleError(record)
+
 
 class ColoredFormatter(logging.Formatter):
     """Colored formatter for console output"""
@@ -183,7 +203,7 @@ def _configure_root_logging(
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 
-    console_handler = logging.StreamHandler()
+    console_handler = SafeUnicodeStreamHandler()
     console_handler.setLevel(logging.INFO)
     console_handler.setFormatter(
         ColoredFormatter(
