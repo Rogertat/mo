@@ -64,6 +64,10 @@ interface AuditDepthDialogProps {
   readonly baseUrl?: string
   readonly allowAnyDomain?: boolean
   readonly maxManualUrls?: number
+  /** Pre-seed manual URL entry (e.g. re-audit from a prior URL list). */
+  readonly initialManualUrls?: string[]
+  /** Pre-select depth on open (e.g. `manual_entry` for URL-list re-audits). */
+  readonly initialDepth?: string
 }
 
 type AuditWizardStep = 1 | 2 | 3 | 4 | 5
@@ -115,6 +119,8 @@ export function AuditDepthDialog({
   baseUrl = "",
   allowAnyDomain = false,
   maxManualUrls = 100,
+  initialManualUrls,
+  initialDepth,
 }: AuditDepthDialogProps) {
   const [step, setStep] = useState<AuditWizardStep>(startStep)
   const [selectedDepth, setSelectedDepth] = useState("single")
@@ -173,7 +179,15 @@ export function AuditDepthDialog({
     }
     setStep(startStep)
     setInteractionScope(initialInteractionScope?.length ? [...initialInteractionScope] : [])
-    setManualUrls([""])
+    const seededUrls = (initialManualUrls ?? [])
+      .map((u) => String(u || "").trim())
+      .filter(Boolean)
+      .slice(0, maxManualUrls)
+    setManualUrls(seededUrls.length > 0 ? seededUrls : [""])
+    setSelectedDepth(
+      initialDepth ||
+        (seededUrls.length > 0 ? "manual_entry" : "single")
+    )
     setManualUrlError("")
     setDiscoveryMode("off")
     const fallbackType =
@@ -190,6 +204,9 @@ export function AuditDepthDialog({
     startStep,
     initialInteractionScope,
     detectedToolIds,
+    initialManualUrls,
+    initialDepth,
+    maxManualUrls,
   ])
 
   useEffect(() => {

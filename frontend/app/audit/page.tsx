@@ -6,8 +6,6 @@ import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
 import { AuditResults } from "@/components/audit-results-real"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
-import { UrlListAuditDialog } from "@/components/url-list-audit-dialog"
-import { LauncherChoiceDialog } from "@/components/launcher-choice-dialog"
 import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
 import { auditWebSocket } from "@/services/audit-websocket"
 import { AuditApiService, type AuditType } from "@/lib/audit-api"
@@ -78,13 +76,10 @@ export default function AuditPage() {
   const [selectedProject, setSelectedProject] = useState<any>(null)
   const [showProjectDialog, setShowProjectDialog] = useState(false)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
-  const [showUrlListDialog, setShowUrlListDialog] = useState(false)
-  const [urlListFromWizard, setUrlListFromWizard] = useState(false)
-  const [pendingWizardInfra, setPendingWizardInfra] = useState(true)
-  const [reAuditUrls, setReAuditUrls] = useState<string[]>([])
+  const [wizardInitialManualUrls, setWizardInitialManualUrls] = useState<string[]>([])
+  const [wizardInitialDepth, setWizardInitialDepth] = useState<string | undefined>(undefined)
   const [reAuditType, setReAuditType] = useState<AuditType>("adobe_launch")
   const [reAuditAllowedTypes, setReAuditAllowedTypes] = useState<AuditType[]>(["adobe_launch"])
-  const [urlListDialogContext, setUrlListDialogContext] = useState<"reaudit" | "initial">("reaudit")
   const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>(() => {
     const fromUrl = searchParams.get("interactionScope")
     if (fromUrl) {
@@ -92,10 +87,6 @@ export default function AuditPage() {
     }
     return readActiveAuditSession()?.interactionScope || []
   })
-  const [showLauncherDialog, setShowLauncherDialog] = useState(false)
-  const [launcherDetection, setLauncherDetection] = useState<{ adobe: boolean; gtm: boolean; error?: string } | null>(null)
-  const [detectingLauncher, setDetectingLauncher] = useState(false)
-  const [pendingDepth, setPendingDepth] = useState<string | null>(null)
   const [chosenAuditType, setChosenAuditType] = useState<AuditType>("adobe_launch")
   const [auditDepth, setAuditDepth] = useState<string>(initialDepth || "10") // Use depth from URL if available
   const [currentAuditId, setCurrentAuditId] = useState<number | null>(
@@ -476,13 +467,15 @@ export default function AuditPage() {
     if (projectName && Array.isArray(projects) && projects.length > 0) {
       const project = projects.find(p => p.title === projectName || p.project_name === projectName)
       if (project) {
+        setWizardInitialManualUrls([])
+        setWizardInitialDepth(undefined)
         // If a URL is provided (for Dev/Test URLs), use it instead of production URL
         if (url) {
           setSelectedProject({ ...project, project_domain_url: url })
         } else {
           setSelectedProject(project)
         }
-        // If previous audit for this project was URL-list based, show URL list dialog for re-audit.
+        // Resolve prior audit context (platform + optional URL list for wizard pre-fill).
         let syncedAuditTypesFromPriorSession = false
         try {
           const projectAudits = await AuditApiService.getProjectAudits(project.id, { limit: 30, offset: 0 })
@@ -507,18 +500,15 @@ export default function AuditPage() {
               preferredAuditType: options?.preferredAuditType || sessionPreferredType,
               priorAuditTypes,
             })
-            if (requestedUrls.length > 0) {
-              setReAuditType(alignedReAuditType)
-              setReAuditAllowedTypes(resolvedAllowedTypes)
-              setReAuditUrls(requestedUrls.slice(0, 25))
-              setUrlListDialogContext("reaudit")
-              setShowUrlListDialog(true)
-              syncedAuditTypesFromPriorSession = true
-              return
-            }
             setReAuditType(alignedReAuditType)
             setReAuditAllowedTypes(resolvedAllowedTypes)
+            if (requestedUrls.length > 0) {
+              setWizardInitialManualUrls(requestedUrls.slice(0, 100))
+              setWizardInitialDepth("manual_entry")
+            }
             syncedAuditTypesFromPriorSession = true
+            setShowDepthDialog(true)
+            return
           } else if (priorAuditTypes.length > 0) {
             const { alignedReAuditType, resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
               id: project.id,
@@ -564,6 +554,8 @@ export default function AuditPage() {
   const handleProjectSelected = (project: any) => {
     setSelectedProject(project)
     setShowProjectDialog(false)
+    setWizardInitialManualUrls([])
+    setWizardInitialDepth(undefined)
     const { alignedReAuditType, resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
       id: project.id,
       project_analytics_tool: project?.project_analytics_tool,
@@ -574,10 +566,10 @@ export default function AuditPage() {
     setShowDepthDialog(true)
   }
 
-  const getAuditTypeLabel = (auditType: AuditType): string => {
-    if (auditType === "gtm") return "Google Tag Manager (GTM)"
-    if (auditType === "aep_websdk") return "AEP Web SDK"
-    return "Adobe Launch"
+  const handleDepthDialogClose = () => {
+    setShowDepthDialog(false)
+    setWizardInitialManualUrls([])
+    setWizardInitialDepth(undefined)
   }
 
   const doRunAudit = async (
@@ -718,6 +710,8 @@ export default function AuditPage() {
     if (!selectedProject) return
     setAuditDepth(payload.depth)
     setShowDepthDialog(false)
+    setWizardInitialManualUrls([])
+    setWizardInitialDepth(undefined)
     setDiagnosisInteractionScope(payload.interactionScope)
 
     const auditType = payload.auditType as AuditType
@@ -762,13 +756,6 @@ export default function AuditPage() {
       payload.showInfrastructureIssues,
       payload.discoveryMode || "off"
     )
-  }
-
-  const handleLauncherConfirm = (auditType: AuditType) => {
-    setReAuditType(auditType)
-    setChosenAuditType(auditType)
-    setShowLauncherDialog(false)
-    setShowDepthDialog(true)
   }
 
   const handleBackToDashboard = () => {
@@ -960,7 +947,7 @@ export default function AuditPage() {
 
       <AuditDepthDialog
         open={showDepthDialog}
-        onClose={() => setShowDepthDialog(false)}
+        onClose={handleDepthDialogClose}
         onConfirm={handleDepthConfirm}
         projectName={selectedProject?.title || selectedProject?.project_name}
         projectId={selectedProject?.id}
@@ -970,66 +957,12 @@ export default function AuditPage() {
         projectAnalyticsTool={selectedProject?.project_analytics_tool}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
+        skipReviewStep
         baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || ""}
         allowAnyDomain={canAuditAnySiteUser}
         maxManualUrls={100}
-      />
-
-      <UrlListAuditDialog
-        open={showUrlListDialog}
-        onClose={() => {
-          setShowUrlListDialog(false)
-          setUrlListFromWizard(false)
-          setReAuditUrls([])
-          setUrlListDialogContext("reaudit")
-        }}
-        onConfirm={(urls, selectedType, selectedDepth, interactionScope) => {
-          const fromWizard = urlListFromWizard
-          const wizardInfra = pendingWizardInfra
-          setShowUrlListDialog(false)
-          setUrlListFromWizard(false)
-          setUrlListDialogContext("reaudit")
-          if (interactionScope?.length) {
-            setDiagnosisInteractionScope(interactionScope)
-          }
-          doRunUrlListAudit(
-            urls,
-            selectedType || reAuditType,
-            selectedDepth || "single",
-            interactionScope,
-            fromWizard ? wizardInfra : true
-          )
-        }}
-        baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || "https://example.com"}
-        maxUrls={100}
-        initialUrls={reAuditUrls}
-        readOnlyList={reAuditUrls.length > 0}
-        auditTypeLabel={
-          urlListFromWizard || reAuditUrls.length > 0 ? getAuditTypeLabel(reAuditType) : undefined
-        }
-        allowAuditTypeSelection={!urlListFromWizard && reAuditUrls.length > 0}
-        defaultAuditType={reAuditType}
-        allowedAuditTypes={reAuditAllowedTypes}
-        listContext={urlListDialogContext}
-        manualEntryOnly={urlListFromWizard}
-        allowAnyDomain={canAuditAnySiteUser}
-        projectId={selectedProject?.id}
-        interactionScope={diagnosisInteractionScope}
-        onInteractionScopeChange={setDiagnosisInteractionScope}
-        hideInteractionPicker={urlListFromWizard}
-        dialogTitle={urlListFromWizard ? "Manual URL entry" : "URL List Audit"}
-      />
-
-      <LauncherChoiceDialog
-        open={showLauncherDialog}
-        onClose={() => {
-          setShowLauncherDialog(false)
-          setPendingDepth(null)
-          setLauncherDetection(null)
-        }}
-        detected={launcherDetection}
-        detecting={detectingLauncher}
-        onConfirm={handleLauncherConfirm}
+        initialManualUrls={wizardInitialManualUrls}
+        initialDepth={wizardInitialDepth}
       />
 
       <ProjectSelectionDialog

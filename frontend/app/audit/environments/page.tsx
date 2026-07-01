@@ -22,7 +22,10 @@ import {
   persistProjectSelectedTool,
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool"
-import { CustomUrlAuditDialog } from "@/components/custom-url-audit-dialog"
+import { resolveReAuditDialogTypesFromProject } from "@/lib/audit-reaudit-dialog-types"
+import { canAuditAnySite, canDownloadAuditReport, getStoredUserRole } from "@/lib/user-roles"
+import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
+import type { AuditType } from "@/lib/audit-api"
 import { EditProjectUrlsDialog } from "@/components/edit-project-urls-dialog"
 import {
   transformAuditData,
@@ -34,7 +37,6 @@ import {
   resolveScenarioSourceUrl,
   computeAuditExportMetrics,
 } from "@/lib/audit-export-utils"
-import { canDownloadAuditReport, getStoredUserRole } from "@/lib/user-roles"
 
 interface EnvironmentRow {
   id: string
@@ -68,10 +70,16 @@ export default function EnvironmentDetailsPage() {
   const [environmentRows, setEnvironmentRows] = useState<EnvironmentRow[]>([])
   const [selectedEnvironment, setSelectedEnvironment] = useState<EnvironmentRow | null>(null)
   const [showDepthDialog, setShowDepthDialog] = useState(false)
-  const [showCustomUrlDialog, setShowCustomUrlDialog] = useState(false)
   const [showEditUrlsDialog, setShowEditUrlsDialog] = useState(false)
+  const [reAuditType, setReAuditType] = useState<AuditType>("adobe_launch")
+  const [reAuditAllowedTypes, setReAuditAllowedTypes] = useState<AuditType[]>(["adobe_launch"])
+  const [diagnosisInteractionScope, setDiagnosisInteractionScope] = useState<string[]>([])
+  const [wizardInitialManualUrls, setWizardInitialManualUrls] = useState<string[]>([])
+  const [wizardInitialDepth, setWizardInitialDepth] = useState<string | undefined>(undefined)
   const [healthSort, setHealthSort] = useState<"none" | "asc" | "desc">("none")
   const canDownloadReport = canDownloadAuditReport(getStoredUserRole())
+  const canAuditAnySiteUser = canAuditAnySite(getStoredUserRole())
+  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
   useEffect(() => {
     if (projectIdParam) {
@@ -257,20 +265,51 @@ export default function EnvironmentDetailsPage() {
 
   const handleStartAudit = (environment: EnvironmentRow) => {
     setSelectedEnvironment(environment)
-    
-    if (environment.id === 'prod') {
-      // Show audit depth dialog for Production
-      setShowDepthDialog(true)
-    } else {
-      // Show custom URL dialog for Dev and QA
-      setShowCustomUrlDialog(true)
+    setWizardInitialManualUrls([])
+    setWizardInitialDepth(environment.url ? undefined : "manual_entry")
+
+    if (project) {
+      const { alignedReAuditType, resolvedAllowedTypes } = resolveReAuditDialogTypesFromProject({
+        id: project.id,
+        project_analytics_tool: project.project_analytics_tool,
+        project_detected_tools: project.project_detected_tools,
+      })
+      setReAuditType(alignedReAuditType)
+      setReAuditAllowedTypes(resolvedAllowedTypes)
     }
+
+    setShowDepthDialog(true)
+  }
+
+  const handleDepthDialogClose = () => {
+    setShowDepthDialog(false)
+    setSelectedEnvironment(null)
+    setWizardInitialManualUrls([])
+    setWizardInitialDepth(undefined)
   }
 
   const handleDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
-    if (!selectedEnvironment?.url) return
+    if (!selectedEnvironment) return
+
+    const auditType = payload.auditType as AuditType
+    const cleanAuditType =
+      auditType === "aep_websdk" ? "aep_websdk" : auditType === "gtm" ? "gtm" : "launch"
+    const cleanDepth =
+      payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
+    const auditUrls = payload.urls?.length ? payload.urls : undefined
+    const primaryUrl =
+      selectedEnvironment.url ||
+      auditUrls?.[0] ||
+      project?.project_domain_url
+
+    if (!primaryUrl) {
+      alert("Please provide at least one URL to audit.")
+      return
+    }
 
     setShowDepthDialog(false)
+    setWizardInitialManualUrls([])
+    setWizardInitialDepth(undefined)
 
     const analyticsTool = resolveProjectAnalyticsToolFromSelection({
       selectedToolIds: payload.selectedToolIds,
@@ -280,23 +319,19 @@ export default function EnvironmentDetailsPage() {
       try {
         await persistProjectSelectedTool(selectedEnvironment.projectId, analyticsTool)
       } catch (error) {
+        if (handleConflict(error)) {
+          setShowDepthDialog(true)
+          return
+        }
         console.warn("Failed to persist selected analytics tool:", error)
       }
     }
 
     try {
-      const cleanDepth =
-        payload.depth === "manual_entry" ? "single" : String(payload.depth).trim()
-      const cleanAuditType =
-        payload.auditType === "aep_websdk"
-          ? "aep_websdk"
-          : payload.auditType === "gtm"
-            ? "gtm"
-            : "launch"
       const result = await AuditApiService.runAnalyticsPresenceAudit({
         project_id: selectedEnvironment.projectId,
-        url: selectedEnvironment.url,
-        ...(payload.urls && payload.urls.length > 0 ? { urls: payload.urls } : {}),
+        url: primaryUrl,
+        ...(auditUrls && auditUrls.length > 0 ? { urls: auditUrls } : {}),
         enable_proxy_rotation: true,
         max_concurrent: 3,
         audit_depth: cleanDepth,
@@ -315,68 +350,38 @@ export default function EnvironmentDetailsPage() {
           auditId: result.audit_id ?? null,
           projectId: selectedEnvironment.projectId,
           auditDepth: cleanDepth,
-          auditType: "launch",
+          auditType: String(auditType),
           interactionScope: payload.interactionScope,
           showInfrastructureIssues: payload.showInfrastructureIssues,
         })
       }
 
-      // Redirect in same tab to audit loading view (avoids popup blockers)
-      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`
+      const scopeParam =
+        payload.interactionScope.length > 0
+          ? `&interactionScope=${encodeURIComponent(payload.interactionScope.join(","))}`
+          : ""
+      const auditUrl =
+        `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}` +
+        `&auditId=${result.audit_id ?? ""}` +
+        `&auditSessionId=${result.audit_session_id ?? ""}` +
+        `&auditDepth=${encodeURIComponent(cleanDepth)}` +
+        `&auditType=${encodeURIComponent(cleanAuditType)}${scopeParam}`
       navigate(auditUrl)
 
-      // Reload will happen when/if user returns to this page
       setTimeout(() => {
         loadEnvironmentsData()
       }, 2000)
     } catch (error) {
       console.error("Error starting audit:", error)
       alert(`Failed to start audit for ${selectedEnvironment.name}`)
+    } finally {
+      setSelectedEnvironment(null)
     }
   }
 
-  const handleCustomUrlConfirm = async (urls: string[]) => {
-    if (!selectedEnvironment || urls.length === 0) return
-    
-    setShowCustomUrlDialog(false)
-
-    try {
-      // Run a single audit session across all provided URLs (backend supports urls[])
-      const firstUrl = urls[0]
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
-        project_id: selectedEnvironment.projectId,
-        url: firstUrl,
-        urls,
-        enable_proxy_rotation: true,
-        max_concurrent: 3,
-        audit_depth: 'single',
-        audit_type: "launch",
-      })
-
-      if (result.audit_session_id) {
-        saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
-          projectId: selectedEnvironment.projectId,
-          auditDepth: "single",
-          auditType: "launch",
-        })
-      }
-
-      // Redirect in same tab to audit loading view (custom URLs always use 'single' depth)
-      const auditUrl = `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent('single')}&auditType=${encodeURIComponent("launch")}`
-      navigate(auditUrl)
-
-      // The backend will audit all provided URLs under the same session.
-
-      // Reload data after starting audit
-      setTimeout(() => {
-        loadEnvironmentsData()
-      }, 2000)
-    } catch (error) {
-      console.error("Error starting audit:", error)
-      alert(`Failed to start audit for ${selectedEnvironment.name}`)
-    }
+  const resolveWizardBaseUrl = (): string => {
+    if (selectedEnvironment?.url) return selectedEnvironment.url
+    return project?.project_domain_url || ""
   }
 
   const handleDownloadReport = async (environment: EnvironmentRow, format: 'csv' | 'xlsx' | 'pdf' = 'csv') => {
@@ -717,26 +722,22 @@ export default function EnvironmentDetailsPage() {
       {/* Dialogs */}
       <AuditDepthDialog
         open={showDepthDialog}
-        onClose={() => {
-          setShowDepthDialog(false)
-          setSelectedEnvironment(null)
-        }}
+        onClose={handleDepthDialogClose}
         onConfirm={handleDepthConfirm}
         projectName={selectedEnvironment?.projectName}
         projectId={selectedEnvironment?.projectId}
-        baseUrl={selectedEnvironment?.url || ""}
+        defaultAuditType={reAuditType}
+        allowedAuditTypes={reAuditAllowedTypes}
+        detectedToolsRaw={project?.project_detected_tools}
+        projectAnalyticsTool={project?.project_analytics_tool}
+        initialInteractionScope={diagnosisInteractionScope}
+        startStep={1}
+        skipReviewStep
+        baseUrl={resolveWizardBaseUrl()}
+        allowAnyDomain={canAuditAnySiteUser}
         maxManualUrls={100}
-      />
-
-      <CustomUrlAuditDialog
-        open={showCustomUrlDialog}
-        onClose={() => {
-          setShowCustomUrlDialog(false)
-          setSelectedEnvironment(null)
-        }}
-        onConfirm={handleCustomUrlConfirm}
-        environmentName={selectedEnvironment?.name || ''}
-        defaultUrl={selectedEnvironment?.url}
+        initialManualUrls={wizardInitialManualUrls}
+        initialDepth={wizardInitialDepth}
       />
 
       {project && (
@@ -751,6 +752,8 @@ export default function EnvironmentDetailsPage() {
           currentQaUrl={project.project_qa_url}
         />
       )}
+
+      {duplicateProjectDialog}
     </div>
   )
 }
