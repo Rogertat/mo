@@ -4360,6 +4360,21 @@ def read_discovered_interactions(
     }
 
 
+def _shutdown_audit_event_loop(loop: asyncio.AbstractEventLoop) -> None:
+    """Close a per-audit event loop after Playwright resources are released."""
+    try:
+        from services.comprehensive_audit_service import shutdown_audit_playwright_resources
+
+        loop.run_until_complete(shutdown_audit_playwright_resources())
+    except Exception as exc:
+        logger.debug("Post-audit Playwright shutdown: %s", exc)
+    try:
+        loop.run_until_complete(loop.shutdown_asyncgens())
+    except Exception:
+        pass
+    loop.close()
+
+
 def _run_audit_in_thread(
     request: AnalyticsPresenceAuditRequest,
     audit_session_id: str,
@@ -4392,11 +4407,7 @@ def _run_audit_in_thread(
             )
         )
     finally:
-        try:
-            loop.run_until_complete(loop.shutdown_asyncgens())
-        except Exception:
-            pass
-        loop.close()
+        _shutdown_audit_event_loop(loop)
 
 
 async def run_audit_background(
@@ -4491,6 +4502,13 @@ async def run_audit_background(
                 )
         except Exception:
             pass
+    finally:
+        try:
+            from services.comprehensive_audit_service import shutdown_audit_playwright_resources
+
+            await shutdown_audit_playwright_resources()
+        except Exception as shutdown_exc:
+            logger.debug("Post-audit Playwright shutdown in background task: %s", shutdown_exc)
 
 
 

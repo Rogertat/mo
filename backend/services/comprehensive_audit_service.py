@@ -213,6 +213,25 @@ async def _safe_cleanup_browser_resources(context=None, browser=None, playwright
     except Exception as e:
         logger.error(f"Error stopping Playwright during cleanup: {e}")
 
+
+async def shutdown_audit_playwright_resources() -> None:
+    """Tear down pooled Playwright resources before closing a per-audit event loop."""
+    if not _has_running_event_loop():
+        return
+
+    try:
+        from services.audit_browser_pool import audit_browser_pool
+
+        await audit_browser_pool.shutdown()
+    except Exception as exc:
+        logger.debug("Audit browser pool shutdown: %s", exc)
+
+    # Let Playwright connection subprocesses settle on Windows before loop.close().
+    try:
+        await asyncio.sleep(0.15)
+    except Exception:
+        pass
+
 class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
     

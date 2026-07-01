@@ -473,52 +473,52 @@
     {
       "key": "swipe",
       "label": "Swipe",
-      "engine_gate": "planned",
+      "engine_gate": "gesture_probe",
       "taxonomy_category_key": "gesture",
       "taxonomy_category_label": "Gesture Interactions",
       "taxonomy_category_sort_order": 8,
       "sort_order": 0,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "drag_and_drop",
       "label": "Drag and drop",
-      "engine_gate": "planned",
+      "engine_gate": "gesture_probe",
       "taxonomy_category_key": "gesture",
       "taxonomy_category_label": "Gesture Interactions",
       "taxonomy_category_sort_order": 8,
       "sort_order": 1,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "pinch_zoom",
       "label": "Pinch zoom",
-      "engine_gate": "planned",
+      "engine_gate": "gesture_probe",
       "taxonomy_category_key": "gesture",
       "taxonomy_category_label": "Gesture Interactions",
       "taxonomy_category_sort_order": 8,
       "sort_order": 2,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "pull_to_refresh",
       "label": "Pull to refresh",
-      "engine_gate": "planned",
+      "engine_gate": "gesture_probe",
       "taxonomy_category_key": "gesture",
       "taxonomy_category_label": "Gesture Interactions",
       "taxonomy_category_sort_order": 8,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "long_press",
       "label": "Long press",
-      "engine_gate": "planned",
+      "engine_gate": "gesture_probe",
       "taxonomy_category_key": "gesture",
       "taxonomy_category_label": "Gesture Interactions",
       "taxonomy_category_sort_order": 8,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "hero_banner",
@@ -533,172 +533,172 @@
     {
       "key": "carousel_slider",
       "label": "Carousel/slider",
-      "engine_gate": "planned",
+      "engine_gate": "hero_media_probe",
       "taxonomy_category_key": "media",
       "taxonomy_category_label": "Media Interactions",
       "taxonomy_category_sort_order": 9,
       "sort_order": 1,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "video_play_pause",
       "label": "Video play/pause",
-      "engine_gate": "planned",
+      "engine_gate": "hero_media_probe",
       "taxonomy_category_key": "media",
       "taxonomy_category_label": "Media Interactions",
       "taxonomy_category_sort_order": 9,
       "sort_order": 2,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "image_zoom",
       "label": "Image zoom",
-      "engine_gate": "planned",
+      "engine_gate": "hero_media_probe",
       "taxonomy_category_key": "media",
       "taxonomy_category_label": "Media Interactions",
       "taxonomy_category_sort_order": 9,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "lightbox_interaction",
       "label": "Lightbox interaction",
-      "engine_gate": "planned",
+      "engine_gate": "hero_media_probe",
       "taxonomy_category_key": "media",
       "taxonomy_category_label": "Media Interactions",
       "taxonomy_category_sort_order": 9,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "gallery_interaction",
       "label": "Gallery interaction",
-      "engine_gate": "planned",
+      "engine_gate": "hero_media_probe",
       "taxonomy_category_key": "media",
       "taxonomy_category_label": "Media Interactions",
       "taxonomy_category_sort_order": 9,
       "sort_order": 5,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "loading_indicators",
       "label": "Loading indicators",
-      "engine_gate": "planned",
+      "engine_gate": "feedback_probe",
       "taxonomy_category_key": "feedback",
       "taxonomy_category_label": "Feedback Interactions",
       "taxonomy_category_sort_order": 10,
       "sort_order": 0,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "progress_bars",
       "label": "Progress bars",
-      "engine_gate": "planned",
+      "engine_gate": "feedback_probe",
       "taxonomy_category_key": "feedback",
       "taxonomy_category_label": "Feedback Interactions",
       "taxonomy_category_sort_order": 10,
       "sort_order": 1,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "success_messages",
       "label": "Success messages",
-      "engine_gate": "planned",
+      "engine_gate": "feedback_probe",
       "taxonomy_category_key": "feedback",
       "taxonomy_category_label": "Feedback Interactions",
       "taxonomy_category_sort_order": 10,
       "sort_order": 2,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "error_messages",
       "label": "Error messages",
-      "engine_gate": "planned",
+      "engine_gate": "feedback_probe",
       "taxonomy_category_key": "feedback",
       "taxonomy_category_label": "Feedback Interactions",
       "taxonomy_category_sort_order": 10,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "toast_notifications",
       "label": "Toast notifications",
-      "engine_gate": "planned",
+      "engine_gate": "feedback_probe",
       "taxonomy_category_key": "feedback",
       "taxonomy_category_label": "Feedback Interactions",
       "taxonomy_category_sort_order": 10,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "confirmation_dialogs",
       "label": "Confirmation dialogs",
-      "engine_gate": "planned",
+      "engine_gate": "feedback_probe",
       "taxonomy_category_key": "feedback",
       "taxonomy_category_label": "Feedback Interactions",
       "taxonomy_category_sort_order": 10,
       "sort_order": 5,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "login",
       "label": "Login",
-      "engine_gate": "planned",
+      "engine_gate": "auth_probe",
       "taxonomy_category_key": "authentication",
       "taxonomy_category_label": "Authentication Interactions",
       "taxonomy_category_sort_order": 11,
       "sort_order": 0,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "signup",
       "label": "Signup",
-      "engine_gate": "planned",
+      "engine_gate": "auth_probe",
       "taxonomy_category_key": "authentication",
       "taxonomy_category_label": "Authentication Interactions",
       "taxonomy_category_sort_order": 11,
       "sort_order": 1,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "password_toggle",
       "label": "Password toggle",
-      "engine_gate": "planned",
+      "engine_gate": "auth_probe",
       "taxonomy_category_key": "authentication",
       "taxonomy_category_label": "Authentication Interactions",
       "taxonomy_category_sort_order": 11,
       "sort_order": 2,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "otp_verification",
       "label": "OTP verification",
-      "engine_gate": "planned",
+      "engine_gate": "auth_probe",
       "taxonomy_category_key": "authentication",
       "taxonomy_category_label": "Authentication Interactions",
       "taxonomy_category_sort_order": 11,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "forgot_password",
       "label": "Forgot password",
-      "engine_gate": "planned",
+      "engine_gate": "auth_probe",
       "taxonomy_category_key": "authentication",
       "taxonomy_category_label": "Authentication Interactions",
       "taxonomy_category_sort_order": 11,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "social_login",
       "label": "Social login",
-      "engine_gate": "planned",
+      "engine_gate": "auth_probe",
       "taxonomy_category_key": "authentication",
       "taxonomy_category_label": "Authentication Interactions",
       "taxonomy_category_sort_order": 11,
       "sort_order": 5,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "page_load",
@@ -1265,6 +1265,182 @@
       "sort_order": 0
     },
     {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "carousel_slider_tracking",
+      "target_key": "carousel_slider",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "video_play_pause_tracking",
+      "target_key": "video_play_pause",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "image_zoom_tracking",
+      "target_key": "image_zoom",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "lightbox_interaction_tracking",
+      "target_key": "lightbox_interaction",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "gallery_interaction_tracking",
+      "target_key": "gallery_interaction",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "loading_indicators_tracking",
+      "target_key": "loading_indicators",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "progress_bars_tracking",
+      "target_key": "progress_bars",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "success_messages_tracking",
+      "target_key": "success_messages",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "error_messages_tracking",
+      "target_key": "error_messages",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "toast_notifications_tracking",
+      "target_key": "toast_notifications",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "confirmation_dialogs_tracking",
+      "target_key": "confirmation_dialogs",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "login_tracking",
+      "target_key": "login",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "signup_tracking",
+      "target_key": "signup",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "password_toggle_tracking",
+      "target_key": "password_toggle",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "otp_verification_tracking",
+      "target_key": "otp_verification",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "forgot_password_tracking",
+      "target_key": "forgot_password",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "social_login_tracking",
+      "target_key": "social_login",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "swipe_tracking",
+      "target_key": "swipe",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "drag_and_drop_tracking",
+      "target_key": "drag_and_drop",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "pinch_zoom_tracking",
+      "target_key": "pinch_zoom",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "pull_to_refresh_tracking",
+      "target_key": "pull_to_refresh",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "long_press_tracking",
+      "target_key": "long_press",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
       "mapping_kind": "scenario_filter_key_prefix",
       "source_key": "form_tracking_",
       "target_key": "form",
@@ -1436,6 +1612,182 @@
       "mapping_kind": "interaction_kind_filter_key",
       "source_key": "click_to_top",
       "target_key": "click_to_top",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "carousel_slider",
+      "target_key": "carousel_slider",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "video_play_pause",
+      "target_key": "video_play_pause",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "image_zoom",
+      "target_key": "image_zoom",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "lightbox_interaction",
+      "target_key": "lightbox_interaction",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "gallery_interaction",
+      "target_key": "gallery_interaction",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "loading_indicators",
+      "target_key": "loading_indicators",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "progress_bars",
+      "target_key": "progress_bars",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "success_messages",
+      "target_key": "success_messages",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "error_messages",
+      "target_key": "error_messages",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "toast_notifications",
+      "target_key": "toast_notifications",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "confirmation_dialogs",
+      "target_key": "confirmation_dialogs",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "login",
+      "target_key": "login",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "signup",
+      "target_key": "signup",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "password_toggle",
+      "target_key": "password_toggle",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "otp_verification",
+      "target_key": "otp_verification",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "forgot_password",
+      "target_key": "forgot_password",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "social_login",
+      "target_key": "social_login",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "swipe",
+      "target_key": "swipe",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "drag_and_drop",
+      "target_key": "drag_and_drop",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "pinch_zoom",
+      "target_key": "pinch_zoom",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "pull_to_refresh",
+      "target_key": "pull_to_refresh",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "long_press",
+      "target_key": "long_press",
       "canonical_trigger": null,
       "is_active": true,
       "sort_order": 0
@@ -1780,6 +2132,174 @@
       "mapping_kind": "filter_key_to_issue_type",
       "source_key": "fullscreen_overlay",
       "target_key": "Overlay",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "video_play_pause",
+      "target_key": "Media",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "image_zoom",
+      "target_key": "Media",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "lightbox_interaction",
+      "target_key": "Media",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "gallery_interaction",
+      "target_key": "Media",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "loading_indicators",
+      "target_key": "Feedback",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "progress_bars",
+      "target_key": "Feedback",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "success_messages",
+      "target_key": "Feedback",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "error_messages",
+      "target_key": "Feedback",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "toast_notifications",
+      "target_key": "Feedback",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "confirmation_dialogs",
+      "target_key": "Feedback",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "login",
+      "target_key": "Authentication",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "signup",
+      "target_key": "Authentication",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "password_toggle",
+      "target_key": "Authentication",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "otp_verification",
+      "target_key": "Authentication",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "forgot_password",
+      "target_key": "Authentication",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "social_login",
+      "target_key": "Authentication",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "swipe",
+      "target_key": "Gesture",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "drag_and_drop",
+      "target_key": "Gesture",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "pinch_zoom",
+      "target_key": "Gesture",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "pull_to_refresh",
+      "target_key": "Gesture",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "long_press",
+      "target_key": "Gesture",
       "canonical_trigger": null,
       "is_active": true,
       "sort_order": 0

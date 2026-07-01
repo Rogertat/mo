@@ -26,10 +26,10 @@ It covers all **12 categories and 71 keys** in `backend/data/audit_interaction_r
 | 5 | Selection | 7 | 2 (`dropdown`, `location`) | 5 |
 | 6 | Popup & Overlay | 6 | 1 (`popup` via CTA) | 5 |
 | 7 | Navigation | 6 | 0 | 6 |
-| 8 | Gesture | 5 | 0 | 5 |
-| 9 | Media | 6 | 1 (`hero_banner` via CTA) | 5 |
-| 10 | Feedback | 6 | 0 | 6 |
-| 11 | Authentication | 6 | 0 | 6 |
+| 8 | Gesture | 5 | 5 (`gesture_probe`) | — |
+| 9 | Media | 6 | 6 (`hero_banner` via CTA + 5 via `hero_media_probe`) | — |
+| 10 | Feedback | 6 | 6 (`feedback_probe`) | — |
+| 11 | Authentication | 6 | 6 (`auth_probe`) | — |
 
 \* `card_click` and `image_click` have **live classification and audit code** but their rows in the registry remain `engine_gate: planned` pending rollout. This document reflects what the **code actually does today**, not the registry label.
 
@@ -1070,43 +1070,43 @@ The timer logs `PERF url=… stage=… duration_ms=…` and attaches `stage_timi
 | Subtype | Discovery | Audit | Prescriptive |
 |---------|-----------|-------|--------------|
 | `hero_banner` | Live (placement detector) | Live (CTA heavy sweep) | Live |
-| `carousel_slider` | Planned | Planned | Planned |
-| `video_play_pause` | Planned | Planned | Planned |
-| `image_zoom` | Planned | Planned | Planned |
-| `lightbox_interaction` | Planned | Planned | Planned |
-| `gallery_interaction` | Planned | Planned | Planned |
+| `carousel_slider` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
+| `video_play_pause` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
+| `image_zoom` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
+| `lightbox_interaction` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
+| `gallery_interaction` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
 
 ### Category 10 — Feedback
 
 | Subtype | Discovery | Audit | Prescriptive |
 |---------|-----------|-------|--------------|
-| `loading_indicators` | Planned | Planned | Planned |
-| `progress_bars` | Planned | Planned | Planned |
-| `success_messages` | Planned | Planned | Planned |
-| `error_messages` | Planned | Planned | Planned |
-| `toast_notifications` | Planned | Planned | Planned |
-| `confirmation_dialogs` | Planned | Planned | Planned |
+| `loading_indicators` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `progress_bars` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `success_messages` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `error_messages` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `toast_notifications` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `confirmation_dialogs` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
 
 ### Category 11 — Authentication
 
 | Subtype | Discovery | Audit | Prescriptive |
 |---------|-----------|-------|--------------|
-| `login` | Audited as `form` today | Audited as `form` today | Audited as `form` today |
-| `signup` | Audited as `form` today | Audited as `form` today | Audited as `form` today |
-| `password_toggle` | Planned | Planned | Planned |
-| `otp_verification` | Planned | Planned | Planned |
-| `forgot_password` | Planned | Planned | Planned |
-| `social_login` | Planned | Planned | Planned |
+| `login` | Probe-time (`auth_probe`) | Live (`auth_probe`); also `form` when scoped | Live |
+| `signup` | Probe-time (`auth_probe`) | Live (`auth_probe`); also `form` when scoped | Live |
+| `password_toggle` | Probe-time (dom_locator) | Live (`auth_probe`) | Live |
+| `otp_verification` | Probe-time (dom_locator) | Live (`auth_probe`) | Live |
+| `forgot_password` | Probe-time (dom_locator) | Live (`auth_probe`) | Live |
+| `social_login` | Probe-time (dom_locator) | Live (`auth_probe`) | Live |
 
 ### Category 12 — Gesture
 
 | Subtype | Discovery | Audit | Prescriptive |
 |---------|-----------|-------|--------------|
-| `swipe` | Planned | Planned | Planned |
-| `drag_and_drop` | Planned | Planned | Planned |
-| `pinch_zoom` | Planned | Planned | Planned |
-| `pull_to_refresh` | Planned | Planned | Planned |
-| `long_press` | Planned | Planned | Planned |
+| `swipe` | Probe-time (touch dispatch) | Live (`gesture_probe`) | Live |
+| `drag_and_drop` | Probe-time (dom_locator) | Live (`gesture_probe`) | Live |
+| `pinch_zoom` | Probe-time (touch dispatch) | Live (`gesture_probe`) | Live |
+| `pull_to_refresh` | Probe-time (touch dispatch) | Live (`gesture_probe`) | Live |
+| `long_press` | Probe-time (touch dispatch) | Live (`gesture_probe`) | Live |
 
 ---
 

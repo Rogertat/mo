@@ -9,14 +9,14 @@
 
 | # | Category | Subtype keys | Engine gate(s) |
 |---|----------|--------------|----------------|
-| 9 | Media Interactions | `hero_banner`, `carousel_slider`, `video_play_pause`, `image_zoom`, `lightbox_interaction`, `gallery_interaction` | `cta_tracking` (hero_banner only), `planned` (rest) |
-| 10 | Feedback Interactions | `loading_indicators`, `progress_bars`, `success_messages`, `error_messages`, `toast_notifications`, `confirmation_dialogs` | `planned` (all) |
-| 11 | Authentication Interactions | `login`, `signup`, `password_toggle`, `otp_verification`, `forgot_password`, `social_login` | `planned` (all) |
-| 12 | Gesture Interactions | `swipe`, `drag_and_drop`, `pinch_zoom`, `pull_to_refresh`, `long_press` | `planned` (all) |
+| 9 | Media Interactions | `hero_banner`, `carousel_slider`, `video_play_pause`, `image_zoom`, `lightbox_interaction`, `gallery_interaction` | `cta_tracking` (`hero_banner`), `hero_media_probe` (rest) |
+| 10 | Feedback Interactions | `loading_indicators`, `progress_bars`, `success_messages`, `error_messages`, `toast_notifications`, `confirmation_dialogs` | `feedback_probe` |
+| 11 | Authentication Interactions | `login`, `signup`, `password_toggle`, `otp_verification`, `forgot_password`, `social_login` | `auth_probe` |
+| 12 | Gesture Interactions | `swipe`, `drag_and_drop`, `pinch_zoom`, `pull_to_refresh`, `long_press` | `gesture_probe` |
 
 > Note on sort order vs numbering: the registry sorts categories with `page_lifecycle` first (sort_order 0) and categories 1–4 next; the higher-numbered categories in *this* guide continue the numbering where Batch 1 left off (5–8). Internally, registry sort orders are: page_lifecycle=0, click=1, hover=2, scroll=3, input=4, selection=5, popup_overlay=6, navigation=7, gesture=8, media=9, feedback=10, authentication=11.
 
-This batch is largely **planned**. Only **one subtype** (`hero_banner`) is wired to a live engine today — and it lives inside the same heavy CTA sweep that owns `popup`, `button_click`, `hero_banner`, `text_link`, `logo_home`, `card_click`, and `cta`.
+Batch 2 probes are **live** for categories 9–12 (except `hero_banner`, which remains on the CTA heavy sweep). Discovery collectors for these categories are still **planned** — probes fall back to DOM locator sweeps at audit time.
 
 ---
 
@@ -478,28 +478,10 @@ Unlike probes that use the shared audit `page`, the CTA engine **spawns its own 
 | Engine gate | Subtype keys | Helper in `audit_interaction_scope.py` |
 |-------------|--------------|----------------------------------------|
 | `cta_tracking` (heavy) | `hero_banner` | `full_cta_tracking_enabled` |
-| — (none live) | `carousel_slider`, `video_play_pause`, `image_zoom`, `lightbox_interaction`, `gallery_interaction` | Planned |
-| — | `loading_indicators`, `progress_bars`, `success_messages`, `error_messages`, `toast_notifications`, `confirmation_dialogs` | Planned |
-| — | `login`, `signup`, `password_toggle`, `otp_verification`, `forgot_password`, `social_login` | Planned |
-| — | `swipe`, `drag_and_drop`, `pinch_zoom`, `pull_to_refresh`, `long_press` | Planned |
-
-When batch-2 probes ship, add to `ALL_INTERACTION_GATES`:
-
-```python
-GATE_HERO_MEDIA_PROBE = "hero_media_probe"   # carousel/video/image_zoom/lightbox/gallery
-GATE_FEEDBACK_PROBE = "feedback_probe"
-GATE_AUTH_PROBE = "auth_probe"
-GATE_GESTURE_PROBE = "gesture_probe"
-```
-
-And expose helpers mirroring `dropdown_probe` / `location_probe`:
-
-```python
-def hero_media_probe_enabled(runner, audit_logger=None): ...
-def feedback_probe_enabled(runner, audit_logger=None): ...
-def auth_probe_enabled(runner, audit_logger=None): ...
-def gesture_probe_enabled(runner, audit_logger=None): ...
-```
+| `hero_media_probe` | `carousel_slider`, `video_play_pause`, `image_zoom`, `lightbox_interaction`, `gallery_interaction` | `hero_media_probe_enabled` / `gate_enabled(..., GATE_HERO_MEDIA_PROBE)` |
+| `feedback_probe` | `loading_indicators`, `progress_bars`, `success_messages`, `error_messages`, `toast_notifications`, `confirmation_dialogs` | `feedback_probe_enabled` |
+| `auth_probe` | `login`, `signup`, `password_toggle`, `otp_verification`, `forgot_password`, `social_login` | `auth_probe_enabled` |
+| `gesture_probe` | `swipe`, `drag_and_drop`, `pinch_zoom`, `pull_to_refresh`, `long_press` | `gesture_probe_enabled` |
 
 ---
 
@@ -509,35 +491,54 @@ def gesture_probe_enabled(runner, audit_logger=None): ...
 
 ```text
 backend/services/
-├── audit_interaction_registry.json     # source of truth for batch-2 rows
-├── audit_interaction_scope.py          # gate constants; no batch-2 gates today
-├── audit_diagnosis_capabilities.py     # filters out planned rows
-├── cta_tracking_engine.py              # owns hero_banner today
-├── cta_placement.py                    # placement_id resolver
-└── interaction_probes/                 # no batch-2 modules today
+├── data/audit_interaction_registry.json   # source of truth (filter_keys + mappings)
+├── audit_interaction_filter_defaults.py   # loads registry JSON for DB seed/sync
+├── audit_interaction_scope.py             # GATE_HERO_MEDIA_PROBE, GATE_FEEDBACK_PROBE,
+│                                          # GATE_AUTH_PROBE, GATE_GESTURE_PROBE
+├── interaction_probes/
+│   ├── hero_media_probe.py
+│   ├── feedback_probe.py
+│   ├── auth_probe.py
+│   ├── gesture_probe.py
+│   └── runner.py                          # dispatches batch-2 probe branches
+├── heal_interaction_defaults.py           # scenario_issue_type rows for batch-2 *_tracking IDs
+└── interaction_crawl_logging.py           # batch-2 subtype keys in interaction_probes stage
 ```
 
-### 7.2 Module layout (planned)
+### 7.2 Database seeding (batch 2)
 
-When batch-2 probes ship, the layout will look like:
+Registry rows live in `backend/data/audit_interaction_registry.json`. They are upserted into:
+
+| Table | Batch-2 content |
+|-------|-----------------|
+| `audit_interaction_filter_keys` | 22 keys with `engine_gate` = `hero_media_probe` \| `feedback_probe` \| `auth_probe` \| `gesture_probe` and `execution_profile` = `light` |
+| `audit_interaction_filter_mappings` | `scenario_filter_key`, `interaction_kind_filter_key`, and `filter_key_to_issue_type` rows for each batch-2 subtype |
+| `heal_interaction_mappings` | `scenario_issue_type` rows (`*_tracking` → Media / Feedback / Authentication / Gesture issue types) |
+
+**Startup (automatic):** `main.py` calls `bootstrap_audit_interaction_filters()` which runs `seed_default_audit_interaction_filters()` then `sync_audit_interaction_filters_from_registry()` — existing DB rows get `engine_gate` / `execution_profile` updates on every service start.
+
+**Manual migration (existing DBs):**
+
+```bash
+cd backend
+python migrations/sync_batch2_interaction_probes_registry.py -y
+python migrations/sync_batch2_interaction_probes_registry.py -y --heal   # also seed heal mappings
+```
+
+**Tests:** `pytest tests/test_batch2_probes.py` calls `sync_registry_audit_interaction_filters()` before capability assertions.
+
+### 7.3 Module layout (planned collectors)
+
+Discovery collectors not yet built:
 
 ```text
-backend/services/
-├── audit_interaction_scope.py          # +GATE_HERO_MEDIA_PROBE, +GATE_FEEDBACK_PROBE,
-│                                       # +GATE_AUTH_PROBE, +GATE_GESTURE_PROBE
-├── interaction_probes/
-│   ├── hero_media_probe.py             # carousel/video/image_zoom/lightbox/gallery
-│   ├── feedback_probe.py               # loading/progress/success/error/toast/confirm
-│   ├── auth_probe.py                   # login/signup/password_toggle/otp/forgot/social
-│   ├── gesture_probe.py                # swipe/drag/pinch/pull/long-press
-│   └── runner.py                       # extended with new dispatch branches
-└── interaction_discovery/collectors/
-    ├── auth_collector.py               # auth form candidates (distinguishes login vs signup vs forgot_password)
-    ├── feedback_collector.py           # toast/alert/notification candidates
-    └── media_collector.py              # carousel/video player/gallery candidates
+backend/services/interaction_discovery/collectors/
+    ├── auth_collector.py
+    ├── feedback_collector.py
+    └── media_collector.py
 ```
 
-### 7.3 How new probes would integrate with the existing pipeline
+### 7.4 How probes integrate with the existing pipeline
 
 Each new probe module would follow the established `evaluate_probe_interaction()` contract (Batch 1 §10.5):
 
@@ -587,7 +588,7 @@ if gate_enabled(scope_runner, GATE_HERO_MEDIA_PROBE, audit_logger):
         ... # build_probe_failure_scenario fallback
 ```
 
-### 7.4 Discovery collectors for batch 2 (planned)
+### 7.5 Discovery collectors for batch 2 (planned)
 
 To avoid the broad-selector sweep recommended for selection, batch-2 probes should be backed by discovery collectors:
 
@@ -617,7 +618,7 @@ async def collect_media_candidates(page, *, page_url: str):
 
 `interaction_inventory` would then be passed into `run_hero_media_probe(...)` for preferred-path matching (mirrors `internal_search_probe.py`).
 
-### 7.5 Failure modes and observability
+### 7.6 Failure modes and observability
 
 The CTA engine owns observability for the live `hero_banner` path:
 
@@ -631,7 +632,7 @@ When batch-2 probes ship, they would reuse:
 - `build_probe_failure_scenario(...)` from `interaction_probes/probe_common.py`
 - `log_probe_failure(...)` for exception detail
 
-### 7.6 Prescriptive mode (batch 2)
+### 7.7 Prescriptive mode (batch 2)
 
 The `hero_banner` path already uses the prescriptive compare via `cta_tracking_engine`. Planned probes would use `evaluate_probe_interaction(...)` with `prescriptive_mode=True`, which delegates to `tracking_contract_generator` + `tracking_contract_comparator`.
 
@@ -656,47 +657,47 @@ The `hero_banner` path already uses the prescriptive compare via `cta_tracking_e
 | Subtype | Discovery | Audit | Prescriptive |
 |---------|-----------|-------|--------------|
 | `hero_banner` | Live (CTA placement detector) | Live (CTA heavy sweep) | Live |
-| `carousel_slider` | Planned | Planned | Planned |
-| `video_play_pause` | Planned | Planned | Planned |
-| `image_zoom` | Planned | Planned | Planned |
-| `lightbox_interaction` | Planned | Planned | Planned |
-| `gallery_interaction` | Planned | Planned | Planned |
+| `carousel_slider` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
+| `video_play_pause` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
+| `image_zoom` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
+| `lightbox_interaction` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
+| `gallery_interaction` | Probe-time (dom_locator) | Live (`hero_media_probe`) | Live |
 
 ### Category 10 — Feedback
 
 | Subtype | Discovery | Audit | Prescriptive |
 |---------|-----------|-------|--------------|
-| `loading_indicators` | Planned | Planned | Planned |
-| `progress_bars` | Planned | Planned | Planned |
-| `success_messages` | Planned | Planned | Planned |
-| `error_messages` | Planned | Planned | Planned |
-| `toast_notifications` | Planned (sometimes observed as evidence in CTA scenarios) | Planned | Planned |
-| `confirmation_dialogs` | Planned | Planned | Planned |
+| `loading_indicators` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `progress_bars` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `success_messages` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `error_messages` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `toast_notifications` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
+| `confirmation_dialogs` | Probe-time (dom_locator) | Live (`feedback_probe`) | Live |
 
 ### Category 11 — Authentication
 
 | Subtype | Discovery | Audit | Prescriptive |
 |---------|-----------|-------|--------------|
-| `login` | Indirectly via `form` | Audited as `form` today (`form_tracking_engine`) | Audited as `form` today |
-| `signup` | Indirectly via `form` | Audited as `form` today | Audited as `form` today |
-| `password_toggle` | Planned | Planned | Planned |
-| `otp_verification` | Planned | Planned | Planned |
-| `forgot_password` | Planned | Planned | Planned |
-| `social_login` | Planned | Planned | Planned |
+| `login` | Probe-time (`auth_probe` DOM sweep) | Live (`auth_probe`); also `form` when scoped | Live |
+| `signup` | Probe-time (`auth_probe` DOM sweep) | Live (`auth_probe`); also `form` when scoped | Live |
+| `password_toggle` | Probe-time (dom_locator) | Live (`auth_probe`) | Live |
+| `otp_verification` | Probe-time (dom_locator) | Live (`auth_probe`) | Live |
+| `forgot_password` | Probe-time (dom_locator) | Live (`auth_probe`) | Live |
+| `social_login` | Probe-time (dom_locator) | Live (`auth_probe`) | Live |
 
-> A future migration should produce `login` / `signup` rows under scenario `interaction_filter_key=login` (etc.) while still emitting `form` rows for downstream users. The two are non-overlapping when the auth detector sees a `<form>` with a password field.
+> `login` / `signup` may still emit `form` scenario rows when `form_tracking` runs in the same audit.
 
 ### Category 12 — Gesture
 
 | Subtype | Discovery | Audit | Prescriptive |
 |---------|-----------|-------|--------------|
-| `swipe` | Planned | Planned | Planned |
-| `drag_and_drop` | Planned | Planned | Planned |
-| `pinch_zoom` | Planned | Planned | Planned |
-| `pull_to_refresh` | Planned | Planned | Planned |
-| `long_press` | Planned | Planned | Planned |
+| `swipe` | Probe-time (touch dispatch) | Live (`gesture_probe`) | Live |
+| `drag_and_drop` | Probe-time (dom_locator) | Live (`gesture_probe`) | Live |
+| `pinch_zoom` | Probe-time (touch dispatch) | Live (`gesture_probe`) | Live |
+| `pull_to_refresh` | Probe-time (touch dispatch) | Live (`gesture_probe`) | Live |
+| `long_press` | Probe-time (touch dispatch) | Live (`gesture_probe`) | Live |
 
-> **Implementation guide for planned rows:** [Interaction-Planned-Subtypes-Implementation.md](./Interaction-Planned-Subtypes-Implementation.md).
+> **Remaining follow-ups:** discovery collectors, inventory-first probe paths, touch-capable browser context for gestures.
 
 ---
 
