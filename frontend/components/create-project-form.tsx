@@ -17,7 +17,7 @@ import { SmartScanStep } from "@/components/smart-scan-step"
 import { ScanResultStep } from "@/components/scan-result-step"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
-import { AuditApiService } from "@/lib/audit-api"
+import { AuditApiService, resolveDiscoveryModeForApi } from "@/lib/audit-api"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import {
   persistProjectSelectedTool,
@@ -346,7 +346,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           : payload.auditType === "gtm"
             ? "gtm"
             : "launch"
-      const discoveryMode = payload.discoveryMode || "off"
+      const discoveryMode = resolveDiscoveryModeForApi(payload.discoveryMode)
 
       // Prepare the audit URL - add https:// if not present
       let auditUrl = createdProject.url
@@ -369,7 +369,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
               show_infrastructure_issues: payload.showInfrastructureIssues,
             }
           : {}),
-        discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
+        discovery_mode: discoveryMode,
       })
 
       // Show success message

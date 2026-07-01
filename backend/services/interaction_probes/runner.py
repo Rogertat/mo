@@ -31,6 +31,7 @@ from services.interaction_probes.input_probe import run_input_probe
 from services.interaction_probes.location_probe import run_location_probe
 from services.interaction_probes.navigation_probe import run_navigation_probe
 from services.interaction_probes.phone_whatsapp_probe import run_phone_whatsapp_probes
+from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 from services.interaction_probes.auth_probe import run_auth_probe
 from services.interaction_probes.feedback_probe import run_feedback_probe
 from services.interaction_probes.gesture_probe import run_gesture_probe
@@ -95,7 +96,7 @@ async def run_interaction_probes(
     scope_runner: Optional[InteractionScopeRunner] = None,
     project_config: Optional[Dict[str, Any]] = None,
     audit_type: Optional[str] = None,
-    discovery_mode: str = "off",
+    discovery_mode: str = DEFAULT_DISCOVERY_MODE,
     session=None,
     interaction_inventory: Optional[List[Dict[str, Any]]] = None,
     include_hover: bool = False,

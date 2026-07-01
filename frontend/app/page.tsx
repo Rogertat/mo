@@ -45,7 +45,7 @@ import { DashboardSectionDivider } from "@/components/dashboard-section-divider"
 import { getStoredUserFirstName } from "@/lib/dashboard-ui";
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
-import { AuditApiService } from "@/lib/audit-api";
+import { AuditApiService, resolveDiscoveryModeForApi } from "@/lib/audit-api";
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
 import {
@@ -976,7 +976,7 @@ export default function Dashboard() {
       interactionScope?: string[],
       showInfrastructureIssues = true,
       urls?: string[],
-      discoveryMode: "off" | "inventory_only" | "prescriptive" = "off"
+      discoveryMode = resolveDiscoveryModeForApi()
     ): Promise<boolean> => {
       if (!createdProject) {
         toast({
@@ -1025,7 +1025,7 @@ export default function Dashboard() {
                 show_infrastructure_issues: showInfrastructureIssues,
               }
             : {}),
-          discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
+          discovery_mode: resolveDiscoveryModeForApi(discoveryMode),
         });
 
         toast({
@@ -1190,7 +1190,7 @@ export default function Dashboard() {
       payload.interactionScope,
       payload.showInfrastructureIssues,
       payload.urls,
-      payload.discoveryMode || "off"
+      resolveDiscoveryModeForApi(payload.discoveryMode)
     );
     if (ok) {
       setShowAuditDepthDialog(false);

@@ -6,10 +6,7 @@ import { AuditConfigWizardHeader } from "@/components/ui/audit-config-wizard-hea
 import { AuditConfigWizardFooter } from "@/components/ui/audit-config-wizard-footer"
 import type { AuditConfigWizardPhase } from "@/components/ui/audit-config-wizard-stepper"
 import { AuditWizardToolPicker } from "@/components/ui/audit-wizard-tool-picker"
-import {
-  AuditWizardDepthPicker,
-  type DiscoveryMode,
-} from "@/components/ui/audit-wizard-depth-picker"
+import { AuditWizardDepthPicker } from "@/components/ui/audit-wizard-depth-picker"
 import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
 import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
 import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
@@ -31,7 +28,11 @@ import {
   GTM_GA4_WIZARD_TOOL_ID,
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
-import type { AuditType } from "@/lib/audit-api"
+import {
+  DEFAULT_DISCOVERY_MODE,
+  type AuditType,
+  type DiscoveryMode,
+} from "@/lib/audit-api"
 import { persistProjectSelectedToolsFromWizardIds } from "@/lib/project-analytics-tool"
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
 import { cn } from "@/lib/utils"
@@ -136,7 +137,6 @@ export function AuditDepthDialog({
   const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
   const [manualUrls, setManualUrls] = useState<string[]>([""])
   const [manualUrlError, setManualUrlError] = useState("")
-  const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("off")
   const manualEntryUploadRef = useRef<HTMLDivElement>(null)
   const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
@@ -195,7 +195,6 @@ export function AuditDepthDialog({
         (seededUrls.length > 0 ? "manual_entry" : "single")
     )
     setManualUrlError("")
-    setDiscoveryMode("off")
     const fallbackType =
       defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
         ? defaultAuditType
@@ -321,7 +320,7 @@ export function AuditDepthDialog({
         showInfrastructureIssues,
         getActiveFilterKeysSync()
       ),
-      discoveryMode,
+      discoveryMode: DEFAULT_DISCOVERY_MODE,
       urls,
       selectedToolIds,
     })
@@ -381,9 +380,6 @@ export function AuditDepthDialog({
                     }
                   }}
                   canChooseExtendedDepth={canChooseExtendedDepth}
-                  showDiscoveryMode={auditType === "adobe_launch" || auditType === "gtm"}
-                  discoveryMode={discoveryMode}
-                  onDiscoveryModeChange={setDiscoveryMode}
                 />
                 {isManualEntry ? (
                   <ManualUrlEntryPanel

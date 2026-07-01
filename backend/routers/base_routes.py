@@ -4191,10 +4191,15 @@ async def run_analytics_presence_audit(
         if not scope_keys_include_gate(interaction_scope, GATE_INFRASTRUCTURE, db):
             show_infrastructure_issues = False
 
-    discovery_mode = str(getattr(request, "discovery_mode", "off") or "off").strip().lower()
-    try:
-        from services.interaction_discovery.discovery_engine import normalize_discovery_mode
+    from services.interaction_discovery.discovery_engine import (
+        DEFAULT_DISCOVERY_MODE,
+        normalize_discovery_mode,
+    )
 
+    discovery_mode = str(
+        getattr(request, "discovery_mode", DEFAULT_DISCOVERY_MODE) or DEFAULT_DISCOVERY_MODE
+    ).strip().lower()
+    try:
         discovery_mode = normalize_discovery_mode(discovery_mode)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -4346,7 +4351,10 @@ def read_discovered_interactions(
                 filtered.append(item)
         items = filtered
 
-    from services.interaction_discovery.discovery_engine import summarize_discoveries
+    from services.interaction_discovery.discovery_engine import (
+        DEFAULT_DISCOVERY_MODE,
+        summarize_discoveries,
+    )
 
     summary = technical_details.get("discovered_summary")
     if not isinstance(summary, dict):
@@ -4354,7 +4362,10 @@ def read_discovered_interactions(
 
     return {
         "audit_session_id": audit_session_id,
-        "discovery_mode": technical_details.get("discovery_mode", "off"),
+        "discovery_mode": technical_details.get(
+            "discovery_mode",
+            DEFAULT_DISCOVERY_MODE,
+        ),
         "items": items,
         "summary": summary,
     }
@@ -4429,6 +4440,7 @@ async def run_audit_background(
             return
         
         from database import get_db_session
+        from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 
         # Log audit depth for debugging
         audit_depth_value = request.audit_depth or "single"  # Ensure we have a value
@@ -4457,7 +4469,8 @@ async def run_audit_background(
             audit_type=audit_type_val,
             interaction_scope=interaction_scope,
             show_infrastructure_issues=show_infrastructure_issues,
-            discovery_mode=getattr(request, "discovery_mode", "off") or "off",
+            discovery_mode=getattr(request, "discovery_mode", DEFAULT_DISCOVERY_MODE)
+            or DEFAULT_DISCOVERY_MODE,
         )
 
         logger.info(f"Background audit completed successfully for session: {audit_session_id}")

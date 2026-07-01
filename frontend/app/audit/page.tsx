@@ -8,7 +8,11 @@ import { AuditResults } from "@/components/audit-results-real"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
 import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
 import { auditWebSocket } from "@/services/audit-websocket"
-import { AuditApiService, type AuditType } from "@/lib/audit-api"
+import {
+  AuditApiService,
+  resolveDiscoveryModeForApi,
+  type AuditType,
+} from "@/lib/audit-api"
 import {
   saveActiveAuditSession,
   readActiveAuditSession,
@@ -577,7 +581,7 @@ export default function AuditPage() {
     auditType: AuditType,
     interactionScope?: string[],
     showInfrastructureIssues = true,
-    discoveryMode: "off" | "inventory_only" | "prescriptive" = "off"
+    discoveryMode = resolveDiscoveryModeForApi()
   ) => {
     if (!selectedProject) return
 
@@ -598,7 +602,7 @@ export default function AuditPage() {
         audit_type: cleanAuditType,
         interaction_scope: interactionScope && interactionScope.length > 0 ? interactionScope : undefined,
         show_infrastructure_issues: showInfrastructureIssues,
-        discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
+        discovery_mode: resolveDiscoveryModeForApi(discoveryMode),
       })
 
       if (result.audit_id) {
@@ -649,7 +653,7 @@ export default function AuditPage() {
     auditDepth: "single" | "10" | "25" | "50" | "100" | "all" | "entire" = "single",
     interactionScope?: string[],
     showInfrastructureIssues = true,
-    discoveryMode: "off" | "inventory_only" | "prescriptive" = "off"
+    discoveryMode = resolveDiscoveryModeForApi()
   ) => {
     if (!selectedProject || urls.length === 0) return
     try {
@@ -666,7 +670,7 @@ export default function AuditPage() {
         audit_type: cleanAuditType,
         interaction_scope: interactionScope && interactionScope.length > 0 ? interactionScope : undefined,
         show_infrastructure_issues: showInfrastructureIssues,
-        discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
+        discovery_mode: resolveDiscoveryModeForApi(discoveryMode),
       })
 
       if (result.audit_id) setCurrentAuditId(result.audit_id)
@@ -742,7 +746,7 @@ export default function AuditPage() {
         "single",
         payload.interactionScope,
         payload.showInfrastructureIssues,
-        payload.discoveryMode || "off"
+        resolveDiscoveryModeForApi(payload.discoveryMode)
       )
       return
     }
@@ -754,7 +758,7 @@ export default function AuditPage() {
       auditType,
       payload.interactionScope,
       payload.showInfrastructureIssues,
-      payload.discoveryMode || "off"
+      resolveDiscoveryModeForApi(payload.discoveryMode)
     )
   }
 

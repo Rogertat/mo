@@ -14,7 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { ProjectsApi, Project } from "@/lib/api/projects-api"
-import { AuditApiService } from "@/lib/audit-api"
+import { AuditApiService, resolveDiscoveryModeForApi } from "@/lib/audit-api"
 import { enrichProjectFromAudits } from "@/lib/audit-project-status"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
@@ -338,10 +338,7 @@ export default function EnvironmentDetailsPage() {
         audit_type: cleanAuditType,
         interaction_scope: payload.interactionScope,
         show_infrastructure_issues: payload.showInfrastructureIssues,
-        discovery_mode:
-          payload.discoveryMode && payload.discoveryMode !== "off"
-            ? payload.discoveryMode
-            : undefined,
+        discovery_mode: resolveDiscoveryModeForApi(payload.discoveryMode),
       })
 
       if (result.audit_session_id) {
