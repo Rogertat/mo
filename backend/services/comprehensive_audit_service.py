@@ -25,6 +25,7 @@ try:
 except ImportError:
     crawl_page = None
 from services.audit_issue_counting import count_ui_aligned_total_issues
+from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 from services.playwright_audit_browser import get_chromium_launch_args
 
@@ -442,7 +443,7 @@ class ComprehensiveAuditService:
         audit_type: str = "launch",
         interaction_scope: Optional[List[str]] = None,
         show_infrastructure_issues: bool = True,
-        discovery_mode: str = "off",
+        discovery_mode: str = DEFAULT_DISCOVERY_MODE,
     ) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring.
@@ -1808,7 +1809,7 @@ class ComprehensiveAuditService:
         audit_type: str = "launch",
         audit_id: Optional[int] = None,
         interaction_scope_runner=None,
-        discovery_mode: str = "off",
+        discovery_mode: str = DEFAULT_DISCOVERY_MODE,
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing

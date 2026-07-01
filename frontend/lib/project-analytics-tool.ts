@@ -1,6 +1,7 @@
 import { ProjectsApi } from "@/lib/api/projects-api"
 import {
   AUDIT_WIZARD_TOOL_CATALOG,
+  normalizeWizardToolIds,
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
 
@@ -16,7 +17,7 @@ export function wizardToolIdsToProjectAnalyticsTool(
   const labels: string[] = []
   const seen = new Set<AuditWizardToolId>()
 
-  for (const id of ids) {
+  for (const id of normalizeWizardToolIds(ids)) {
     if (!id || seen.has(id)) continue
     seen.add(id)
     const label = wizardToolIdToProjectLabel(id)
@@ -30,7 +31,7 @@ export function wizardToolIdsToProjectAnalyticsTool(
 /** When wizard tool ids are unavailable (e.g. non-admin quick audit). */
 export function auditTypeToProjectAnalyticsTool(auditType: string): string | null {
   const normalized = String(auditType || "").trim().toLowerCase()
-  if (normalized === "gtm") return "Google Tag Manager"
+  if (normalized === "gtm") return "GTM & GA4"
   if (normalized === "aep_websdk") return "Adobe Experience Platform Web SDK"
   if (normalized === "launch" || normalized === "adobe_launch") return "Adobe Analytics"
   return null

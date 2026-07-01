@@ -8,6 +8,7 @@ import AuthGuard from "@/components/AuthGuard"
 import { Toaster } from "@/components/ui/toaster"
 import { TipsProvider } from "@/context/tips-context"
 import { ProgressProvider } from "@/context/progress-context"
+import { deferToIdle } from "@/lib/performance-utils"
 
 // Inline placeholder so server and client output identical JSX (no shared reference).
 const getPlaceholder = () => (
@@ -25,12 +26,21 @@ const ConditionalProviders = ({ children }: { children: React.ReactNode }) => {
     return () => cancelAnimationFrame(t)
   }, [])
 
+  const isPublicAuthPage = pathname === "/login" || pathname === "/signup"
+
+  useEffect(() => {
+    if (!mounted || isPublicAuthPage) return
+    return deferToIdle(() => {
+      void import("@/lib/audit-interaction-filter-config").then((mod) => {
+        mod.preloadAuditInteractionFilters()
+      })
+    })
+  }, [mounted, isPublicAuthPage])
+
   // Before mount: same single div on server and client. No Suspense, no children.
   if (!mounted) {
     return getPlaceholder()
   }
-
-  const isPublicAuthPage = pathname === "/login" || pathname === "/signup"
 
   // Login page: minimal providers
   if (isPublicAuthPage) {

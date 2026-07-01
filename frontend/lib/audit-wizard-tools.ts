@@ -20,22 +20,17 @@ export type AuditWizardToolDefinition = {
   iconClassName: string
 }
 
+/** GTM and GA4 share one audit engine; ga4 remains a legacy id for stored selections. */
+export const GTM_GA4_WIZARD_TOOL_ID: AuditWizardToolId = "gtm"
+
 export const AUDIT_WIZARD_TOOL_CATALOG: AuditWizardToolDefinition[] = [
   {
     id: "gtm",
-    name: "Google Tag Manager",
-    description: "Tag & trigger container",
+    name: "GTM & GA4",
+    description: "Tag container, triggers & event validation",
     auditType: "gtm",
     iconLabel: "GTM",
     iconClassName: "bg-[#4285F4] text-white",
-  },
-  {
-    id: "ga4",
-    name: "Google Analytics 4",
-    description: "Event & property validation",
-    auditType: "gtm",
-    iconLabel: "GA4",
-    iconClassName: "bg-[#E37400] text-white",
   },
   {
     id: "tealium",
@@ -91,6 +86,26 @@ function textMentionsTool(text: string, toolId: AuditWizardToolId): boolean {
   return DETECTED_TOOL_ALIASES[toolId].some((alias) => hay.includes(alias))
 }
 
+function mentionsGtmOrGa4(text: string): boolean {
+  return textMentionsTool(text, "gtm") || textMentionsTool(text, "ga4")
+}
+
+/** Collapse legacy ga4 selections into the single GTM & GA4 card. */
+export function normalizeWizardToolIds(ids: AuditWizardToolId[]): AuditWizardToolId[] {
+  const out: AuditWizardToolId[] = []
+  const seen = new Set<AuditWizardToolId>()
+
+  for (const id of ids) {
+    const normalized = id === "ga4" ? GTM_GA4_WIZARD_TOOL_ID : id
+    if (!seen.has(normalized)) {
+      seen.add(normalized)
+      out.push(normalized)
+    }
+  }
+
+  return out
+}
+
 export function resolveAuditWizardDetectedToolIds(input: {
   allowedAuditTypes?: AuditType[]
   detectedToolsRaw?: string
@@ -106,6 +121,10 @@ export function resolveAuditWizardDetectedToolIds(input: {
 
   if (combined.trim()) {
     for (const tool of AUDIT_WIZARD_TOOL_CATALOG) {
+      if (tool.id === GTM_GA4_WIZARD_TOOL_ID) {
+        if (mentionsGtmOrGa4(combined)) detected.add(GTM_GA4_WIZARD_TOOL_ID)
+        continue
+      }
       if (textMentionsTool(combined, tool.id)) {
         detected.add(tool.id)
       }
@@ -114,16 +133,14 @@ export function resolveAuditWizardDetectedToolIds(input: {
 
   const fromAllowed = input.allowedAuditTypes ?? []
   if (fromAllowed.includes("gtm")) {
-    detected.add("gtm")
-    detected.add("ga4")
+    detected.add(GTM_GA4_WIZARD_TOOL_ID)
   }
   if (fromAllowed.includes("adobe_launch")) detected.add("adobe_analytics")
   if (fromAllowed.includes("aep_websdk")) detected.add("aep_websdk")
 
   const inferred = inferAllowedAuditTypesFromProjectTool(combined)
   if (inferred.includes("gtm")) {
-    detected.add("gtm")
-    detected.add("ga4")
+    detected.add(GTM_GA4_WIZARD_TOOL_ID)
   }
   if (inferred.includes("adobe_launch")) detected.add("adobe_analytics")
   if (inferred.includes("aep_websdk")) detected.add("aep_websdk")
@@ -135,7 +152,7 @@ export function mapWizardToolSelectionToAuditType(
   selectedToolIds: AuditWizardToolId[],
   fallback: AuditType = "adobe_launch"
 ): AuditType {
-  for (const id of selectedToolIds) {
+  for (const id of normalizeWizardToolIds(selectedToolIds)) {
     const tool = AUDIT_WIZARD_TOOL_CATALOG.find((t) => t.id === id)
     if (tool?.auditType) return tool.auditType
   }

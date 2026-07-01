@@ -17,6 +17,7 @@ from services.tracking_contract_generator import generate_contract
 logger = logging.getLogger(__name__)
 
 VALID_DISCOVERY_MODES = frozenset({"off", "inventory_only", "prescriptive"})
+DEFAULT_DISCOVERY_MODE = "prescriptive"
 
 
 def normalize_discovery_mode(value: Optional[str]) -> str:

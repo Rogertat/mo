@@ -17,13 +17,14 @@ import { SmartScanStep } from "@/components/smart-scan-step"
 import { ScanResultStep } from "@/components/scan-result-step"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
-import { AuditApiService } from "@/lib/audit-api"
+import { AuditApiService, resolveDiscoveryModeForApi } from "@/lib/audit-api"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import {
   persistProjectSelectedTool,
   resolveProjectAnalyticsToolFromSelection,
 } from "@/lib/project-analytics-tool"
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
+import { useDiagnoseProjectRollback } from "@/hooks/use-diagnose-project-rollback"
 
 // Form validation schema based on backend requirements
 // const formSchema = z.object({
@@ -105,7 +106,29 @@ interface SelectOption {
 export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProjectFormProps) {
   const navigate = useNavigate()
   const { toast } = useToast()
-  const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
+  const {
+    beginFlow: beginDiagnoseFlow,
+    clearFlow: clearDiagnoseFlow,
+    markFlowCommitted: markDiagnoseFlowCommitted,
+    setDepthDialogOpen,
+    handleDuplicateAcknowledge,
+    handleDepthDialogClose,
+  } = useDiagnoseProjectRollback({
+    onRolledBack: () => {
+      setCreatedProject(null)
+      setScanResults(null)
+      setCurrentStep(1)
+      onProjectCreated?.()
+    },
+  })
+  const { handleConflict: baseHandleConflict, dialog: duplicateProjectDialog } =
+    useDuplicateProjectToolDialog({
+      onAcknowledge: handleDuplicateAcknowledge,
+    })
+  const handleDiagnoseConflict = useCallback(
+    (error: unknown) => baseHandleConflict(error),
+    [baseHandleConflict]
+  )
   const [currentStep, setCurrentStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
   const [createdProject, setCreatedProject] = useState<{
@@ -121,6 +144,10 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const [analyticsTools, setAnalyticsTools] = useState<SelectOption[]>([])
   const [isAdminUser, setIsAdminUser] = useState(false)
   const [showAuditDepthDialog, setShowAuditDepthDialog] = useState(false)
+
+  useEffect(() => {
+    setDepthDialogOpen(showAuditDepthDialog)
+  }, [showAuditDepthDialog, setDepthDialogOpen])
 
   useEffect(() => {
     try {
@@ -188,6 +215,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         name: project.name ?? project.project_name ?? values.projectName,
         url: project.project_domain_url || values.prodUrl,
       })
+      beginDiagnoseFlow(project.id)
       toast({
         title: "Success!",
         description: "Project created successfully.",
@@ -225,13 +253,13 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         setCreatedProject((prev) => (prev ? { ...prev, analyticsTool: tool } : prev))
         onProjectCreated?.()
       } catch (error) {
-        if (handleConflict(error)) {
+        if (handleDiagnoseConflict(error)) {
           throw error
         }
         throw error
       }
     },
-    [createdProject?.id, onProjectCreated, handleConflict]
+    [createdProject?.id, onProjectCreated, handleDiagnoseConflict]
   )
 
   const handleRunAudit = () => {
@@ -258,6 +286,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   }
 
   const handleAuditDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
+    markDiagnoseFlowCommitted()
     // Validate inputs
     if (!createdProject) {
       toast({
@@ -297,7 +326,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           setCreatedProject((prev) => (prev ? { ...prev, analyticsTool } : prev))
           onProjectCreated?.()
         } catch (toolError) {
-          if (handleConflict(toolError)) {
+          if (handleDiagnoseConflict(toolError)) {
             setIsLoading(false)
             return
           }
@@ -311,7 +340,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           : payload.auditType === "gtm"
             ? "gtm"
             : "launch"
-      const discoveryMode = payload.discoveryMode || "off"
+      const discoveryMode = resolveDiscoveryModeForApi(payload.discoveryMode)
 
       // Prepare the audit URL - add https:// if not present
       let auditUrl = createdProject.url
@@ -334,7 +363,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
               show_infrastructure_issues: payload.showInfrastructureIssues,
             }
           : {}),
-        discovery_mode: discoveryMode !== "off" ? discoveryMode : undefined,
+        discovery_mode: discoveryMode,
       })
 
       // Show success message
@@ -356,6 +385,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       }
 
       setShowAuditDepthDialog(false)
+      clearDiagnoseFlow()
 
       // Small delay to show toast, then close modal and redirect
       setTimeout(() => {
@@ -569,7 +599,10 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       {createdProject && (
         <AuditDepthDialog
           open={showAuditDepthDialog}
-          onClose={() => setShowAuditDepthDialog(false)}
+          onClose={() => {
+            setShowAuditDepthDialog(false)
+            handleDepthDialogClose()
+          }}
           onConfirm={handleAuditDepthConfirm}
           projectName={createdProject.name}
           projectId={createdProject.id}
