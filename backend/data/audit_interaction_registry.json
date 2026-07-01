@@ -203,12 +203,12 @@
     {
       "key": "text_input",
       "label": "Text input",
-      "engine_gate": "planned",
+      "engine_gate": "input_probe",
       "taxonomy_category_key": "input",
       "taxonomy_category_label": "Input Interactions",
       "taxonomy_category_sort_order": 4,
       "sort_order": 0,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "search",
@@ -233,52 +233,52 @@
     {
       "key": "checkbox_selection",
       "label": "Checkbox selection",
-      "engine_gate": "planned",
+      "engine_gate": "input_probe",
       "taxonomy_category_key": "input",
       "taxonomy_category_label": "Input Interactions",
       "taxonomy_category_sort_order": 4,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "radio_button_selection",
       "label": "Radio button selection",
-      "engine_gate": "planned",
+      "engine_gate": "input_probe",
       "taxonomy_category_key": "input",
       "taxonomy_category_label": "Input Interactions",
       "taxonomy_category_sort_order": 4,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "date_picker",
       "label": "Date picker",
-      "engine_gate": "planned",
+      "engine_gate": "input_probe",
       "taxonomy_category_key": "input",
       "taxonomy_category_label": "Input Interactions",
       "taxonomy_category_sort_order": 4,
       "sort_order": 5,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "file_upload",
       "label": "File upload",
-      "engine_gate": "planned",
+      "engine_gate": "input_probe",
       "taxonomy_category_key": "input",
       "taxonomy_category_label": "Input Interactions",
       "taxonomy_category_sort_order": 4,
       "sort_order": 6,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "otp_input",
       "label": "OTP input",
-      "engine_gate": "planned",
+      "engine_gate": "input_probe",
       "taxonomy_category_key": "input",
       "taxonomy_category_label": "Input Interactions",
       "taxonomy_category_sort_order": 4,
       "sort_order": 7,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "dropdown",
@@ -293,52 +293,52 @@
     {
       "key": "multi_select_dropdown",
       "label": "Multi-select dropdown",
-      "engine_gate": "planned",
+      "engine_gate": "selection_probe",
       "taxonomy_category_key": "selection",
       "taxonomy_category_label": "Selection Interactions",
       "taxonomy_category_sort_order": 5,
       "sort_order": 1,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "tabs",
       "label": "Tabs",
-      "engine_gate": "planned",
+      "engine_gate": "selection_probe",
       "taxonomy_category_key": "selection",
       "taxonomy_category_label": "Selection Interactions",
       "taxonomy_category_sort_order": 5,
       "sort_order": 2,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "filters",
       "label": "Filters",
-      "engine_gate": "planned",
+      "engine_gate": "selection_probe",
       "taxonomy_category_key": "selection",
       "taxonomy_category_label": "Selection Interactions",
       "taxonomy_category_sort_order": 5,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "sort_selection",
       "label": "Sort selection",
-      "engine_gate": "planned",
+      "engine_gate": "selection_probe",
       "taxonomy_category_key": "selection",
       "taxonomy_category_label": "Selection Interactions",
       "taxonomy_category_sort_order": 5,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "category_selection",
       "label": "Category selection",
-      "engine_gate": "planned",
+      "engine_gate": "selection_probe",
       "taxonomy_category_key": "selection",
       "taxonomy_category_label": "Selection Interactions",
       "taxonomy_category_sort_order": 5,
       "sort_order": 5,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "location",
@@ -363,112 +363,112 @@
     {
       "key": "modal_interaction",
       "label": "Modal interaction",
-      "engine_gate": "planned",
+      "engine_gate": "popup_overlay_probe",
       "taxonomy_category_key": "popup_overlay",
       "taxonomy_category_label": "Popup & Overlay Interactions",
       "taxonomy_category_sort_order": 6,
       "sort_order": 1,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "alert_popup",
       "label": "Alert popup",
-      "engine_gate": "planned",
+      "engine_gate": "popup_overlay_probe",
       "taxonomy_category_key": "popup_overlay",
       "taxonomy_category_label": "Popup & Overlay Interactions",
       "taxonomy_category_sort_order": 6,
       "sort_order": 2,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "tooltip",
       "label": "Tooltip",
-      "engine_gate": "planned",
+      "engine_gate": "popup_overlay_probe",
       "taxonomy_category_key": "popup_overlay",
       "taxonomy_category_label": "Popup & Overlay Interactions",
       "taxonomy_category_sort_order": 6,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "side_drawer",
       "label": "Side drawer",
-      "engine_gate": "planned",
+      "engine_gate": "popup_overlay_probe",
       "taxonomy_category_key": "popup_overlay",
       "taxonomy_category_label": "Popup & Overlay Interactions",
       "taxonomy_category_sort_order": 6,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "fullscreen_overlay",
       "label": "Full-screen overlay",
-      "engine_gate": "planned",
+      "engine_gate": "popup_overlay_probe",
       "taxonomy_category_key": "popup_overlay",
       "taxonomy_category_label": "Popup & Overlay Interactions",
       "taxonomy_category_sort_order": 6,
       "sort_order": 5,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "menu_navigation",
       "label": "Menu navigation",
-      "engine_gate": "planned",
+      "engine_gate": "navigation_probe",
       "taxonomy_category_key": "navigation",
       "taxonomy_category_label": "Navigation Interactions",
       "taxonomy_category_sort_order": 7,
       "sort_order": 0,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "hamburger_menu",
       "label": "Hamburger menu",
-      "engine_gate": "planned",
+      "engine_gate": "navigation_probe",
       "taxonomy_category_key": "navigation",
       "taxonomy_category_label": "Navigation Interactions",
       "taxonomy_category_sort_order": 7,
       "sort_order": 1,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "breadcrumb_navigation",
       "label": "Breadcrumb navigation",
-      "engine_gate": "planned",
+      "engine_gate": "navigation_probe",
       "taxonomy_category_key": "navigation",
       "taxonomy_category_label": "Navigation Interactions",
       "taxonomy_category_sort_order": 7,
       "sort_order": 2,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "pagination",
       "label": "Pagination",
-      "engine_gate": "planned",
+      "engine_gate": "navigation_probe",
       "taxonomy_category_key": "navigation",
       "taxonomy_category_label": "Navigation Interactions",
       "taxonomy_category_sort_order": 7,
       "sort_order": 3,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "sidebar_navigation",
       "label": "Sidebar navigation",
-      "engine_gate": "planned",
+      "engine_gate": "navigation_probe",
       "taxonomy_category_key": "navigation",
       "taxonomy_category_label": "Navigation Interactions",
       "taxonomy_category_sort_order": 7,
       "sort_order": 4,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "anchor_link_navigation",
       "label": "Anchor link navigation",
-      "engine_gate": "planned",
+      "engine_gate": "navigation_probe",
       "taxonomy_category_key": "navigation",
       "taxonomy_category_label": "Navigation Interactions",
       "taxonomy_category_sort_order": 7,
       "sort_order": 5,
-      "execution_profile": "planned"
+      "execution_profile": "light"
     },
     {
       "key": "swipe",
@@ -1089,6 +1089,182 @@
       "sort_order": 0
     },
     {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "menu_navigation_tracking",
+      "target_key": "menu_navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "hamburger_menu_tracking",
+      "target_key": "hamburger_menu",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "breadcrumb_navigation_tracking",
+      "target_key": "breadcrumb_navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "pagination_tracking",
+      "target_key": "pagination",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "sidebar_navigation_tracking",
+      "target_key": "sidebar_navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "anchor_link_navigation_tracking",
+      "target_key": "anchor_link_navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "text_input_tracking",
+      "target_key": "text_input",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "checkbox_selection_tracking",
+      "target_key": "checkbox_selection",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "radio_button_selection_tracking",
+      "target_key": "radio_button_selection",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "date_picker_tracking",
+      "target_key": "date_picker",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "file_upload_tracking",
+      "target_key": "file_upload",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "otp_input_tracking",
+      "target_key": "otp_input",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "multi_select_dropdown_tracking",
+      "target_key": "multi_select_dropdown",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "tabs_tracking",
+      "target_key": "tabs",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "filters_tracking",
+      "target_key": "filters",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "sort_selection_tracking",
+      "target_key": "sort_selection",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "category_selection_tracking",
+      "target_key": "category_selection",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "modal_interaction_tracking",
+      "target_key": "modal_interaction",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "alert_popup_tracking",
+      "target_key": "alert_popup",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "tooltip_tracking",
+      "target_key": "tooltip",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "side_drawer_tracking",
+      "target_key": "side_drawer",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "scenario_filter_key",
+      "source_key": "fullscreen_overlay_tracking",
+      "target_key": "fullscreen_overlay",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
       "mapping_kind": "scenario_filter_key_prefix",
       "source_key": "form_tracking_",
       "target_key": "form",
@@ -1428,6 +1604,182 @@
       "mapping_kind": "filter_key_to_issue_type",
       "source_key": "carousel_slider",
       "target_key": "Button / CTA",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "menu_navigation",
+      "target_key": "Navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "hamburger_menu",
+      "target_key": "Navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "breadcrumb_navigation",
+      "target_key": "Navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "pagination",
+      "target_key": "Navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "sidebar_navigation",
+      "target_key": "Navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "anchor_link_navigation",
+      "target_key": "Navigation",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "text_input",
+      "target_key": "Input",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "checkbox_selection",
+      "target_key": "Input",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "radio_button_selection",
+      "target_key": "Input",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "date_picker",
+      "target_key": "Input",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "file_upload",
+      "target_key": "Input",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "otp_input",
+      "target_key": "Input",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "multi_select_dropdown",
+      "target_key": "Selection",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "tabs",
+      "target_key": "Selection",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "filters",
+      "target_key": "Selection",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "sort_selection",
+      "target_key": "Selection",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "category_selection",
+      "target_key": "Selection",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "modal_interaction",
+      "target_key": "Overlay",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "alert_popup",
+      "target_key": "Overlay",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "tooltip",
+      "target_key": "Overlay",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "side_drawer",
+      "target_key": "Overlay",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "fullscreen_overlay",
+      "target_key": "Overlay",
       "canonical_trigger": null,
       "is_active": true,
       "sort_order": 0

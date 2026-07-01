@@ -7,6 +7,7 @@ from typing import Any, Dict, List, Optional
 
 from services.adobe_heal_metrics import (
     collect_allowed_metric_keys,
+    collect_pageload_metric_selection_keys,
     count_deployable_rules,
     count_heal_ready_rules,
     count_metrics_in_goals,
@@ -54,15 +55,21 @@ def resolve_scoped_project_data_for_heal(
     Return scoped goals for heal deploy.
 
     When the client passes scoped_project_data (from Define Goals + audit row matching),
-    that payload is trusted. Otherwise goals are scoped using heal rows and metric
-    selection keys — not free-text metric name patterns.
+    that payload is trusted when it contains deployable metrics for the heal selection.
+    Otherwise goals are scoped using heal rows and metric selection keys — not free-text
+    metric name patterns.
     """
     if not isinstance(project_data, dict):
         return {}
 
     heal_context = heal_context or {}
-    goals_source = project_data
     client_scoped = heal_context.get("scoped_project_data")
+    if isinstance(client_scoped, dict) and client_scoped.get("goals"):
+        scoped_from_client = scope_project_data_for_heal(client_scoped, heal_context)
+        if count_metrics_in_goals(scoped_from_client.get("goals") or []) > 0:
+            return scoped_from_client
+
+    goals_source = project_data
     if (
         isinstance(client_scoped, dict)
         and client_scoped.get("goals")
@@ -100,7 +107,14 @@ def scope_project_data_for_heal(
                 )
                 if not allowed_keys:
                     scoped = copy.deepcopy(project_data)
-                    scoped["goals"] = []
+                    if infrastructure_heal_requires_pageload_metric(heal_context):
+                        pageload_keys = collect_pageload_metric_selection_keys(goals)
+                        if pageload_keys:
+                            scoped["goals"] = prune_goals_to_selection_keys(goals, pageload_keys)
+                        else:
+                            scoped["goals"] = []
+                    else:
+                        scoped["goals"] = []
                 else:
                     scoped = copy.deepcopy(project_data)
                     scoped["goals"] = prune_goals_to_selection_keys(goals, allowed_keys)

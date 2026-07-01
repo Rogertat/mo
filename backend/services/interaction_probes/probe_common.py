@@ -170,3 +170,47 @@ def build_probe_scenario(
         ),
         "element_metadata": meta,
     }
+
+
+def subtype_keys_for_scope(
+    subtype_keys: frozenset[str],
+    scope_runner,
+) -> set[str]:
+    """Return subtype keys that should run for the current interaction_scope."""
+    if not scope_runner or not scope_runner.is_scoped:
+        return set(subtype_keys)
+    scoped = set(scope_runner.interaction_scope or []) & set(subtype_keys)
+    return scoped
+
+
+async def log_subtype_probe_crawls(
+    audit_logger,
+    page,
+    *,
+    subtype_keys: frozenset[str],
+    active_subtypes: set[str],
+    probed_counts: dict[str, int],
+) -> None:
+    if not audit_logger:
+        return
+    from services.interaction_crawl_logging import log_probe_crawl
+
+    page_url = None
+    try:
+        page_url = page.url
+    except Exception:
+        pass
+    for subtype_key in subtype_keys:
+        if subtype_key not in active_subtypes:
+            continue
+        count = int(probed_counts.get(subtype_key) or 0)
+        log_probe_crawl(
+            audit_logger,
+            url=page_url,
+            stage="interaction_probes",
+            subtype_key=subtype_key,
+            method="dom_locator",
+            matched_count=count,
+            probed_count=count,
+            samples=[],
+        )
