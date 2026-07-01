@@ -109,8 +109,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const {
     beginFlow: beginDiagnoseFlow,
     clearFlow: clearDiagnoseFlow,
-    markDuplicateBlocked: markDiagnoseDuplicateBlocked,
-    clearDuplicateBlocked: clearDiagnoseDuplicateBlocked,
+    markFlowCommitted: markDiagnoseFlowCommitted,
     setDepthDialogOpen,
     handleDuplicateAcknowledge,
     handleDepthDialogClose,
@@ -127,12 +126,8 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       onAcknowledge: handleDuplicateAcknowledge,
     })
   const handleDiagnoseConflict = useCallback(
-    (error: unknown) => {
-      const handled = baseHandleConflict(error)
-      if (handled) markDiagnoseDuplicateBlocked()
-      return handled
-    },
-    [baseHandleConflict, markDiagnoseDuplicateBlocked]
+    (error: unknown) => baseHandleConflict(error),
+    [baseHandleConflict]
   )
   const [currentStep, setCurrentStep] = useState(1)
   const [isLoading, setIsLoading] = useState(false)
@@ -255,7 +250,6 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       if (!createdProject?.id) return
       try {
         await persistProjectSelectedTool(createdProject.id, tool)
-        clearDiagnoseDuplicateBlocked()
         setCreatedProject((prev) => (prev ? { ...prev, analyticsTool: tool } : prev))
         onProjectCreated?.()
       } catch (error) {
@@ -265,7 +259,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         throw error
       }
     },
-    [createdProject?.id, onProjectCreated, handleDiagnoseConflict, clearDiagnoseDuplicateBlocked]
+    [createdProject?.id, onProjectCreated, handleDiagnoseConflict]
   )
 
   const handleRunAudit = () => {
@@ -292,6 +286,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   }
 
   const handleAuditDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
+    markDiagnoseFlowCommitted()
     // Validate inputs
     if (!createdProject) {
       toast({
@@ -328,7 +323,6 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
       if (analyticsTool) {
         try {
           await persistProjectSelectedTool(createdProject.id, analyticsTool)
-          clearDiagnoseDuplicateBlocked()
           setCreatedProject((prev) => (prev ? { ...prev, analyticsTool } : prev))
           onProjectCreated?.()
         } catch (toolError) {
@@ -623,8 +617,6 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           baseUrl={createdProject.url}
           allowAnyDomain={isAdminUser}
           maxManualUrls={100}
-          onDuplicateToolConflict={markDiagnoseDuplicateBlocked}
-          onToolPersistSuccess={clearDiagnoseDuplicateBlocked}
         />
       )}
       {duplicateProjectDialog}

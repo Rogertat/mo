@@ -9,34 +9,28 @@ type UseDiagnoseProjectRollbackOptions = {
 }
 
 /**
- * Tracks projects created during the diagnose / smart-scan flow. When a duplicate
- * domain+tool conflict blocks progress, abandoning the flow removes the orphan project.
+ * Tracks projects created during the diagnose / smart-scan flow. If the user
+ * closes or skips the audit wizard without completing it, the orphan project is removed.
  */
 export function useDiagnoseProjectRollback(options: UseDiagnoseProjectRollbackOptions = {}) {
   const flowProjectIdRef = useRef<number | null>(null)
-  const duplicateBlockedRef = useRef(false)
+  const flowCommittedRef = useRef(false)
   const depthDialogOpenRef = useRef(false)
   const onRolledBackRef = useRef(options.onRolledBack)
   onRolledBackRef.current = options.onRolledBack
 
   const beginFlow = useCallback((projectId: number) => {
     flowProjectIdRef.current = projectId
-    duplicateBlockedRef.current = false
+    flowCommittedRef.current = false
   }, [])
 
   const clearFlow = useCallback(() => {
     flowProjectIdRef.current = null
-    duplicateBlockedRef.current = false
+    flowCommittedRef.current = false
   }, [])
 
-  const markDuplicateBlocked = useCallback(() => {
-    if (flowProjectIdRef.current != null) {
-      duplicateBlockedRef.current = true
-    }
-  }, [])
-
-  const clearDuplicateBlocked = useCallback(() => {
-    duplicateBlockedRef.current = false
+  const markFlowCommitted = useCallback(() => {
+    flowCommittedRef.current = true
   }, [])
 
   const setDepthDialogOpen = useCallback((open: boolean) => {
@@ -45,10 +39,14 @@ export function useDiagnoseProjectRollback(options: UseDiagnoseProjectRollbackOp
 
   const rollbackIfNeeded = useCallback(async (): Promise<boolean> => {
     const projectId = flowProjectIdRef.current
-    if (projectId == null || !duplicateBlockedRef.current) return false
+    if (projectId == null || flowCommittedRef.current) return false
 
     try {
-      await ProjectsApi.deleteProject(projectId)
+      const result = await ProjectsApi.deleteProject(projectId)
+      if (!result.success) {
+        console.warn("Failed to roll back diagnose project:", projectId)
+        return false
+      }
       clearFlow()
       await onRolledBackRef.current?.(projectId)
       return true
@@ -72,8 +70,7 @@ export function useDiagnoseProjectRollback(options: UseDiagnoseProjectRollbackOp
   return {
     beginFlow,
     clearFlow,
-    markDuplicateBlocked,
-    clearDuplicateBlocked,
+    markFlowCommitted,
     setDepthDialogOpen,
     handleDuplicateAcknowledge,
     handleDepthDialogClose,

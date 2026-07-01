@@ -11,9 +11,10 @@ jest.mock("@/lib/api/projects-api", () => ({
 describe("useDiagnoseProjectRollback", () => {
   beforeEach(() => {
     jest.clearAllMocks()
+    ;(ProjectsApi.deleteProject as jest.Mock).mockResolvedValue({ success: true, id: 42 })
   })
 
-  it("deletes the diagnose project when duplicate conflict is abandoned via depth dialog close", async () => {
+  it("deletes the diagnose project when the wizard is closed before completion", async () => {
     const onRolledBack = jest.fn()
     const { result } = renderHook(() =>
       useDiagnoseProjectRollback({ onRolledBack })
@@ -21,7 +22,6 @@ describe("useDiagnoseProjectRollback", () => {
 
     act(() => {
       result.current.beginFlow(42)
-      result.current.markDuplicateBlocked()
       result.current.setDepthDialogOpen(true)
     })
 
@@ -33,7 +33,7 @@ describe("useDiagnoseProjectRollback", () => {
     expect(onRolledBack).toHaveBeenCalledWith(42)
   })
 
-  it("does not delete when the user closes the wizard without a duplicate conflict", async () => {
+  it("does not delete after the flow is committed", async () => {
     const onRolledBack = jest.fn()
     const { result } = renderHook(() =>
       useDiagnoseProjectRollback({ onRolledBack })
@@ -41,6 +41,7 @@ describe("useDiagnoseProjectRollback", () => {
 
     act(() => {
       result.current.beginFlow(42)
+      result.current.markFlowCommitted()
       result.current.setDepthDialogOpen(true)
     })
 
@@ -60,7 +61,6 @@ describe("useDiagnoseProjectRollback", () => {
 
     act(() => {
       result.current.beginFlow(7)
-      result.current.markDuplicateBlocked()
       result.current.setDepthDialogOpen(false)
     })
 
@@ -72,7 +72,8 @@ describe("useDiagnoseProjectRollback", () => {
     expect(onRolledBack).toHaveBeenCalledWith(7)
   })
 
-  it("skips rollback after tools are saved successfully", async () => {
+  it("does not roll back when deleteProject fails", async () => {
+    ;(ProjectsApi.deleteProject as jest.Mock).mockResolvedValue({ success: false, id: 9 })
     const onRolledBack = jest.fn()
     const { result } = renderHook(() =>
       useDiagnoseProjectRollback({ onRolledBack })
@@ -80,16 +81,12 @@ describe("useDiagnoseProjectRollback", () => {
 
     act(() => {
       result.current.beginFlow(9)
-      result.current.markDuplicateBlocked()
-      result.current.clearDuplicateBlocked()
-      result.current.setDepthDialogOpen(true)
     })
 
     await act(async () => {
-      result.current.handleDepthDialogClose()
+      await result.current.rollbackIfNeeded()
     })
 
-    expect(ProjectsApi.deleteProject).not.toHaveBeenCalled()
     expect(onRolledBack).not.toHaveBeenCalled()
   })
 })

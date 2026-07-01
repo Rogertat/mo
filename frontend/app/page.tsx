@@ -397,16 +397,25 @@ export default function Dashboard() {
   const {
     beginFlow: beginDiagnoseFlow,
     clearFlow: clearDiagnoseFlow,
-    markDuplicateBlocked: markDiagnoseDuplicateBlocked,
-    clearDuplicateBlocked: clearDiagnoseDuplicateBlocked,
+    markFlowCommitted: markDiagnoseFlowCommitted,
     setDepthDialogOpen,
     handleDuplicateAcknowledge,
     handleDepthDialogClose,
   } = useDiagnoseProjectRollback({
-    onRolledBack: (projectId) => {
+    onRolledBack: async (projectId) => {
+      clearScanPoll();
+      setIsScanning(false);
+      setIsCreatingProject(false);
+      setShowAuditDepthDialog(false);
       setCreatedProject(null);
       setScanResults(null);
       setProjects((prev) => prev.filter((p) => p.id !== projectId));
+      try {
+        const updatedProjects = await getProjects();
+        setProjects(updatedProjects);
+      } catch {
+        // Local list already filtered above.
+      }
     },
   });
   const { handleConflict: baseHandleConflict, dialog: duplicateProjectDialog } =
@@ -414,12 +423,8 @@ export default function Dashboard() {
       onAcknowledge: handleDuplicateAcknowledge,
     });
   const handleDiagnoseConflict = useCallback(
-    (error: unknown) => {
-      const handled = baseHandleConflict(error);
-      if (handled) markDiagnoseDuplicateBlocked();
-      return handled;
-    },
-    [baseHandleConflict, markDiagnoseDuplicateBlocked]
+    (error: unknown) => baseHandleConflict(error),
+    [baseHandleConflict]
   );
 
   useEffect(() => {
@@ -942,7 +947,6 @@ export default function Dashboard() {
       if (!projectId || !trimmed) return;
       try {
         await persistProjectSelectedTool(projectId, trimmed);
-        clearDiagnoseDuplicateBlocked();
         setCreatedProject((prev) =>
           prev?.id === projectId ? { ...prev, analyticsTool: trimmed } : prev
         );
@@ -965,7 +969,7 @@ export default function Dashboard() {
         throw error;
       }
     },
-    [toast, handleDiagnoseConflict, clearDiagnoseDuplicateBlocked]
+    [toast, handleDiagnoseConflict]
   );
 
   /** Shared path for dashboard “Run audit” after depth (or non-admin default 25-page audit). */
@@ -1170,6 +1174,7 @@ export default function Dashboard() {
 
   // Handle Audit Depth Confirm (Dialog -> Redirect)
   const handleAuditDepthConfirm = async (payload: AuditDepthConfirmPayload) => {
+    markDiagnoseFlowCommitted();
     if (createdProject) {
       const analyticsTool = resolveProjectAnalyticsToolFromSelection({
         selectedToolIds: payload.selectedToolIds,
@@ -1730,8 +1735,6 @@ export default function Dashboard() {
         baseUrl={createdProject?.url || domainUrl}
         allowAnyDomain={canAuditAnySiteUser}
         maxManualUrls={100}
-        onDuplicateToolConflict={markDiagnoseDuplicateBlocked}
-        onToolPersistSuccess={clearDiagnoseDuplicateBlocked}
       />
 
       <UrlListAuditDialog
