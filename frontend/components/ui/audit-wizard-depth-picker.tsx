@@ -1,10 +1,8 @@
 "use client"
 
 import { Clock, Upload } from "lucide-react"
-import { Label } from "@/components/ui/label"
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group"
 import { cn } from "@/lib/utils"
-export type DiscoveryMode = "off" | "inventory_only" | "prescriptive"
 
 export type AuditDepthOption = {
   value: string
@@ -72,9 +70,6 @@ type AuditWizardDepthPickerProps = {
   readonly value: string
   readonly onChange: (value: string) => void
   readonly canChooseExtendedDepth?: boolean
-  readonly showDiscoveryMode?: boolean
-  readonly discoveryMode?: DiscoveryMode
-  readonly onDiscoveryModeChange?: (mode: DiscoveryMode) => void
   readonly options?: AuditDepthOption[]
 }
 
@@ -82,9 +77,6 @@ export function AuditWizardDepthPicker({
   value,
   onChange,
   canChooseExtendedDepth = false,
-  showDiscoveryMode = false,
-  discoveryMode = "off",
-  onDiscoveryModeChange,
   options = DEFAULT_DEPTH_OPTIONS,
 }: AuditWizardDepthPickerProps) {
   const visibleOptions = options.filter((opt) => {
@@ -136,47 +128,6 @@ export function AuditWizardDepthPicker({
           </label>
         ))}
       </RadioGroup>
-
-      {showDiscoveryMode && onDiscoveryModeChange ? (
-        <div className="rounded-lg border border-gray-200 px-2.5 py-2.5">
-          <Label className="mb-2 block text-xs font-semibold text-gray-900">
-            Tracking prescription
-          </Label>
-          <RadioGroup
-            value={discoveryMode}
-            onValueChange={(v) => onDiscoveryModeChange(v as DiscoveryMode)}
-            className="space-y-1.5"
-          >
-            <div className="flex items-start gap-2">
-              <RadioGroupItem value="off" id="discovery-off" className="mt-0.5 h-3.5 w-3.5" />
-              <Label htmlFor="discovery-off" className="flex-1 cursor-pointer">
-                <div className="text-xs font-medium">Legacy</div>
-                <div className="text-[11px] text-gray-500">
-                  Standard audit checks only (no contract comparison).
-                </div>
-              </Label>
-            </div>
-            <div className="flex items-start gap-2">
-              <RadioGroupItem value="inventory_only" id="discovery-inventory" className="mt-0.5 h-3.5 w-3.5" />
-              <Label htmlFor="discovery-inventory" className="flex-1 cursor-pointer">
-                <div className="text-xs font-medium">Discovery inventory</div>
-                <div className="text-[11px] text-gray-500">
-                  Discover interactions and attach expected contracts without changing PASS/FAIL.
-                </div>
-              </Label>
-            </div>
-            <div className="flex items-start gap-2">
-              <RadioGroupItem value="prescriptive" id="discovery-prescriptive" className="mt-0.5 h-3.5 w-3.5" />
-              <Label htmlFor="discovery-prescriptive" className="flex-1 cursor-pointer">
-                <div className="text-xs font-medium">Prescriptive audit</div>
-                <div className="text-[11px] text-gray-500">
-                  Compare observed tracking to blueprint contracts (phone/WhatsApp MVP).
-                </div>
-              </Label>
-            </div>
-          </RadioGroup>
-        </div>
-      ) : null}
     </div>
   )
 }

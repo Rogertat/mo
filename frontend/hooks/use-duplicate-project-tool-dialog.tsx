@@ -16,7 +16,14 @@ import {
   isDuplicateDomainToolConflict,
 } from "@/lib/duplicate-project-tool-error"
 
-export function useDuplicateProjectToolDialog() {
+type UseDuplicateProjectToolDialogOptions = {
+  /** Fired when the user dismisses the duplicate-project alert. */
+  onAcknowledge?: () => void
+}
+
+export function useDuplicateProjectToolDialog(
+  options: UseDuplicateProjectToolDialogOptions = {}
+) {
   const [open, setOpen] = useState(false)
   const [message, setMessage] = useState("")
   const [existingProjectId, setExistingProjectId] = useState<number | null>(null)
@@ -29,8 +36,18 @@ export function useDuplicateProjectToolDialog() {
     return true
   }, [])
 
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (open && !nextOpen) {
+        options.onAcknowledge?.()
+      }
+      setOpen(nextOpen)
+    },
+    [open, options.onAcknowledge]
+  )
+
   const dialog = (
-    <AlertDialog open={open} onOpenChange={setOpen}>
+    <AlertDialog open={open} onOpenChange={handleOpenChange}>
       <AlertDialogContent>
         <AlertDialogHeader>
           <AlertDialogTitle>Project already exists</AlertDialogTitle>

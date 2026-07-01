@@ -183,14 +183,16 @@ export class ProjectsApi {
 
   // Delete project
   static async deleteProject(id: number): Promise<{ success: boolean; id: number }> {
-    try {
-      const response = await ApiClient.delete<{ success: boolean }>(`/projects/${id}`, {
+    const response = await ApiClient.delete<{ message?: string; success?: boolean }>(
+      `/projects/${id}`,
+      {
         timeoutMs: API_TIMEOUT_PROFILES.projectWrite,
-      });
-      return { success: response.success, id };
-    } catch (error) {
-      return { success: false, id };
-    }
+      }
+    );
+    return {
+      success: response.success ?? Boolean(response.message),
+      id,
+    };
   }
 
   // Get project complete details

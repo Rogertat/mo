@@ -1,6 +1,6 @@
 "use client"
 
-import { Settings, CheckCircle, Home, Menu, FileSearch } from "lucide-react"
+import { Settings, Home, Menu, FileSearch } from "lucide-react"
 import { Link, useLocation } from "react-router-dom"
 import { useState, useEffect } from "react"
 
@@ -68,8 +68,7 @@ export function AppSidebar() {
     }
   }, [pathname])
 
-  // Define menu items with dynamic admin URL
-  const isAdmin = (user?.role || "").toLowerCase() === "admin"
+  // Define menu items
   const roleDisplayName = (() => {
     const role = String(user?.role || "").trim().toLowerCase()
     if (role === "viewer") return "Analyst"
@@ -89,16 +88,6 @@ export function AppSidebar() {
       icon: FileSearch,
       matchPaths: ["/audit"] // Match audit pages
     },
-    ...(isAdmin
-      ? [
-          {
-            title: "Validate",
-            url: "/validate",
-            icon: CheckCircle,
-            matchPaths: ["/validate", "/xrapper"],
-          },
-        ]
-      : []),
   ]
 
   // Settings menu item – external admin URL (demoadmin)
@@ -114,7 +103,6 @@ export function AppSidebar() {
   const iconAlignmentClasses: Record<string, string> = {
     Dashboard: "",
     Audit: "",
-    Validate: "",
     Settings: "-translate-x-1.5",
   }
 

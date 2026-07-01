@@ -148,6 +148,7 @@ def generate_metric_from_contract(contract: TrackingContract) -> Dict[str, Any]:
     trigger_label = _trigger_label(contract)
 
     dimensions: List[Dict[str, Any]] = []
+    evar_index = 0
     for mapping in contract.dimension_mappings or []:
         if not isinstance(mapping, dict):
             continue
@@ -155,12 +156,13 @@ def generate_metric_from_contract(contract: TrackingContract) -> Dict[str, Any]:
         path = str(mapping.get("data_layer_path") or "").strip()
         if not name or not path:
             continue
+        evar_index += 1
         dimensions.append(
             {
                 "dimension_name": name,
                 "evars": [
                     {
-                        "evar_name": name,
+                        "evar_name": f"eVar{evar_index}",
                         "data_layer_path": [path],
                     }
                 ],

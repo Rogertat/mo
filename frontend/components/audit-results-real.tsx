@@ -66,6 +66,7 @@ import {
   extractGoalMetricsFromProject,
   readDataLayerEventName,
   readDataLayerPaths,
+  resolveGoalsConfiguredFromProjectData,
   resolveProjectGoalsPayload,
 } from "@/lib/define-goals-contract"
 import {
@@ -1028,7 +1029,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       }
       try {
         const res = await ProjectsApi.getProjectCompleteDetails(effectiveProjectId)
-        const { goals, hasGoalsContainer } = resolveProjectGoalsPayload(res)
+        const { goals } = resolveProjectGoalsPayload(res)
         const expectedContexts = new Set<string>()
         const expectedEventNames = new Set<string>()
 
@@ -1073,7 +1074,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         if (!cancelled) {
           setDefinedSignals({
             loaded: true,
-            goalsConfigured: hasGoalsContainer && goals.length > 0,
+            goalsConfigured: resolveGoalsConfiguredFromProjectData(res),
             goalsAutoSelectable: false,
             expectedContexts,
             expectedEventNames,
@@ -2613,6 +2614,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           const issueTypes = collectIssueTypesFromHealContext([], scenarioIds)
           let goalsAutoSelectable = definedSignals.goalsAutoSelectable
           let validationGoalMetrics = goalMetrics
+          const goalsConfigured = goalMetrics.length > 0
           if (effectiveProjectId) {
             const resolvedGoals = await resolveGoalMetricsForHealValidation({
               projectId: effectiveProjectId,
@@ -2632,7 +2634,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           }
           if (
             definedSignals.loaded &&
-            !definedSignals.goalsConfigured &&
+            !goalsConfigured &&
             effectiveProjectId
           ) {
             goalsAutoSelectable = await canAutoSelectGoalsForHeal({
@@ -2650,7 +2652,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             urlGroups,
             goalMetrics: validationGoalMetrics,
             goalsLoaded: definedSignals.loaded,
-            goalsConfigured: definedSignals.goalsConfigured,
+            goalsConfigured,
             goalsAutoSelectable,
           })
           setAdobeHealValidation(validation)
@@ -2661,7 +2663,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             healUrl: url,
             scenarioIds,
             goalsLoaded: definedSignals.loaded,
-            goalsConfigured: definedSignals.goalsConfigured,
+            goalsConfigured,
             goalsAutoSelectable,
             validation,
           })
@@ -2680,6 +2682,22 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                       )
                     )
                   )
+            const isBulkHeal = options?.deployAllGoals === true
+            if (isBulkHeal) {
+              void logAdobeHealValidationToBackend({
+                projectId: effectiveProjectId,
+                originalAuditId: auditData?.id,
+                auditSessionId: auditSessionId || auditData?.audit_session_id,
+                healUrl: url,
+                scenarioIds,
+                goalsLoaded: definedSignals.loaded,
+                goalsConfigured,
+                goalsAutoSelectable,
+                validation,
+              })
+              openHealConfirmInternal(url, categories, rowsForTypes, options, validation)
+              return
+            }
             setPendingHeal({
               url,
               categories,
@@ -2839,12 +2857,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       lastHealDeployRef.current = { batch: healSnapshot, result }
       try {
         const detailsRes = await ProjectsApi.getProjectCompleteDetails(healProjectId)
-        const { goals, hasGoalsContainer } = resolveProjectGoalsPayload(detailsRes)
         setGoalMetrics(extractGoalMetricsFromProject(detailsRes))
         setDefinedSignals((prev) => ({
           ...prev,
           loaded: true,
-          goalsConfigured: hasGoalsContainer && goals.length > 0,
+          goalsConfigured: resolveGoalsConfiguredFromProjectData(detailsRes),
           goalsAutoSelectable: false,
         }))
       } catch {

@@ -4,6 +4,8 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 import {
   AUDIT_WIZARD_TOOL_CATALOG,
+  GTM_GA4_WIZARD_TOOL_ID,
+  normalizeWizardToolIds,
   type AuditWizardToolDefinition,
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
@@ -29,16 +31,18 @@ export function AuditWizardToolPicker({
     (tool) => detectedToolIds.has(tool.id) && tool.auditType
   )
 
+  const normalizedSelectedToolIds = normalizeWizardToolIds(selectedToolIds)
+
   const toggleTool = (toolId: AuditWizardToolId) => {
     const tool = visibleTools.find((t) => t.id === toolId)
     if (!tool) return
 
-    if (selectedToolIds.includes(toolId)) {
-      onChange(selectedToolIds.filter((id) => id !== toolId))
+    if (normalizedSelectedToolIds.includes(toolId)) {
+      onChange(normalizedSelectedToolIds.filter((id) => id !== toolId))
       return
     }
-    if (selectedToolIds.length >= maxSelections) return
-    onChange([...selectedToolIds, toolId])
+    if (normalizedSelectedToolIds.length >= maxSelections) return
+    onChange(normalizeWizardToolIds([...normalizedSelectedToolIds, toolId]))
   }
 
   return (
@@ -51,7 +55,7 @@ export function AuditWizardToolPicker({
           </p>
         </div>
         <span className="flex-shrink-0 rounded-full bg-[#F5E6D8] px-2 py-0.5 text-[11px] font-semibold text-[#9A6B3A]">
-          {selectedToolIds.length}/{maxSelections} selected
+          {normalizedSelectedToolIds.length}/{maxSelections} selected
         </span>
       </div>
 
@@ -62,8 +66,8 @@ export function AuditWizardToolPicker({
       ) : (
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {visibleTools.map((tool) => {
-            const isSelected = selectedToolIds.includes(tool.id)
-            const atMax = selectedToolIds.length >= maxSelections && !isSelected
+            const isSelected = normalizedSelectedToolIds.includes(tool.id)
+            const atMax = normalizedSelectedToolIds.length >= maxSelections && !isSelected
 
             return (
               <button
@@ -79,14 +83,25 @@ export function AuditWizardToolPicker({
                   atMax && "cursor-not-allowed opacity-60"
                 )}
               >
-                <div
-                  className={cn(
-                    "flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-[10px] font-bold",
-                    tool.iconClassName
-                  )}
-                >
-                  {tool.iconLabel}
-                </div>
+                {tool.id === GTM_GA4_WIZARD_TOOL_ID ? (
+                  <div className="flex h-7 flex-shrink-0 items-center gap-0.5">
+                    <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#4285F4] text-[10px] font-bold text-white">
+                      GTM
+                    </div>
+                    <div className="flex h-7 w-7 items-center justify-center rounded-md bg-[#E37400] text-[10px] font-bold text-white">
+                      GA4
+                    </div>
+                  </div>
+                ) : (
+                  <div
+                    className={cn(
+                      "flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-[10px] font-bold",
+                      tool.iconClassName
+                    )}
+                  >
+                    {tool.iconLabel}
+                  </div>
+                )}
 
                 <div className="min-w-0 flex-1 pr-5">
                   <p className="truncate text-xs font-semibold text-gray-900">{tool.name}</p>

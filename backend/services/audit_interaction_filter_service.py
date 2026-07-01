@@ -33,9 +33,8 @@ def invalidate_audit_interaction_filters_cache() -> None:
         _cached_filters = None
 
 
-def refresh_audit_interaction_filters(session: Session) -> AuditInteractionFilters:
+def _load_and_cache_filters(session: Session) -> AuditInteractionFilters:
     global _cached_filters
-    seed_default_audit_interaction_filters(session)
     filters = load_audit_interaction_filters(session)
     if not filters.filter_keys:
         raise AuditInteractionFilterConfigError(
@@ -46,17 +45,29 @@ def refresh_audit_interaction_filters(session: Session) -> AuditInteractionFilte
     return filters
 
 
-def get_audit_interaction_filters(session: Optional[Session] = None) -> AuditInteractionFilters:
-    global _cached_filters
-    if session is not None:
-        return refresh_audit_interaction_filters(session)
+def refresh_audit_interaction_filters(
+    session: Session,
+    *,
+    seed: bool = False,
+) -> AuditInteractionFilters:
+    """Reload filters from the database. Seeding is only for bootstrap/migrations."""
+    if seed:
+        seed_default_audit_interaction_filters(session)
+    return _load_and_cache_filters(session)
 
+
+def get_audit_interaction_filters(session: Optional[Session] = None) -> AuditInteractionFilters:
+    """Return cached filters when warm; otherwise load once from the database (no seed)."""
+    global _cached_filters
     with _cache_lock:
         if _cached_filters is not None:
             return _cached_filters
 
+    if session is not None:
+        return _load_and_cache_filters(session)
+
     with DatabaseSessionManager() as db_session:
-        return refresh_audit_interaction_filters(db_session)
+        return _load_and_cache_filters(db_session)
 
 
 def update_audit_interaction_filters(
@@ -78,7 +89,7 @@ def bootstrap_audit_interaction_filters() -> int:
     with DatabaseSessionManager() as session:
         inserted = seed_default_audit_interaction_filters(session)
         stats = sync_audit_interaction_filters_from_registry(session)
-        refresh_audit_interaction_filters(session)
+        refresh_audit_interaction_filters(session, seed=False)
         if any(stats.values()):
             logger.info("Audit interaction registry sync: %s", stats)
         return (
@@ -92,5 +103,5 @@ def sync_registry_audit_interaction_filters() -> dict:
     """Upsert all registry JSON rows into the database and refresh cache."""
     with DatabaseSessionManager() as session:
         stats = sync_audit_interaction_filters_from_registry(session)
-        refresh_audit_interaction_filters(session)
+        refresh_audit_interaction_filters(session, seed=False)
         return stats
