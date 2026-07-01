@@ -73,6 +73,7 @@ def default_heal_interaction_mapping_rows() -> List[Dict[str, Any]]:
         "scroll": "Scroll",
         "video": "Video",
         "page": "Page Load",
+        "interaction": "Hover",
     }.items():
         add(MAPPING_KIND_PATH_ROOT_TO_INTERACTION, path_root, target=interaction)
 
@@ -101,6 +102,10 @@ def default_heal_interaction_mapping_rows() -> List[Dict[str, Any]]:
         "gtm_hover_tracking": ["Hover"],
         "aep_hover_tracking": ["Hover"],
         "hover_interaction_tracking": ["Hover"],
+        "hover_animation_tracking": ["Hover"],
+        "hover_dropdown_tracking": ["Hover"],
+        "hover_tooltip_tracking": ["Hover"],
+        "hover_zoom_tracking": ["Hover"],
         "page404_error_tagging": ["Error page"],
         "gtm_tag_presence": ["Tag presence"],
         "gtm_library_validation": ["Library validation"],

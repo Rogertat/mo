@@ -8,8 +8,10 @@ import { getKpiRelationships } from "@/app/actions"
 import {
   buildProjectDataFromPayload,
   countMetricsInGoalsTree,
+  extractGoalMetricsFromProject,
   readDataLayerEventName,
   readDataLayerPaths,
+  resolveGoalsConfiguredFromProjectData,
   resolveProjectGoalsPayload,
   scopeProjectGoalsForHeal,
 } from "@/lib/define-goals-contract"
@@ -541,91 +543,106 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
     return scopedSaved
   }
 
-  const goalDetails = await buildIndustryGoalDetails({
-    projectId: input.projectId,
-    healRows,
-    deployAllGoals: input.deployAllGoals === true,
-  })
-
-  if (goalDetails.length === 0) {
-    const contracts = extractContractsFromHealRows(healRows)
-    if (contracts.length > 0) {
-      const generated = await generateBlueprintGoalsFromContracts(contracts)
-      if (generated.goals.length > 0) {
-        const project = await ProjectsApi.getProjectById(input.projectId)
-        const saveResult = await saveProjectCompleteDetailsAction(input.projectId, {
-          project_title: project.title || project.project_name || `Project ${input.projectId}`,
-          goals: generated.goals,
-        })
-        if (!saveResult.success) {
-          throw new Error(
-            saveResult.message || "Failed to save blueprint-generated goals for Auto Heal."
-          )
-        }
-
-        projectData = { goals: generated.goals }
-        const scopedBootstrapped = scopeProjectGoalsForHeal(projectData, {
-          deployAllGoals: input.deployAllGoals,
-          scenarioIds: input.scenarioIds,
-          rows: healRows,
-        })
-
-        if (
-          countMetricsInGoalsTree(
-            Array.isArray(scopedBootstrapped.goals) ? scopedBootstrapped.goals : []
-          ) === 0
-        ) {
-          throw new Error(
-            "Blueprint-generated goals did not include deployable metrics for the selected audit scenarios."
-          )
-        }
-
-        return scopedBootstrapped
-      }
+  const persistGoals = async (goals: unknown[], sourceLabel: string) => {
+    const project = await ProjectsApi.getProjectById(input.projectId)
+    const saveResult = await saveProjectCompleteDetailsAction(input.projectId, {
+      project_title: project.title || project.project_name || `Project ${input.projectId}`,
+      goals,
+    })
+    if (!saveResult.success) {
+      throw new Error(saveResult.message || `Failed to save ${sourceLabel} for Auto Heal.`)
     }
-
-    throw new Error(
-      "No deployable KPI metrics match the selected audit scenarios. Map additional KPIs in Define Goals, run a prescriptive audit, or broaden the heal selection."
-    )
+    projectData = { goals }
+    const scoped = scopeProjectGoalsForHeal(projectData, {
+      deployAllGoals: input.deployAllGoals,
+      scenarioIds: input.scenarioIds,
+      rows: healRows,
+    })
+    if (
+      countMetricsInGoalsTree(Array.isArray(scoped.goals) ? scoped.goals : []) === 0
+    ) {
+      throw new Error(`${sourceLabel} did not include deployable metrics for the selected audit scenarios.`)
+    }
+    return scoped
   }
 
-  const project = await ProjectsApi.getProjectById(input.projectId)
-  const saveResult = await saveProjectCompleteDetailsAction(input.projectId, {
-    project_title: project.title || project.project_name || `Project ${input.projectId}`,
-    goals: goalDetails,
-  })
-  if (!saveResult.success) {
-    throw new Error(saveResult.message || "Failed to save auto-selected goals for Auto Heal.")
+  try {
+    const goalDetails = await buildIndustryGoalDetails({
+      projectId: input.projectId,
+      healRows,
+      deployAllGoals: input.deployAllGoals === true,
+    })
+    if (goalDetails.length > 0) {
+      return await persistGoals(goalDetails, "auto-selected industry goals")
+    }
+  } catch {
   }
 
-  projectData = { goals: goalDetails }
-  const scopedBootstrapped = scopeProjectGoalsForHeal(projectData, {
-    deployAllGoals: input.deployAllGoals,
-    scenarioIds: input.scenarioIds,
-    rows: healRows,
-  })
-
-  if (countMetricsInGoalsTree(Array.isArray(scopedBootstrapped.goals) ? scopedBootstrapped.goals : []) === 0) {
-    throw new Error(
-      "Auto-selected goals did not include deployable metrics for the selected audit scenarios."
-    )
+  const contracts = extractContractsFromHealRows(healRows)
+  if (contracts.length > 0) {
+    const generated = await generateBlueprintGoalsFromContracts(contracts)
+    if (generated.goals.length > 0) {
+      return await persistGoals(generated.goals, "blueprint-generated goals")
+    }
   }
 
-  return scopedBootstrapped
+  throw new Error(
+    "No deployable KPI metrics match the selected audit scenarios. Map additional KPIs in Define Goals, run a prescriptive audit, or broaden the heal selection."
+  )
 }
 
-export async function loadProjectGoalsState(projectId: number): Promise<{
+export async function loadProjectGoalsState(
+  projectId: number,
+  options?: {
+    auditCategories?: string[]
+    scenarioIds?: string[]
+    rows?: HealScenarioRow[]
+    deployAllGoals?: boolean
+  }
+): Promise<{
   goalsConfigured: boolean
   goalsAutoSelectable: boolean
+  goalMetrics: GoalMetricSpec[]
   goalMetricsPayload: unknown
 }> {
   const res = await ProjectsApi.getProjectCompleteDetails(projectId)
-  const { goals, hasGoalsContainer } = resolveProjectGoalsPayload(res)
-  const goalsConfigured = hasGoalsContainer && goals.length > 0
+  const goalMetrics = extractGoalMetricsFromProject(res)
+  const goalsConfigured = resolveGoalsConfiguredFromProjectData(res)
+
+  let goalsAutoSelectable = false
+  const scenarioIds = options?.scenarioIds || []
+  const rows = options?.rows || []
+  const auditCategories = options?.auditCategories || []
+  const deployAllGoals = options?.deployAllGoals === true
+
+  if (!goalsConfigured) {
+    if (scenarioIds.length > 0 || rows.length > 0) {
+      try {
+        goalsAutoSelectable = await canAutoSelectGoalsForHeal({
+          projectId,
+          auditCategories,
+          scenarioIds,
+          rows,
+          deployAllGoals,
+        })
+      } catch {
+        goalsAutoSelectable = false
+      }
+    }
+  } else {
+    try {
+      const healedMetrics = listHealReadyGoalMetrics(goalMetrics)
+      const healRows = rows.length > 0 ? rows : healRowsFromScenarioIds(scenarioIds)
+      goalsAutoSelectable = healRowsCoveredByMetrics(healedMetrics, healRows, scenarioIds)
+    } catch {
+      goalsAutoSelectable = false
+    }
+  }
 
   return {
     goalsConfigured,
-    goalsAutoSelectable: false,
+    goalsAutoSelectable,
+    goalMetrics,
     goalMetricsPayload: res,
   }
 }
