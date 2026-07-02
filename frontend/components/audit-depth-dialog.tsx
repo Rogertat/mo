@@ -6,10 +6,7 @@ import { AuditConfigWizardHeader } from "@/components/ui/audit-config-wizard-hea
 import { AuditConfigWizardFooter } from "@/components/ui/audit-config-wizard-footer"
 import type { AuditConfigWizardPhase } from "@/components/ui/audit-config-wizard-stepper"
 import { AuditWizardToolPicker } from "@/components/ui/audit-wizard-tool-picker"
-import {
-  AuditWizardDepthPicker,
-  type DiscoveryMode,
-} from "@/components/ui/audit-wizard-depth-picker"
+import { AuditWizardDepthPicker } from "@/components/ui/audit-wizard-depth-picker"
 import { canAuditAnySite, getStoredUserRole } from "@/lib/user-roles"
 import { AuditWizardInteractionPicker } from "@/components/ui/audit-wizard-interaction-picker"
 import { getActiveFilterKeysSync } from "@/lib/audit-interaction-filter-taxonomy"
@@ -26,10 +23,16 @@ import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual
 import {
   formatDiagnosingDomain,
   mapWizardToolSelectionToAuditType,
+  normalizeWizardToolIds,
   resolveAuditWizardDetectedToolIds,
+  GTM_GA4_WIZARD_TOOL_ID,
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
-import type { AuditType } from "@/lib/audit-api"
+import {
+  DEFAULT_DISCOVERY_MODE,
+  type AuditType,
+  type DiscoveryMode,
+} from "@/lib/audit-api"
 import { persistProjectSelectedToolsFromWizardIds } from "@/lib/project-analytics-tool"
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog"
 import { cn } from "@/lib/utils"
@@ -62,6 +65,14 @@ interface AuditDepthDialogProps {
   readonly baseUrl?: string
   readonly allowAnyDomain?: boolean
   readonly maxManualUrls?: number
+  /** Pre-seed manual URL entry (e.g. re-audit from a prior URL list). */
+  readonly initialManualUrls?: string[]
+  /** Pre-select depth on open (e.g. `manual_entry` for URL-list re-audits). */
+  readonly initialDepth?: string
+  /** Fired when saving tools fails due to an existing domain+tool project. */
+  readonly onDuplicateToolConflict?: () => void
+  /** Fired when tools are persisted successfully (clears duplicate rollback). */
+  readonly onToolPersistSuccess?: () => void
 }
 
 type AuditWizardStep = 1 | 2 | 3 | 4 | 5
@@ -86,14 +97,13 @@ function defaultToolSelectionForAuditType(
   auditType: AuditType,
   detected: Set<AuditWizardToolId>
 ): AuditWizardToolId[] {
-  if (auditType === "gtm") {
-    if (detected.has("gtm")) return ["gtm"]
-    if (detected.has("ga4")) return ["ga4"]
+  if (auditType === "gtm" && detected.has(GTM_GA4_WIZARD_TOOL_ID)) {
+    return [GTM_GA4_WIZARD_TOOL_ID]
   }
   if (auditType === "adobe_launch" && detected.has("adobe_analytics")) return ["adobe_analytics"]
   if (auditType === "aep_websdk" && detected.has("aep_websdk")) return ["aep_websdk"]
   const first = Array.from(detected).find(
-    (id) => id === "gtm" || id === "ga4" || id === "adobe_analytics"
+    (id) => id === GTM_GA4_WIZARD_TOOL_ID || id === "adobe_analytics"
   )
   return first ? [first] : []
 }
@@ -114,6 +124,10 @@ export function AuditDepthDialog({
   baseUrl = "",
   allowAnyDomain = false,
   maxManualUrls = 100,
+  initialManualUrls,
+  initialDepth,
+  onDuplicateToolConflict,
+  onToolPersistSuccess,
 }: AuditDepthDialogProps) {
   const [step, setStep] = useState<AuditWizardStep>(startStep)
   const [selectedDepth, setSelectedDepth] = useState("single")
@@ -123,7 +137,6 @@ export function AuditDepthDialog({
   const [canChooseExtendedDepth, setCanChooseExtendedDepth] = useState<boolean>(false)
   const [manualUrls, setManualUrls] = useState<string[]>([""])
   const [manualUrlError, setManualUrlError] = useState("")
-  const [discoveryMode, setDiscoveryMode] = useState<DiscoveryMode>("off")
   const manualEntryUploadRef = useRef<HTMLDivElement>(null)
   const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
 
@@ -172,14 +185,23 @@ export function AuditDepthDialog({
     }
     setStep(startStep)
     setInteractionScope(initialInteractionScope?.length ? [...initialInteractionScope] : [])
-    setManualUrls([""])
+    const seededUrls = (initialManualUrls ?? [])
+      .map((u) => String(u || "").trim())
+      .filter(Boolean)
+      .slice(0, maxManualUrls)
+    setManualUrls(seededUrls.length > 0 ? seededUrls : [""])
+    setSelectedDepth(
+      initialDepth ||
+        (seededUrls.length > 0 ? "manual_entry" : "single")
+    )
     setManualUrlError("")
-    setDiscoveryMode("off")
     const fallbackType =
       defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
         ? defaultAuditType
         : resolvedAllowedAuditTypes[0] || "adobe_launch"
-    setSelectedToolIds(defaultToolSelectionForAuditType(fallbackType, detectedToolIds))
+    setSelectedToolIds(
+      normalizeWizardToolIds(defaultToolSelectionForAuditType(fallbackType, detectedToolIds))
+    )
   }, [
     open,
     defaultAuditType,
@@ -187,6 +209,9 @@ export function AuditDepthDialog({
     startStep,
     initialInteractionScope,
     detectedToolIds,
+    initialManualUrls,
+    initialDepth,
+    maxManualUrls,
   ])
 
   useEffect(() => {
@@ -234,9 +259,13 @@ export function AuditDepthDialog({
     if (!projectId || selectedToolIds.length === 0) return true
     try {
       await persistProjectSelectedToolsFromWizardIds(projectId, selectedToolIds)
+      onToolPersistSuccess?.()
       return true
     } catch (error) {
-      if (handleConflict(error)) return false
+      if (handleConflict(error)) {
+        onDuplicateToolConflict?.()
+        return false
+      }
       console.warn("Failed to persist selected analytics tools:", error)
       return false
     }
@@ -291,7 +320,7 @@ export function AuditDepthDialog({
         showInfrastructureIssues,
         getActiveFilterKeysSync()
       ),
-      discoveryMode,
+      discoveryMode: DEFAULT_DISCOVERY_MODE,
       urls,
       selectedToolIds,
     })
@@ -318,7 +347,12 @@ export function AuditDepthDialog({
 
   return (
     <>
-    <Dialog open={open} onOpenChange={onClose}>
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onClose()
+      }}
+    >
       <DialogContent
         className={cn(
           "flex max-h-[95vh] flex-col gap-0 overflow-hidden p-0 [&>button]:right-5 [&>button]:top-5 [&>button]:rounded-lg [&>button]:border [&>button]:border-gray-200 [&>button]:bg-white [&>button]:p-2 [&>button]:opacity-100",
@@ -351,9 +385,6 @@ export function AuditDepthDialog({
                     }
                   }}
                   canChooseExtendedDepth={canChooseExtendedDepth}
-                  showDiscoveryMode={auditType === "adobe_launch" || auditType === "gtm"}
-                  discoveryMode={discoveryMode}
-                  onDiscoveryModeChange={setDiscoveryMode}
                 />
                 {isManualEntry ? (
                   <ManualUrlEntryPanel

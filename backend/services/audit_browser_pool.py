@@ -79,6 +79,10 @@ class AuditBrowserPool:
         self._ref_count = 0
         self._async_lock = None
         self._lock_loop = None
+        try:
+            await asyncio.sleep(0.05)
+        except Exception:
+            pass
 
     async def _ensure_browser_unlocked(self) -> Browser:
         current_loop = asyncio.get_running_loop()

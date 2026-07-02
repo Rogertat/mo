@@ -25,6 +25,7 @@ try:
 except ImportError:
     crawl_page = None
 from services.audit_issue_counting import count_ui_aligned_total_issues
+from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 from services.playwright_audit_browser import get_chromium_launch_args
 
@@ -212,6 +213,25 @@ async def _safe_cleanup_browser_resources(context=None, browser=None, playwright
             await playwright.stop()
     except Exception as e:
         logger.error(f"Error stopping Playwright during cleanup: {e}")
+
+
+async def shutdown_audit_playwright_resources() -> None:
+    """Tear down pooled Playwright resources before closing a per-audit event loop."""
+    if not _has_running_event_loop():
+        return
+
+    try:
+        from services.audit_browser_pool import audit_browser_pool
+
+        await audit_browser_pool.shutdown()
+    except Exception as exc:
+        logger.debug("Audit browser pool shutdown: %s", exc)
+
+    # Let Playwright connection subprocesses settle on Windows before loop.close().
+    try:
+        await asyncio.sleep(0.15)
+    except Exception:
+        pass
 
 class ComprehensiveAuditService:
     """Service for managing comprehensive audit data based on real audit results"""
@@ -423,7 +443,7 @@ class ComprehensiveAuditService:
         audit_type: str = "launch",
         interaction_scope: Optional[List[str]] = None,
         show_infrastructure_issues: bool = True,
-        discovery_mode: str = "off",
+        discovery_mode: str = DEFAULT_DISCOVERY_MODE,
     ) -> Dict[str, Any]:
         """
         Create a comprehensive audit using real audit engine with real-time monitoring.
@@ -1789,7 +1809,7 @@ class ComprehensiveAuditService:
         audit_type: str = "launch",
         audit_id: Optional[int] = None,
         interaction_scope_runner=None,
-        discovery_mode: str = "off",
+        discovery_mode: str = DEFAULT_DISCOVERY_MODE,
     ) -> Dict[str, Any]:
         """
         Process a single URL and return results or error for parallel processing

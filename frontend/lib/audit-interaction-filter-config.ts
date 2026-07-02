@@ -41,6 +41,57 @@ export type AuditInteractionFiltersApiPayload = {
 let activeFilters: AuditInteractionFiltersState | null = null
 let loadPromise: Promise<AuditInteractionFiltersState> | null = null
 
+const SESSION_CACHE_KEY = "audit_interaction_filters_cache_v1"
+const SESSION_CACHE_TTL_MS = 10 * 60 * 1000
+
+function restoreFromSessionCache(): AuditInteractionFiltersState | null {
+  if (typeof window === "undefined") return null
+  try {
+    const raw = sessionStorage.getItem(SESSION_CACHE_KEY)
+    if (!raw) return null
+    const parsed = JSON.parse(raw) as { savedAt?: number; data?: AuditInteractionFiltersState }
+    if (!parsed?.data || !parsed.savedAt) return null
+    if (Date.now() - parsed.savedAt > SESSION_CACHE_TTL_MS) return null
+    return parsed.data
+  } catch {
+    return null
+  }
+}
+
+function writeSessionCache(filters: AuditInteractionFiltersState): void {
+  if (typeof window === "undefined") return
+  try {
+    sessionStorage.setItem(
+      SESSION_CACHE_KEY,
+      JSON.stringify({ savedAt: Date.now(), data: filters })
+    )
+  } catch {
+    // Ignore quota / private-mode errors.
+  }
+}
+
+function clearSessionCache(): void {
+  if (typeof window === "undefined") return
+  try {
+    sessionStorage.removeItem(SESSION_CACHE_KEY)
+  } catch {
+    // Ignore storage errors.
+  }
+}
+
+function startBackgroundRevalidate(): void {
+  if (loadPromise) return
+  loadPromise = fetchAuditInteractionFiltersFromApi()
+    .then((fresh) => {
+      writeSessionCache(fresh)
+      return fresh
+    })
+    .finally(() => {
+      loadPromise = null
+    })
+  void loadPromise.catch(() => {})
+}
+
 function normalizeApiPayload(payload: AuditInteractionFiltersApiPayload): AuditInteractionFiltersState {
   return {
     filterKeys: (payload.filter_keys || [])
@@ -98,27 +149,13 @@ async function fetchAuditInteractionFiltersFromApi(): Promise<AuditInteractionFi
   const payload = (await response.json()) as AuditInteractionFiltersApiPayload
   const filters = normalizeApiPayload(payload)
   activeFilters = filters
+  writeSessionCache(filters)
   return filters
 }
 
 export async function fetchAuditInteractionFiltersPayload(): Promise<AuditInteractionFiltersApiPayload> {
-  const { API_CONFIG } = await import("@/lib/api-config")
-  const response = await fetch(`${API_CONFIG.BASE_URL}/audit/interaction-filters`, {
-    method: "GET",
-    credentials: "include",
-  })
-  if (!response.ok) {
-    const err = await response.json().catch(() => ({}))
-    throw new Error(
-      (err as { detail?: string })?.detail ||
-        `Failed to load audit interaction filters (${response.status})`
-    )
-  }
-  const payload = (await response.json()) as AuditInteractionFiltersApiPayload
-  const filters = normalizeApiPayload(payload)
-  activeFilters = filters
-  loadPromise = Promise.resolve(filters)
-  return payload
+  const state = await ensureAuditInteractionFiltersLoaded()
+  return auditInteractionFiltersStateToApiPayload(state)
 }
 
 export async function saveAuditInteractionFiltersPayload(
@@ -139,6 +176,7 @@ export async function saveAuditInteractionFiltersPayload(
   }
   const saved = (await response.json()) as AuditInteractionFiltersApiPayload
   activeFilters = normalizeApiPayload(saved)
+  writeSessionCache(activeFilters)
   loadPromise = Promise.resolve(activeFilters)
   return saved
 }
@@ -173,14 +211,40 @@ export function auditInteractionFiltersStateToApiPayload(
   }
 }
 
+export function invalidateAuditInteractionFiltersCache(): void {
+  activeFilters = null
+  loadPromise = null
+  clearSessionCache()
+}
+
 export async function ensureAuditInteractionFiltersLoaded(): Promise<AuditInteractionFiltersState> {
   if (activeFilters) return activeFilters
+
+  const cached = restoreFromSessionCache()
+  if (cached) {
+    activeFilters = cached
+    startBackgroundRevalidate()
+    return cached
+  }
+
   if (!loadPromise) {
     loadPromise = fetchAuditInteractionFiltersFromApi().finally(() => {
       loadPromise = null
     })
   }
   return loadPromise
+}
+
+/** Warm filters during app idle time (no-op if already loaded). */
+export function preloadAuditInteractionFilters(): void {
+  if (activeFilters || loadPromise) return
+  const cached = restoreFromSessionCache()
+  if (cached) {
+    activeFilters = cached
+    startBackgroundRevalidate()
+    return
+  }
+  void ensureAuditInteractionFiltersLoaded().catch(() => {})
 }
 
 export type { HealInteractionMappingsApiPayload }

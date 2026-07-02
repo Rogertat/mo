@@ -90,6 +90,8 @@ def derive_metric_interaction_type(spec: Dict[str, Any]) -> str:
         return "Scroll"
     if "focus" in trigger_types or "submit" in trigger_types:
         return "Form"
+    if "mouseover" in trigger_types or "mouseenter" in trigger_types:
+        return "Hover"
     if "click" in trigger_types and "pageload" not in trigger_types:
         return "Click"
     if "pageload" in trigger_types or spec.get("has_pageload_trigger"):

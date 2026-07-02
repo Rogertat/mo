@@ -2,6 +2,7 @@ import {
   buildProjectDataFromPayload,
   extractGoalMetricsFromProject,
   listHealReadyGoalMetrics,
+  resolveGoalsConfiguredFromProjectData,
   resolveProjectGoalsPayload,
   scopeProjectGoalsForHeal,
 } from "../../lib/define-goals-contract"
@@ -105,5 +106,33 @@ describe("define-goals-contract", () => {
       ],
     })
     expect(metrics).toHaveLength(0)
+  })
+
+  it("resolveGoalsConfiguredFromProjectData is false when goals exist without datalayer_event_name", () => {
+    const payload = {
+      goals: [
+        {
+          goal_name: "Engagement Tracking",
+          kpi_categories: [
+            {
+              kpi_category_name: "CTA",
+              kpis: [
+                {
+                  kpi_name: "Click KPI",
+                  metrics: [{ metric_id: 9, metric_name: "Clicks", events: [] }],
+                  dimensions: [],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    }
+    expect(resolveProjectGoalsPayload(payload).goals).toHaveLength(1)
+    expect(resolveGoalsConfiguredFromProjectData(payload)).toBe(false)
+  })
+
+  it("resolveGoalsConfiguredFromProjectData is true when at least one metric has datalayer_event_name", () => {
+    expect(resolveGoalsConfiguredFromProjectData({ details: sampleGoalTree })).toBe(true)
   })
 })

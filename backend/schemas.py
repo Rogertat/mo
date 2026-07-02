@@ -2,6 +2,8 @@ from typing import List, Optional, Dict, Any
 from pydantic import BaseModel, Field, ValidationError, EmailStr
 from datetime import datetime
 
+from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
+
 # User Pydantic models
 class UserBase(BaseModel):
     name: str
@@ -1057,7 +1059,7 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         description="When false, infrastructure/Page Load rows are hidden in results UI",
     )
     discovery_mode: str = Field(
-        "off",
+        DEFAULT_DISCOVERY_MODE,
         description="Interaction discovery mode: off | inventory_only | prescriptive",
     )
 

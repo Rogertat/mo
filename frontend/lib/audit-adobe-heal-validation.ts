@@ -256,6 +256,26 @@ function checkDataLayerValuesDefined(
   }
 
   if (!requiresDataLayer) {
+    const deployReadyMetrics = listDeployReadyMetricsForHeal(goalMetrics, rows, scenarioIds)
+    const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
+    if (metricsToCheck.length === 0 && !goalsAutoSelectable) {
+      return {
+        id: "data_layer_values_missing",
+        label: "Required data layer values (Define Goals)",
+        passed: false,
+        message:
+          "Define Goals are saved but no pageload metrics match the selected Page Load / infrastructure issues. Add a Page View metric with Pageload trigger and datalayer_event_name, or retry Auto Heal to generate blueprint Page Load goals.",
+      }
+    }
+    if (metricsToCheck.length === 0 && goalsAutoSelectable) {
+      return {
+        id: "data_layer_values_missing",
+        label: "Required data layer values (Define Goals)",
+        passed: true,
+        message:
+          "Saved Define Goals do not include pageload metrics for the selected infrastructure issues. Auto Heal will generate blueprint Page Load goals when you proceed.",
+      }
+    }
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",

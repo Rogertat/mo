@@ -8,6 +8,15 @@ const AUDIT_DASHBOARD_TIMEOUT_MS = 60_000
 // Types for audit data
 export type AuditType = 'adobe_launch' | 'aep_websdk' | 'gtm'
 
+export type DiscoveryMode = 'off' | 'inventory_only' | 'prescriptive'
+
+/** Default interaction discovery mode for all audits (UI no longer exposes this choice). */
+export const DEFAULT_DISCOVERY_MODE: DiscoveryMode = 'prescriptive'
+
+export function resolveDiscoveryModeForApi(mode?: DiscoveryMode): DiscoveryMode {
+  return mode ?? DEFAULT_DISCOVERY_MODE
+}
+
 export interface AuditRequest {
   project_id: number
   url: string
@@ -18,7 +27,7 @@ export interface AuditRequest {
   audit_type?: string  // "launch" (Adobe Launch) or "aep_websdk" (AEP Web SDK)
   interaction_scope?: string[]
   show_infrastructure_issues?: boolean
-  discovery_mode?: "off" | "inventory_only" | "prescriptive"
+  discovery_mode?: DiscoveryMode
 }
 
 export interface AuditResponse {

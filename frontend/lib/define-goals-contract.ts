@@ -216,6 +216,11 @@ export function extractGoalMetricsFromProject(projectData: unknown): GoalMetricS
   return out
 }
 
+/** True when saved Define Goals include at least one metric with datalayer_event_name. */
+export function resolveGoalsConfiguredFromProjectData(projectData: unknown): boolean {
+  return extractGoalMetricsFromProject(projectData).length > 0
+}
+
 export function collectMetricDataLayerPaths(metric: GoalMetricSpec): string[] {
   const paths = [
     ...metric.eventPaths,

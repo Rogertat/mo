@@ -116,6 +116,7 @@ export function deriveMetricInteractionType(metric: GoalMetricSpec): string {
   const triggers = metricTriggerTypes(metric)
   if (triggers.has("scroll")) return "Scroll"
   if (triggers.has("focus") || triggers.has("submit")) return "Form"
+  if (triggers.has("mouseover") || triggers.has("mouseenter")) return "Hover"
   if (triggers.has("click") && !triggers.has(PAGELOAD_CANONICAL)) return "Click"
   if (triggers.has(PAGELOAD_CANONICAL) || metric.hasPageloadTrigger) return "Page Load"
   return "Page Load"

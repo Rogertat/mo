@@ -17,6 +17,14 @@ GATE_DROPDOWN_PROBE = "dropdown_probe"
 GATE_LOCATION_PROBE = "location_probe"
 GATE_CLICK_TO_TOP_PROBE = "click_to_top_probe"
 GATE_IMAGE_CLICK_PROBE = "image_click_probe"
+GATE_NAVIGATION_PROBE = "navigation_probe"
+GATE_INPUT_PROBE = "input_probe"
+GATE_SELECTION_PROBE = "selection_probe"
+GATE_POPUP_OVERLAY_PROBE = "popup_overlay_probe"
+GATE_HERO_MEDIA_PROBE = "hero_media_probe"
+GATE_FEEDBACK_PROBE = "feedback_probe"
+GATE_AUTH_PROBE = "auth_probe"
+GATE_GESTURE_PROBE = "gesture_probe"
 
 ALL_INTERACTION_GATES = {
     GATE_INFRASTRUCTURE,
@@ -29,6 +37,14 @@ ALL_INTERACTION_GATES = {
     GATE_LOCATION_PROBE,
     GATE_CLICK_TO_TOP_PROBE,
     GATE_IMAGE_CLICK_PROBE,
+    GATE_NAVIGATION_PROBE,
+    GATE_INPUT_PROBE,
+    GATE_SELECTION_PROBE,
+    GATE_POPUP_OVERLAY_PROBE,
+    GATE_HERO_MEDIA_PROBE,
+    GATE_FEEDBACK_PROBE,
+    GATE_AUTH_PROBE,
+    GATE_GESTURE_PROBE,
 }
 
 _PROBE_ENGINE_GATES = {
@@ -37,7 +53,47 @@ _PROBE_ENGINE_GATES = {
     GATE_CLICK_TO_TOP_PROBE,
     GATE_HOVER_PROBE,
     GATE_IMAGE_CLICK_PROBE,
+    GATE_NAVIGATION_PROBE,
+    GATE_INPUT_PROBE,
+    GATE_SELECTION_PROBE,
+    GATE_POPUP_OVERLAY_PROBE,
+    GATE_HERO_MEDIA_PROBE,
+    GATE_FEEDBACK_PROBE,
+    GATE_AUTH_PROBE,
+    GATE_GESTURE_PROBE,
 }
+
+
+def hero_media_probe_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    """Return True when hero/media subtype probes should run."""
+    return gate_enabled(runner, GATE_HERO_MEDIA_PROBE, audit_logger)
+
+
+def feedback_probe_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    """Return True when feedback subtype probes should run."""
+    return gate_enabled(runner, GATE_FEEDBACK_PROBE, audit_logger)
+
+
+def auth_probe_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    """Return True when authentication subtype probes should run."""
+    return gate_enabled(runner, GATE_AUTH_PROBE, audit_logger)
+
+
+def gesture_probe_enabled(
+    runner: Optional[InteractionScopeRunner],
+    audit_logger=None,
+) -> bool:
+    """Return True when gesture subtype probes should run."""
+    return gate_enabled(runner, GATE_GESTURE_PROBE, audit_logger)
 
 
 def _active_filter_keys(session=None):

@@ -1131,6 +1131,10 @@ async def worker(worker_id: int, work_queue: asyncio.Queue, result_queue: asynci
                 await playwright_instance.stop()
             except Exception:
                 pass
+            try:
+                await asyncio.sleep(0.05)
+            except Exception:
+                pass
         print(f"[Worker {worker_id}] Finished")
 
 # ============================================================================
