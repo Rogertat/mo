@@ -30,6 +30,87 @@ export type HealRowWithContract = HealScenarioRow & {
   prescriptive_mode?: boolean
 }
 
+export type AuditDeployPlatform = "gtm" | "adobe_launch" | "aep_websdk"
+
+/** Resolve deploy platform from audit type and/or prescriptive contract.platform. */
+export function resolveAuditDeployPlatform(
+  auditType: string,
+  contract?: TrackingContract | null
+): AuditDeployPlatform {
+  const fromContract = String(contract?.platform || "").trim().toLowerCase()
+  if (fromContract === "gtm") return "gtm"
+  if (fromContract === "aep_websdk" || fromContract === "aep") return "aep_websdk"
+  if (fromContract === "adobe_launch" || fromContract === "launch") return "adobe_launch"
+
+  const normalized = String(auditType || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^adobe_/, "")
+  if (normalized === "gtm") return "gtm"
+  if (normalized === "aep_websdk" || normalized === "aep") return "aep_websdk"
+  return "adobe_launch"
+}
+
+function normalizeDeployPlatform(platformOrIsGtm: AuditDeployPlatform | boolean): AuditDeployPlatform {
+  if (typeof platformOrIsGtm === "boolean") {
+    return platformOrIsGtm ? "gtm" : "adobe_launch"
+  }
+  return platformOrIsGtm
+}
+
+function setNestedXdmField(
+  target: Record<string, unknown>,
+  pathParts: string[],
+  value: unknown
+): void {
+  let current: Record<string, unknown> = target
+  for (let i = 0; i < pathParts.length - 1; i++) {
+    const key = pathParts[i]
+    const next = current[key]
+    if (!next || typeof next !== "object" || Array.isArray(next)) {
+      current[key] = {}
+    }
+    current = current[key] as Record<string, unknown>
+  }
+  current[pathParts[pathParts.length - 1]] = value
+}
+
+/** Convert blueprint expected_datalayer_push to AEP Web SDK XDM (eventType + nested paths). */
+export function contractPushToAepXdm(contract: TrackingContract): Record<string, unknown> {
+  const push =
+    contract.expected_datalayer_push &&
+    typeof contract.expected_datalayer_push === "object" &&
+    !Array.isArray(contract.expected_datalayer_push)
+      ? { ...contract.expected_datalayer_push }
+      : {}
+  const eventType = String(contract.datalayer_event_name || push.event || "").trim()
+  const root = String(contract.datalayer_root || "").trim()
+  const xdm: Record<string, unknown> = {}
+  if (eventType) {
+    xdm.eventType = eventType
+  }
+
+  if (root) {
+    const rootValue = push[root]
+    if (rootValue !== undefined) {
+      if (root.includes(".")) {
+        setNestedXdmField(xdm, root.split("."), rootValue)
+      } else {
+        xdm[root] = rootValue
+      }
+    }
+  }
+
+  for (const [key, value] of Object.entries(push)) {
+    if (key === "event" || key === root) continue
+    if (!root) {
+      xdm[key] = value
+    }
+  }
+
+  return xdm
+}
+
 export function readExpectedContract(
   row: HealRowWithContract | Record<string, unknown>
 ): TrackingContract | null {
@@ -75,9 +156,16 @@ export function extractContractsFromHealRows(
 
 export function contractToSnippet(
   contract: TrackingContract,
-  isGtm: boolean
+  platformOrIsGtm: AuditDeployPlatform | boolean
 ): string {
-  const pushFn = isGtm ? "dataLayer.push" : "adobeDataLayer.push"
+  const platform = normalizeDeployPlatform(platformOrIsGtm)
+  if (platform === "aep_websdk") {
+    const xdm = contractPushToAepXdm(contract)
+    const jsonString = JSON.stringify({ xdm }, null, 2)
+    return `alloy("sendEvent", ${jsonString});`
+  }
+
+  const pushFn = platform === "gtm" ? "dataLayer.push" : "adobeDataLayer.push"
   const payload =
     contract.expected_datalayer_push &&
     typeof contract.expected_datalayer_push === "object" &&
@@ -90,9 +178,13 @@ export function contractToSnippet(
 
 export function contractToTechnicalFix(
   contract: TrackingContract,
-  isGtm: boolean
+  platformOrIsGtm: AuditDeployPlatform | boolean
 ): string {
-  return formatTechnicalFixWithDeploymentGuidance(contractToSnippet(contract, isGtm), isGtm)
+  const platform = normalizeDeployPlatform(platformOrIsGtm)
+  return formatTechnicalFixWithDeploymentGuidance(
+    contractToSnippet(contract, platform),
+    platform
+  )
 }
 
 /** Click subtype keys aligned with tracking blueprint seeds. */

@@ -40,6 +40,12 @@ describe("audit-interaction-utils", () => {
     ).toBe("Call Us")
   })
 
+  it("does not parse probe telemetry as interaction label", () => {
+    expect(
+      parseInteractionLabel("Tracking calls after interaction: 0", [], "Hover Animation Tracking")
+    ).toBe("Hover Animation Tracking")
+  })
+
   it("builds metadata from element_metadata without evidence parsing", () => {
     const summary = buildClickMetadataSummary({
       scenario_id: "click_to_phone_tracking",
@@ -112,10 +118,8 @@ describe("audit-interaction-utils", () => {
     expect(enriched.interaction).toBe("Scroll Depth Tracking")
     expect(enriched.metadata).toContain("Scroll Depth Tracking")
     expect(enriched.metadata).toContain("Page: /page")
-    expect(enriched.technicalFix).toContain("dataLayer.push")
-    expect(enriched.technicalFix).toContain("Step 1:")
-    expect(enriched.technicalFix).toContain("Step 2: Publish the GTM container.")
-    expect(enriched.technicalFix).toContain("Step 3:")
+    expect(enriched.technicalFixAvailable).toBe(false)
+    expect(enriched.technicalFix).toBe("")
   })
 
   it("formats technical fix snippets as numbered deployment steps", () => {
@@ -421,6 +425,14 @@ describe("audit-interaction-utils", () => {
         interaction_filter_key: "cta",
         details: 'CTA "Get Started" was clicked but no GA4 collect hit was detected',
         evidence: ['Button: <a> "Talk to Us" pos=(0,0) [section="Grow with Confidence"]'],
+        expected_contract: {
+          interaction_filter_key: "cta",
+          datalayer_event_name: "cta_click",
+          expected_datalayer_push: {
+            event: "cta_click",
+            cta: { text: "Get Started", section: "Grow with Confidence" },
+          },
+        },
       },
       "https://example.com/",
       [],
@@ -477,6 +489,7 @@ describe("audit-interaction-utils", () => {
         gap_code: "missing_tracking",
         expected_contract: {
           interaction_filter_key: "click_phone",
+          platform: "adobe_launch",
           datalayer_event_name: "internalcampaignClick",
           expected_datalayer_push: {
             event: "internalcampaignClick",
@@ -494,12 +507,51 @@ describe("audit-interaction-utils", () => {
       "Dark Data"
     )
     expect(enriched.technicalFix).toContain("internalcampaignClick")
+    expect(enriched.technicalFix).toContain("adobeDataLayer.push")
     expect(enriched.technicalFix).toContain("Phone Click")
     expect(enriched.technicalFix).toContain("Call Us")
     expect(enriched.technicalFix).not.toContain("cta_click")
   })
 
-  it("uses filter-key fallback for phone click without expected_contract", () => {
+  it("uses AEP expected_contract for alloy sendEvent technical fix", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "hover_animation_tracking",
+        scenario_title: "Hover Animation",
+        category: "Hover",
+        status: "FAIL",
+        interaction_filter_key: "hover_animation",
+        prescriptive_mode: true,
+        gap_code: "missing_tracking",
+        expected_contract: {
+          interaction_filter_key: "hover_animation",
+          platform: "aep_websdk",
+          datalayer_event_name: "web.webinteraction.linkClicks",
+          datalayer_root: "web.webInteraction",
+          expected_datalayer_push: {
+            event: "web.webinteraction.linkClicks",
+            "web.webInteraction": {
+              name: "Animated CTA",
+              URL: "https://example.com/cta",
+              type: "other",
+            },
+          },
+        },
+      },
+      "https://example.com/",
+      [],
+      "aep_websdk",
+      "Dark Data"
+    )
+    expect(enriched.technicalFixAvailable).toBe(true)
+    expect(enriched.technicalFix).toContain('alloy("sendEvent"')
+    expect(enriched.technicalFix).toContain("web.webinteraction.linkClicks")
+    expect(enriched.technicalFix).toContain("Animated CTA")
+    expect(enriched.technicalFix).toContain("/interact or /ee")
+    expect(enriched.technicalFix).not.toContain("adobeDataLayer.push")
+  })
+
+  it("omits technical fix when expected_contract is absent", () => {
     setAuditInteractionFilters({
       filterKeys: [
         {
@@ -533,11 +585,11 @@ describe("audit-interaction-utils", () => {
       "launch",
       "Dark Data"
     )
-    expect(enriched.technicalFix).toContain("internalcampaignClick")
-    expect(enriched.technicalFix).toContain("Phone Click")
+    expect(enriched.technicalFixAvailable).toBe(false)
+    expect(enriched.technicalFix).toBe("")
   })
 
-  it("uses filter-key GTM scroll fallback without Define Goals", () => {
+  it("omits technical fix for scroll rows without expected_contract", () => {
     setAuditInteractionFilters({
       filterKeys: [
         {
@@ -570,12 +622,11 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
-    expect(enriched.technicalFix).toContain('"event": "scroll"')
-    expect(enriched.technicalFix).toContain("percent_scrolled")
-    expect(enriched.technicalFix).not.toContain("scrollDepth")
+    expect(enriched.technicalFixAvailable).toBe(false)
+    expect(enriched.technicalFix).toBe("")
   })
 
-  it("builds fallback page-load technical fix for gtm error detection", () => {
+  it("omits page-load technical fix without expected_contract", () => {
     const enriched = enrichAuditRow(
       {
         scenario_id: "gtm_error_detection",
@@ -589,8 +640,7 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
-    expect(enriched.technicalFixAvailable).toBe(true)
-    expect(enriched.technicalFix).toContain("page_view")
-    expect(enriched.technicalFix).toContain("https://seha.ae/")
+    expect(enriched.technicalFixAvailable).toBe(false)
+    expect(enriched.technicalFix).toBe("")
   })
 })

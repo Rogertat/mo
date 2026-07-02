@@ -1,6 +1,7 @@
 import {
   enrichAuditRow,
   getMistrackedDetailDisplay,
+  readGapDetails,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
 import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
@@ -202,6 +203,10 @@ export function buildUrlGroupTableRows(
         const resolvedFilterKey =
           interactionFilterKey ||
           resolveInteractionFilterKeySync(scenarioId, elementMetadata)
+        const gapDetails = readGapDetails({
+          gap_details: it.gap_details as string[] | undefined,
+          element_metadata: elementMetadata,
+        })
         const enriched = enrichAuditRow(
           {
             scenario_id: scenarioId,
@@ -217,6 +222,8 @@ export function buildUrlGroupTableRows(
             element_metadata: elementMetadata,
             expected_contract: expectedContract ?? undefined,
             prescriptive_mode: prescriptiveMode,
+            gap_code: gapCode,
+            gap_details: gapDetails.length ? gapDetails : undefined,
           },
           url,
           goalMetrics,
@@ -236,7 +243,8 @@ export function buildUrlGroupTableRows(
             it.ui_details as string | undefined,
             it.details as string | undefined,
             it.recommendation as string | undefined,
-            status
+            status,
+            gapDetails
           ),
           raw_details: String(it.details || ""),
           evidence: Array.isArray(it.evidence) ? it.evidence : [],

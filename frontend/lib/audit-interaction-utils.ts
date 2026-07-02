@@ -10,7 +10,13 @@ import {
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
 import { getFilterKeyLabelSync, resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
-import { contractToTechnicalFix, readExpectedContract, buildFallbackDataLayerFromFilterKey } from "@/lib/tracking-contract"
+import {
+  contractToTechnicalFix,
+  readExpectedContract,
+  resolveAuditDeployPlatform,
+  buildFallbackDataLayerFromFilterKey,
+} from "@/lib/tracking-contract"
+import type { AuditDeployPlatform } from "@/lib/tracking-contract"
 
 export type GoalMetricSpec = {
   goalName: string
@@ -43,6 +49,7 @@ export type AuditRowContext = {
   observed_contract?: Record<string, unknown> | null
   prescriptive_mode?: boolean
   gap_code?: string | null
+  gap_details?: string[] | null
 }
 
 export type EnrichedAuditRow = {
@@ -92,12 +99,35 @@ function shouldPreferMappedDetailOverUi(scenarioId: string, ui: string): boolean
   return false
 }
 
+/** Read prescriptive gap_details from top-level row or element_metadata. */
+export function readGapDetails(
+  row: AuditRowContext | Record<string, unknown>
+): string[] {
+  const record = row as Record<string, unknown>
+  const top = record.gap_details
+  if (Array.isArray(top) && top.length) {
+    return top.map((item) => String(item)).filter(Boolean)
+  }
+  const meta = record.element_metadata
+  if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+    const nested = (meta as Record<string, unknown>).gap_details
+    if (Array.isArray(nested) && nested.length) {
+      return nested.map((item) => String(item)).filter(Boolean)
+    }
+  }
+  return []
+}
+
 /** Detail text shown in the audit results table (prefers ui_details, then scenario copy). */
 export function getAuditDetailDisplay(
   scenarioId?: string,
   uiDetails?: string,
-  details?: string
+  details?: string,
+  gapDetails?: string[]
 ): string {
+  const gapJoined = (gapDetails || []).map((g) => String(g).trim()).filter(Boolean).join("\n")
+  if (gapJoined) return gapJoined
+
   const id = String(scenarioId || "").trim().toLowerCase()
   const mapped = AUDIT_DETAIL_UI_BY_SCENARIO[id]
   const ui = String(uiDetails || "").trim()
@@ -154,9 +184,10 @@ export function getMistrackedDetailDisplay(
   uiDetails?: string,
   details?: string,
   recommendation?: string,
-  status?: string
+  status?: string,
+  gapDetails?: string[]
 ): string {
-  const current = getAuditDetailDisplay(scenarioId, uiDetails, details)
+  const current = getAuditDetailDisplay(scenarioId, uiDetails, details, gapDetails)
   if (String(status || "").toUpperCase() !== "WARN") {
     return current
   }
@@ -186,9 +217,11 @@ export function parseInteractionLabel(
     ...(evidence || []).map((e) => String(e)),
   ]
   for (const src of sources) {
+    // Probe telemetry ("Tracking calls after interaction: 0") must not be parsed as a label.
+    if (/tracking calls after interaction/i.test(src)) continue
     const cta = src.match(/\bCTA\s+"([^"]+)"/i)
     if (cta?.[1]?.trim()) return cta[1].trim()
-    const quoted = src.match(/interaction:\s*([^\n•]+)/i)
+    const quoted = src.match(/(?:^|[\n•]\s*)Interaction:\s*(.+)$/im)
     if (quoted?.[1]?.trim()) return quoted[1].trim().slice(0, 120)
     const form = src.match(/\bform\s+"([^"]+)"/i)
     if (form?.[1]?.trim()) return form[1].trim()
@@ -362,31 +395,133 @@ export function buildClickMetadataSummary(row: AuditRowContext): string {
 
   if (parts.length) return parts.join(" | ")
 
-  const fallback = parseInteractionLabel(row.details, row.evidence, row.scenario_title)
+  const fallback = parseInteractionLabel(
+    row.details,
+    row.evidence,
+    row.scenario_title,
+    row.element_metadata
+  )
   if (fallback && fallback !== "Issue" && !/button click tracking/i.test(fallback)) {
     return `CTA: "${fallback}"`
   }
   return "-"
 }
 
+function isInfrastructureScenarioId(scenarioId?: string): boolean {
+  const sid = String(scenarioId || "").trim().toLowerCase()
+  if (!sid) return false
+  const infrastructureIds = new Set([
+    "adobe_launch",
+    "aep_alloy_launch",
+    "adobe_analytics_beacons",
+    "adobe_analytics_js",
+    "adobe_dtm",
+    "rsid_detection",
+    "pagename_detection",
+    "multiple_report_suite",
+    "multiple_server_calls",
+    "aep_config_id",
+    "aep_interact_ee",
+    "aep_page_view",
+    "gtm_tag_presence",
+    "gtm_library_validation",
+    "gtm_error_detection",
+    "page404_error_tagging",
+    "404_tracking",
+    "ga4_page_view_coverage",
+    "ga4_duplicate_events",
+    "ga4_business_events_presence",
+    "ga4_events_without_parameters",
+    "ga4_multiple_properties",
+  ])
+  if (infrastructureIds.has(sid)) return true
+  if (sid.startsWith("ga4_")) return true
+  return (
+    sid.includes("pagename") ||
+    sid.includes("beacon") ||
+    sid.includes("rsid") ||
+    sid.includes("404") ||
+    sid.includes("dtm")
+  )
+}
+
+/** Metadata from structured element_metadata (all interaction types). */
+export function buildStructuredElementMetadata(row: AuditRowContext): string {
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? row.element_metadata
+      : null
+  if (!meta) return ""
+
+  const parts: string[] = []
+  const placementId = String(meta.placement_id || "").trim()
+  const section = String(meta.section_heading || "").trim()
+  const label = String(meta.control_label || meta.text || "").trim()
+  const interactionKind = String(meta.interaction_kind || "").trim()
+
+  if (placementId) parts.push(`Placement: ${placementId}`)
+  if (section) parts.push(`Section: "${section}"`)
+  if (label) parts.push(`Element: "${label}"`)
+  if (interactionKind && !label) parts.push(`Kind: ${interactionKind.replace(/_/g, " ")}`)
+
+  return parts.join(" | ")
+}
+
+/** Metadata for page-load / infrastructure scenarios (no DOM element context). */
+export function buildInfrastructureMetadata(row: AuditRowContext, pageUrl?: string): string {
+  const parts: string[] = []
+  const details = String(row.details || row.ui_details || "").trim()
+  if (details) parts.push(details.slice(0, 160))
+
+  const evidence = row.evidence || []
+  const beaconCount = evidence.filter(
+    (item) => typeof item === "string" && !item.startsWith("__METADATA_SOURCE_URL__")
+  ).length
+  if (beaconCount > 0) {
+    parts.push(`Evidence items: ${beaconCount}`)
+  }
+
+  const page = String(pageUrl || row.source_url || "").trim()
+  if (page) {
+    try {
+      const u = new URL(page)
+      parts.push(`Page: ${u.pathname || "/"}${u.search ? u.search : ""}`)
+    } catch {
+      parts.push(`Page: ${page.slice(0, 80)}`)
+    }
+  }
+
+  return parts.filter(Boolean).join(" | ")
+}
+
 export function buildMetadataSummary(
   row: AuditRowContext,
   pageUrl?: string
 ): string {
-  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
-  if (type === "Click") {
-    return buildClickMetadataSummary(row)
+  const structured = buildStructuredElementMetadata(row)
+  if (structured) return structured
+
+  if (isInfrastructureScenarioId(row.scenario_id)) {
+    const infra = buildInfrastructureMetadata(row, pageUrl)
+    if (infra) return infra
   }
 
-  const label = parseInteractionLabel(row.details, row.evidence, row.scenario_title)
+  const type = deriveInteractionType(row.scenario_id, row.category, row.scenario_title)
+  if (type === "Click") {
+    const clickMeta = buildClickMetadataSummary(row)
+    if (clickMeta && clickMeta !== "-") return clickMeta
+  }
+
+  const label = parseInteractionLabel(
+    row.details,
+    row.evidence,
+    row.scenario_title,
+    row.element_metadata
+  )
   const parts: string[] = []
 
   if (label !== "—" && label !== "Issue") {
-    parts.push(
-      type === "Form"
-        ? `Form: "${label}"`
-        : `Element: ${type.toLowerCase()} "${label}"`
-    )
+    parts.push(`Element: "${label}"`)
   }
 
   const page = String(pageUrl || row.source_url || "").trim()
@@ -401,7 +536,10 @@ export function buildMetadataSummary(
 
   if (parts.length === 0) {
     const det = String(row.ui_details || row.details || "").trim()
-    return det ? det.slice(0, 200) : "Context captured during automated page interaction"
+    if (det && !/tracking calls after interaction/i.test(det)) {
+      return det.slice(0, 200)
+    }
+    return "—"
   }
 
   return parts.join(" | ")
@@ -659,15 +797,26 @@ function buildFallbackTechnicalFixSnippet(options: {
   }
 }
 
+function normalizeDeployPlatformForGuidance(
+  platformOrIsGtm: AuditDeployPlatform | boolean
+): AuditDeployPlatform {
+  if (typeof platformOrIsGtm === "boolean") {
+    return platformOrIsGtm ? "gtm" : "adobe_launch"
+  }
+  return platformOrIsGtm
+}
+
 /** Format Technical Fix as numbered deployment steps with the data layer code in Step 1. */
 export function formatTechnicalFixWithDeploymentGuidance(
   codeSnippet: string,
-  isGtm: boolean
+  platformOrIsGtm: AuditDeployPlatform | boolean
 ): string {
   const code = String(codeSnippet || "").trim()
   if (!code) return code
 
-  if (isGtm) {
+  const platform = normalizeDeployPlatformForGuidance(platformOrIsGtm)
+
+  if (platform === "gtm") {
     return [
       "Step 1: Include this data layer snippet on the website (site template or GTM tag):",
       "",
@@ -676,6 +825,18 @@ export function formatTechnicalFixWithDeploymentGuidance(
       "Step 2: Publish the GTM container.",
       "",
       "Step 3: Validate the implementation in Tag Assistant or the network tab.",
+    ].join("\n")
+  }
+
+  if (platform === "aep_websdk") {
+    return [
+      "Step 1: Add a Launch rule (or site handler) that fires this AEP Web SDK sendEvent on the interaction:",
+      "",
+      code,
+      "",
+      "Step 2: Publish the Launch library and confirm the datastream mapping in AEP Data Collection.",
+      "",
+      "Step 3: Validate /interact or /ee requests in Experience Platform Debugger or the network tab.",
     ].join("\n")
   }
 
@@ -786,7 +947,7 @@ export function enrichAuditRow(
     ""
   const interactionType = resolvedKey ? getFilterKeyLabelSync(resolvedKey) : "Unclassified"
   let interaction = parseInteractionLabel(
-    row.ui_details || row.details,
+    row.details,
     row.evidence,
     row.scenario_title,
     row.element_metadata
@@ -799,51 +960,14 @@ export function enrichAuditRow(
       "Issue"
   }
   const metadata = buildMetadataSummary(row, pageUrl)
-  const isGtm =
-    auditType === "gtm" ||
-    String(row.scenario_id || "").toLowerCase().startsWith("gtm_")
   let technicalFix = ""
   let technicalFixAvailable = false
   if (shouldShowTechnicalFix(row.status)) {
     const expectedContract = readExpectedContract(row)
     if (expectedContract) {
-      technicalFix = contractToTechnicalFix(expectedContract, isGtm)
-      technicalFixAvailable = true
-    } else {
-      const metric =
-        findMatchingGoalMetricForHeal(goalMetrics, row) ??
-        findGoalMetricByInteractionType(goalMetrics, derivedInteractionType)
-      const fixOptions = {
-        isGtm,
-        interactionType: derivedInteractionType,
-        scenarioId: row.scenario_id,
-        scenarioTitle: row.scenario_title,
-        category: row.category,
-        interactionLabel: interaction,
-        pageUrl,
-        details: row.details,
-        recommendation: row.recommendation,
-        evidence: row.evidence,
-      }
-      if (metric) {
-        const built = buildTechnicalFixSnippet(metric, fixOptions)
-        technicalFix = built.snippet
-        technicalFixAvailable = built.available
-      } else if (resolvedKey) {
-        const fromFilterKey = buildFilterKeyFallbackTechnicalFix(resolvedKey, fixOptions)
-        if (fromFilterKey) {
-          technicalFix = fromFilterKey.snippet
-          technicalFixAvailable = fromFilterKey.available
-        } else {
-          const built = buildFallbackTechnicalFixSnippet(fixOptions)
-          technicalFix = built.snippet
-          technicalFixAvailable = built.available
-        }
-      } else {
-        const built = buildFallbackTechnicalFixSnippet(fixOptions)
-        technicalFix = built.snippet
-        technicalFixAvailable = built.available
-      }
+      const platform = resolveAuditDeployPlatform(auditType, expectedContract)
+      technicalFix = contractToTechnicalFix(expectedContract, platform)
+      technicalFixAvailable = Boolean(technicalFix.trim())
     }
   }
 
