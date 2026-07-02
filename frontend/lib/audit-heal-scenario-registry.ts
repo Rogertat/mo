@@ -25,7 +25,7 @@ export type HealScenarioRow = {
   row_key?: string
   storage_key?: string
   source_url?: string
-  interaction_filter_key?: string
+  interaction_filter_key?: string | null
   gap_code?: string | null
   expected_contract?: Record<string, unknown> | null
   element_context?: Record<string, unknown> | null
