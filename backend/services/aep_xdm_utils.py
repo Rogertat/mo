@@ -3,14 +3,31 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
 
-AEP_TRACKING_PATH_MARKERS = ("/interact", "/ee/", "/ee")
+# Adobe Experience Platform Edge Network data-collection endpoints have the path shape
+#   /ee[/<region-or-config-segment>...]/v<N>/(interact|collect)
+# e.g. /ee/v1/interact, /ee/ind1/v1/interact, /ee/t41/v1/collect, /ee/va6/v1/interact, /ee/v201/interact
+# — including on FIRST-PARTY CNAME domains (smetrics.<brand>.com, analytics.<brand>.com), so we match on
+# path STRUCTURE, not host (a host allow-list would miss first-party edges and re-create false negatives).
+# This deliberately EXCLUDES traffic a naive substring match on ('/interact', '/ee/', '/ee') wrongly
+# tagged as AEP:
+#   * Google Ads  /pagead/interaction/         (matched the '/interact' substring)
+#   * CloudFront  /ee17e6c0  (a JS chunk)       (matched the '/ee' substring)
+#   * Glassbox    /reporting/ee71ecc9-.../cls   (matched '/ee' inside a UUID segment)
+#   * Adobe housekeeping  /ee/v1/identity/*  and  /ee/v1/privacy/*  (not interaction data-collection)
+_AEP_EDGE_PATH_RE = re.compile(r"/ee/(?:[^/]+/)*v\d+/(?:interact|collect)(?:/|$)")
 
 
 def is_aep_tracking_url(url: str) -> bool:
-    path = str(url or "")
-    return any(marker in path for marker in AEP_TRACKING_PATH_MARKERS)
+    """True only for Adobe Edge interact/collect data-collection calls (host-agnostic path match)."""
+    try:
+        path = (urlparse(str(url or "")).path or "").lower()
+    except Exception:
+        return False
+    return bool(_AEP_EDGE_PATH_RE.search(path))
 
 
 def _normalize_event_type(value: Any) -> str:

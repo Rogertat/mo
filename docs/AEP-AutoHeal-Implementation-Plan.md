@@ -1,5 +1,7 @@
 # AEP Auto-Heal — Implementation Plan
 
+> ⚠️ **SUPERSEDED (2026-06-30) by [`AEP-WebSDK-AutoHeal-Plan.md`](./AEP-WebSDK-AutoHeal-Plan.md)** + [`AEP-WebSDK-AutoHeal-Progress.md`](./AEP-WebSDK-AutoHeal-Progress.md). This doc chose a **parallel/fork** AEP heal branch; the new plan instead **integrates** AEP into the colleague's generic Dynamic-Fix framework (and adds the runtime-proof closed loop). Kept for history.
+
 _Created 2026-06-29. Owner: roger.a. This is the build plan for making **AEP Web SDK auto-heal**
 work the same way the mature **Adobe Analytics / Launch auto-heal** already works._
 

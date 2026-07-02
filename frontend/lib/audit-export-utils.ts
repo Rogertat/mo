@@ -194,6 +194,25 @@ export function transformAuditData(
     'aep_scroll_tracking_classified',
   ]);
 
+  // Shared, platform-NEUTRAL interaction-probe findings (no aep_ prefix) that the AEP audit appends
+  // to its results (backend services/aep_websdk_audit_engine.py -> scenario_results.extend(probe_scenarios)).
+  // Source of truth = the probe files under services/interaction_probes/ + services/scroll_probes/.
+  // Without this set an AEP export silently drops every dropdown / location / hover / scroll-sub-type /
+  // phone / image / search finding. Keep in sync when a new shared interaction probe is added.
+  const AEP_SHARED_PROBE_SCENARIO_IDS = new Set([
+    // click-family probes
+    'click_to_phone_tracking', 'click_to_whatsapp_tracking', 'click_to_top_tracking',
+    'dropdown_menu_tracking', 'location_interaction_tracking', 'image_click_tracking',
+    // hover probes
+    'hover_interaction_tracking', 'hover_tooltip_tracking', 'hover_dropdown_tracking',
+    'hover_animation_tracking', 'hover_zoom_tracking',
+    // scroll sub-type probes
+    'horizontal_scroll_tracking', 'infinite_scroll_tracking', 'sticky_scroll_tracking',
+    'scroll_reveal_animation_tracking', 'parallax_scroll_tracking',
+    // internal-search probe
+    'internal_search_tracking',
+  ]);
+
   const isScenarioForAuditType = (scenarioId: string | undefined, type: string): boolean => {
     const id = (scenarioId || '').toLowerCase();
 
@@ -210,9 +229,15 @@ export function transformAuditData(
     }
 
     if (type === 'aep_websdk') {
-      // AEP: aep_* scenarios plus 404/error-page tagging from page404_tracking_engine
-      // (scenario_id page404_error_tagging — not aep_-prefixed but part of AEP audit runs)
-      return id.startsWith('aep_') || id === 'page404_error_tagging';
+      // AEP exports: aep_* scenarios, 404/error-page tagging (page404_tracking_engine — not aep_-
+      // prefixed but part of AEP runs), and ALL shared interaction-probe findings the AEP audit
+      // appends (dropdown / location / hover / scroll sub-types / phone / image / search). These
+      // carry no aep_ prefix, so without the set they'd be silently dropped from the report.
+      return (
+        id.startsWith('aep_') ||
+        id === 'page404_error_tagging' ||
+        AEP_SHARED_PROBE_SCENARIO_IDS.has(id)
+      );
     }
 
     // Default (launch / adobe): exclude GA4 and AEP-only scenarios

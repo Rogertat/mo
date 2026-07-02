@@ -8,12 +8,21 @@ Project context for Claude Code. Auto-loaded each session.
 
 **Goal:** make **AEP (Adobe Experience Platform Web SDK) auto-heal** work the same way the mature **Adobe Analytics / Launch auto-heal** already works — detect an AEP issue on a site, then **deploy the fix into Adobe (Launch `sendEvent` rules / XDM data elements / the alloy extension) and publish it**; a few fixes also touch the AEP Platform side (datastream / schema).
 
-**START HERE → read [`docs/AEP-AutoHeal-Gap.md`](docs/AEP-AutoHeal-Gap.md)** — that is the build spec for this task. Then explore the code (symbols in the AEP section below), re-establish the test baseline, **summarize the plan back to the user for confirmation**, and build **behind mocks first**.
+**START HERE → read [`docs/AEP-WebSDK-AutoHeal-Plan.md`](docs/AEP-WebSDK-AutoHeal-Plan.md)** (the authoritative build plan, set 2026-06-30; supersedes `AEP-AutoHeal-Gap.md` + `AEP-AutoHeal-Implementation-Plan.md`) and its companion [`docs/AEP-WebSDK-AutoHeal-Progress.md`](docs/AEP-WebSDK-AutoHeal-Progress.md). Then explore the code (symbols in the AEP section below) and build **behind mocks first**.
 
-**Where it stands:**
-- **Detection of AEP issues = DONE.** The audit already scores ~25 `aep_*` signals (see `frontend/components/audit-results-real.tsx`).
-- **Auto-heal of those issues = NOT done.** Only ~1 recipe (`aep_button_click_tracking`) exists, and the fix-apply path (`backend/services/deploy_fix.py`) is **mock / "live-deferred."** Most detected AEP issues have **no fix recipe yet**.
-- **The template to copy** is the working **Adobe Analytics/Launch heal** (symbols in the AEP section + the gap doc). Most AEP fixes happen in the **same place, same way** (Launch via Reactor → build → publish).
+**Where it stands (re-mapped 2026-06-30 — much further along than the 2026-06-29 notes implied):**
+- **Detection of AEP issues = DONE.** The audit scores ~25 `aep_*` signals (`backend/services/aep_websdk_audit_engine.py`).
+- **Deploy of fixes = SUBSTANTIALLY DONE behind mocks.** There are **11 data-driven heal recipes** (`backend/services/aep_heal_plan.py`, NOT just `aep_button_click_tracking`) + a recipe-agnostic apply/publish/rollback pipeline (`aep_heal_setup.py`) + Reactor `TagsClient` + Platform `AEPClient`. Live writes are coded but **never run live** (Platform 403; no throwaway test property).
+- **Closed loop = being built (mock-first, behind flags).**
+  - **Phase 1 DONE 2026-06-30:** runtime-proof engine `backend/services/aep_heal_runtime_proof.py` (+16 tests) — the verification AEP lacked, mirroring `runtime_proof_runner` with an AEP **tenant XDM correlation field**.
+  - **Phase 2 DONE 2026-06-30:** AEP now routes through the colleague's generic resolver behind **`AEP_HEAL_ENABLED`** (env flag, **default OFF** — `env_defaults.env_aep_heal_enabled`). Bridge `aep_heal_plan.aep_fix_action_payload` (filter_key/gap → recipe) + two surgical edits to `heal_gap_resolver.py` (flag-gated `_raise_if_blocked`; real `_action_aep_rule`). +14 tests. Flag-off preserves all existing AEP tests.
+  - **Phase 3 DONE 2026-06-30:** closed-loop coordinator `backend/services/aep_heal_orchestrator.py` (`AepHealOrchestrator`) — deploy→prove→score→rollback→log, reusing `run_aep_heal_fix`/`AepHealRuntimeProof`/`compute_score_delta`/`run_aep_heal_rollback`. Dedicated (not the generic orchestrator, whose proof rows are Launch-shaped). +10 tests, all behind mocks. Rollback handled directly by the coordinator (resolver's sync registry intentionally unused for AEP).
+  - **Phase 4 DONE 2026-06-30:** (a) heal correlation id stamped into the deployed XDM as `xdm._{tenant}.healCorrelationId` — threaded `build_xdm_data_element_payload` → `create_xdm_data_element` (incl. `AutotagService`) → `run_aep_heal_fix` → `AepHealOrchestrator.execute`, all backward-compatible (optional, `""`-default); (b) real Playwright driver `backend/services/aep_heal_proof_driver.py` (`build_aep_proof_driver` + `verify_aep_heal`), unit-tested with a fake page (no browser). +14 tests.
+  - **Phase 5 DONE 2026-06-30:** read-only **`POST /aep/heal-runtime-proof`** endpoint + scheduled-recheck wiring. Shared `backend/services/aep_heal_proof_service.py` (`run_aep_heal_proof_for_config`, read-only, no Reactor writes); `deploy_scheduler` gains a dark `AEP_HEAL_RECHECK_ENABLED` branch (separate from the master recheck flag); the deploy now mints + persists `correlation_id` + `heal_url` in `completion_details`. +8 tests, all mock-only.
+  - **Owed (Phase 6, needs the user):** one **supervised live validation** against a throwaway test property (`TAGS_MODE=live`) + the AEP entitlement — read-only validate the 3 best-effort payload shapes first, then a single guarded deploy→prove (resolves the real `_{tenant}` for the correlation field). This is the only remaining step and it's blocked on live access. See plan Phase 6.
+- **Test baseline now 68 failed / 1717 passed / 9 skipped** (hold ≤ 68; same 68 pre-existing failures, verified test-by-test — `backend/pytest-run3-2026-07-02.txt`).
+- **The template to copy** is the colleague's **generic Dynamic-Fix heal framework** (`heal_gap_resolver`, `interaction_heal_orchestrator`, `runtime_proof_runner`) — integrate into it, don't fork (plan §1.1).
+- **2026-07-02 interaction-detection fix campaign (hands-free) — DONE.** User-reported "detection didn't work properly" root-caused and fixed on the AEP side: (1) per-subtype CTA attribution (`_aep_cta_subtype_key` — rows no longer hardcoded `cta`; live-verified `button_click`/`hero_banner` keys on ibm.com); (2) scoped CTA keys passed through (parity with Launch); (3) scoped audits emit INFO rows instead of coming back empty; (4) **`AEP_UNIFIED_PRESENCE` + `AEP_HEAL_EDGE_VALIDATION` now DEFAULT ON** (env kill switches kept); (5) AEP search probe read the Edge RESPONSE envelope instead of the request XDM (could never PASS live) — fixed; (6) scroll analyzer now recognises first-party CNAME edges; (7) `aep_interact_ee`/`aep_page_view` rows derive from live request lists (late-Edge-call staleness). Tests: `backend/tests/test_aep_interaction_detection_fixes.py` (31). Full write-ups: `docs/AEP-WebSDK-AutoHeal-Progress.md` (2026-07-02 entry) + **`docs/AEP-AutoHeal-How-It-Works.md`** (the plain-language Auto-Heal explainer the user asked for — credentials, flow, gaps).
 
 **Recent repo state (don't re-discover):**
 - **Merged `origin/develop` into `feature/r_ui` on 2026-06-29** — branch now contains ALL of the colleague's work. Backup branch: `backup-before-develop-merge` (use `git reset --hard` to it only as a last resort).
@@ -41,7 +50,8 @@ Project context for Claude Code. Auto-loaded each session.
   ```
 
 ## Regression baseline (the gate)
-- ✅ **Post-merge baseline (re-established 2026-06-29): `68 failed / 1275 passed / 9 skipped`** (1352 tests, 66.6s). Captured to `backend/pytest-baseline-postmerge.txt`. This replaces the stale pre-merge `67 failed / 995 passed`. **Hold ≤ 68** — failures must not exceed this. (Was `67/995` before merging the colleague's 35 commits / 321 files; +281 tests, +1 failure = flat.)
+- ✅ **Post-merge baseline (re-established 2026-06-30): `68 failed / 1543 passed / 9 skipped`** (1620 tests, 82.3s). Captured to `backend/pytest-baseline-postmerge-2026-06-30.txt` (UTF-8 — greppable). This is after merging today's `origin/develop` (9 commits / 40 files: dynamic interaction auto-heal services + project-tool UX) into `feature/r_ui`. The **same 68 tests** fail as in the prior baseline (verified test-by-test diff — zero regressions); develop's +268 new tests all pass. **Hold ≤ 68** — failures must not exceed this.
+- Prior baseline (superseded): `68 failed / 1275 passed / 9 skipped` (1352 tests, 66.6s, 2026-06-29) in `backend/pytest-baseline-postmerge.txt` (UTF-16). Before that, pre-merge was `67 failed / 995 passed`.
 - The pre-existing failures were **auth/bcrypt incompatibility + stale `get_db` mocks**, unrelated to AEP work — do NOT try to "fix" them as part of feature work.
 - After every change the **failed count must not increase** vs the re-established baseline. If it grows, STOP — you introduced a regression.
 - Frontend has a separate pre-existing batch of failures (`import.meta.env` not parsed by ts-jest/CommonJS) — also re-measure post-merge.
@@ -84,10 +94,8 @@ Project context for Claude Code. Auto-loaded each session.
 - **Cutover = config + entitlement** (flip `mock→live` + swap real datastream ID), *provided* the one-time path-unification refactor was already done during the build. Not zero engineering overall.
 
 ### Source of truth (docs)
-- **Execution doc (build against this): `docs/AEP-Implementation-WBS.md`.**
-- Summary/exec: `docs/AEP-Build-Now-Strategy.md`.
-- Product narrative: `docs/AEP-Implementation-Plan.md`.
-- Credentials/access: `docs/AEP-Implementation-Credentials-Checklist.md`.
+- **Build against this (authoritative, 2026-06-30): `docs/AEP-WebSDK-AutoHeal-Plan.md`** + live status in **`docs/AEP-WebSDK-AutoHeal-Progress.md`**. These supersede the heal-specific `AEP-AutoHeal-Gap.md` / `AEP-AutoHeal-Implementation-Plan.md`.
+- Older cloud-deploy/setup WBS (still useful for Tier-3 infra context): `docs/AEP-Implementation-WBS.md`; summary/exec `docs/AEP-Build-Now-Strategy.md`; product narrative `docs/AEP-Implementation-Plan.md`; credentials/access `docs/AEP-Implementation-Credentials-Checklist.md`.
 
 ### Out of scope (Phases 1–4)
 CDP **Identity** namespace wiring (ECID is auto-handled by the Web SDK), **Profile**, **Audience**, **Activation**.

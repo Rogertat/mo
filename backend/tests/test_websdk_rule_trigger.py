@@ -54,3 +54,56 @@ def test_submit_event_settings_target_form():
 
 def test_event_delegate_for_mouseover_is_hover():
     assert event_delegate_for_trigger("mouseover") == "core::events::hover"
+
+
+def test_focus_trigger_maps_to_click_on_form_fields():
+    # Core has no focus event; form-start approximates via a click scoped to form fields.
+    assert event_delegate_for_trigger("focus") == "core::events::click"
+    settings = default_event_settings("focus")
+    assert "form" in settings["elementSelector"]
+    assert "input" in settings["elementSelector"]
+
+
+def test_dropdown_trigger_selector_matches_probe_controls():
+    # The deployed dropdown rule must fire on the SAME controls dropdown_probe detects — otherwise
+    # the heal "resolves" to a recipe but never tracks the dropdown on the live page. This locks in
+    # the efficacy fix and guards against silently inheriting the generic-click selector again.
+    from services.interaction_probes.dropdown_probe import DROPDOWN_SELECTOR
+
+    assert event_delegate_for_trigger("dropdown") == "core::events::click"
+    selector = default_event_settings("dropdown")["elementSelector"]
+    for token in ("select", "combobox", "listbox", "aria-haspopup", "aria-expanded"):
+        assert token in DROPDOWN_SELECTOR  # probe really looks for these controls
+        assert token in selector           # and the deployed rule targets them too
+    assert selector != default_event_settings("click")["elementSelector"]
+
+
+def test_location_trigger_selector_matches_probe_controls():
+    # The deployed location rule targets the branch/location controls location_probe detects
+    # (probe_config.DEFAULT_LOCATION_CONTROLS are all branch/location finders).
+    assert event_delegate_for_trigger("location") == "core::events::click"
+    selector = default_event_settings("location")["elementSelector"]
+    assert "location" in selector
+    assert "branch" in selector
+    assert selector != default_event_settings("click")["elementSelector"]
+
+
+def test_change_trigger_maps_to_core_change_on_form_fields():
+    # Form field-error phase uses Core's native change event, scoped to form fields.
+    assert event_delegate_for_trigger("change") == "core::events::change"
+    selector = default_event_settings("change")["elementSelector"]
+    assert "form" in selector and "input" in selector
+
+
+def test_formview_trigger_is_enters_viewport_scoped_to_form():
+    # Form-load / form-view fires once when a form scrolls into view.
+    assert event_delegate_for_trigger("formview") == "core::events::entersViewport"
+    settings = default_event_settings("formview")
+    assert settings["elementSelector"] == "form"
+    assert settings.get("frequency") == "firstEntry"
+
+
+def test_blur_trigger_is_best_effort_click_no_native_blur():
+    # Core has no blur/beforeunload; form-abandon is a best-effort placeholder mapped to a scoped click.
+    assert event_delegate_for_trigger("blur") == "core::events::click"
+    assert "form" in default_event_settings("blur")["elementSelector"]

@@ -54,7 +54,10 @@ def _scenario_count(value: Any) -> Optional[int]:
     return None
 
 
-async def _run_launch_cta(ctx: StageContext) -> Any:
+async def _run_cta_with_timeout(ctx: StageContext) -> Any:
+    """Run the engine's CTA analysis under a hard time bound (Fix 2). Used by BOTH the Launch and
+    AEP presets — the AEP CTA stage previously ran unbounded, so a large/stalled page could hang the
+    audit. Both engines expose ``CTA_ANALYSIS_TIMEOUT_SECONDS``."""
     engine = ctx.engine
     try:
         return await asyncio.wait_for(
@@ -136,7 +139,7 @@ def build_launch_interaction_specs(engine) -> List[AuditStageSpec]:
     return _core_interaction_specs(
         engine,
         hover_run=lambda ctx: engine._run_hover_probe(ctx.url),
-        cta_run=_run_launch_cta,
+        cta_run=_run_cta_with_timeout,
         form_run=lambda ctx: engine._run_form_tracking_analysis(ctx.url),
         scroll_run=lambda ctx: engine._run_scroll_depth_analysis(ctx.url),
         probe_run=lambda ctx: engine._run_interaction_probes(ctx.url),
@@ -148,7 +151,7 @@ def build_aep_interaction_specs(engine) -> List[AuditStageSpec]:
     return _core_interaction_specs(
         engine,
         hover_run=lambda ctx: engine._run_hover_probe(ctx.url),
-        cta_run=lambda ctx: engine._run_cta_tracking_analysis(ctx.url),
+        cta_run=_run_cta_with_timeout,  # Fix 2: AEP CTA stage is now time-bounded like Launch
         form_run=lambda ctx: engine._run_form_tracking_analysis(ctx.url),
         scroll_run=lambda ctx: engine._run_scroll_depth_analysis(ctx.url),
         probe_run=lambda ctx: engine._run_interaction_probes(ctx.url),

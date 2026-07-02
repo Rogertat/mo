@@ -157,6 +157,23 @@ class TestCompositeLogic:
         result = compile_results(state, "https://example.com", js)
         assert result["launch_container_detected"] is True
 
+    def test_websdk_detected_from_alloy_global_only(self):
+        # window.alloy is a specific Web SDK signal that loads early. AEP must be detected from it
+        # even when the late /ee Edge call is missed by the short scan window (the Luma case:
+        # alloy present, Edge /ee/interact fires ~8s in, outside the quick-scan budget).
+        state = AnalyticsDetectionState()
+        js = {"hasSatellite": True, "hasAlloy": True}
+        result = compile_results(state, "https://example.com", js)
+        assert result["websdk_detected"] is True
+
+    def test_satellite_only_is_not_websdk(self):
+        # Guard against false positives: Launch/_satellite alone (no alloy, no Edge call) is NOT
+        # AEP — Launch commonly deploys classic Adobe Analytics.
+        state = AnalyticsDetectionState()
+        js = {"hasSatellite": True, "hasAlloy": False}
+        result = compile_results(state, "https://example.com", js)
+        assert result["websdk_detected"] is False
+
     def test_second_pass_catches_missed_beacon(self):
         state = AnalyticsDetectionState()
         state.all_requests.append(

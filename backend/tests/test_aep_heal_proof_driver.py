@@ -1,0 +1,164 @@
+"""Phase 4 — the real Playwright AEP proof driver, exercised with a FAKE page (no Chromium).
+
+The driver's two browser-touching seams (per-trigger DOM actions + request capture) are
+injectable; here a fake page emits canned Edge requests so the navigate→interact→capture→shape
+and negative-control composition are tested without launching a browser.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from services.aep_heal_plan import build_aep_heal_plan
+from services.aep_heal_proof_driver import build_aep_proof_driver, verify_aep_heal
+
+EDGE = "https://x.adobedc.net/ee/v2/interact"
+
+
+def _edge_post(event_type="web.webinteraction.linkClicks", correlation=None, tenant="_xerago"):
+    xdm = {"eventType": event_type, "web": {"webInteraction": {"name": "x"}}}
+    if correlation is not None:
+        xdm[tenant] = {"healCorrelationId": correlation}
+    return json.dumps({"events": [{"xdm": xdm}]})
+
+
+class FakeRequest:
+    def __init__(self, url, post_data, method="POST"):
+        self.url = url
+        self.post_data = post_data
+        self.method = method
+
+
+class FakePage:
+    def __init__(self, url="", click_emit=None):
+        self.url = url
+        self._handlers = []
+        self.goto_calls = []
+        self.reloaded = 0
+        self.click_emit = click_emit
+
+    async def goto(self, url, **_kw):
+        self.goto_calls.append(url)
+        self.url = url
+
+    async def wait_for_load_state(self, *_a, **_kw):
+        return None
+
+    async def reload(self, **_kw):
+        self.reloaded += 1
+
+    def on(self, event, cb):
+        if event == "request":
+            self._handlers.append(cb)
+
+    def remove_listener(self, event, cb):
+        if cb in self._handlers:
+            self._handlers.remove(cb)
+
+    async def evaluate(self, *_a, **_kw):
+        return None
+
+    async def click(self, *_a, **_kw):
+        if self.click_emit is not None:
+            self.emit(self.click_emit)
+
+    async def hover(self, *_a, **_kw):
+        return None
+
+    def emit(self, req):
+        for cb in list(self._handlers):
+            cb(req)
+
+
+def _payload(**kw):
+    base = {"url": "https://site.com", "trigger": "click", "_correlation_id": "heal-1",
+            "interaction_filter_key": "aep_button_click_tracking",
+            "expected_event_type": "web.webinteraction.linkClicks"}
+    base.update(kw)
+    return base
+
+
+async def test_driver_captures_aep_beacon():
+    page = FakePage(url="https://site.com")
+
+    async def emit(p, _payload):
+        p.emit(FakeRequest(EDGE, _edge_post(correlation="heal-1")))
+
+    driver = build_aep_proof_driver(page, settle_seconds=0, navigate=False, actions={"click": emit})
+    out = await driver(_payload())
+    assert len(out["beacons"]) == 1
+    assert out["beacons"][0]["url"] == EDGE
+
+
+async def test_driver_filters_non_aep_requests():
+    page = FakePage(url="https://site.com")
+
+    async def emit(p, _payload):
+        p.emit(FakeRequest("https://google.com/pagead/interaction/", "{}"))
+        p.emit(FakeRequest(EDGE, _edge_post(correlation="heal-1")))
+
+    driver = build_aep_proof_driver(page, settle_seconds=0, navigate=False, actions={"click": emit})
+    out = await driver(_payload())
+    assert len(out["beacons"]) == 1
+
+
+async def test_driver_action_error_is_isolated():
+    page = FakePage(url="https://site.com")
+
+    async def boom(_p, _payload):
+        raise RuntimeError("missing selector")
+
+    driver = build_aep_proof_driver(page, settle_seconds=0, navigate=False, actions={"click": boom})
+    out = await driver(_payload())
+    assert out["beacons"] == []  # did not crash
+
+
+async def test_driver_navigates_only_when_url_differs():
+    page = FakePage(url="https://old.com")
+
+    async def noop(_p, _payload):
+        return None
+
+    driver = build_aep_proof_driver(page, settle_seconds=0, navigate=True, actions={"click": noop})
+    await driver(_payload(url="https://new.com/x"))
+    assert "https://new.com/x" in page.goto_calls
+
+    page2 = FakePage(url="https://site.com/p")
+    driver2 = build_aep_proof_driver(page2, settle_seconds=0, navigate=True, actions={"click": noop})
+    await driver2(_payload(url="https://site.com/p"))
+    assert page2.goto_calls == []  # already there -> no navigation
+
+
+async def test_negative_control_flags_uncorrelated_interaction():
+    page = FakePage(url="https://site.com")
+
+    async def control(p, _payload):
+        p.emit(FakeRequest(EDGE, _edge_post(correlation=None)))  # linkClicks w/o our id
+
+    driver = build_aep_proof_driver(page, settle_seconds=0, navigate=False, control_action=control)
+    out = await driver(_payload(_control=True))
+    assert out["fired_filters"] == ["link_interaction"]
+
+
+async def test_negative_control_clean_for_correlated_and_pageview():
+    page = FakePage(url="https://site.com")
+
+    async def control(p, _payload):
+        p.emit(FakeRequest(EDGE, _edge_post(correlation="heal-1")))  # our healed rule -> ok
+        p.emit(FakeRequest(EDGE, _edge_post(event_type="web.webpagedetails.pageViews")))  # page view excluded
+
+    driver = build_aep_proof_driver(page, settle_seconds=0, navigate=False, control_action=control)
+    out = await driver(_payload(_control=True))
+    assert out["fired_filters"] == []
+
+
+async def test_verify_aep_heal_passes_when_correlated_beacon_fires():
+    # Default "click" action -> page.click(); make the fake page emit a correlated beacon on click.
+    page = FakePage(url="https://site.com", click_emit=FakeRequest(EDGE, _edge_post(correlation="heal-1")))
+    plan = build_aep_heal_plan(None, {"scenario_ids": ["aep_button_click_tracking"]})
+    out = await verify_aep_heal(page, plan, url="https://site.com", correlation_id="heal-1", settle_seconds=0, retry_delay_s=0)
+    assert out["proof"]["all_pass"] is True
+    assert out["negative_control"]["ok"] is True
+    assert out["proof"]["summary"]["PASS"] == 1

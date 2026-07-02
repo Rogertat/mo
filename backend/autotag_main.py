@@ -1780,18 +1780,35 @@ class AutotagService:
         extension_id: str,
         name: str,
         xdm_path: str,
+        event_type: str = "",
+        correlation_id: str = "",
+        tenant: str = "",
+        web_interaction_type: str = "",
+        web_interaction_name: str = "",
     ) -> Dict[str, Any]:
-        """Create an alloy XDM-object data element on a property (WBS 2.2)."""
+        """Create an alloy XDM-object data element on a property (WBS 2.2).
+
+        ``event_type`` (optional) stamps the XDM root ``eventType`` field so AEP classifies the
+        event; omitted by the from-scratch setup path, supplied by the heal recipes.
+        ``web_interaction_type``/``web_interaction_name`` (optional) stamp the standard
+        ``web.webInteraction.type``/``name`` fields so non-click interactions (e.g. hover) stay
+        distinct from clicks in reporting. ``correlation_id``/``tenant`` (optional) stamp
+        ``_{tenant}.healCorrelationId`` for the heal runtime proof (default ``""`` adds nothing —
+        wire body unchanged).
+        """
         from services.websdk_rules import build_xdm_data_element_payload, extract_data_element_id
 
         headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
         url = f"{self.base_url}/properties/{property_id}/data_elements"
-        payload = build_xdm_data_element_payload(name, extension_id, xdm_path)
+        payload = build_xdm_data_element_payload(
+            name, extension_id, xdm_path, event_type, correlation_id, tenant,
+            web_interaction_type, web_interaction_name,
+        )
         async with httpx.AsyncClient(timeout=60.0) as client:
             response = await client.post(url, headers=headers, json=payload)
         if response.status_code in (200, 201):
             data_element_id = extract_data_element_id(response.json() if response.text else {})
-            return {"data_element_id": data_element_id, "name": name, "xdm_path": xdm_path}
+            return {"data_element_id": data_element_id, "name": name, "xdm_path": xdm_path, "event_type": event_type}
         raise HTTPException(
             status_code=response.status_code,
             detail=f"Failed to create XDM data element '{name}': {response.text}",
@@ -7392,9 +7409,21 @@ async def execute_implementation(
                 from services.aep_heal_plan import build_aep_heal_plan
                 from services.aep_heal_setup import run_aep_heal_fix
                 from services.tags_client import get_tags_client
+                from services.heal_gap_resolver import new_correlation_id
 
                 heal_config_data = autotag_service._get_config_data(request.xdr_config)
                 aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
+                # Mint a heal correlation id (stamped into the deployed XDM via run_aep_heal_fix)
+                # and remember the target URL, so a later read-only /aep/heal-runtime-proof (and the
+                # scheduled re-check) can prove THIS heal fired. Both are persisted below.
+                heal_correlation_id = new_correlation_id()
+                heal_target_url = str(
+                    (heal_config_data or {}).get("project_domain_url")
+                    or (heal_config_data or {}).get("project_url")
+                    or (heal_config_data or {}).get("project_domain")
+                    or (heal_context or {}).get("url")
+                    or ""
+                ).strip()
                 aep_manifest = new_adobe_deploy_manifest(
                     issue_types=list(heal_context.get("issue_types") or []),
                     categories=list(heal_context.get("categories") or []),
@@ -7415,6 +7444,7 @@ async def execute_implementation(
                     environment=normalize_launch_publish_environment(
                         heal_context.get("publish_environment")
                     ),
+                    correlation_id=heal_correlation_id,
                 )
                 with DatabaseSessionManager() as db:
                     config = db.get(AutotagConfigureDB, config_id)
@@ -7429,6 +7459,8 @@ async def execute_implementation(
                             "heal_plan": aep_heal_plan,
                             "heal_result": aep_heal_result,
                             "aep_heal_manifest": aep_manifest,
+                            "correlation_id": heal_correlation_id,
+                            "heal_url": heal_target_url,
                             "implementation_completed_at": datetime.now(timezone.utc).isoformat(),
                         }
                         config.updated_at = datetime.now(timezone.utc)

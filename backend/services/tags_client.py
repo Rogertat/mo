@@ -49,8 +49,20 @@ class TagsClient(ABC):
         """Find the existing alloy extension on a property (heal attaches to it, no reinstall)."""
 
     @abstractmethod
-    async def create_xdm_data_element(self, property_id: str, name: str, xdm_path: str) -> Dict[str, Any]:
-        """Create an XDM data element (WBS 2.2). Returns ``{data_element_id, ...}``."""
+    async def create_xdm_data_element(
+        self, property_id: str, name: str, xdm_path: str, event_type: str = "",
+        correlation_id: str = "", tenant: str = "",
+        web_interaction_type: str = "", web_interaction_name: str = "",
+    ) -> Dict[str, Any]:
+        """Create an XDM data element (WBS 2.2). Returns ``{data_element_id, ...}``.
+
+        ``event_type`` (optional) stamps the XDM root ``eventType`` field for AEP classification.
+        ``web_interaction_type``/``web_interaction_name`` (optional) stamp the standard
+        ``web.webInteraction.type``/``name`` fields to keep non-click interactions (e.g. hover)
+        distinct from clicks in reporting. ``correlation_id``/``tenant`` (optional) stamp
+        ``_{tenant}.healCorrelationId`` so a runtime proof can confirm this healed rule fired
+        (default ``""`` adds nothing).
+        """
 
     @abstractmethod
     async def create_websdk_rule(
@@ -111,11 +123,18 @@ class MockTagsClient(TagsClient):
             "mock": True,
         }
 
-    async def create_xdm_data_element(self, property_id: str, name: str, xdm_path: str) -> Dict[str, Any]:
+    async def create_xdm_data_element(
+        self, property_id: str, name: str, xdm_path: str, event_type: str = "",
+        correlation_id: str = "", tenant: str = "",
+        web_interaction_type: str = "", web_interaction_name: str = "",
+    ) -> Dict[str, Any]:
         return {
             "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{name}')}",
             "name": name,
             "xdm_path": xdm_path,
+            "event_type": event_type,
+            "web_interaction_type": web_interaction_type,
+            "correlation_id": correlation_id,
             "mock": True,
         }
 
@@ -192,9 +211,14 @@ class RealTagsClient(TagsClient):
         self._extension_id = str((result or {}).get("extension_id") or "")
         return result
 
-    async def create_xdm_data_element(self, property_id: str, name: str, xdm_path: str) -> Dict[str, Any]:
+    async def create_xdm_data_element(
+        self, property_id: str, name: str, xdm_path: str, event_type: str = "",
+        correlation_id: str = "", tenant: str = "",
+        web_interaction_type: str = "", web_interaction_name: str = "",
+    ) -> Dict[str, Any]:
         return await self._service.create_xdm_data_element(
-            self._token, self._credentials, property_id, self._extension_id, name, xdm_path
+            self._token, self._credentials, property_id, self._extension_id, name, xdm_path,
+            event_type, correlation_id, tenant, web_interaction_type, web_interaction_name,
         )
 
     async def create_websdk_rule(

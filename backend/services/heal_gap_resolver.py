@@ -354,13 +354,37 @@ def _action_gtm_trigger(ctx: ResolveContext) -> HealFixAction:
 
 
 def _action_aep_rule(ctx: ResolveContext) -> HealFixAction:
-    contract = ctx.expected_contract
-    payload = build_fix_payload(contract, ctx.element_context)
+    """Resolve an AEP Web SDK fix via the recipe bridge.
+
+    Reachable only when AEP heal is enabled (see ``_aep_heal_enabled``). Bridges the generic
+    ``(interaction_filter_key, gap_code)`` into a concrete AEP recipe payload that is also a 1:1
+    drop-in fix for ``aep_heal_setup.run_aep_heal_fix`` (the Phase-3 deploy adapter). Raises
+    ``HealResolutionBlocked`` when no recipe resolves.
+    """
+    from services.aep_heal_plan import aep_fix_action_payload  # lazy: avoid import cycle
+
+    scenario_hint = (
+        (ctx.registry_profile or {}).get("scenario_id")
+        or (ctx.element_context or {}).get("scenario_id")
+        or getattr(ctx.expected_contract, "scenario_id", None)
+    )
+    payload = aep_fix_action_payload(
+        ctx.interaction_filter_key,
+        ctx.gap_code.value,
+        correlation_id=ctx.correlation_id,
+        scenario_id=scenario_hint,
+    )
+    if payload is None:
+        raise HealResolutionBlocked(
+            f"No AEP Web SDK heal recipe for interaction "
+            f"'{ctx.interaction_filter_key}' (gap '{ctx.gap_code.value}')."
+        )
     return HealFixAction(
         action_type="aep_rule",
         priority=20,
         payload=payload,
-        rationale="AEP rule (out of MVP — see AEPNotSupported).",
+        rationale=f"AEP Web SDK heal: {payload.get('issue', ctx.interaction_filter_key)}",
+        requires_site_change=False,
     )
 
 
@@ -470,15 +494,31 @@ def _actions_for_platform(platform: Platform) -> Dict[GapCode, List[str]]:
     return _LAUNCH_GAP_PLAN
 
 
+def _aep_heal_enabled() -> bool:
+    """AEP heal feature gate (default OFF — AEP ships dark).
+
+    Read at call-time via a lazy import (matching ``aep_client``/``tags_client``) so env and
+    test monkeypatch take effect without re-import. With the flag OFF the resolver still raises
+    ``AEPNotSupported`` (existing behavior); set ``AEP_HEAL_ENABLED=true`` to route AEP rows
+    through the normal resolve path and emit real ``aep_rule`` actions. Tests patch either this
+    symbol or ``env_defaults.env_aep_heal_enabled``.
+    """
+    from env_defaults import env_aep_heal_enabled
+
+    return env_aep_heal_enabled()
+
+
 def _raise_if_blocked(
     gap_code: GapCode,
     interaction_filter_key: Optional[str],
     platform: Platform,
 ) -> None:
-    if platform is Platform.AEP:
+    if platform is Platform.AEP and not _aep_heal_enabled():
         raise AEPNotSupported(
             "AEP heal is out of MVP scope. See Dynamic Fix Guide §AEP-SCOPE."
         )
+    # Flag ON (or non-AEP): honour the universal block guards (null key / no_blueprint /
+    # unclassified) exactly like LAUNCH/GTM.
     reason = is_heal_blocked(gap_code, interaction_filter_key)
     if reason:
         raise HealResolutionBlocked(reason)

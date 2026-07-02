@@ -23,7 +23,10 @@ export function AuditWizardToolPicker({
   detectedToolIds,
   onChange,
   maxSelections = MAX_TOOL_SELECTIONS,
-  tools = AUDIT_WIZARD_TOOL_CATALOG.filter((t) => t.id !== "aep_websdk"),
+  // AEP Web SDK is included so a site running both Adobe Analytics and AEP shows BOTH cards.
+  // The card still only renders when detectedToolIds includes it AND it has an auditType, so
+  // tools without an auditType (tealium/segment/meta_pixel) stay hidden.
+  tools = AUDIT_WIZARD_TOOL_CATALOG,
 }: AuditWizardToolPickerProps) {
   const visibleTools = tools.filter(
     (tool) => detectedToolIds.has(tool.id) && tool.auditType

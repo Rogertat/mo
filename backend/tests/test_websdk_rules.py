@@ -35,6 +35,47 @@ def test_xdm_data_element_payload():
     assert data["relationships"]["extension"]["data"]["id"] == "EXalloy"
 
 
+def test_xdm_data_element_payload_stamps_event_type():
+    # event_type writes the XDM root `eventType` field so AEP can CLASSIFY the event, not just
+    # receive the interaction value at xdm_path.
+    payload = build_xdm_data_element_payload(
+        "Click XDM", "EXalloy", "web.webInteraction.linkClicks", "web.webinteraction.linkClicks"
+    )
+    data_map = json.loads(payload["data"]["attributes"]["settings"])["data"]
+    assert data_map["eventType"] == "web.webinteraction.linkClicks"
+    assert data_map["web.webInteraction.linkClicks"] == "%event%"
+
+
+def test_xdm_data_element_payload_omits_empty_event_type():
+    # No event_type (e.g. the from-scratch setup path) -> no eventType key, behaviour unchanged.
+    payload = build_xdm_data_element_payload("Form XDM", "EXalloy", "xdm.form")
+    data_map = json.loads(payload["data"]["attributes"]["settings"])["data"]
+    assert "eventType" not in data_map
+
+
+def test_xdm_data_element_payload_stamps_web_interaction_type_and_name():
+    # Non-click interactions (e.g. hover) carry web.webInteraction.type="other" + a descriptive
+    # name so they stay DISTINCT from real clicks in reporting -- the XDM analog of Adobe's pe=o.
+    payload = build_xdm_data_element_payload(
+        "Hover XDM", "EXalloy", "web.webInteraction.linkClicks", "web.webinteraction.hover",
+        web_interaction_type="other", web_interaction_name="Hover interaction",
+    )
+    data_map = json.loads(payload["data"]["attributes"]["settings"])["data"]
+    assert data_map["eventType"] == "web.webinteraction.hover"
+    assert data_map["web.webInteraction.type"] == "other"
+    assert data_map["web.webInteraction.name"] == "Hover interaction"
+
+
+def test_xdm_data_element_payload_omits_empty_web_interaction_fields():
+    # Clicks don't pass these -> keys absent -> click recipe payload unchanged.
+    payload = build_xdm_data_element_payload(
+        "Click XDM", "EXalloy", "web.webInteraction.linkClicks", "web.webinteraction.linkClicks"
+    )
+    data_map = json.loads(payload["data"]["attributes"]["settings"])["data"]
+    assert "web.webInteraction.type" not in data_map
+    assert "web.webInteraction.name" not in data_map
+
+
 def test_websdk_rule_payload():
     payload = build_websdk_rule_payload("Form Rule")
     assert payload["data"]["type"] == "rules"
@@ -76,6 +117,31 @@ def test_create_xdm_data_element_success(adobe_http_mock, aep_credentials):
     )
     assert res["data_element_id"] == "DE9"
     assert res["name"] == "Form XDM"
+
+
+def test_create_xdm_data_element_posts_event_type_to_wire(adobe_http_mock, aep_credentials):
+    # End-to-end proof: the REAL service path threads event_type into the POSTed data-element body
+    # (not just records it as metadata).
+    import httpx
+
+    captured = {}
+
+    def handler(request):
+        if "/data_elements" in str(request.url):
+            captured["body"] = json.loads(request.content.decode() or "{}")
+            return httpx.Response(201, json={"data": {"id": "DE9"}})
+        return httpx.Response(404, json={})
+
+    adobe_http_mock(handler)
+    res = asyncio.run(
+        _service().create_xdm_data_element(
+            "tok", aep_credentials, "PR1", "EXalloy",
+            "Click XDM", "web.webInteraction.linkClicks", "web.webinteraction.linkClicks",
+        )
+    )
+    assert res["event_type"] == "web.webinteraction.linkClicks"
+    settings = json.loads(captured["body"]["data"]["attributes"]["settings"])
+    assert settings["data"]["eventType"] == "web.webinteraction.linkClicks"
 
 
 def test_create_xdm_data_element_error_raises(adobe_http_mock, aep_credentials):

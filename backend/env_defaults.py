@@ -84,6 +84,62 @@ def env_scheduled_recheck_enabled() -> bool:
     return value in ("1", "true", "yes", "on")
 
 
+def env_aep_heal_enabled() -> bool:
+    """Whether AEP Web SDK heal is routed through the generic resolver (default OFF).
+
+    Default-off so AEP heal ships dark: with the flag unset the generic resolver
+    still raises AEPNotSupported (existing behavior) and the orchestrator reports the
+    AEP platform as unsupported. Set ``AEP_HEAL_ENABLED=true`` to let AEP rows flow
+    through ``resolve_heal_actions`` and emit real ``aep_rule`` actions. Going live on
+    Adobe still ADDITIONALLY requires ``TAGS_MODE=live`` + a throwaway test property —
+    this flag only enables resolution/planning, never a live write on its own.
+    """
+    value = _first_non_blank(os.getenv("AEP_HEAL_ENABLED"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_aep_heal_recheck_enabled() -> bool:
+    """Whether the scheduled re-check runs the AEP Web SDK heal runtime-proof (default OFF).
+
+    Separate from ``SCHEDULED_RECHECK_ENABLED`` so the (headless-browser) AEP proof stays
+    independently dark and the Analytics/Launch scan re-check is byte-identical until this is
+    explicitly turned on (``AEP_HEAL_RECHECK_ENABLED=true``). The proof is read-only against the
+    target site and writes nothing to Adobe.
+    """
+    value = _first_non_blank(os.getenv("AEP_HEAL_RECHECK_ENABLED"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_aep_edge_validation_enabled() -> bool:
+    """Whether AEP Edge Network responses factor into PASS/FAIL decisions (default ON since 2026-07-02).
+
+    ON: a beacon whose ONLY readable Edge receipts were rejections (HTTP >= 400 or an ``errors``
+    array) does not count as proof — the heal runtime-proof downgrades a would-be PASS to
+    LOW_CONFIDENCE, and the audit interaction probes stop counting positively-rejected AEP beacons
+    as tracked interactions. An unreadable/absent receipt (fire-and-forget sendBeacon /collect)
+    NEVER downgrades — see ``services.aep_edge_response`` (the 'unreadable != failure' rule), so
+    this can only catch real rejections, never invent a failure. Set
+    ``AEP_HEAL_EDGE_VALIDATION=false`` to restore request-only PASS semantics (kill switch).
+    """
+    value = _first_non_blank(os.getenv("AEP_HEAL_EDGE_VALIDATION"), "true").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_aep_unified_presence_enabled() -> bool:
+    """Whether the AEP audit engine adopts the unified 'AEP present' definition (default ON since 2026-07-02).
+
+    ON: the audit engine and quick_scan share ONE presence verdict
+    (services.aep_presence.aep_websdk_present) — the alloy global / __alloyNS registry alone counts
+    as 'present', else Launch plus a live /ee Edge call. This stops the deep audit reporting 'not
+    detected' on real Web SDK sites whose /ee call fires late or that use a custom alloy instance
+    name, which quick_scan already detected (the two engines disagreed). Set
+    ``AEP_UNIFIED_PRESENCE=false`` to restore the old strict gate (Launch AND alloy AND live /ee)
+    as a kill switch.
+    """
+    value = _first_non_blank(os.getenv("AEP_UNIFIED_PRESENCE"), "true").lower()
+    return value in ("1", "true", "yes", "on")
+
+
 def env_scheduled_recheck_interval_seconds() -> int:
     """How old a request's last re-check may be before it's due again (default 24h)."""
     raw = _first_non_blank(os.getenv("SCHEDULED_RECHECK_INTERVAL_SECONDS"), "86400")

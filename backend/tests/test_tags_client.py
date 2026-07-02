@@ -127,7 +127,11 @@ def test_real_xdm_data_element_delegates_with_extension_id():
     client._extension_id = "EXalloy"  # captured from install
     res = _run(client.create_xdm_data_element("PR1", "Form XDM", "xdm.form"))
     assert res == {"data_element_id": "DE1"}
-    service.create_xdm_data_element.assert_awaited_once_with("tok", _CREDS, "PR1", "EXalloy", "Form XDM", "xdm.form")
+    # event_type + correlation_id/tenant + web.webInteraction type/name thread through as trailing
+    # args (all default "").
+    service.create_xdm_data_element.assert_awaited_once_with(
+        "tok", _CREDS, "PR1", "EXalloy", "Form XDM", "xdm.form", "", "", "", "", ""
+    )
 
 
 def test_real_websdk_rule_delegates_with_extension_id():

@@ -123,7 +123,9 @@ async def evaluate_probe_interaction(
         return scenario
 
     capture = await capture_tracking_during(page, action)
-    tracking_count = capture.tracking_count
+    # interaction_count (not tracking_count) excludes AEP page-view-only beacons, so a click that
+    # navigates can't be marked "tracked" merely because the destination page fired a page-view.
+    tracking_count = capture.interaction_count
     evidence.append(f"Tracking calls after interaction: {tracking_count}")
     scenario = build_probe_scenario(
         scenario_id,

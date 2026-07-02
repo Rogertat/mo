@@ -60,9 +60,12 @@ def test_build_plan_empty_context():
     [
         ("aep_page_view", "web.webpagedetails.pageViews", "pageload"),
         ("aep_form_submit_classified", "web.webinteraction.formSubmit", "submit"),
-        ("aep_internal_search_classified", "search", "submit"),
+        ("aep_internal_search_classified", "web.webinteraction.internalSearch", "submit"),
         ("aep_scroll_depth", "web.webinteraction.scroll", "scroll"),
         ("aep_commerce_events_classified", "commerce.productViews", "pageload"),
+        ("aep_form_field_error_tracking", "web.webinteraction.formError", "change"),
+        ("aep_form_load_tracking", "web.webinteraction.formView", "formview"),
+        ("aep_form_abandon_tracking", "web.webinteraction.formAbandon", "blur"),
     ],
 )
 def test_tier1_recipe_shapes(scenario, event_type, trigger):
@@ -89,7 +92,93 @@ def test_hover_recipe_is_healable():
     plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_hover_tracking"]})
     fix = plan["fixes"][0]
     assert fix["trigger"] == "mouseover"
-    assert fix["event_type"] == "web.webinteraction.linkClicks"
+    # Hover gets its OWN eventType (not linkClicks) + web.webInteraction.type="other" so a healed
+    # hover is distinguishable from a real click in AEP reporting (mirrors Adobe's pe=o link).
+    assert fix["event_type"] == "web.webinteraction.hover"
+    assert fix["web_interaction_type"] == "other"
+    assert fix["xdm_path"] == "web.webInteraction.linkClicks"
+
+
+def test_form_start_recipe_closed_gap():
+    # Was deferred (Core has no focus event); now heals via a click-on-form-field approximation.
+    assert "aep_form_start_tracking" in AEP_HEAL_RECIPES
+    assert aep_scenario_is_healable("aep_form_start_tracking")
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_form_start_tracking"]})
+    fix = plan["fixes"][0]
+    assert fix["scenario_id"] == "aep_form_start_tracking"
+    assert fix["trigger"] == "focus"
+    assert fix["event_type"] == "web.webinteraction.formStart"
+    assert fix["xdm_path"] == "web.webInteraction.linkClicks"
+
+
+def test_non_click_interactions_carry_distinct_web_interaction_type():
+    # Form/scroll/search/hover ride the linkClicks metric but must stay separable from real clicks:
+    # each carries web.webInteraction.type="other" (the XDM analog of Adobe's pe=o "other" link).
+    for scenario in (
+        "aep_form_submit_classified", "aep_form_start_tracking", "aep_scroll_depth",
+        "aep_internal_search_classified", "aep_hover_tracking",
+        "aep_form_field_error_tracking", "aep_form_load_tracking", "aep_form_abandon_tracking",
+    ):
+        plan = build_aep_heal_plan({}, {"scenario_ids": [scenario]})
+        assert plan["fixes"][0]["web_interaction_type"] == "other"
+
+
+def test_search_recipe_uses_standard_xdm_shape():
+    # Reshaped off the non-standard siteSearch.term/`search` to a valid webInteraction shape.
+    recipe = AEP_HEAL_RECIPES["aep_internal_search_classified"]
+    assert recipe["xdm_path"] == "web.webInteraction.linkClicks"
+    assert recipe["event_type"] == "web.webinteraction.internalSearch"
+
+
+def test_new_form_phases_present_and_healable():
+    from services.aep_heal_plan import resolve_aep_recipe
+
+    for rid in ("aep_form_field_error_tracking", "aep_form_load_tracking", "aep_form_abandon_tracking"):
+        assert rid in AEP_HEAL_RECIPES
+        assert aep_scenario_is_healable(rid)
+    # Phase variant labels route via keyword (not just exact id) — NOT to the generic form-submit.
+    assert resolve_aep_recipe("aep_form_load_impression") == "aep_form_load_tracking"
+    assert resolve_aep_recipe("some_field_error_probe") == "aep_form_field_error_tracking"
+
+
+@pytest.mark.parametrize(
+    "detected_id,expected_recipe,expected_trigger",
+    [
+        ("dropdown_menu_tracking", "aep_dropdown_tracking", "dropdown"),
+        ("location_interaction_tracking", "aep_location_tracking", "location"),
+    ],
+)
+def test_dropdown_location_gaps_closed(detected_id, expected_recipe, expected_trigger):
+    # Dedicated recipes (NOT the generic click recipe): distinct recipe_ids + triggers whose
+    # selectors actually match the controls the probes detect (see test_websdk_rule_trigger).
+    assert aep_scenario_is_healable(detected_id)
+    plan = build_aep_heal_plan({}, {"scenario_ids": [detected_id]})
+    assert plan["skipped_scenarios"] == []
+    fix = plan["fixes"][0]
+    assert fix["scenario_id"] == detected_id          # detected label preserved
+    assert fix["recipe_id"] == expected_recipe        # dedicated recipe, not aep_button_click_tracking
+    assert fix["trigger"] == expected_trigger
+
+
+def test_dropdown_location_not_deduped_with_click():
+    # Regression: dropdown + location must NOT collapse into the generic click recipe when a click
+    # is also selected — three distinct recipe_ids -> three fixes (the old alias-to-click would drop
+    # two of them to the seen_recipes dedup).
+    plan = build_aep_heal_plan(
+        {},
+        {"scenario_ids": [
+            "aep_click_tracking_classified",   # -> aep_button_click_tracking
+            "dropdown_menu_tracking",          # -> aep_dropdown_tracking
+            "location_interaction_tracking",   # -> aep_location_tracking
+        ]},
+    )
+    assert len(plan["fixes"]) == 3
+    assert {f["recipe_id"] for f in plan["fixes"]} == {
+        "aep_button_click_tracking",
+        "aep_dropdown_tracking",
+        "aep_location_tracking",
+    }
+    assert plan["skipped_scenarios"] == []
 
 
 @pytest.mark.parametrize(
@@ -112,8 +201,11 @@ def test_resolve_recipe_exact_alias_keyword_and_none():
     assert resolve_aep_recipe("aep_click_tracking_classified") == "aep_button_click_tracking"  # alias
     assert resolve_aep_recipe("aep_form_interaction_tracking") == "aep_form_submit_classified" # alias
     assert resolve_aep_recipe("aep_some_new_scroll_variant") == "aep_scroll_depth"             # keyword
-    # deferred / infrastructure / empty -> no recipe
-    assert resolve_aep_recipe("aep_form_start_tracking") is None
+    # closed gaps: form-start heals (exact); dropdown / location now have DEDICATED recipes
+    assert resolve_aep_recipe("aep_form_start_tracking") == "aep_form_start_tracking"
+    assert resolve_aep_recipe("dropdown_menu_tracking") == "aep_dropdown_tracking"
+    assert resolve_aep_recipe("location_interaction_tracking") == "aep_location_tracking"
+    # infrastructure / empty -> still no recipe
     assert resolve_aep_recipe("aep_alloy_launch") is None
     assert resolve_aep_recipe("aep_config_id") is None
     assert resolve_aep_recipe("aep_tracking_stability") is None

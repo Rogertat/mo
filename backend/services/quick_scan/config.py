@@ -9,6 +9,11 @@ POST_LOAD_SIGNAL_TIMEOUT_S = float(os.getenv("POST_LOAD_SIGNAL_TIMEOUT_S", "3"))
 POST_COOKIE_SIGNAL_TIMEOUT_S = float(os.getenv("POST_COOKIE_SIGNAL_TIMEOUT_S", "2"))
 FINAL_SIGNAL_TIMEOUT_S = float(os.getenv("FINAL_SIGNAL_TIMEOUT_S", "2"))
 JS_WAIT_TIMEOUT_MS = int(os.getenv("JS_WAIT_TIMEOUT_MS", "3000"))
+# AEP Web SDK readiness probe (ms): alloy / window.__alloyNS can attach a beat after the generic
+# analytics-signal wait returns (especially on Launch sites), which made the hasAlloy snapshot a flaky
+# false-negative. Give the Web SDK global a bounded chance to appear before the final JS check. No-op if
+# already present; bounded extra latency only on non-Web-SDK sites. Set 0 to disable.
+WEBSDK_PROBE_TIMEOUT_MS = int(os.getenv("WEBSDK_PROBE_TIMEOUT_MS", "4000"))
 
 # Feature flags
 QUICK_SCAN_EVENT_WAITS = os.getenv("QUICK_SCAN_EVENT_WAITS", "true").lower() in ("true", "1", "yes")
@@ -54,5 +59,7 @@ QUICK_SCAN_MAX_CONCURRENT = max(1, int(os.getenv("QUICK_SCAN_MAX_CONCURRENT", "3
 # Structured PERF logging (Phase 2)
 QUICK_SCAN_PERF_LOGGING = os.getenv("QUICK_SCAN_PERF_LOGGING", "true").lower() in ("true", "1", "yes")
 
-# AEP Web SDK path fragments
-AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]
+# AEP Web SDK Edge calls are matched by services.aep_xdm_utils.is_aep_tracking_url (strict
+# /ee/…/v{N}/(interact|collect) path regex). The former AEP_WEBSDK_PATHS substring list
+# ("/interact", "/ee/", "/ee") was removed 2026-07-02 — it false-matched Google Ads
+# /pagead/interaction/, CloudFront /ee… chunks, and Adobe housekeeping. Do not reintroduce it.

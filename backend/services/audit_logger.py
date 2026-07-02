@@ -153,12 +153,20 @@ class AuditLogger:
         # Clear existing handlers
         self.logger.handlers.clear()
         
-        # File handler
-        file_handler = logging.FileHandler(log_file)
+        # File handler — encoding="utf-8" so a log record containing non-cp1252 characters (e.g. the
+        # ↵ / ⇆ glyphs Playwright embeds in click-error strings) does NOT raise UnicodeEncodeError on
+        # Windows, where FileHandler otherwise defaults to the cp1252 locale codec (BUG N2, 2026-07-01).
+        file_handler = logging.FileHandler(log_file, encoding="utf-8")
         file_handler.setLevel(logging.INFO)
-        
-        # Console handler
+
+        # Console handler — same root cause on the stderr stream: make it tolerant of non-encodable
+        # characters (replace instead of raise) so the audit no longer emits a swallowed-but-alarming
+        # "--- Logging error --- UnicodeEncodeError" traceback to the console.
         console_handler = logging.StreamHandler()
+        try:
+            console_handler.stream.reconfigure(errors="replace")
+        except Exception:
+            pass
         console_handler.setLevel(logging.INFO)
         
         # Formatter

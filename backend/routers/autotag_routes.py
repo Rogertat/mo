@@ -319,6 +319,11 @@ class AepTriggerImplementationRequest(BaseModel):
     original_audit_id: Optional[int] = None
 
 
+class AepHealRuntimeProofRequest(BaseModel):
+    config_id: int
+    project_id: int
+
+
 class AepRollbackRequest(BaseModel):
     implementation_id: str
     config_id: int
@@ -6139,6 +6144,44 @@ async def trigger_aep_implementation(
     except Exception as e:
         logger.error(f"AEP heal trigger failed: {e}")
         raise HTTPException(status_code=500, detail=f"Failed to start AEP Web SDK Auto-Heal: {str(e)}")
+
+
+@router.post("/aep/heal-runtime-proof", response_model=Dict[str, Any])
+async def run_aep_heal_runtime_proof(
+    request: AepHealRuntimeProofRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Read-only proof that an already-deployed AEP Web SDK heal actually fires.
+
+    Loads the stored heal (``heal_plan`` / ``heal_url`` / ``correlation_id`` from the config's
+    ``completion_details``) and drives a headless browser to capture the live Edge beacons. Writes
+    NOTHING to Adobe and never rolls back — invoke it after allowing publish/propagation time.
+    Mirrors ``/adobe/heal/runtime-proof`` for the Web SDK path.
+    """
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+
+        completion = config.completion_details if isinstance(config.completion_details, dict) else {}
+        if completion.get("flow") != "aep_websdk_heal" or not ((completion.get("heal_plan") or {}).get("fixes")):
+            raise HTTPException(
+                status_code=400,
+                detail="No AEP Web SDK heal found for this configuration; nothing to verify.",
+            )
+
+        from services.aep_heal_proof_service import real_audit_page_factory, run_aep_heal_proof_for_config
+
+        # Read-only: drives a headless browser + reads beacons; no Reactor writes, no rollback.
+        return await run_aep_heal_proof_for_config(completion, page_factory=real_audit_page_factory)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error running AEP heal runtime proof: %s", e)
+        raise HTTPException(status_code=500, detail=f"Error running AEP heal runtime proof: {str(e)}")
 
 
 @router.post("/aep/rollback", response_model=Dict[str, Any])

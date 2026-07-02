@@ -51,14 +51,78 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "issue": "Form submits not sent to AEP",
         "xdm_path": "web.webInteraction.linkClicks",
         "event_type": "web.webinteraction.formSubmit",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Form submit",
         "trigger": "submit",
         "data_element_name": "AEP Heal - Form Submit XDM",
         "rule_name": "AEP Heal - Form Submit sendEvent",
     },
+    "aep_form_start_tracking": {
+        "issue": "Form-start interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.formStart",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Form start",
+        # Core has no native "focus" event. We approximate form-start with a Core click on a form
+        # field (input/textarea/select) — see websdk_rules.event_delegate_for_trigger /
+        # default_event_settings("focus"). This is a real native rule (Adobe's own form-start is
+        # only a data-layer placeholder), but the field selector is best-effort until live-validated.
+        "trigger": "focus",
+        "data_element_name": "AEP Heal - Form Start XDM",
+        "rule_name": "AEP Heal - Form Start sendEvent",
+    },
+    # Form phases 3-5 — parity with the mature Adobe/Analytics heal, which models the 5 phases
+    # start / submit / field-error / form-load / form-abandon. Each rides the linkClicks metric with
+    # a DISTINCT eventType + type="other" + name, so it stays separable from real clicks in reporting.
+    # field-error uses Core's native `change` event; form-load uses `entersViewport` scoped to a form
+    # (fires when a form is seen). form-abandon has NO native Core event (Core lacks blur/beforeunload,
+    # like focus) — it's a best-effort placeholder mapped to a scoped click and WILL need the site's
+    # data layer / custom code for true abandon detection; flagged for live validation.
+    "aep_form_field_error_tracking": {
+        "issue": "Form field-validation errors not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.formError",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Form field error",
+        "trigger": "change",
+        "data_element_name": "AEP Heal - Form Field Error XDM",
+        "rule_name": "AEP Heal - Form Field Error sendEvent",
+    },
+    "aep_form_load_tracking": {
+        "issue": "Form-load / form-view interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.formView",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Form view",
+        "trigger": "formview",
+        "data_element_name": "AEP Heal - Form View XDM",
+        "rule_name": "AEP Heal - Form View sendEvent",
+    },
+    "aep_form_abandon_tracking": {
+        "issue": "Form-abandon interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.formAbandon",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Form abandon",
+        # Best-effort: Core has no blur/beforeunload event, so this maps to a scoped form-field click
+        # (see default_event_settings("blur")) and overlaps form-start. True abandon (interacted but
+        # never submitted) needs the site's data layer / custom code — placeholder, live-validate.
+        "trigger": "blur",
+        "data_element_name": "AEP Heal - Form Abandon XDM",
+        "rule_name": "AEP Heal - Form Abandon sendEvent",
+    },
+    # Internal search has no standard XDM event, so (per Plan §4.1) model it as a link-click
+    # interaction with its own eventType + type="other" + a descriptive name — a valid, standard shape
+    # the Edge accepts. (The old `siteSearch.term` / `search` shape was non-standard XDM and would
+    # likely be dropped.) Capturing the actual search TERM dynamically (into web.webInteraction.name or
+    # a tenant field) is a follow-up: it needs a value data element, and a dedicated term dimension
+    # would need a schema field (Tier-3, entitlement-gated).
     "aep_internal_search_classified": {
         "issue": "Internal site search not sent to AEP",
-        "xdm_path": "siteSearch.term",
-        "event_type": "search",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.internalSearch",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Internal search",
         "trigger": "submit",
         "data_element_name": "AEP Heal - Site Search XDM",
         "rule_name": "AEP Heal - Internal Search sendEvent",
@@ -67,6 +131,8 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "issue": "Scroll depth not sent to AEP",
         "xdm_path": "web.webInteraction.linkClicks",
         "event_type": "web.webinteraction.scroll",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Scroll depth",
         "trigger": "scroll",
         "data_element_name": "AEP Heal - Scroll Depth XDM",
         "rule_name": "AEP Heal - Scroll Depth sendEvent",
@@ -79,13 +145,40 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "data_element_name": "AEP Heal - Commerce XDM",
         "rule_name": "AEP Heal - Commerce sendEvent",
     },
+    # Hover has no native XDM event, so its value rides on the linkClicks metric — but it must NOT
+    # look like a real click in reporting. So hover gets its OWN eventType ("web.webinteraction.hover",
+    # like scroll/form above) AND web.webInteraction.type="other" — the XDM analog of Adobe Analytics'
+    # pe=o "other" link — plus a descriptive name. Both are standard Web-Details fields (no schema
+    # change). A fully separate hover metric/dimension would need a schema field (Tier-3, gated).
     "aep_hover_tracking": {
         "issue": "Hover interactions not sent to AEP",
         "xdm_path": "web.webInteraction.linkClicks",
-        "event_type": "web.webinteraction.linkClicks",
+        "event_type": "web.webinteraction.hover",
+        "web_interaction_type": "other",
+        "web_interaction_name": "Hover interaction",
         "trigger": "mouseover",
         "data_element_name": "AEP Heal - Hover XDM",
         "rule_name": "AEP Heal - Hover sendEvent",
+    },
+    # Dropdown / location get DEDICATED recipes (not the generic click recipe) so the deployed rule's
+    # selector actually matches the controls the probes detect — and so they keep distinct recipe_ids
+    # (no dedup collapse in build_aep_heal_plan). Triggers "dropdown"/"location" resolve to a Core
+    # CLICK with control-specific selectors (see websdk_rules.default_event_settings).
+    "aep_dropdown_tracking": {
+        "issue": "Dropdown / menu interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.linkClicks",
+        "trigger": "dropdown",
+        "data_element_name": "AEP Heal - Dropdown XDM",
+        "rule_name": "AEP Heal - Dropdown sendEvent",
+    },
+    "aep_location_tracking": {
+        "issue": "Location / branch-finder interactions not sent to AEP",
+        "xdm_path": "web.webInteraction.linkClicks",
+        "event_type": "web.webinteraction.linkClicks",
+        "trigger": "location",
+        "data_element_name": "AEP Heal - Location XDM",
+        "rule_name": "AEP Heal - Location sendEvent",
     },
     # --- Tier-2: correct an EXISTING rule's firing (no new rule). fix_type="correct_firing" records
     # the corrected rule in the manifest's `updated` bucket; rollback restores it. NOTE: identifying
@@ -103,7 +196,6 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "correction": "throttle",
         "rule_name": "AEP Heal - Throttle sendEvent firing",
     },
-    # Deferred: aep_form_start_tracking ("focus" trigger — Core has no native focus event).
     # Tier-3 (entitlement-gated): XDM-field corrections, datastream / schema fixes.
 }
 
@@ -115,10 +207,17 @@ AEP_RECIPE_ALIASES = {
     "aep_click_tracking_classified": "aep_button_click_tracking",
     "aep_form_interaction_tracking": "aep_form_submit_classified",
     "aep_scroll_tracking_classified": "aep_scroll_depth",
+    # Click-family probe ids that contain no healable keyword (so the keyword fallback misses them).
+    # They map to DEDICATED dropdown/location recipes whose selectors actually fire on the real
+    # controls — better than Adobe's generic Button/CTA mapping — and avoid the same-recipe dedup
+    # collapse in build_aep_heal_plan.
+    "dropdown_menu_tracking": "aep_dropdown_tracking",
+    "location_interaction_tracking": "aep_location_tracking",
 }
 
-# Explicitly NOT auto-healed (no native trigger / handled elsewhere).
-AEP_DEFERRED_SCENARIOS = {"aep_form_start_tracking"}
+# Explicitly NOT auto-healed (no native trigger / handled elsewhere). Empty now: form-start heals
+# via a Core click-on-form-field approximation (see AEP_HEAL_RECIPES["aep_form_start_tracking"]).
+AEP_DEFERRED_SCENARIOS: set = set()
 
 # Fallback keyword -> canonical recipe id, for any other variant the audit might emit. Ordered
 # most-specific first; the broad button/click match is last. Infrastructure signals (alloy / ee /
@@ -130,10 +229,58 @@ _AEP_KEYWORD_RECIPE = (
     (("search",), "aep_internal_search_classified"),
     (("scroll",), "aep_scroll_depth"),
     (("hover",), "aep_hover_tracking"),
+    # Specific form PHASES before the generic ("form",) fallback, so phase variant labels route right.
+    (("form_field_error", "field_error", "fielderror", "validation_error"), "aep_form_field_error_tracking"),
+    (("form_load", "formload", "form_view", "formview", "form_impression"), "aep_form_load_tracking"),
+    (("form_abandon", "formabandon"), "aep_form_abandon_tracking"),
     (("form",), "aep_form_submit_classified"),
     (("page_view", "pageview", "page_views"), "aep_page_view"),
     (("button", "cta", "click", "link"), "aep_button_click_tracking"),
 )
+
+# interaction_filter_key -> canonical AEP recipe id (the generic heal framework routes by
+# interaction_filter_key, but recipes are keyed by detected scenario id). Click / scroll /
+# hover sub-type families fan in to their base recipe. Derived from AEP_HEAL_RECIPES triggers +
+# the registry's aep_* scenario->filter_key mappings. Infrastructure filter keys (alloy / config
+# / interact) are intentionally absent -> bridge returns None (diagnosis-only, no rule fix).
+_AEP_FILTER_KEY_RECIPE: Dict[str, str] = {
+    "button_click": "aep_button_click_tracking",
+    "click": "aep_button_click_tracking",
+    "text_link": "aep_button_click_tracking",
+    "cta": "aep_button_click_tracking",
+    "logo_home": "aep_button_click_tracking",
+    "card_click": "aep_button_click_tracking",
+    "image_click": "aep_button_click_tracking",
+    "popup": "aep_button_click_tracking",
+    "hero_banner": "aep_button_click_tracking",
+    "click_phone": "aep_button_click_tracking",
+    "click_whatsapp": "aep_button_click_tracking",
+    "click_to_top": "aep_button_click_tracking",
+    "page_load": "aep_page_view",
+    "scroll": "aep_scroll_depth",
+    "horizontal_scroll": "aep_scroll_depth",
+    "infinite_scroll": "aep_scroll_depth",
+    "sticky_scroll": "aep_scroll_depth",
+    "scroll_reveal_animation": "aep_scroll_depth",
+    "parallax_scroll": "aep_scroll_depth",
+    "search": "aep_internal_search_classified",
+    "hover": "aep_hover_tracking",
+    "hover_animation": "aep_hover_tracking",
+    "hover_tooltip": "aep_hover_tracking",
+    "hover_dropdown": "aep_hover_tracking",
+    "hover_zoom": "aep_hover_tracking",
+    "form": "aep_form_submit_classified",
+    "commerce": "aep_commerce_events_classified",
+    "dropdown": "aep_dropdown_tracking",
+    "location": "aep_location_tracking",
+}
+
+# gap_code -> Tier-2 correct_firing recipe id (overrides the filter_key Tier-1 choice). Only
+# duplicate_tracking has a matching AEP Tier-2 recipe today; aep_excessive_firing has no GapCode
+# (reachable by scenario id / keyword only).
+_AEP_GAP_TIER2_RECIPE: Dict[str, str] = {
+    "duplicate_tracking": "aep_duplicate_events",
+}
 
 
 def resolve_aep_recipe(scenario_id: str) -> Optional[str]:
@@ -159,6 +306,49 @@ def resolve_aep_recipe(scenario_id: str) -> Optional[str]:
 def aep_scenario_is_healable(scenario_id: str) -> bool:
     """True if this detected scenario resolves to a Web SDK fix recipe (exact / alias / keyword)."""
     return resolve_aep_recipe(scenario_id) is not None
+
+
+def aep_fix_action_payload(
+    interaction_filter_key: Optional[str],
+    gap_code: str,
+    *,
+    correlation_id: Optional[str] = None,
+    scenario_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Bridge the generic heal framework -> a concrete AEP Web SDK fix.
+
+    Resolves ``(interaction_filter_key, gap_code)`` to a recipe and returns a payload that is
+    BOTH a ``heal_gap_resolver.HealFixAction.payload`` AND a drop-in ``fixes[]`` entry for
+    ``aep_heal_setup.run_aep_heal_fix`` (it spreads exactly the recipe keys the deploy reads).
+    Returns ``None`` when no recipe resolves (the caller raises ``HealResolutionBlocked``).
+
+    Resolution order:
+      1. ``gap_code`` in ``_AEP_GAP_TIER2_RECIPE`` -> Tier-2 correct_firing recipe (gap-driven).
+      2. ``scenario_id`` via ``resolve_aep_recipe`` (exact / alias / keyword) when supplied.
+      3. ``interaction_filter_key`` via ``_AEP_FILTER_KEY_RECIPE``.
+    """
+    gap = str(gap_code or "").strip().lower()
+    recipe_id: Optional[str] = _AEP_GAP_TIER2_RECIPE.get(gap)
+    if recipe_id is None and scenario_id:
+        recipe_id = resolve_aep_recipe(scenario_id)
+    if recipe_id is None and interaction_filter_key:
+        recipe_id = _AEP_FILTER_KEY_RECIPE.get(str(interaction_filter_key).strip().lower())
+    if recipe_id is None or recipe_id not in AEP_HEAL_RECIPES:
+        return None
+
+    recipe = AEP_HEAL_RECIPES[recipe_id]
+    is_tier2 = recipe.get("fix_type") == "correct_firing"
+    return {
+        "action_type": "aep_rule",
+        "recipe_id": recipe_id,
+        # scenario_id drives manifest/rollback; fall back to the recipe id itself.
+        "scenario_id": str(scenario_id or recipe_id),
+        "interaction_filter_key": interaction_filter_key,
+        "gap_code": gap,
+        "correlation_id": correlation_id,
+        "fix_tier": "correct_firing" if is_tier2 else "add_rule",
+        **recipe,  # spreads exactly the keys run_aep_heal_fix reads (xdm_path/event_type/... or correction)
+    }
 
 
 def build_aep_heal_plan(

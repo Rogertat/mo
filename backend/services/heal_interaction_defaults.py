@@ -98,6 +98,8 @@ def default_heal_interaction_mapping_rows() -> List[Dict[str, Any]]:
         "aep_scroll_depth": ["Scroll depth"],
         "internal_search_tracking": ["Internal search"],
         "aep_internal_search_classified": ["Internal search"],
+        "aep_form_submit_classified": ["Form"],
+        "aep_form_start_tracking": ["Form"],
         "gtm_hover_tracking": ["Hover"],
         "aep_hover_tracking": ["Hover"],
         "hover_interaction_tracking": ["Hover"],

@@ -32,6 +32,8 @@ async def run_aep_heal_fix(
     property_id: str,
     datastream_id: str = "",
     environment: str = "staging",
+    correlation_id: str = "",
+    tenant: str = "",
     on_step: Optional[OnStep] = None,
 ) -> Dict[str, Any]:
     """Apply each fix in ``heal_plan`` to ``property_id`` via ``tags_client``; return the result.
@@ -73,7 +75,10 @@ async def run_aep_heal_fix(
 
         # Tier-1: add a new XDM data element + send-event rule.
         de = await tags_client.create_xdm_data_element(
-            property_id, fix["data_element_name"], fix["xdm_path"]
+            property_id, fix["data_element_name"], fix["xdm_path"], fix.get("event_type", ""),
+            correlation_id=correlation_id, tenant=tenant,
+            web_interaction_type=fix.get("web_interaction_type", ""),
+            web_interaction_name=fix.get("web_interaction_name", ""),
         )
         de_id = str((de or {}).get("data_element_id") or "")
         record_created(manifest, "data_elements", de_id, fix["data_element_name"], scenario_id=sid)

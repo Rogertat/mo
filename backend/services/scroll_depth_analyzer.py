@@ -17,6 +17,22 @@ GA4_TYPE = "GA4"
 HTTPS_PROTOCOL = "https://"
 HTTP_PROTOCOL = "http://"
 
+
+def _is_websdk_scroll_url(u: str) -> bool:
+    """AEP Web SDK Edge call classifier for the scroll analyzer.
+
+    Structured Edge path match FIRST (services.aep_xdm_utils.is_aep_tracking_url — host-agnostic,
+    so FIRST-PARTY CNAME edges like sanalytics.verizon.com / edgedc.ibm.com count; the Adobe-host
+    test below misses those, which made AEP scroll a guaranteed FAIL on first-party-edge sites),
+    then the legacy Adobe-hosted substring test as a safety net."""
+    from services.aep_xdm_utils import is_aep_tracking_url
+
+    u = u or ""
+    if is_aep_tracking_url(u):
+        return True
+    return (any(x in u for x in ['interact', 'collect', 'edge']) and
+            any(x in u for x in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']))
+
 # GTM audits: extra time after scripted scroll for delayed GA4 hits (e.g. en=scroll_100 batched late).
 DEFAULT_GTM_POST_SCROLL_OBSERVE_S = 12.0
 _POST_SCROLL_POLL_S = 2.5
@@ -1130,8 +1146,7 @@ async def run_scroll_depth_analysis(
         return "/b/ss/" in (u or "")
 
     def _is_websdk(u: str) -> bool:
-        return (any(x in u for x in ['interact', 'collect', 'edge']) and
-                any(x in u for x in ['adobe.com', 'adobedc.net', 'adobedtm.com', 'experiencecloud.adobe.com']))
+        return _is_websdk_scroll_url(u)
 
     def _is_ga4(u: str) -> bool:
         return _is_ga4_collect_url(u)
