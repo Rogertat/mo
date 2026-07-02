@@ -1,5 +1,19 @@
 import type { QuickScanResponse } from "@/lib/audit-api"
 
+/** Match backend quick_scan detection: Launch/alloy + Edge /interact or /ee. */
+export function isAepWebSdkDetectedFromScan(scanResults: QuickScanResponse): boolean {
+  if (scanResults.websdk_detected) return true
+
+  const js = scanResults.js_objects
+  const hasLaunchOrAlloy =
+    !!scanResults.launch_container_detected ||
+    !!js?.hasSatellite ||
+    !!js?.hasAlloy
+  const hasInteractEe = (scanResults.websdk_edge_requests?.length ?? 0) > 0
+
+  return hasLaunchOrAlloy && hasInteractEe
+}
+
 export type DetectedToolOption = { id: string; label: string; value: string }
 
 export type DetectedToolsResult = {
@@ -18,7 +32,7 @@ export type DetectedToolsResult = {
 export function getDetectedTools(scanResults: QuickScanResponse): DetectedToolsResult {
   const hasTealium = !!scanResults.tealium_detected || !!scanResults.js_objects?.hasUtag
   const hasLaunch = !!scanResults.launch_container_detected || !!scanResults.js_objects?.hasSatellite
-  const hasWebSdk = !!scanResults.websdk_detected || !!scanResults.js_objects?.hasAlloy
+  const hasWebSdk = isAepWebSdkDetectedFromScan(scanResults)
   const hasGtm =
     !!scanResults.gtm_detected ||
     !!scanResults.js_objects?.hasDataLayer ||

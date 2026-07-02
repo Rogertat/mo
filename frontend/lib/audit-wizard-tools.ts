@@ -23,6 +23,34 @@ export type AuditWizardToolDefinition = {
 /** GTM and GA4 share one audit engine; ga4 remains a legacy id for stored selections. */
 export const GTM_GA4_WIZARD_TOOL_ID: AuditWizardToolId = "gtm"
 
+/** Tools that map to a runnable audit engine (shown in the diagnose wizard). */
+export const AUDITABLE_WIZARD_TOOLS: AuditWizardToolDefinition[] = [
+  {
+    id: "gtm",
+    name: "GTM & GA4",
+    description: "Tag container, triggers & event validation",
+    auditType: "gtm",
+    iconLabel: "GTM",
+    iconClassName: "bg-[#4285F4] text-white",
+  },
+  {
+    id: "adobe_analytics",
+    name: "Adobe Analytics",
+    description: "Launch & implementation audit",
+    auditType: "adobe_launch",
+    iconLabel: "Aa",
+    iconClassName: "bg-[#EB1000] text-white",
+  },
+  {
+    id: "aep_websdk",
+    name: "AEP Web SDK",
+    description: "Experience Platform Web SDK",
+    auditType: "aep_websdk",
+    iconLabel: "AEP",
+    iconClassName: "bg-[#1473E6] text-white",
+  },
+]
+
 export const AUDIT_WIZARD_TOOL_CATALOG: AuditWizardToolDefinition[] = [
   {
     id: "gtm",
@@ -76,7 +104,14 @@ const DETECTED_TOOL_ALIASES: Record<AuditWizardToolId, string[]> = {
   ga4: ["ga4", "google analytics", "google analytics 4", "gtag", "ga "],
   tealium: ["tealium", "tealium iq", "utag"],
   adobe_analytics: ["adobe analytics", "adobe launch", "launch", "satellite"],
-  aep_websdk: ["aep", "web sdk", "websdk", "alloy"],
+  aep_websdk: [
+    "aep",
+    "web sdk",
+    "websdk",
+    "alloy",
+    "adobe experience platform",
+    "experience platform web sdk",
+  ],
   segment: ["segment", "analytics.js"],
   meta_pixel: ["meta pixel", "facebook pixel", "fbq", "meta"],
 }

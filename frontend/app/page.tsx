@@ -44,7 +44,7 @@ import { getStoredUserFirstName } from "@/lib/dashboard-ui";
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
 import { AuditApiService, resolveDiscoveryModeForApi } from "@/lib/audit-api";
-import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
+import { getDetectedTools, isAepWebSdkDetectedFromScan } from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
 import {
   persistProjectSelectedTool,
@@ -636,7 +636,7 @@ export default function Dashboard() {
                 beacons: results?.beacon_count,
               },
             });
-            const isWebSdk = !!results?.websdk_detected;
+            const isWebSdk = isAepWebSdkDetectedFromScan(results);
             const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
             const resolvedDetectedTools = detectedTools.count > 0
               ? detectedTools.tools.map((tool) => tool.value).join(", ")
@@ -866,7 +866,7 @@ export default function Dashboard() {
     try {
       const detected: Array<"adobe_launch" | "aep_websdk" | "gtm"> = [];
       const hasLaunch = !!results?.launch_container_detected || !!results?.js_objects?.hasSatellite;
-      const hasWebSdk = !!results?.websdk_detected || !!results?.js_objects?.hasAlloy;
+      const hasWebSdk = isAepWebSdkDetectedFromScan(results);
       const hasGtm = !!results?.gtm_detected || !!results?.js_objects?.hasDataLayer || !!results?.js_objects?.hasGoogleTagManager;
 
       if (hasLaunch) detected.push("adobe_launch");

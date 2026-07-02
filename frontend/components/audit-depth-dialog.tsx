@@ -23,9 +23,7 @@ import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual
 import {
   formatDiagnosingDomain,
   mapWizardToolSelectionToAuditType,
-  normalizeWizardToolIds,
   resolveAuditWizardDetectedToolIds,
-  GTM_GA4_WIZARD_TOOL_ID,
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
 import {
@@ -91,21 +89,6 @@ function getStepperPhase(step: AuditWizardStep): AuditConfigWizardPhase {
   if (step === 1) return 1
   if (step === 2) return 2
   return 3
-}
-
-function defaultToolSelectionForAuditType(
-  auditType: AuditType,
-  detected: Set<AuditWizardToolId>
-): AuditWizardToolId[] {
-  if (auditType === "gtm" && detected.has(GTM_GA4_WIZARD_TOOL_ID)) {
-    return [GTM_GA4_WIZARD_TOOL_ID]
-  }
-  if (auditType === "adobe_launch" && detected.has("adobe_analytics")) return ["adobe_analytics"]
-  if (auditType === "aep_websdk" && detected.has("aep_websdk")) return ["aep_websdk"]
-  const first = Array.from(detected).find(
-    (id) => id === GTM_GA4_WIZARD_TOOL_ID || id === "adobe_analytics"
-  )
-  return first ? [first] : []
 }
 
 export function AuditDepthDialog({
@@ -195,20 +178,11 @@ export function AuditDepthDialog({
         (seededUrls.length > 0 ? "manual_entry" : "single")
     )
     setManualUrlError("")
-    const fallbackType =
-      defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
-        ? defaultAuditType
-        : resolvedAllowedAuditTypes[0] || "adobe_launch"
-    setSelectedToolIds(
-      normalizeWizardToolIds(defaultToolSelectionForAuditType(fallbackType, detectedToolIds))
-    )
+    setSelectedToolIds([])
   }, [
     open,
-    defaultAuditType,
-    resolvedAllowedAuditTypes,
     startStep,
     initialInteractionScope,
-    detectedToolIds,
     initialManualUrls,
     initialDepth,
     maxManualUrls,
