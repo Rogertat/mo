@@ -1,0 +1,146 @@
+"""Tests for contract-driven Adobe Launch Auto Heal."""
+
+from services.adobe_heal_contract import (
+    extract_contracts_from_heal_rows,
+    merge_contract_goals_into_scoped_data,
+    normalize_heal_row,
+    resolve_launch_beacon_intent,
+)
+from services.adobe_heal_plan import (
+    scope_project_data_for_heal,
+    validate_heal_deploy_project_data,
+)
+from services.goal_generator import contract_from_dict
+from services.tracking_contract_comparator import GAP_MISSING_TRACKING
+
+
+def _phone_contract_dict() -> dict:
+    return {
+        "interaction_filter_key": "click_phone",
+        "platform": "adobe_launch",
+        "datalayer_event_name": "internalcampaignClick",
+        "datalayer_root": "internalCampaign",
+        "event_trigger_type": "click",
+        "beacon_type": "link",
+        "required_field_paths": ["internalCampaign.ctatext", "internalCampaign.category"],
+        "dimension_mappings": [
+            {"name": "CTA Text", "data_layer_path": "internalCampaign.ctatext"},
+            {"name": "Category", "data_layer_path": "internalCampaign.category"},
+        ],
+        "scenario_id": "click_to_phone_tracking",
+        "coarse_interaction": "Click",
+        "issue_types": ["Button / CTA"],
+        "expected_datalayer_push": {
+            "event": "internalcampaignClick",
+            "internalCampaign": {
+                "category": "Phone Click",
+                "ctatext": "Call Us",
+            },
+        },
+    }
+
+
+def _scroll_contract_dict() -> dict:
+    return {
+        "interaction_filter_key": "scroll",
+        "platform": "adobe_launch",
+        "datalayer_event_name": "scrollDepth",
+        "datalayer_root": "scroll",
+        "event_trigger_type": "scroll",
+        "beacon_type": "link",
+        "required_field_paths": ["scroll.percent"],
+        "dimension_mappings": [
+            {"name": "Scroll Percent", "data_layer_path": "scroll.percent"},
+        ],
+        "scenario_id": "scroll_depth_tracking",
+        "coarse_interaction": "Scroll",
+        "issue_types": ["Scroll depth"],
+        "expected_datalayer_push": {
+            "event": "scrollDepth",
+            "scroll": {"percent": 50},
+        },
+    }
+
+
+def test_normalize_heal_row_preserves_contract_fields():
+    row = normalize_heal_row(
+        {
+            "scenario_id": "click_to_phone_tracking",
+            "category": "Button / CTA",
+            "interaction_filter_key": "click_phone",
+            "gap_code": GAP_MISSING_TRACKING,
+            "expected_contract": _phone_contract_dict(),
+            "element_context": {"tag_name": "a", "href": "tel:+123"},
+        }
+    )
+    assert row is not None
+    assert row["expected_contract"]["datalayer_event_name"] == "internalcampaignClick"
+    assert row["element_context"]["href"] == "tel:+123"
+
+
+def test_resolve_launch_beacon_intent_phone_link():
+    contract = contract_from_dict(_phone_contract_dict())
+    assert contract is not None
+    intent = resolve_launch_beacon_intent(
+        contract,
+        {"tag_name": "a", "href": "tel:+123"},
+    )
+    assert intent == {"beacon_type": "link", "link_type": "lnk_o"}
+
+
+def test_resolve_launch_beacon_intent_scroll_other():
+    contract = contract_from_dict(_scroll_contract_dict())
+    assert contract is not None
+    intent = resolve_launch_beacon_intent(contract, {})
+    assert intent == {"beacon_type": "link", "link_type": "o"}
+
+
+def test_merge_contract_goals_produces_deployable_metrics():
+    heal_rows = [
+        {
+            "scenario_id": "click_to_phone_tracking",
+            "category": "Button / CTA",
+            "interaction_filter_key": "click_phone",
+            "gap_code": GAP_MISSING_TRACKING,
+            "expected_contract": _phone_contract_dict(),
+            "element_context": {"tag_name": "a", "href": "tel:+123"},
+        }
+    ]
+    scoped = merge_contract_goals_into_scoped_data({"goals": []}, heal_rows)
+    goals = scoped["goals"]
+    assert goals
+    message = validate_heal_deploy_project_data(
+        scoped,
+        heal_context={
+            "scenario_ids": ["click_to_phone_tracking"],
+            "heal_rows": heal_rows,
+        },
+    )
+    assert message is None
+
+    metric = goals[0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
+    event = metric["events"][0]
+    assert event["datalayer_event_name"] == "internalcampaignClick"
+    assert event["beacon_type"] == "link"
+    assert event["launch_link_type"] == "lnk_o"
+
+
+def test_scope_project_data_enriches_from_heal_rows():
+    heal_rows = [
+        {
+            "scenario_id": "scroll_depth_tracking",
+            "category": "Scroll depth",
+            "expected_contract": _scroll_contract_dict(),
+        }
+    ]
+    scoped = scope_project_data_for_heal(
+        {"goals": []},
+        {
+            "scenario_ids": ["scroll_depth_tracking"],
+            "heal_rows": heal_rows,
+        },
+    )
+    assert len(extract_contracts_from_heal_rows(heal_rows)) == 1
+    metric = scoped["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
+    assert metric["events"][0]["datalayer_event_name"] == "scrollDepth"
+    assert metric["events"][0]["launch_link_type"] == "o"

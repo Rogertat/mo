@@ -171,3 +171,60 @@ def build_gtm_event_definitions_from_project_data(project_data: Dict[str, Any]) 
         out.append({"event_name": ev_name, "parameters": dict(merged[ev_name])})
     return out
 
+
+def _path_tail(path: str) -> str:
+    parts = [segment for segment in str(path or "").split(".") if segment]
+    return parts[-1] if parts else ""
+
+
+def build_gtm_event_definitions_from_heal_rows(heal_rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Build GTM event definitions from prescriptive heal row contracts.
+
+    This is a fallback path used when Define Goals scoped data is empty but
+    Auto Heal rows include expected contracts.
+    """
+    if not isinstance(heal_rows, list):
+        return []
+
+    merged: Dict[str, Dict[str, str]] = {}
+    for row in heal_rows:
+        if not isinstance(row, dict):
+            continue
+        contract = row.get("expected_contract")
+        if not isinstance(contract, dict):
+            continue
+        platform = str(contract.get("platform") or "").strip().lower()
+        if platform != "gtm":
+            continue
+
+        event_name = str(contract.get("datalayer_event_name") or "").strip()
+        if not event_name:
+            continue
+        cell = merged.setdefault(event_name, {})
+
+        for mapping in contract.get("dimension_mappings") or []:
+            if not isinstance(mapping, dict):
+                continue
+            raw_name = str(mapping.get("name") or "").strip()
+            dl_path = coerce_first_path(mapping.get("data_layer_path"))
+            dl_path = _normalize_datalayer_path(dl_path, dimension_name=raw_name)
+            if not dl_path:
+                continue
+            param_name = to_ga4_param_name(raw_name) or to_ga4_param_name(_path_tail(dl_path))
+            if param_name:
+                cell.setdefault(param_name, dl_path)
+
+        for required_path in contract.get("required_field_paths") or []:
+            path = _normalize_datalayer_path(coerce_first_path(required_path))
+            if not path:
+                continue
+            param_name = to_ga4_param_name(_path_tail(path))
+            if param_name:
+                cell.setdefault(param_name, path)
+
+    out: List[Dict[str, Any]] = []
+    for ev_name in sorted(merged.keys(), key=lambda s: s.lower()):
+        out.append({"event_name": ev_name, "parameters": dict(merged[ev_name])})
+    return out
+

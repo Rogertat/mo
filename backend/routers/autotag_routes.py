@@ -26,7 +26,10 @@ from autotag_main import (
     resolve_adobe_credentials_from_storage,
     resolve_configured_launch_property_id,
 )
-from services.gtm_deploy_catalog import build_gtm_event_definitions_from_project_data
+from services.gtm_deploy_catalog import (
+    build_gtm_event_definitions_from_heal_rows,
+    build_gtm_event_definitions_from_project_data,
+)
 from services.adobe_launch_integrity import normalize_launch_publish_environment
 from services.adobe_heal_plan import (
     build_adobe_deploy_plan,
@@ -214,8 +217,11 @@ class GtmTriggerImplementationRequest(BaseModel):
     project_id: int
     issue_types: List[str] = Field(default_factory=list)
     categories: List[str] = Field(default_factory=list)
+    scenario_ids: List[str] = Field(default_factory=list)
     deploy_all_goals: bool = False
     row_keys: List[str] = Field(default_factory=list)
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    scoped_project_data: Optional[Dict[str, Any]] = None
     original_audit_id: Optional[int] = None
 
 
@@ -4029,7 +4035,22 @@ def _execute_gtm_implementation_with_db_update(
                     if complete_details and isinstance(complete_details.project_data, dict)
                     else {}
                 )
-                event_definitions = build_gtm_event_definitions_from_project_data(project_data)
+                scoped_override = heal_context.get("scoped_project_data") if isinstance(heal_context, dict) else None
+                if isinstance(scoped_override, dict):
+                    effective_project_data = resolve_scoped_project_data_for_heal(
+                        scoped_override,
+                        heal_context or {},
+                    )
+                else:
+                    effective_project_data = resolve_scoped_project_data_for_heal(
+                        project_data,
+                        heal_context or {},
+                    )
+                event_definitions = build_gtm_event_definitions_from_project_data(effective_project_data)
+                if not event_definitions:
+                    event_definitions = build_gtm_event_definitions_from_heal_rows(
+                        list((heal_context or {}).get("heal_rows") or [])
+                    )
                 if not event_definitions:
                     raise RuntimeError(
                         "No deployable GTM events found from Define Goals. "
@@ -5327,8 +5348,11 @@ async def trigger_gtm_implementation(
         heal_context = {
             "issue_types": list(request.issue_types or []),
             "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
             "deploy_all_goals": bool(request.deploy_all_goals),
             "row_keys": list(request.row_keys or []),
+            "heal_rows": list(request.heal_rows or []),
+            "scoped_project_data": request.scoped_project_data,
         }
         if request.original_audit_id:
             heal_context["original_audit_id"] = request.original_audit_id

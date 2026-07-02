@@ -4,7 +4,7 @@
 **Date:** 2026-06-29  
 **Audience:** Backend, frontend, QA  
 **Parent:** [Interaction-Auto-Heal-Dynamic-Fix-Guide.md](./Interaction-Auto-Heal-Dynamic-Fix-Guide.md)  
-**Related:** [Interaction-Crawl-Heal-Gap-Fix-Guide.md](./Interaction-Crawl-Heal-Gap-Fix-Guide.md) · [Adobe-Launch-Send-Beacon-Auto-Heal.md](./Adobe-Launch-Send-Beacon-Auto-Heal.md) · [tracking-discovery/05-Prescriptive-Audit-Comparator.md](./tracking-discovery/05-Prescriptive-Audit-Comparator.md)
+**Related:** [Interaction-Crawl-Heal-Gap-Fix-Guide.md](./Interaction-Crawl-Heal-Gap-Fix-Guide.md) · [Adobe-Launch-Send-Beacon-Auto-Heal.md](./Adobe-Launch-Send-Beacon-Auto-Heal.md) · [tracking-discovery/05-Prescriptive-Audit-Comparator.md](./tracking-discovery/05-Prescriptive-Audit-Comparator.md) · [Interaction-Auto-Heal-Subtype-Gap-Fix.md](./Interaction-Auto-Heal-Subtype-Gap-Fix.md) (close-out for 9 unfinished subtypes + page_load)
 
 ---
 

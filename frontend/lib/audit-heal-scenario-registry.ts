@@ -22,6 +22,16 @@ export type HealScenarioRow = {
   scenario_id?: string
   scenario_title?: string
   category?: string
+  row_key?: string
+  storage_key?: string
+  source_url?: string
+  interaction_filter_key?: string | null
+  gap_code?: string | null
+  expected_contract?: Record<string, unknown> | null
+  element_context?: Record<string, unknown> | null
+  element_metadata?: Record<string, unknown> | null
+  prescriptive_mode?: boolean
+  status?: string
 }
 
 export { ensureHealInteractionMappingsLoaded, normalizeTriggerType, PAGELOAD_CANONICAL }

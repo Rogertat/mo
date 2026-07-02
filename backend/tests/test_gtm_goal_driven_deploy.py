@@ -168,3 +168,45 @@ def test_build_gtm_event_definitions_fallbacks_form_name_when_missing_path():
     defs = build_gtm_event_definitions_from_project_data(project_data)
     assert defs[0]["parameters"]["formName"] == "form.name"
 
+
+def test_build_gtm_event_definitions_from_heal_rows_contract():
+    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_heal_rows
+
+    heal_rows = [
+        {
+            "row_key": "r1",
+            "expected_contract": {
+                "platform": "gtm",
+                "datalayer_event_name": "cta_click",
+                "required_field_paths": ["link_text", "link_url"],
+                "dimension_mappings": [
+                    {"name": "Link Text", "data_layer_path": "link_text"},
+                    {"name": "Link URL", "data_layer_path": "link_url"},
+                ],
+            },
+        }
+    ]
+
+    defs = build_gtm_event_definitions_from_heal_rows(heal_rows)
+    assert len(defs) == 1
+    assert defs[0]["event_name"] == "cta_click"
+    assert defs[0]["parameters"]["linkText"] == "link_text"
+    assert defs[0]["parameters"]["linkUrl"] == "link_url"
+
+
+def test_build_gtm_event_definitions_from_heal_rows_ignores_non_gtm():
+    from services.gtm_deploy_catalog import build_gtm_event_definitions_from_heal_rows
+
+    heal_rows = [
+        {
+            "expected_contract": {
+                "platform": "adobe_launch",
+                "datalayer_event_name": "internalcampaignClick",
+                "required_field_paths": ["internalCampaign.ctatext"],
+            }
+        }
+    ]
+
+    defs = build_gtm_event_definitions_from_heal_rows(heal_rows)
+    assert defs == []
+

@@ -65,3 +65,6 @@ frontend/dist/*
 backend/venv1/*
 .kilo/*
 
+docs/tracking-discovery/datalayer/*
+
+

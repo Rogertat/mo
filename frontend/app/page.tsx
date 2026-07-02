@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 // Import icons individually for better tree-shaking
-import { Tag, Target, Trash2, CheckCircle, Globe, Sparkles } from "lucide-react";
+import { Trash2, Globe, Sparkles } from "lucide-react";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Label } from "@/components/ui/label";
 import {
@@ -12,8 +12,7 @@ import {
   DialogContent,
   DialogDescription,
   DialogHeader,
-  DialogTitle,
-  DialogFooter
+  DialogTitle
 } from "@/components/ui/dialog";
 import {
   AlertDialog,
@@ -38,9 +37,8 @@ import {
   getIndustries,
 } from "@/app/actions";
 import { ProjectsApi } from "@/lib/api/projects-api";
-import { useTips } from "@/context/tips-context";
 import { useToast } from "@/components/ui/use-toast";
-import { deferToIdle, deferNonCritical } from "@/lib/performance-utils";
+import { deferToIdle } from "@/lib/performance-utils";
 import { DashboardSectionDivider } from "@/components/dashboard-section-divider";
 import { getStoredUserFirstName } from "@/lib/dashboard-ui";
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
@@ -73,9 +71,6 @@ const RecentProjectsSummary = React.lazy(() =>
   import("@/components/recent-projects-summary").then((mod) => ({
     default: mod?.RecentProjectsSummary || mod?.default || (() => <div className="p-4 text-center text-muted-foreground">Failed to load.</div>),
   }))
-);
-const RecentAuditResults = React.lazy(() =>
-  import("@/components/recent-audit-results").then((mod) => ({ default: mod.RecentAuditResults }))
 );
 const TipCard = React.lazy(() => import("@/components/ui/tip-card").then((mod) => ({ default: mod.TipCard })));
 
@@ -176,8 +171,6 @@ export default function Dashboard() {
   const [detailsError, setDetailsError] = useState<string | null>(null);
   const [projectToDelete, setProjectToDelete] = useState<number | null>(null);
   const [showDeleteConfirmation, setShowDeleteConfirmation] = useState(false);
-
-  const [isWelcomeModalOpen, setIsWelcomeModalOpen] = useState(false);
 
   const [dashboardCounts, setDashboardCounts] = useState({
     total_websites: 0,
@@ -362,37 +355,6 @@ export default function Dashboard() {
     deferToIdle(fetchDeployCount);
   }, []);
 
-  // Non-critical: Welcome modal can be deferred
-  useEffect(() => {
-    // Check localStorage - if already shown, don't show again
-    const hasSeenWelcomeBefore = localStorage.getItem("xelera:welcome_shown");
-
-    if (!hasSeenWelcomeBefore) {
-      // Defer welcome modal to avoid blocking initial render
-      deferNonCritical(() => {
-        setIsWelcomeModalOpen(true);
-      }, 3000); // Open after 3 seconds (deferred)
-    }
-  }, []); // Run only once on component mount
-
-  useEffect(() => {
-    // Use pagehide instead of beforeunload to allow bfcache
-    // This doesn't block back/forward cache restoration
-    const handlePageHide = () => {
-      // Only clear if it's a real navigation, not bfcache
-      if (document.visibilityState === 'hidden') {
-        localStorage.removeItem("xelera:welcome_shown");
-      }
-    };
-
-    window.addEventListener("pagehide", handlePageHide);
-
-    return () => {
-      window.removeEventListener("pagehide", handlePageHide);
-    };
-  }, []);
-
-  const { enableTips } = useTips();
   const { toast } = useToast();
   const {
     beginFlow: beginDiagnoseFlow,
@@ -1314,12 +1276,6 @@ export default function Dashboard() {
     }
   }, [toast, projectToDelete]);
 
-  const handleGetStarted = useCallback(() => {
-    setIsWelcomeModalOpen(false);
-    enableTips();
-    localStorage.setItem("xelera:welcome_shown", "true");
-  }, [enableTips]);
-
   // Memoize project details content to avoid re-rendering
   const projectDetailsContent = useMemo(() => {
     if (loadingDetails) {
@@ -1519,32 +1475,6 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {/* Activity stats */}
-        {dashboardCounts.total_projects > 0 && (
-          <section className="space-y-6">
-            <DashboardSectionDivider title="YOUR ACTIVITY" />
-            <Suspense fallback={<LoadingFallback />}>
-              <WelcomeCard
-                dashboardCounts={dashboardCounts}
-                deployCount={deployCount}
-                validatedCount={validatedCount}
-                isLoading={
-                  isProjectCountsLoading || isValidatedCountLoading || isDeployCountLoading
-                }
-              />
-            </Suspense>
-          </section>
-        )}
-
-        {/* Recent audits */}
-        {dashboardCounts.total_projects > 0 && (
-          <section>
-            <Suspense fallback={<LoadingFallback />}>
-              <RecentAuditResults limit={5} />
-            </Suspense>
-          </section>
-        )}
-
         {/* Website list */}
         {dashboardCounts.total_projects > 0 && (
           <section className="space-y-6">
@@ -1616,82 +1546,6 @@ export default function Dashboard() {
     {projectDetailsContent}
   </DialogContent>
 </Dialog>
-
-{/* Welcome Modal */}
-<Dialog open={isWelcomeModalOpen} onOpenChange={setIsWelcomeModalOpen}>
-        <DialogContent className="sm:max-w-[500px]">
-          <DialogHeader>
-            <DialogTitle className="text-xl font-semibold">
-              Welcome to TrueMeasure
-            </DialogTitle>
-            <DialogDescription className="text-base text-muted-foreground mb-6">
-              Start by selecting or creating a project. Once your project is
-              ready, follow these 3 simple steps:
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-6 py-4">
-            {/* Step 1: Design */}
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0">
-                <div className="w-8 h-8 rounded-full bg-green-100 flex items-center justify-center">
-                  <CheckCircle className="w-5 h-5 text-green-600" />
-                </div>
-              </div>
-              <div className="flex-1">
-                <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 1: Design
-                </h3>
-                <p className="text-sm text-muted-foreground mb-2">
-                  Define your Goals and KPIs, then download the spec file.
-                </p>
-              </div>
-            </div>
-
-            {/* Step 2: Auto-Tag */}
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0">
-                <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
-                  <Tag className="w-5 h-5 text-blue-600" />
-                </div>
-              </div>
-              <div className="flex-1">
-                <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 2: Deploys Initiated
-                </h3>
-                <p className="text-sm text-muted-foreground mb-2">
-                  Configure and generate tags automatically. <br />
-                  Integrate them into your website using the provided code.
-                </p>
-              </div>
-            </div>
-
-            {/* Step 3: Run Xrapper */}
-            <div className="flex items-start space-x-3">
-              <div className="flex-shrink-0">
-                <div className="w-8 h-8 rounded-full bg-purple-100 flex items-center justify-center">
-                  <Target className="w-5 h-5 text-purple-600" />
-                </div>
-              </div>
-              <div className="flex-1">
-                <h3 className="font-semibold text-base text-gray-900 mb-1">
-                  Step 3: Validates Performed
-                </h3>
-                <p className="text-sm text-muted-foreground mb-2">
-                  Validate your implementation with automated tag checks. <br />
-                  Monitor real-time results, fix any issues, and finalize your
-                  setup.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <DialogFooter>
-            <Button onClick={handleGetStarted}>Get Started</Button>
-            <Button onClick={handleGetStarted}>Don't Show Message Again</Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
 
 {/* Delete Confirmation Dialog */}
 <AlertDialog open={showDeleteConfirmation} onOpenChange={setShowDeleteConfirmation}>
