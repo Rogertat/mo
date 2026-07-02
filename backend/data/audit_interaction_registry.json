@@ -1890,6 +1890,78 @@
     },
     {
       "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "horizontal_scroll",
+      "target_key": "Scroll depth",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "infinite_scroll",
+      "target_key": "Scroll depth",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "sticky_scroll",
+      "target_key": "Scroll depth",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "scroll_reveal_animation",
+      "target_key": "Scroll depth",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "parallax_scroll",
+      "target_key": "Scroll depth",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "hover_animation",
+      "target_key": "Hover",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "hover_tooltip",
+      "target_key": "Hover",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "hover_dropdown",
+      "target_key": "Hover",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
+      "source_key": "hover_zoom",
+      "target_key": "Hover",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "filter_key_to_issue_type",
       "source_key": "click_phone",
       "target_key": "Button / CTA",
       "canonical_trigger": null,
