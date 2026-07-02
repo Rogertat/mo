@@ -1514,6 +1514,22 @@
     },
     {
       "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "form",
+      "target_key": "form",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
+      "source_key": "search",
+      "target_key": "search",
+      "canonical_trigger": null,
+      "is_active": true,
+      "sort_order": 0
+    },
+    {
+      "mapping_kind": "interaction_kind_filter_key",
       "source_key": "hover_animation",
       "target_key": "hover_animation",
       "canonical_trigger": null,

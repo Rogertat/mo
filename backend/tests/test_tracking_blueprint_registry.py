@@ -1,5 +1,8 @@
+from services.tracking_blueprint_catalog import extended_interaction_filter_keys
 from services.tracking_blueprint_defaults import (
     PLATFORM_ADOBE_LAUNCH,
+    PLATFORM_AEP_WEBSDK,
+    PLATFORM_GTM,
     default_tracking_blueprint_rows,
 )
 from services.tracking_blueprint_models import TrackingBlueprint, TrackingBlueprintRegistry
@@ -11,43 +14,46 @@ class _Row:
             setattr(self, key, value)
 
 
-def test_default_seed_has_fifteen_adobe_launch_blueprints():
+def test_default_seed_has_seventy_one_keys_per_platform():
     rows = default_tracking_blueprint_rows()
-    launch_rows = [row for row in rows if row["platform"] == PLATFORM_ADOBE_LAUNCH]
-    assert len(launch_rows) == 15
-    assert all(row["platform"] == PLATFORM_ADOBE_LAUNCH for row in launch_rows)
-    keys = {row["interaction_filter_key"] for row in launch_rows}
-    assert keys == {
-        "cta",
-        "text_link",
-        "logo_home",
-        "click_phone",
-        "click_whatsapp",
-        "click_to_top",
-        "hero_banner",
-        "popup",
-        "dropdown",
-        "location",
-        "form",
-        "search",
-        "scroll",
-        "hover",
-        "page_load",
-    }
+    for platform in (PLATFORM_ADOBE_LAUNCH, PLATFORM_GTM, PLATFORM_AEP_WEBSDK):
+        platform_rows = [row for row in rows if row["platform"] == platform]
+        keys = {row["interaction_filter_key"] for row in platform_rows}
+        assert len(keys) == 71, f"expected 71 keys for {platform}, got {len(keys)}"
+    assert len(rows) == 71 * 3
+
+
+def test_extended_catalog_covers_fifty_six_new_keys():
+    extended = set(extended_interaction_filter_keys())
+    assert len(extended) == 56
+    assert "hover_animation" in extended
+    assert "menu_navigation" in extended
+    assert "login" in extended
 
 
 def test_default_seed_includes_gtm_and_aep_platforms():
     rows = default_tracking_blueprint_rows()
     platforms = {row["platform"] for row in rows}
     assert PLATFORM_ADOBE_LAUNCH in platforms
-    assert "gtm" in platforms
-    assert "aep_websdk" in platforms
-    assert len(rows) == 45
+    assert PLATFORM_GTM in platforms
+    assert PLATFORM_AEP_WEBSDK in platforms
     gtm_phone = next(
         row for row in rows if row["interaction_filter_key"] == "click_phone" and row["platform"] == "gtm"
     )
     assert gtm_phone["datalayer_event_name"] == "cta_click"
     assert gtm_phone["beacon_type"] is None
+
+
+def test_hover_animation_blueprint_exists_on_all_platforms():
+    rows = default_tracking_blueprint_rows()
+    for platform in (PLATFORM_ADOBE_LAUNCH, PLATFORM_GTM, PLATFORM_AEP_WEBSDK):
+        match = next(
+            row
+            for row in rows
+            if row["interaction_filter_key"] == "hover_animation" and row["platform"] == platform
+        )
+        assert match["scenario_id"] == "hover_animation_tracking"
+        assert match["is_active"] is True
 
 
 def test_click_phone_blueprint_fields():
@@ -81,7 +87,7 @@ def test_blueprint_api_round_trip():
     original = TrackingBlueprintRegistry.from_rows(rows)
     api_payload = original.to_api_dict()
     restored = TrackingBlueprintRegistry.from_api_dict(api_payload)
-    assert len(restored.blueprints) == 15
+    assert len(restored.blueprints) == 71
     phone = restored.get_blueprint("click_phone", PLATFORM_ADOBE_LAUNCH)
     assert phone is not None
     assert phone.datalayer_event_name == "internalcampaignClick"
@@ -106,3 +112,18 @@ def test_blueprint_from_api_dict_nested_contract():
     blueprint = TrackingBlueprint.from_api_dict(item)
     assert blueprint.datalayer_event_name == "internalcampaignClick"
     assert blueprint.scenario_id == "button_click_tracking"
+
+
+def test_aep_contract_snippet_for_hover_animation():
+    from services.tracking_contract_generator import contract_to_aep_snippet, generate_contract
+
+    contract = generate_contract(
+        "hover_animation",
+        PLATFORM_AEP_WEBSDK,
+        {"text": "Animated CTA", "href": "https://example.com/cta"},
+    )
+    assert contract is not None
+    snippet = contract_to_aep_snippet(contract)
+    assert 'alloy("sendEvent"' in snippet
+    assert "web.webinteraction.linkClicks" in snippet
+    assert "Animated CTA" in snippet
