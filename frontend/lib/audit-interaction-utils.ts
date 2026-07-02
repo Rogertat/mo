@@ -173,8 +173,14 @@ export function getMistrackedDetailDisplay(
 export function parseInteractionLabel(
   details?: string,
   evidence?: string[],
-  scenarioTitle?: string
+  scenarioTitle?: string,
+  elementMetadata?: Record<string, unknown> | null
 ): string {
+  const meta =
+    elementMetadata && typeof elementMetadata === "object" ? elementMetadata : null
+  const fromMeta = String(meta?.control_label || meta?.text || "").trim()
+  if (fromMeta) return fromMeta.slice(0, 120)
+
   const sources = [
     String(details || ""),
     ...(evidence || []).map((e) => String(e)),
@@ -303,6 +309,21 @@ function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
 
 /** Metadata for Click rows: placement zone, section heading, and CTA label. */
 export function buildClickMetadataSummary(row: AuditRowContext): string {
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? row.element_metadata
+      : null
+  if (meta) {
+    const parts: string[] = []
+    const placementId = String(meta.placement_id || "").trim()
+    const section = String(meta.section_heading || "").trim()
+    const label = String(meta.control_label || meta.text || "").trim()
+    if (placementId) parts.push(`Placement: ${placementId}`)
+    if (section) parts.push(`Section: "${section}"`)
+    if (label) parts.push(`CTA: "${label}"`)
+    if (parts.length) return parts.join(" | ")
+  }
+
   const scenarioId = String(row.scenario_id || "").toLowerCase()
   const sources = [row.details || "", row.recommendation || "", ...(row.evidence || [])]
 
@@ -767,7 +788,8 @@ export function enrichAuditRow(
   let interaction = parseInteractionLabel(
     row.ui_details || row.details,
     row.evidence,
-    row.scenario_title
+    row.scenario_title,
+    row.element_metadata
   )
   if (interaction === "—" || !interaction.trim()) {
     interaction =
@@ -776,12 +798,7 @@ export function enrichAuditRow(
       String(row.category || "").trim() ||
       "Issue"
   }
-  const metadata =
-    derivedInteractionType === "Click" ||
-    resolvedKey === "cta" ||
-    resolvedKey === "hero_banner"
-      ? buildClickMetadataSummary(row)
-      : "Not Applicable"
+  const metadata = buildMetadataSummary(row, pageUrl)
   const isGtm =
     auditType === "gtm" ||
     String(row.scenario_id || "").toLowerCase().startsWith("gtm_")

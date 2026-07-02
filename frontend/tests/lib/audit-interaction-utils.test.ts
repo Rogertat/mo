@@ -34,6 +34,26 @@ describe("audit-interaction-utils", () => {
     expect(parseInteractionLabel("", [], "Button Click Tracking")).toBe("Button Click Tracking")
   })
 
+  it("prefers control_label from element_metadata over regex parsing", () => {
+    expect(
+      parseInteractionLabel("", [], "Generic Title", { control_label: "Call Us" })
+    ).toBe("Call Us")
+  })
+
+  it("builds metadata from element_metadata without evidence parsing", () => {
+    const summary = buildClickMetadataSummary({
+      scenario_id: "click_to_phone_tracking",
+      element_metadata: {
+        placement_id: "header_nav",
+        section_heading: "Contact",
+        control_label: "Call Us",
+      },
+    })
+    expect(summary).toContain("Placement: header_nav")
+    expect(summary).toContain('Section: "Contact"')
+    expect(summary).toContain('CTA: "Call Us"')
+  })
+
   it("shows technical fix only for Dark Data, Mistracked, and Unutilized", () => {
     expect(shouldShowTechnicalFix("FAIL")).toBe(true)
     expect(shouldShowTechnicalFix("WARN")).toBe(true)
@@ -90,7 +110,8 @@ describe("audit-interaction-utils", () => {
     )
     expect(enriched.interactionType).toBe("Unclassified")
     expect(enriched.interaction).toBe("Scroll Depth Tracking")
-    expect(enriched.metadata).toBe("Not Applicable")
+    expect(enriched.metadata).toContain("Scroll Depth Tracking")
+    expect(enriched.metadata).toContain("Page: /page")
     expect(enriched.technicalFix).toContain("dataLayer.push")
     expect(enriched.technicalFix).toContain("Step 1:")
     expect(enriched.technicalFix).toContain("Step 2: Publish the GTM container.")
