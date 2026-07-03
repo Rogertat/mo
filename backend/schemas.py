@@ -1,5 +1,5 @@
 from typing import List, Optional, Dict, Any
-from pydantic import BaseModel, Field, ValidationError, EmailStr
+from pydantic import BaseModel, Field, ValidationError, EmailStr, field_validator
 from datetime import datetime
 
 from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
@@ -998,6 +998,11 @@ class AnalyticsPresenceAuditBase(BaseModel):
         None,
         description="Workflow stage timing (audit, diagnosis, auto_heal, total)",
     )
+    audit_group_id: Optional[str] = Field(
+        None,
+        max_length=64,
+        description="Shared identifier for multi-platform audit runs",
+    )
 
 class AnalyticsPresenceAuditCreate(AnalyticsPresenceAuditBase):
     pass
@@ -1032,6 +1037,8 @@ class DetectLaunchersRequest(BaseModel):
 
 class DetectLaunchersResponse(BaseModel):
     adobe: bool = Field(..., description="True if Adobe Launch/DTM or Adobe Analytics detected")
+    gtm: bool = Field(False, description="True if Google Tag Manager detected")
+    aep: bool = Field(False, description="True if AEP Web SDK (Alloy) detected")
     error: Optional[str] = Field(None, description="Error message if detection failed")
     detection_method: str = Field("none", description="network, js, both, or none")
 
@@ -1051,6 +1058,13 @@ class AnalyticsPresenceAuditRequest(BaseModel):
     max_concurrent: int = Field(3, ge=1, le=10, description="Maximum concurrent audits")
     audit_depth: str = Field("single", description="Audit depth (single, 10, 25, 50, 100, all)")
     audit_type: str = Field("launch", description="Audit type: launch (Adobe Launch/Analytics) or aep_websdk (AEP Web SDK)")
+    audit_types: Optional[List[str]] = Field(
+        None,
+        description=(
+            "Optional multi-platform selection. When provided, takes precedence over audit_type. "
+            "Values: launch, gtm, aep_websdk (aliases adobe_launch, adobe, aep accepted)."
+        ),
+    )
     interaction_scope: Optional[List[str]] = Field(
         None,
         description="Subset of interaction_filter_key values; omit to run all interaction checks",
@@ -1063,6 +1077,43 @@ class AnalyticsPresenceAuditRequest(BaseModel):
         DEFAULT_DISCOVERY_MODE,
         description="Interaction discovery mode: off | inventory_only | prescriptive",
     )
+
+    @field_validator("audit_types")
+    @classmethod
+    def _normalize_audit_types(cls, value: Optional[List[str]]) -> Optional[List[str]]:
+        if value is None:
+            return value
+        from services.audit_diagnosis_capabilities import normalize_audit_types
+
+        return normalize_audit_types(value)
+
+
+class PlatformAuditSlot(BaseModel):
+    audit_type: str = Field(..., description="Normalized platform: launch | gtm | aep_websdk")
+    audit_session_id: str = Field(..., description="Unique audit session identifier for this platform")
+    audit_id: Optional[int] = Field(None, description="Database audit ID")
+    status: str = Field("RUNNING", description="Audit status")
+    supported_interaction_keys: Optional[List[str]] = Field(
+        None,
+        description="Interaction subtype keys supported for this platform",
+    )
+
+
+class MultiPlatformAuditResponse(BaseModel):
+    audit_group_id: str = Field(..., description="Identifier tying platform runs together")
+    platforms: List[PlatformAuditSlot] = Field(..., description="One slot per requested platform")
+    message: str = Field("Multi-platform audit started", description="Status message")
+
+
+class AuditGroupLookupResponse(BaseModel):
+    audit_group_id: str = Field(..., description="Shared multi-platform audit group identifier")
+    project_id: Optional[int] = Field(None, description="Project ID when all rows share one project")
+    url: Optional[str] = Field(None, description="Primary audited URL")
+    platforms: List[PlatformAuditSlot] = Field(
+        default_factory=list,
+        description="One slot per platform in the group",
+    )
+
 
 class AnalyticsPresenceAuditResponse(BaseModel):
     audit_session_id: str = Field(..., description="Unique audit session identifier")

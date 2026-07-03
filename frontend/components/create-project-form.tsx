@@ -17,7 +17,7 @@ import { SmartScanStep } from "@/components/smart-scan-step"
 import { ScanResultStep } from "@/components/scan-result-step"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
-import { AuditApiService, resolveDiscoveryModeForApi } from "@/lib/audit-api"
+import { AuditApiService, primaryAuditRunSlot, resolveDiscoveryModeForApi } from "@/lib/audit-api"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import {
   persistProjectSelectedTool,
@@ -365,6 +365,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
           : {}),
         discovery_mode: discoveryMode,
       })
+      const primary = primaryAuditRunSlot(result)
 
       // Show success message
       toast({
@@ -372,10 +373,10 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         description: "Your audit has been started successfully. Redirecting...",
       })
 
-      if (result.audit_session_id) {
+      if (primary.audit_session_id) {
         saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
+          auditSessionId: primary.audit_session_id,
+          auditId: primary.audit_id ?? null,
           projectId: createdProject.id,
           auditDepth: cleanDepth,
           auditType: cleanAuditType,
@@ -393,7 +394,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
         onSuccess()
         
         // Redirect to audit page with all necessary parameters
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ''}&auditSessionId=${result.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`
+        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${primary.audit_id ?? ''}&auditSessionId=${primary.audit_session_id ?? ''}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}`
         navigate(auditPageUrl)
       }, 500)
     } catch (error: any) {

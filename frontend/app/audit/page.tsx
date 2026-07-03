@@ -5,6 +5,7 @@ import { useSearchParams, useNavigate } from "react-router-dom"
 import { AuditDashboard } from "@/components/audit-dashboard"
 import { AuditLoading } from "@/components/audit-loading"
 import { AuditResults } from "@/components/audit-results-real"
+import { MultiPlatformAuditResults } from "@/components/multi-platform-audit-results"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
 import { ProjectSelectionDialog } from "@/components/project-selection-dialog"
 import { auditWebSocket } from "@/services/audit-websocket"
@@ -18,7 +19,16 @@ import {
   readActiveAuditSession,
   clearActiveAuditSession,
   buildAuditPageSearchParams,
+  sessionsToStoredPayload,
 } from "@/lib/active-audit-session"
+import {
+  buildMultiPlatformAuditPageUrl,
+  mapGroupLookupToSessions,
+  mapStoredSessionsToAuditSessionMap,
+  startAnalyticsPresenceAudit,
+  type AuditRunStartResult,
+  type AuditSessionMap,
+} from "@/lib/audit-multi-platform"
 import { buildAuditDashboardRows } from "@/lib/audit-dashboard-rows"
 import {
   collectInProgressAuditSessionIds,
@@ -65,7 +75,11 @@ export default function AuditPage() {
   const initialDepth = searchParams.get('auditDepth') // Get depth from URL
   const skipLoading = searchParams.get('skipLoading') === 'true' // Skip loading view for completed audits
   const shouldResumeGtmConnect = searchParams.get(GTM_CONNECT_RESUME_PARAM) === "1"
-  const hasAuditContextInUrl = Boolean(initialAuditId || initialAuditSessionId)
+  const initialAuditGroupId = searchParams.get("auditGroupId")
+  const initialActivePlatform = searchParams.get("activePlatform")
+  const hasAuditContextInUrl = Boolean(
+    initialAuditId || initialAuditSessionId || initialAuditGroupId
+  )
 
   const [view, setView] = useState<"dashboard" | "checking" | "loading" | "results">(
     isOpenedInNewTab && initialAuditSessionId
@@ -92,6 +106,20 @@ export default function AuditPage() {
     return readActiveAuditSession()?.interactionScope || []
   })
   const [chosenAuditType, setChosenAuditType] = useState<AuditType>("adobe_launch")
+  const [auditGroupId, setAuditGroupId] = useState<string | null>(initialAuditGroupId)
+  const [currentAuditSessions, setCurrentAuditSessions] = useState<AuditSessionMap>(() => {
+    const stored = readActiveAuditSession()
+    if (stored?.sessions) {
+      return mapStoredSessionsToAuditSessionMap(stored.sessions)
+    }
+    return {}
+  })
+  const [activePlatform, setActivePlatform] = useState<AuditType>(() => {
+    return (
+      normalizeAuditTypeValue(initialActivePlatform || searchParams.get("auditType")) ||
+      "adobe_launch"
+    )
+  })
   const [auditDepth, setAuditDepth] = useState<string>(initialDepth || "10") // Use depth from URL if available
   const [currentAuditId, setCurrentAuditId] = useState<number | null>(
     initialAuditId ? parseInt(initialAuditId) : null
@@ -113,12 +141,7 @@ export default function AuditPage() {
   const AUDIT_TYPE_BY_SESSION_STORAGE_KEY = "audit_type_by_session_id"
 
   const normalizeAuditType = useCallback((value: unknown): AuditType | "" => {
-    const raw = String(value || "").trim().toLowerCase()
-    if (!raw) return ""
-    if (raw === "launch" || raw === "adobe_launch") return "adobe_launch"
-    if (raw === "gtm") return "gtm"
-    if (raw === "aep_websdk" || raw === "aep") return "aep_websdk"
-    return ""
+    return normalizeAuditTypeValue(value) ?? ""
   }, [])
 
   const saveAuditTypeForSession = useCallback((sessionId: string, auditType: AuditType) => {
@@ -137,12 +160,14 @@ export default function AuditPage() {
   const switchToResultsOnce = useCallback((auditId?: number | null) => {
     if (hasSwitchedToResultsRef.current) return
     hasSwitchedToResultsRef.current = true
-    clearActiveAuditSession()
+    if (!auditGroupId) {
+      clearActiveAuditSession()
+    }
     if (auditId && auditId !== currentAuditId) {
       setCurrentAuditId(auditId)
     }
     setView("results")
-  }, [currentAuditId])
+  }, [currentAuditId, auditGroupId])
 
   const loadProjects = useCallback(async () => {
     if (!hasLoadedProjectsOnceRef.current) {
@@ -239,6 +264,13 @@ export default function AuditPage() {
       setCurrentAuditSessionId(stored.auditSessionId)
       setAuditDepth(stored.auditDepth)
       setChosenAuditType((stored.auditType as AuditType) || "adobe_launch")
+      setAuditGroupId(stored.auditGroupId ?? null)
+      if (stored.sessions) {
+        setCurrentAuditSessions(mapStoredSessionsToAuditSessionMap(stored.sessions))
+      }
+      if (stored.activePlatform) {
+        setActivePlatform(stored.activePlatform)
+      }
       hasSwitchedToResultsRef.current = false
       setView("loading")
       navigate(`/audit?${buildAuditPageSearchParams(stored)}`, { replace: true })
@@ -288,7 +320,51 @@ export default function AuditPage() {
     switchToResultsOnce,
   ])
 
-  // Check audit status when opened from new tab (e.g., via eye icon) to skip loading if already completed
+  // Hydrate multi-platform sessions from API when opening a deep link with auditGroupId only.
+  useEffect(() => {
+    if (!initialAuditGroupId) return
+    if (Object.keys(currentAuditSessions).length > 1) return
+
+    let cancelled = false
+    void AuditApiService.getAuditsByGroup(initialAuditGroupId)
+      .then((group) => {
+        if (cancelled) return
+        const { sessions, platforms } = mapGroupLookupToSessions(group)
+        if (platforms.length === 0) return
+
+        setAuditGroupId(group.audit_group_id)
+        setCurrentAuditSessions(sessions)
+
+        const platformFromUrl =
+          normalizeAuditTypeValue(initialActivePlatform) ||
+          normalizeAuditTypeValue(searchParams.get("auditType")) ||
+          platforms[0]
+        const resolvedPlatform = platforms.includes(platformFromUrl as AuditType)
+          ? (platformFromUrl as AuditType)
+          : platforms[0]
+        setActivePlatform(resolvedPlatform)
+
+        const primary = sessions[resolvedPlatform] ?? sessions[platforms[0]]
+        if (primary?.sessionId) {
+          setCurrentAuditSessionId(primary.sessionId)
+          setCurrentAuditId(primary.auditId ?? null)
+        }
+      })
+      .catch((error) => {
+        console.warn("Failed to hydrate audit group sessions:", error)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [
+    initialAuditGroupId,
+    initialActivePlatform,
+    currentAuditSessions,
+    searchParams,
+  ])
+
+  // Check audit status when opened from new tab
   useEffect(() => {
     if (isOpenedInNewTab && initialAuditSessionId && !hasCheckedInitialAuditStatusRef.current) {
       hasCheckedInitialAuditStatusRef.current = true
@@ -418,6 +494,15 @@ export default function AuditPage() {
     (initialProjectId ? Number.parseInt(initialProjectId, 10) : undefined) ??
     peekGtmOAuthResumeProjectId() ??
     undefined
+
+  const multiPlatformPlatforms = useMemo(
+    () => Object.keys(currentAuditSessions) as AuditType[],
+    [currentAuditSessions]
+  )
+
+  const isMultiPlatformView = Boolean(
+    auditGroupId && multiPlatformPlatforms.length > 1
+  )
   
   const inProgressSessionIds = useMemo(
     () => collectInProgressAuditSessionIds(projects),
@@ -576,71 +661,97 @@ export default function AuditPage() {
     setWizardInitialDepth(undefined)
   }
 
+  const applyAuditRunStart = useCallback(
+    (
+      start: AuditRunStartResult,
+      input: {
+        projectId: number
+        auditDepth: string
+        auditTypes: AuditType[]
+        interactionScope?: string[]
+        showInfrastructureIssues?: boolean
+        manualUrlCount?: number
+      }
+    ) => {
+      const primaryPlatform = start.platforms[0] ?? input.auditTypes[0] ?? "adobe_launch"
+
+      setAuditGroupId(start.auditGroupId ?? null)
+      setCurrentAuditSessions(start.sessions)
+      setActivePlatform(primaryPlatform)
+      setChosenAuditType(primaryPlatform)
+      setCurrentAuditSessionId(start.primarySessionId)
+      setCurrentAuditId(start.primaryAuditId ?? null)
+
+      for (const platform of start.platforms) {
+        const session = start.sessions[platform]
+        if (session?.sessionId) {
+          saveAuditTypeForSession(session.sessionId, platform)
+        }
+      }
+
+      saveActiveAuditSession({
+        auditSessionId: start.primarySessionId,
+        auditId: start.primaryAuditId ?? null,
+        projectId: input.projectId,
+        auditDepth: input.auditDepth,
+        auditType: primaryPlatform,
+        auditGroupId: start.auditGroupId,
+        sessions: sessionsToStoredPayload(start.sessions),
+        activePlatform: primaryPlatform,
+        interactionScope: input.interactionScope,
+        showInfrastructureIssues: input.showInfrastructureIssues,
+      })
+
+      void loadProjects()
+      hasSwitchedToResultsRef.current = false
+      setView("loading")
+
+      let auditPageUrl = buildMultiPlatformAuditPageUrl({
+        projectId: input.projectId,
+        auditDepth: input.auditDepth,
+        auditTypes: input.auditTypes,
+        start,
+        interactionScope: input.interactionScope,
+      })
+      if (input.manualUrlCount != null) {
+        auditPageUrl += `&manualUrlCount=${encodeURIComponent(String(input.manualUrlCount))}`
+      }
+      navigate(auditPageUrl)
+    },
+    [loadProjects, navigate, saveAuditTypeForSession]
+  )
+
   const doRunAudit = async (
     depth: string,
-    auditType: AuditType,
+    auditTypes: AuditType[],
     interactionScope?: string[],
     showInfrastructureIssues = true,
     discoveryMode = resolveDiscoveryModeForApi()
   ) => {
-    if (!selectedProject) return
+    if (!selectedProject || auditTypes.length === 0) return
 
     try {
       const cleanDepth = String(depth).trim()
-      // Map frontend AuditType to backend audit_type expected by API
-      // 'adobe_launch' -> 'launch', 'gtm' -> 'gtm', 'aep_websdk' -> 'aep_websdk'
-      const cleanAuditType =
-        auditType === "adobe_launch" ? "launch" : auditType
-      const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
+      const auditUrl =
+        selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
 
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
-        project_id: selectedProject.id,
+      const start = await startAnalyticsPresenceAudit({
+        projectId: selectedProject.id,
         url: auditUrl,
-        enable_proxy_rotation: true,
-        max_concurrent: 3,
-        audit_depth: cleanDepth,
-        audit_type: cleanAuditType,
-        interaction_scope: interactionScope && interactionScope.length > 0 ? interactionScope : undefined,
-        show_infrastructure_issues: showInfrastructureIssues,
-        discovery_mode: resolveDiscoveryModeForApi(discoveryMode),
+        auditDepth: cleanDepth,
+        auditTypes,
+        interactionScope,
+        showInfrastructureIssues,
+        discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
       })
 
-      if (result.audit_id) {
-        setCurrentAuditId(result.audit_id)
-      }
-      if (result.audit_session_id) {
-        setCurrentAuditSessionId(result.audit_session_id)
-      }
-
-      if (result.audit_session_id) {
-        saveAuditTypeForSession(result.audit_session_id, auditType)
-        saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
-          projectId: selectedProject.id,
-          auditDepth: cleanDepth,
-          auditType: String(auditType),
-          interactionScope,
-          showInfrastructureIssues,
-        })
-      }
-      
-      // Refresh projects list to show "In Progress" status.
-      // The backend creates the audit record immediately with "RUNNING" status.
-      void loadProjects()
-      setChosenAuditType(auditType)
-      hasSwitchedToResultsRef.current = false
-      setView("loading")
-      const auditPageUrl =
-        `/audit?fromNewTab=true&projectId=${selectedProject.id}` +
-        `&auditId=${result.audit_id ?? ''}` +
-        `&auditSessionId=${result.audit_session_id ?? ''}` +
-        `&auditDepth=${encodeURIComponent(cleanDepth)}` +
-        `&auditType=${encodeURIComponent(auditType)}` +
-        (interactionScope && interactionScope.length > 0
-          ? `&interactionScope=${encodeURIComponent(interactionScope.join(","))}`
-          : "")
-      navigate(auditPageUrl)
+      applyAuditRunStart(start, {
+        projectId: selectedProject.id,
+        auditDepth: cleanDepth,
+        auditTypes,
+        interactionScope,
+        showInfrastructureIssues,
+      })
     } catch (err) {
       console.error("Error running audit:", err)
       alert("Failed to start audit. Please try again.")
@@ -649,61 +760,36 @@ export default function AuditPage() {
 
   const doRunUrlListAudit = async (
     urls: string[],
-    auditType: AuditType,
+    auditTypes: AuditType[],
     auditDepth: "single" | "10" | "25" | "50" | "100" | "all" | "entire" = "single",
     interactionScope?: string[],
     showInfrastructureIssues = true,
     discoveryMode = resolveDiscoveryModeForApi()
   ) => {
-    if (!selectedProject || urls.length === 0) return
+    if (!selectedProject || urls.length === 0 || auditTypes.length === 0) return
     try {
-      const cleanAuditType = auditType === "adobe_launch" ? "launch" : auditType
       const cleanAuditDepth = auditDepth === "entire" ? "all" : auditDepth
-      const auditUrl = selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
-        project_id: selectedProject.id,
+      const auditUrl =
+        selectedProject.project_domain_url || selectedProject.project_url || "https://example.com"
+      const start = await startAnalyticsPresenceAudit({
+        projectId: selectedProject.id,
         url: auditUrl,
         urls,
-        enable_proxy_rotation: true,
-        max_concurrent: 3,
-        audit_depth: cleanAuditDepth,
-        audit_type: cleanAuditType,
-        interaction_scope: interactionScope && interactionScope.length > 0 ? interactionScope : undefined,
-        show_infrastructure_issues: showInfrastructureIssues,
-        discovery_mode: resolveDiscoveryModeForApi(discoveryMode),
+        auditDepth: cleanAuditDepth,
+        auditTypes,
+        interactionScope,
+        showInfrastructureIssues,
+        discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
       })
 
-      if (result.audit_id) setCurrentAuditId(result.audit_id)
-      if (result.audit_session_id) setCurrentAuditSessionId(result.audit_session_id)
-
-      if (result.audit_session_id) {
-        saveAuditTypeForSession(result.audit_session_id, auditType)
-        saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
-          projectId: selectedProject.id,
-          auditDepth: cleanAuditDepth,
-          auditType: String(auditType),
-          interactionScope,
-          showInfrastructureIssues,
-        })
-      }
-
-      void loadProjects()
-      setChosenAuditType(auditType)
-      hasSwitchedToResultsRef.current = false
-      setView("loading")
-      const auditPageUrl =
-        `/audit?fromNewTab=true&projectId=${selectedProject.id}` +
-        `&auditId=${result.audit_id ?? ""}` +
-        `&auditSessionId=${result.audit_session_id ?? ""}` +
-        `&auditDepth=${encodeURIComponent(cleanAuditDepth)}` +
-        `&auditType=${encodeURIComponent(auditType)}` +
-        `&manualUrlCount=${encodeURIComponent(String(urls.length))}` +
-        (interactionScope && interactionScope.length > 0
-          ? `&interactionScope=${encodeURIComponent(interactionScope.join(","))}`
-          : "")
-      navigate(auditPageUrl)
+      applyAuditRunStart(start, {
+        projectId: selectedProject.id,
+        auditDepth: cleanAuditDepth,
+        auditTypes,
+        interactionScope,
+        showInfrastructureIssues,
+        manualUrlCount: urls.length,
+      })
     } catch (err) {
       console.error("Error running URL-list re-audit:", err)
       alert("Failed to start URL-list re-audit. Please try again.")
@@ -718,7 +804,11 @@ export default function AuditPage() {
     setWizardInitialDepth(undefined)
     setDiagnosisInteractionScope(payload.interactionScope)
 
-    const auditType = payload.auditType as AuditType
+    const auditTypes =
+      payload.auditTypes && payload.auditTypes.length > 0
+        ? payload.auditTypes
+        : [payload.auditType as AuditType]
+    const auditType = auditTypes[0]
     setReAuditType(auditType)
 
     const analyticsTool = resolveProjectAnalyticsToolFromSelection({
@@ -742,7 +832,7 @@ export default function AuditPage() {
     if (payload.depth === "manual_entry" && payload.urls && payload.urls.length > 0) {
       await doRunUrlListAudit(
         payload.urls,
-        auditType,
+        auditTypes,
         "single",
         payload.interactionScope,
         payload.showInfrastructureIssues,
@@ -755,7 +845,7 @@ export default function AuditPage() {
 
     await doRunAudit(
       cleanDepth,
-      auditType,
+      auditTypes,
       payload.interactionScope,
       payload.showInfrastructureIssues,
       resolveDiscoveryModeForApi(payload.discoveryMode)
@@ -770,6 +860,9 @@ export default function AuditPage() {
     setView("dashboard")
     setCurrentAuditId(null)
     setCurrentAuditSessionId(null)
+    setAuditGroupId(null)
+    setCurrentAuditSessions({})
+    setActivePlatform("adobe_launch")
     clearActiveAuditSession()
     navigate("/audit", { replace: true })
     void loadProjects()
@@ -798,6 +891,19 @@ export default function AuditPage() {
     setIsLiveResults(false)
     setView("loading")
   }, [])
+
+  const handleGroupCancelled = useCallback(() => {
+    clearActiveAuditSession()
+    setView("dashboard")
+    setSelectedProject(null)
+    setCurrentAuditId(null)
+    setCurrentAuditSessionId(null)
+    setAuditGroupId(null)
+    setCurrentAuditSessions({})
+    setActivePlatform("adobe_launch")
+    navigate("/audit", { replace: true })
+    void loadProjects()
+  }, [loadProjects, navigate])
 
   // Transition to results view when status polling detects completion
   const handleAuditCompleted = useCallback(async () => {
@@ -828,7 +934,16 @@ export default function AuditPage() {
     }
   }, [currentAuditId, currentAuditSessionId, handleCompletionNavigation])
   
-  useAuditStatusPolling(view, currentAuditSessionId, handleAuditCompleted)
+  useAuditStatusPolling(
+    view,
+    isMultiPlatformView ? null : currentAuditSessionId,
+    handleAuditCompleted
+  )
+  useAuditGroupStatusPolling(
+    view,
+    isMultiPlatformView ? currentAuditSessions : {},
+    handleAuditCompleted
+  )
   
   // WebSocket completion handling for loading view
   useEffect(() => {
@@ -868,6 +983,8 @@ export default function AuditPage() {
         setSelectedProject(null)
         setCurrentAuditId(null)
         setCurrentAuditSessionId(null)
+        setAuditGroupId(null)
+        setCurrentAuditSessions({})
         navigate("/audit", { replace: true })
         loadProjects()
       }
@@ -892,6 +1009,8 @@ export default function AuditPage() {
         setSelectedProject(null)
         setCurrentAuditId(null)
         setCurrentAuditSessionId(null)
+        setAuditGroupId(null)
+        setCurrentAuditSessions({})
         navigate("/audit", { replace: true })
         loadProjects()
       }
@@ -937,7 +1056,20 @@ export default function AuditPage() {
             onViewLiveResults={currentAuditSessionId ? handleViewLiveResults : undefined}
           />
         )}
-        {view === "results" && (
+        {view === "results" && isMultiPlatformView ? (
+          <MultiPlatformAuditResults
+            sessions={currentAuditSessions}
+            platforms={multiPlatformPlatforms}
+            activePlatform={activePlatform}
+            onActivePlatformChange={setActivePlatform}
+            projectId={resolvedProjectId}
+            isLive={isLiveResults}
+            onBack={isLiveResults ? handleBackToProgress : handleBackToDashboard}
+            onRunFinished={handleCompletionNavigation}
+            onGroupCancelled={handleGroupCancelled}
+          />
+        ) : null}
+        {view === "results" && !isMultiPlatformView ? (
           <AuditResults
             onBack={isLiveResults ? handleBackToProgress : handleBackToDashboard}
             auditId={currentAuditId || undefined}
@@ -946,7 +1078,7 @@ export default function AuditPage() {
             isLive={isLiveResults}
             onRunFinished={handleCompletionNavigation}
           />
-        )}
+        ) : null}
       </main>
 
       <AuditDepthDialog
@@ -1108,4 +1240,78 @@ function useAuditStatusPolling(
       if (timer) clearTimeout(timer)
     }
   }, [view, auditSessionId, onCompleted])
+}
+
+function useAuditGroupStatusPolling(
+  view: string,
+  sessions: AuditSessionMap,
+  onCompleted: () => void
+): void {
+  const sessionIds = useMemo(
+    () =>
+      Object.values(sessions)
+        .map((session) => session?.sessionId)
+        .filter((id): id is string => Boolean(id)),
+    [sessions]
+  )
+
+  useEffect(() => {
+    if (view !== "loading" || sessionIds.length === 0) return
+
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | null = null
+    let backoffMs = 800
+
+    const completedStatuses = [
+      "COMPLETED",
+      "PASS",
+      "WARN",
+      "FAIL",
+      "POOR",
+      "EXCELLENT",
+      "GOOD",
+      "FAIR",
+      "CRITICAL",
+    ]
+
+    const poll = async () => {
+      try {
+        const statuses = await Promise.all(
+          sessionIds.map(async (sessionId) => {
+            try {
+              const audit = await AuditApiService.getAuditBySessionId(sessionId)
+              return String(audit?.overall_status || audit?.status || "").toUpperCase()
+            } catch {
+              const status = await AuditApiService.getAuditStatus(sessionId)
+              return String(status?.status || "").toUpperCase()
+            }
+          })
+        )
+
+        if (!active) return
+
+        const allComplete =
+          statuses.length === sessionIds.length &&
+          statuses.every((status) => completedStatuses.includes(status))
+
+        if (allComplete) {
+          onCompleted()
+          return
+        }
+      } catch (error) {
+        console.error("Error polling multi-platform audit status:", error)
+        backoffMs = Math.min(backoffMs * 1.5, 15000)
+      }
+
+      timer = setTimeout(poll, backoffMs)
+      backoffMs = Math.min(backoffMs * 1.2, 2500)
+    }
+
+    timer = setTimeout(poll, 300)
+
+    return () => {
+      active = false
+      if (timer) clearTimeout(timer)
+    }
+  }, [view, sessionIds, onCompleted])
 }
