@@ -23,6 +23,10 @@ from services.adobe_heal_scenario_registry import (
     parse_form_tracking_scenario,
     scenario_to_issue_types,
 )
+from services.adobe_heal_contract import (
+    enrich_scoped_project_data_with_contracts,
+    resolve_contract_heal_actions,
+)
 from services.adobe_launch_integrity import normalize_launch_publish_environment
 from services.adobe_trigger_types import (
     normalize_goals_missing_event_trigger_types,
@@ -122,6 +126,7 @@ def scope_project_data_for_heal(
     goals = scoped.get("goals")
     if isinstance(goals, list):
         normalize_goals_missing_event_trigger_types(goals)
+    scoped = enrich_scoped_project_data_with_contracts(scoped, heal_context)
     return scoped
 
 
@@ -309,6 +314,7 @@ def build_adobe_deploy_plan(
 
     scoped_data = resolve_scoped_project_data_for_heal(project_data, heal_context)
     heal_rows = heal_rows_from_context(heal_context)
+    contract_actions = resolve_contract_heal_actions(heal_rows)
     metric_specs = list_metric_specs_from_goals(scoped_data.get("goals") or [])
 
     form_contexts: List[Dict[str, Any]] = []
@@ -399,6 +405,7 @@ def build_adobe_deploy_plan(
         "issue_types": issue_types,
         "form_contexts": form_contexts,
         "actions": actions,
+        "contract_actions": contract_actions,
         "scoped_project_data": scoped_data,
         "deployable_rule_count": count_deployable_rules(scoped_data.get("goals") or []),
         "heal_ready_rule_count": count_heal_ready_rules(scoped_data.get("goals") or []),

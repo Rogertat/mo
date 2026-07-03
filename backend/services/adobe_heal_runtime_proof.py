@@ -265,7 +265,12 @@ def build_runtime_proof_contracts(
     project_data: Dict[str, Any],
     heal_rows: List[Dict[str, Any]],
 ) -> List[Dict[str, Any]]:
-    """Build per-row runtime proof contracts from Define Goals + heal rows."""
+    """Build per-row runtime proof contracts from contracts or Define Goals."""
+    from services.adobe_heal_contract import (
+        contract_runtime_proof_row,
+        read_expected_contract,
+    )
+
     goals = project_data.get("goals") or []
     goal_list = goals if isinstance(goals, list) else []
     specs = list_metric_specs_from_goals(goal_list)
@@ -273,6 +278,10 @@ def build_runtime_proof_contracts(
 
     for row in heal_rows:
         if not isinstance(row, dict):
+            continue
+        expected = read_expected_contract(row)
+        if expected is not None:
+            contracts.append(contract_runtime_proof_row(row, expected))
             continue
         matched = find_matching_metric_for_row(specs, row)
         if not matched:

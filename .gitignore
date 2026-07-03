@@ -66,6 +66,8 @@ frontend/dist/*
 backend/venv1/*
 .kilo/*
 
+docs/tracking-discovery/datalayer/*
+
 # Credentials checklist (contains real secrets - never commit)
 docs/AEP-Implementation-Credentials-Checklist.csv
 docs/AEP-Implementation-Credentials-Checklist.md

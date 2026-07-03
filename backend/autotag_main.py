@@ -1250,14 +1250,23 @@ class AutotagService:
 
                             if _is_pageload_trigger(trigger_type):
                                 rule_type = 'page_load'
-                                beacon_type = beacon_type_for_canonical_trigger(canonical)
+                                beacon_type = (
+                                    str(event.get('beacon_type') or '').strip()
+                                    or beacon_type_for_canonical_trigger(canonical)
+                                )
                                 link_settings = {}
                             else:
                                 rule_type = 'non_page_load'
-                                beacon_type = beacon_type_for_canonical_trigger(canonical)
+                                beacon_type = (
+                                    str(event.get('beacon_type') or '').strip()
+                                    or beacon_type_for_canonical_trigger(canonical)
+                                )
+                                launch_link_type = str(
+                                    event.get('launch_link_type') or ''
+                                ).strip()
                                 link_settings = {
                                     "linkName": metric_name,
-                                    "linkType": "o"
+                                    "linkType": launch_link_type or "o",
                                 }
 
                             # Get associated dimensions and eVars for this metric/event

@@ -180,10 +180,16 @@ def derive_interaction_type(row: Dict[str, Any]) -> str:
 
 def heal_rows_from_context(heal_context: Dict[str, Any]) -> List[Dict[str, Any]]:
     """Build heal row objects from explicit rows, row_keys, or scenario_ids."""
+    from services.adobe_heal_contract import normalize_heal_row
+
     explicit_rows = heal_context.get("heal_rows") or heal_context.get("rows") or []
     rows: List[Dict[str, Any]] = []
     for item in explicit_rows:
         if not isinstance(item, dict):
+            continue
+        normalized = normalize_heal_row(item)
+        if normalized:
+            rows.append(normalized)
             continue
         scenario_id = str(item.get("scenario_id") or "").strip()
         if not scenario_id:

@@ -170,3 +170,42 @@ def contract_to_gtm_snippet(contract: TrackingContract) -> str:
 
     push_body = json.dumps(contract.expected_datalayer_push, indent=2)
     return f"dataLayer.push({push_body});"
+
+
+def _set_nested_xdm_field(target: Dict[str, Any], path_parts: List[str], value: Any) -> None:
+    current = target
+    for part in path_parts[:-1]:
+        if part not in current or not isinstance(current[part], dict):
+            current[part] = {}
+        current = current[part]
+    current[path_parts[-1]] = value
+
+
+def contract_push_to_aep_xdm(contract: TrackingContract) -> Dict[str, Any]:
+    """Convert blueprint push payload to AEP Web SDK XDM shape."""
+    push = dict(contract.expected_datalayer_push or {})
+    event_type = str(contract.datalayer_event_name or push.get("event") or "").strip()
+    root = str(contract.datalayer_root or "").strip()
+    xdm: Dict[str, Any] = {}
+    if event_type:
+        xdm["eventType"] = event_type
+    if root:
+        root_value = push.get(root)
+        if root_value is not None:
+            if "." in root:
+                _set_nested_xdm_field(xdm, root.split("."), root_value)
+            else:
+                xdm[root] = root_value
+    for key, value in push.items():
+        if key in ("event", root):
+            continue
+        if not root:
+            xdm[key] = value
+    return xdm
+
+
+def contract_to_aep_snippet(contract: TrackingContract) -> str:
+    import json
+
+    body = json.dumps({"xdm": contract_push_to_aep_xdm(contract)}, indent=2)
+    return f'alloy("sendEvent", {body});'
