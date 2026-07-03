@@ -51,7 +51,7 @@ function resolveAuditType(
 }
 
 function auditRunTimestamp(audit: DashboardAudit, project: AuditDashboardProject): string | null {
-  return (
+  const value =
     audit.created_date ||
     audit.created_at ||
     audit.updated_at ||
@@ -59,7 +59,7 @@ function auditRunTimestamp(audit: DashboardAudit, project: AuditDashboardProject
     audit.started_at ||
     project.created_date ||
     null
-  )
+  return typeof value === "string" ? value : null
 }
 
 function groupRowStatus(audits: DashboardAudit[]): string {
