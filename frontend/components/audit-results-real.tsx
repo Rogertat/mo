@@ -60,6 +60,7 @@ import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 import {
   enrichAuditRow,
   getMistrackedDetailDisplay,
+  readGapDetails,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
 import {
@@ -2202,6 +2203,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               if (!checked) {
                 delete perUrl[key]
               } else {
+                const elementMetadata =
+                  it.element_metadata && typeof it.element_metadata === "object"
+                    ? (it.element_metadata as Record<string, unknown>)
+                    : undefined
+                const gapDetails = readGapDetails({
+                  gap_details: it.gap_details as unknown[] | undefined,
+                  element_metadata: elementMetadata,
+                })
+                const observedContract =
+                  it.observed_contract && typeof it.observed_contract === "object"
+                    ? (it.observed_contract as Record<string, unknown>)
+                    : (elementMetadata?.observed_contract as Record<string, unknown> | undefined)
                 perUrl[key] = {
                   key,
                   category: categoryToToggle,
@@ -2212,7 +2225,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     it.ui_details,
                     it.details,
                     it.recommendation,
-                    it.status
+                    it.status,
+                    gapDetails,
+                    observedContract
                   ),
                   raw_details: String(it.details || ""),
                   status: it.status,
@@ -2499,6 +2514,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         status?: string
         evidence?: string[]
         recommendation?: string
+        interaction_filter_key?: string | null
+        interactionFilterKey?: string | null
+        element_metadata?: Record<string, unknown> | null
+        expected_contract?: Record<string, unknown> | null
+        prescriptive_mode?: boolean
+        gap_code?: string | null
       }>,
       options?: { deployAllGoals?: boolean; rowKeys?: string[] },
       validation?: AdobeHealValidationResult | null
@@ -2542,6 +2563,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               evidence: r.evidence,
               recommendation: r.recommendation,
               source_url: url,
+              interaction_filter_key:
+                r.interaction_filter_key ?? r.interactionFilterKey ?? undefined,
+              element_metadata: r.element_metadata ?? undefined,
+              expected_contract: r.expected_contract ?? undefined,
+              prescriptive_mode: r.prescriptive_mode,
+              gap_code: r.gap_code,
             },
             url,
             goalMetrics,
@@ -2581,6 +2608,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         status?: string
         evidence?: string[]
         recommendation?: string
+        interaction_filter_key?: string | null
+        interactionFilterKey?: string | null
+        element_metadata?: Record<string, unknown> | null
+        expected_contract?: Record<string, unknown> | null
+        prescriptive_mode?: boolean
+        gap_code?: string | null
       }>,
       options?: { deployAllGoals?: boolean; rowKeys?: string[] }
     ) => {
@@ -3547,7 +3580,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             it.ui_details,
             it.details,
             it.recommendation,
-            it.status
+            it.status,
+            readGapDetails({
+              gap_details: it.gap_details as unknown[] | undefined,
+              element_metadata:
+                it.element_metadata && typeof it.element_metadata === "object"
+                  ? (it.element_metadata as Record<string, unknown>)
+                  : undefined,
+            }),
+            it.observed_contract && typeof it.observed_contract === "object"
+              ? (it.observed_contract as Record<string, unknown>)
+              : undefined
           ),
         }))
       )
@@ -4793,15 +4836,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   source_url: ug.url,
                                   interaction_filter_key: row.interactionFilterKey ?? undefined,
                                   expected_contract: row.expected_contract ?? undefined,
+                                  observed_contract: row.observed_contract ?? undefined,
                                   prescriptive_mode: row.prescriptive_mode,
-                                  element_metadata: row.gap_code
-                                    ? {
-                                        gap_code: row.gap_code,
-                                        ...(row.expected_contract
-                                          ? { expected_contract: row.expected_contract }
-                                          : {}),
-                                      }
-                                    : undefined,
+                                  element_metadata: row.element_metadata ?? undefined,
+                                  gap_details: row.gap_details,
+                                  gap_code: row.gap_code,
                                 },
                                 ug.url,
                                 goalMetrics,
@@ -5138,7 +5177,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 status: row.status,
                                                 evidence: row.evidence,
                                                 recommendation: row.recommendation,
-                                                interaction_filter_key: row.interaction_filter_key,
+                                                interaction_filter_key: row.interactionFilterKey,
+                                                element_metadata: row.element_metadata,
+                                                expected_contract: row.expected_contract,
+                                                prescriptive_mode: row.prescriptive_mode,
+                                                gap_code: row.gap_code,
                                               }
                                               void openHealConfirm(
                                                 ug.url,

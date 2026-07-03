@@ -84,16 +84,22 @@ async def collect_hover_subtype_candidates(
         kind = str(row.get("interaction_kind") or "").strip().lower()
         if not kind or counts.get(kind, 0) >= MAX_PER_KIND:
             continue
+        selector = str(row.get("selector") or "").strip()
+        text = str(row.get("text") or "").strip()
+        if not selector and not text:
+            continue
         element = {
             "tag": row.get("tag"),
-            "text": row.get("text"),
-            "selector": row.get("selector"),
+            "text": text,
+            "selector": selector,
         }
         metadata = {
             "interaction_kind": kind,
-            "control_label": row.get("text") or kind,
+            "control_label": text or selector or "",
             "hover_signal": row.get("signal"),
         }
+        if selector:
+            metadata["selector"] = selector[:256]
         candidates.append(
             RawInteractionCandidate(
                 element=element,
