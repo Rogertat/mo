@@ -16,6 +16,39 @@ from services.tracking_contract_generator import generate_contract
 ProbeAction = Callable[[], Awaitable[None]]
 
 
+def _attach_element_metadata(
+    scenario: Dict[str, Any],
+    *,
+    element: Dict[str, Any],
+    control_label: str = "",
+    interaction_kind: Optional[str] = None,
+    link_kind: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Merge DOM selector and labels from the probed element into element_metadata."""
+    meta = dict(scenario.get("element_metadata") or {})
+    if interaction_kind and not meta.get("interaction_kind"):
+        meta["interaction_kind"] = interaction_kind
+    if link_kind and not meta.get("link_kind"):
+        meta["link_kind"] = link_kind
+    label = (
+        control_label
+        or str(element.get("control_label") or element.get("text") or "").strip()
+    )
+    if label:
+        meta["control_label"] = label
+    selector = str(element.get("selector") or "").strip()
+    if selector:
+        meta["selector"] = selector[:256]
+    aria = str(element.get("aria_label") or "").strip()
+    if aria:
+        meta["aria_label"] = aria
+    text = str(element.get("text") or "").strip()
+    if text and not meta.get("text"):
+        meta["text"] = text
+    scenario["element_metadata"] = {k: v for k, v in meta.items() if v not in (None, "")}
+    return scenario
+
+
 def _no_blueprint_scenario(
     *,
     scenario_id: str,
@@ -76,14 +109,20 @@ async def evaluate_probe_interaction(
             session=session,
         )
         if expected is None:
-            return _no_blueprint_scenario(
-                scenario_id=scenario_id,
-                scenario_title=scenario_title,
-                interaction_filter_key=interaction_filter_key,
+            return _attach_element_metadata(
+                _no_blueprint_scenario(
+                    scenario_id=scenario_id,
+                    scenario_title=scenario_title,
+                    interaction_filter_key=interaction_filter_key,
+                    control_label=control_label,
+                    interaction_kind=interaction_kind,
+                    link_kind=link_kind,
+                    evidence=evidence or [f"Control: {control_label or interaction_filter_key}"],
+                ),
+                element=element,
                 control_label=control_label,
                 interaction_kind=interaction_kind,
                 link_kind=link_kind,
-                evidence=evidence or [f"Control: {control_label or interaction_filter_key}"],
             )
 
         capture = await capture_tracking_during(page, action)
@@ -123,7 +162,13 @@ async def evaluate_probe_interaction(
                 f"{scenario_title} prescriptive probe: {label} - "
                 f"status={scenario['status']} gap={scenario.get('gap_code')}"
             )
-        return scenario
+        return _attach_element_metadata(
+            scenario,
+            element=element,
+            control_label=control_label,
+            interaction_kind=interaction_kind,
+            link_kind=link_kind,
+        )
 
     capture = await capture_tracking_during(page, action)
     tracking_count = capture.tracking_count
@@ -141,7 +186,13 @@ async def evaluate_probe_interaction(
         audit_logger.info(
             f"{scenario_title} probe: {label} - tracking calls={tracking_count}"
         )
-    return scenario
+    return _attach_element_metadata(
+        scenario,
+        element=element,
+        control_label=control_label,
+        interaction_kind=interaction_kind,
+        link_kind=link_kind,
+    )
 
 
 def enrich_gtm_cta_scenario_prescriptive(

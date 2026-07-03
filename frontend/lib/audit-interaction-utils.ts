@@ -49,7 +49,7 @@ export type AuditRowContext = {
   observed_contract?: Record<string, unknown> | null
   prescriptive_mode?: boolean
   gap_code?: string | null
-  gap_details?: string[] | null
+  gap_details?: unknown[] | null
 }
 
 export type EnrichedAuditRow = {
@@ -68,90 +68,247 @@ const VIDEO_SCENARIO_RE = /video/i
 const SEARCH_SCENARIO_RE = /search/i
 const INTERNAL_CAMPAIGN_RE = /internal.?campaign|internalcampaign/i
 
-const GA4_MISSING_PARAMS_CURRENT =
-  "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
-
 const GA4_MISSING_PARAMS_EXPECTED =
   "This GA4 collect call is missing custom event parameters (ep.*) such as page_location, page_title, or page_referrer."
 
-/** Plain-language Detail column copy for known GA4 page-load scenarios. */
-const AUDIT_DETAIL_UI_BY_SCENARIO: Record<string, string> = {
-  ga4_events_without_parameters: GA4_MISSING_PARAMS_CURRENT,
+/** Fallback copy used only when no structured gap evidence is available. */
+const AUDIT_DETAIL_FALLBACK_BY_SCENARIO: Record<string, string> = {
+  ga4_events_without_parameters:
+    "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*).",
   ga4_multiple_properties:
     "On this page load, more than one measurement ID is in use.",
   ga4_duplicate_events:
     "On this page load, more than one call is occurring for the same event.",
 }
 
-/** When ui_details echoes legacy engine text, prefer plain-language mapped copy. */
-function shouldPreferMappedDetailOverUi(scenarioId: string, ui: string): boolean {
-  const id = String(scenarioId || "").trim().toLowerCase()
-  if (!ui) return true
-  if (id === "ga4_events_without_parameters") {
-    return /custom event parameter|ep\.\*/i.test(ui)
+/** Shape of structured gap_details rows persisted by the audit engine. */
+type StructuredGapDetail =
+  | string
+  | {
+      kind?: string
+      key?: string
+      name?: string
+      measurement_id?: string
+      event_name?: string
+      parameters?: string[]
+      missing_parameters?: string[]
+      count?: number
+      [k: string]: unknown
+    }
+
+function collectMissingParameterNames(item: StructuredGapDetail): string[] {
+  if (typeof item === "string") {
+    const s = item.trim()
+    return s ? [s] : []
   }
-  if (id === "ga4_multiple_properties") {
-    return /measurement ID/i.test(ui)
+  if (!item || typeof item !== "object") return []
+  const names: string[] = []
+  const missing = item.missing_parameters
+  if (Array.isArray(missing)) {
+    for (const p of missing) names.push(String(p))
   }
-  if (id === "ga4_duplicate_events") {
-    return /more than once|duplicate/i.test(ui)
+  const params = item.parameters
+  if (Array.isArray(params)) {
+    for (const p of params) names.push(String(p))
   }
-  return false
+  if (typeof item.key === "string") names.push(item.key)
+  if (typeof item.name === "string" && item.kind !== "missing_parameters") {
+    names.push(item.name)
+  }
+  if (typeof item.event_name === "string" && names.length === 0) {
+    names.push(`${item.event_name} (no ep.* parameters)`)
+  }
+  return names
 }
 
-/** Read prescriptive gap_details from top-level row or element_metadata. */
+function collectMissingParamsFromObserved(
+  observed: Record<string, unknown> | null | undefined
+): string[] {
+  if (!observed || typeof observed !== "object") return []
+  const names: string[] = []
+  const direct = observed.missing_parameters ?? observed.missingParameters
+  if (Array.isArray(direct)) {
+    for (const p of direct) names.push(String(p))
+  }
+  const events = observed.events
+  if (Array.isArray(events)) {
+    for (const ev of events) {
+      if (!ev || typeof ev !== "object") continue
+      const rec = ev as Record<string, unknown>
+      const eventName = String(rec.event_name || rec.eventName || "").trim()
+      const params = rec.missing_parameters ?? rec.missingParameters ?? rec.parameters
+      if (Array.isArray(params) && params.length) {
+        for (const p of params) {
+          const label = eventName ? `${eventName}: ${String(p)}` : String(p)
+          names.push(label)
+        }
+      } else if (eventName) {
+        names.push(`${eventName} (no ep.* parameters)`)
+      }
+    }
+  }
+  return names
+}
+
+function asStructuredGapDetails(gapDetails: unknown): StructuredGapDetail[] {
+  if (!Array.isArray(gapDetails)) return []
+  return gapDetails as StructuredGapDetail[]
+}
+
+/** Render live evidence for the GA4 events-without-parameters scenario. */
+function renderGa4MissingParametersDetail(
+  ui: string,
+  details: string,
+  gapDetails: StructuredGapDetail[],
+  observedContract?: Record<string, unknown> | null
+): string {
+  const missing = new Set<string>()
+  for (const item of gapDetails) {
+    for (const name of collectMissingParameterNames(item)) {
+      missing.add(name)
+    }
+  }
+  for (const name of collectMissingParamsFromObserved(observedContract)) {
+    missing.add(name)
+  }
+
+  if (missing.size > 0) {
+    const list = Array.from(missing).slice(0, 12)
+    return `Missing GA4 custom parameters: ${list.join(", ")}`
+  }
+
+  return ""
+}
+
+/** Render live evidence for the GA4 multiple-properties scenario. */
+function renderGa4MultiplePropertiesDetail(
+  ui: string,
+  details: string,
+  gapDetails: StructuredGapDetail[]
+): string {
+  const ids = new Set<string>()
+  for (const item of gapDetails) {
+    if (typeof item === "string") {
+      ids.add(item)
+      continue
+    }
+    if (item && typeof item === "object") {
+      if (typeof item.measurement_id === "string") ids.add(item.measurement_id)
+      if (typeof item.name === "string") ids.add(item.name)
+    }
+  }
+
+  if (ids.size > 0) {
+    return `Multiple GA4 measurement IDs detected: ${Array.from(ids).join(", ")}`
+  }
+
+  return ""
+}
+
+/** Render live evidence for the GA4 duplicate-events scenario. */
+function renderGa4DuplicateEventsDetail(
+  ui: string,
+  details: string,
+  gapDetails: StructuredGapDetail[]
+): string {
+  const events: string[] = []
+  for (const item of gapDetails) {
+    if (typeof item === "string") {
+      events.push(item)
+      continue
+    }
+    if (item && typeof item === "object") {
+      const name =
+        (typeof item.event_name === "string" && item.event_name) ||
+        (typeof item.name === "string" && item.name) ||
+        ""
+      if (name) {
+        const count = typeof item.count === "number" ? item.count : null
+        events.push(count && count > 1 ? `${name} (×${count})` : name)
+      }
+    }
+  }
+
+  if (events.length > 0) {
+    return `Duplicate GA4 events detected: ${events.slice(0, 8).join(", ")}`
+  }
+
+  return ""
+}
+
+/** Resolve the live-evidence Detail text for a scenario id. */
+function renderLiveDetailForScenario(
+  scenarioId: string,
+  ui: string,
+  details: string,
+  gapDetails: unknown,
+  observedContract?: Record<string, unknown> | null
+): string {
+  const structured = asStructuredGapDetails(gapDetails)
+  const id = scenarioId.trim().toLowerCase()
+  if (id === "ga4_events_without_parameters") {
+    return renderGa4MissingParametersDetail(ui, details, structured, observedContract)
+  }
+  if (id === "ga4_multiple_properties") {
+    return renderGa4MultiplePropertiesDetail(ui, details, structured)
+  }
+  if (id === "ga4_duplicate_events") {
+    return renderGa4DuplicateEventsDetail(ui, details, structured)
+  }
+  return ""
+}
+
+/** Read prescriptive gap_details from top-level row or element_metadata (preserves structure). */
 export function readGapDetails(
   row: AuditRowContext | Record<string, unknown>
-): string[] {
+): unknown[] {
   const record = row as Record<string, unknown>
   const top = record.gap_details
   if (Array.isArray(top) && top.length) {
-    return top.map((item) => String(item)).filter(Boolean)
+    return top.filter((item) => item !== null && item !== undefined && item !== "")
   }
   const meta = record.element_metadata
   if (meta && typeof meta === "object" && !Array.isArray(meta)) {
     const nested = (meta as Record<string, unknown>).gap_details
     if (Array.isArray(nested) && nested.length) {
-      return nested.map((item) => String(item)).filter(Boolean)
+      return nested.filter((item) => item !== null && item !== undefined && item !== "")
     }
   }
   return []
 }
 
-/** Detail text shown in the audit results table (prefers ui_details, then scenario copy). */
+/** Detail text shown in the audit results table (prefers live evidence, then ui_details). */
 export function getAuditDetailDisplay(
   scenarioId?: string,
   uiDetails?: string,
   details?: string,
-  gapDetails?: string[]
+  gapDetails?: unknown[],
+  observedContract?: Record<string, unknown> | null
 ): string {
-  const gapJoined = (gapDetails || []).map((g) => String(g).trim()).filter(Boolean).join("\n")
+  const id = String(scenarioId || "").trim().toLowerCase()
+  const ui = String(uiDetails || "").trim()
+  const det = String(details || "").trim()
+
+  const live = renderLiveDetailForScenario(id, ui, det, gapDetails, observedContract)
+  if (live) return live
+
+  const gapJoined = (gapDetails || [])
+    .map((g) => {
+      if (typeof g === "string") return g.trim()
+      if (g && typeof g === "object") return JSON.stringify(g)
+      return String(g).trim()
+    })
+    .filter(Boolean)
+    .join("\n")
   if (gapJoined) return gapJoined
 
-  const id = String(scenarioId || "").trim().toLowerCase()
-  const mapped = AUDIT_DETAIL_UI_BY_SCENARIO[id]
-  const ui = String(uiDetails || "").trim()
-
-  if (mapped && shouldPreferMappedDetailOverUi(id, ui)) {
-    return mapped
-  }
   if (ui) return ui
-  if (mapped) return mapped
 
-  const det = String(details || "").trim()
-  if (!det) return "—"
+  const fallback = AUDIT_DETAIL_FALLBACK_BY_SCENARIO[id]
+  if (fallback) return fallback
 
-  if (id === "ga4_events_without_parameters" && /custom event parameters|ep\.\*/i.test(det)) {
-    return AUDIT_DETAIL_UI_BY_SCENARIO.ga4_events_without_parameters
-  }
-  if (id === "ga4_multiple_properties" && /measurement ID/i.test(det)) {
-    return AUDIT_DETAIL_UI_BY_SCENARIO.ga4_multiple_properties
-  }
-  if (id === "ga4_duplicate_events" && /more than once|duplicate/i.test(det)) {
-    return AUDIT_DETAIL_UI_BY_SCENARIO.ga4_duplicate_events
-  }
-
-  return det
+  if (det) return det
+  return "—"
 }
 
 /** Expected-state copy for Mistracked (WARN) Current vs Expected detail comparisons. */
@@ -185,9 +342,16 @@ export function getMistrackedDetailDisplay(
   details?: string,
   recommendation?: string,
   status?: string,
-  gapDetails?: string[]
+  gapDetails?: unknown[],
+  observedContract?: Record<string, unknown> | null
 ): string {
-  const current = getAuditDetailDisplay(scenarioId, uiDetails, details, gapDetails)
+  const current = getAuditDetailDisplay(
+    scenarioId,
+    uiDetails,
+    details,
+    gapDetails,
+    observedContract
+  )
   if (String(status || "").toUpperCase() !== "WARN") {
     return current
   }
@@ -445,6 +609,17 @@ function isInfrastructureScenarioId(scenarioId?: string): boolean {
   )
 }
 
+/** True when the stored label is the audit engine's fallback string (e.g. "hover_animation #1"). */
+function isInteractionFallbackLabel(value: string): boolean {
+  const v = String(value || "").trim()
+  if (!v) return true
+  if (/^[a-z][a-z0-9_]*\s*#\d+$/i.test(v)) return true
+  if (/^(click|hover|scroll|form|search|video|cta|button|link)_?[a-z_]*$/i.test(v)) {
+    return !/\s/.test(v)
+  }
+  return false
+}
+
 /** Metadata from structured element_metadata (all interaction types). */
 export function buildStructuredElementMetadata(row: AuditRowContext): string {
   const meta =
@@ -456,38 +631,92 @@ export function buildStructuredElementMetadata(row: AuditRowContext): string {
   const parts: string[] = []
   const placementId = String(meta.placement_id || "").trim()
   const section = String(meta.section_heading || "").trim()
-  const label = String(meta.control_label || meta.text || "").trim()
+  const rawLabel = String(meta.control_label || meta.text || "").trim()
+  const selector = String(meta.selector || "").trim()
   const interactionKind = String(meta.interaction_kind || "").trim()
 
   if (placementId) parts.push(`Placement: ${placementId}`)
   if (section) parts.push(`Section: "${section}"`)
-  if (label) parts.push(`Element: "${label}"`)
-  if (interactionKind && !label) parts.push(`Kind: ${interactionKind.replace(/_/g, " ")}`)
+
+  if (rawLabel && !isInteractionFallbackLabel(rawLabel)) {
+    parts.push(`Element: "${rawLabel}"`)
+  } else if (selector) {
+    parts.push(`Selector: ${selector}`)
+  } else if (rawLabel) {
+    parts.push(`Element: ${rawLabel} (fallback label)`)
+  }
+
+  if (interactionKind && !rawLabel && !selector) {
+    parts.push(`Kind: ${interactionKind.replace(/_/g, " ")}`)
+  }
 
   return parts.join(" | ")
+}
+
+/** True when an evidence entry looks like a structured object (not a legacy string). */
+function isStructuredEvidence(item: unknown): boolean {
+  return item !== null && typeof item === "object" && !Array.isArray(item)
+}
+
+/** Count evidence items, excluding source_url markers (structured or legacy string). */
+function countBeaconEvidence(evidence: unknown[]): number {
+  let count = 0
+  for (const item of evidence) {
+    if (typeof item === "string") {
+      if (item.startsWith("__METADATA_SOURCE_URL__")) continue
+      count++
+      continue
+    }
+    if (isStructuredEvidence(item)) {
+      const kind = (item as Record<string, unknown>).kind
+      if (kind === "source_url") continue
+      count++
+    }
+  }
+  return count
+}
+
+/** Strip legacy `[host/path]` prefix baked into backend details strings. */
+function stripBracketedPageLabel(details: string): string {
+  return String(details || "")
+    .replace(/^\[[^\]]+\]\s*/, "")
+    .trim()
 }
 
 /** Metadata for page-load / infrastructure scenarios (no DOM element context). */
 export function buildInfrastructureMetadata(row: AuditRowContext, pageUrl?: string): string {
   const parts: string[] = []
-  const details = String(row.details || row.ui_details || "").trim()
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? row.element_metadata
+      : null
+
+  const details = stripBracketedPageLabel(
+    String(row.details || row.ui_details || "").trim()
+  )
   if (details) parts.push(details.slice(0, 160))
 
   const evidence = row.evidence || []
-  const beaconCount = evidence.filter(
-    (item) => typeof item === "string" && !item.startsWith("__METADATA_SOURCE_URL__")
-  ).length
+  const beaconCount = countBeaconEvidence(evidence)
   if (beaconCount > 0) {
     parts.push(`Evidence items: ${beaconCount}`)
   }
 
-  const page = String(pageUrl || row.source_url || "").trim()
-  if (page) {
-    try {
-      const u = new URL(page)
-      parts.push(`Page: ${u.pathname || "/"}${u.search ? u.search : ""}`)
-    } catch {
-      parts.push(`Page: ${page.slice(0, 80)}`)
+  const metaHost = String(meta?.page_host || "").trim()
+  const metaPath = String(meta?.page_path || "").trim()
+  if (metaHost) {
+    parts.push(`Host: ${metaHost}`)
+    parts.push(`Page: ${metaPath || "/"}`)
+  } else {
+    const page = String(pageUrl || row.source_url || "").trim()
+    if (page) {
+      try {
+        const u = new URL(page)
+        if (u.host) parts.push(`Host: ${u.host}`)
+        parts.push(`Page: ${u.pathname || "/"}${u.search ? u.search : ""}`)
+      } catch {
+        parts.push(`Page: ${page.slice(0, 80)}`)
+      }
     }
   }
 
@@ -928,6 +1157,16 @@ export function shouldShowTechnicalFix(rawStatus: string | undefined): boolean {
   return u === "FAIL" || u === "WARN" || u === "ORPHAN"
 }
 
+/** Single source of truth for resolving the Interaction Type label for a row. */
+export function resolveInteractionTypeForRow(row: AuditRowContext): string {
+  const storedKey = String(row.interaction_filter_key || "").trim()
+  const resolvedKey =
+    storedKey ||
+    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) ||
+    ""
+  return resolvedKey ? getFilterKeyLabelSync(resolvedKey) : "Unclassified"
+}
+
 export function enrichAuditRow(
   row: AuditRowContext,
   pageUrl: string | undefined,
@@ -935,17 +1174,7 @@ export function enrichAuditRow(
   auditType: string,
   issueTypeLabel: string
 ): EnrichedAuditRow {
-  const derivedInteractionType = deriveInteractionType(
-    row.scenario_id,
-    row.category,
-    row.scenario_title
-  )
-  const storedKey = String(row.interaction_filter_key || "").trim()
-  const resolvedKey =
-    storedKey ||
-    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) ||
-    ""
-  const interactionType = resolvedKey ? getFilterKeyLabelSync(resolvedKey) : "Unclassified"
+  const interactionType = resolveInteractionTypeForRow(row)
   let interaction = parseInteractionLabel(
     row.details,
     row.evidence,
