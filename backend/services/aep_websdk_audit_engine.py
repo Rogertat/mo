@@ -2067,20 +2067,28 @@ class AepWebSdkAuditEngine:
                     return "PASS"
                 return "FAIL" if required else "INFO"
 
-            # Click tracking is expected (we simulate clicks elsewhere too)
+            # Click tracking aggregate — skip when per-button CTA probes ran (avoids duplicate summary row).
             click_total = int(ee_counts.get("cta_click", 0) or 0) + int(ee_counts.get("button_click", 0) or 0) + int(ee_counts.get("link_click", 0) or 0)
-            scenarios.append({
-                "scenario_id": "aep_click_tracking_classified",
-                "scenario_title": "AEP Click Tracking (web.webInteraction.linkClicks)",
-                "status": "PASS" if click_total > 0 else "FAIL",
-                "evidence": [
-                    f"CTA clicks: {int(ee_counts.get('cta_click', 0) or 0)}",
-                    f"Button clicks: {int(ee_counts.get('button_click', 0) or 0)}",
-                    f"Link clicks: {int(ee_counts.get('link_click', 0) or 0)}",
-                ],
-                "details": "Click interactions were classified from /ee XDM payloads" if click_total > 0 else "No click interactions were classified from /ee payloads",
-                "recommendation": "Click tracking detected in /ee payloads" if click_total > 0 else "Ensure click interactions fire sendEvent with eventType=web.webInteraction.linkClicks and webInteraction context",
-            })
+            per_button_cta = bool(
+                cta_results
+                and any(
+                    str(s.get("scenario_id") or "").lower().startswith("aep_cta_")
+                    for s in (cta_results.get("cta_scenarios") or [])
+                )
+            )
+            if not per_button_cta:
+                scenarios.append({
+                    "scenario_id": "aep_click_tracking_classified",
+                    "scenario_title": "AEP Click Tracking (web.webInteraction.linkClicks)",
+                    "status": "PASS" if click_total > 0 else "FAIL",
+                    "evidence": [
+                        f"CTA clicks: {int(ee_counts.get('cta_click', 0) or 0)}",
+                        f"Button clicks: {int(ee_counts.get('button_click', 0) or 0)}",
+                        f"Link clicks: {int(ee_counts.get('link_click', 0) or 0)}",
+                    ],
+                    "details": "Click interactions were classified from /ee XDM payloads" if click_total > 0 else "No click interactions were classified from /ee payloads",
+                    "recommendation": "Click tracking detected in /ee payloads" if click_total > 0 else "Ensure click interactions fire sendEvent with eventType=web.webInteraction.linkClicks and webInteraction context",
+                })
 
             # Internal search: not every site has search -> INFO if absent
             scenarios.append({

@@ -121,3 +121,55 @@ def test_ee_interact_active_passes_for_demdex_interact_url():
     interact_row = next(r for r in rows if r["scenario_id"] == "aep_ee_interact_active")
     assert interact_row["status"] == "PASS"
     assert "1 /ee interact" in interact_row["details"]
+
+
+def test_click_tracking_aggregate_omitted_when_per_button_cta_ran():
+    """Per-button aep_cta_* rows replace the aggregate aep_click_tracking_classified summary."""
+    engine = AepWebSdkAuditEngine(None)
+    detection = {
+        "websdk_detected_via_ee": True,
+        "ee_interact_calls": 1,
+        "has_interact_ee": True,
+        "alloy_object_present": True,
+        "launch_scripts": [],
+        "config_id": "test",
+        "has_valid_page_view": True,
+        "page_view_evidence": [],
+        "ee_event_records": [],
+        "ee_event_issues": [],
+        "ee_classification_counts": {},
+        "xdm_payloads": [],
+    }
+    cta_results = {
+        "cta_scenarios": [
+            {
+                "scenario_id": "aep_cta_1",
+                "scenario_title": "AEP Button Click - Shop Women's",
+                "status": "PASS",
+                "interaction_filter_key": "text_link",
+            }
+        ]
+    }
+    rows = engine._generate_aep_scenario_results(detection, cta_results, None, None)
+    ids = {r["scenario_id"] for r in rows}
+    assert "aep_click_tracking_classified" not in ids
+
+
+def test_click_tracking_aggregate_kept_when_no_per_button_cta():
+    engine = AepWebSdkAuditEngine(None)
+    detection = {
+        "websdk_detected_via_ee": True,
+        "ee_interact_calls": 0,
+        "has_interact_ee": False,
+        "alloy_object_present": True,
+        "launch_scripts": [],
+        "config_id": "test",
+        "has_valid_page_view": True,
+        "page_view_evidence": [],
+        "ee_event_records": [],
+        "ee_event_issues": [],
+        "ee_classification_counts": {},
+        "xdm_payloads": [],
+    }
+    rows = engine._generate_aep_scenario_results(detection, None, None, None)
+    assert any(r["scenario_id"] == "aep_click_tracking_classified" for r in rows)

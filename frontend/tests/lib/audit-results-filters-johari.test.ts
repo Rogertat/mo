@@ -1,0 +1,63 @@
+import { computeJohariCountsFromUrlGroups } from "@/lib/audit-results-filters"
+
+describe("computeJohariCountsFromUrlGroups", () => {
+  const urlGroups = [
+    {
+      url: "https://luma.enablementadobe.com/",
+      allCategories: [
+        {
+          category: "Tag Presence",
+          iterations: [
+            {
+              scenario_id: "aep_page_view",
+              scenario_title: "AEP Page View",
+              status: "PASS",
+              interaction_filter_key: "page_load",
+            },
+            {
+              scenario_id: "aep_cta_1",
+              scenario_title: "AEP Button Click - Shop",
+              status: "PASS",
+              interaction_filter_key: "button_click",
+            },
+            {
+              scenario_id: "aep_cta_2",
+              scenario_title: "AEP Button Click - Learn",
+              status: "FAIL",
+              interaction_filter_key: "button_click",
+            },
+          ],
+        },
+      ],
+    },
+  ]
+
+  it("counts all scenarios when interaction scope is unrestricted", () => {
+    const counts = computeJohariCountsFromUrlGroups(urlGroups, {
+      goalMetrics: [],
+      auditType: "aep_websdk",
+    })
+    expect(counts).toEqual({
+      total: 3,
+      open: 2,
+      blind: 0,
+      hiddenUnknown: 1,
+      orphan: 0,
+    })
+  })
+
+  it("counts only in-scope rows when click interactions are selected", () => {
+    const counts = computeJohariCountsFromUrlGroups(urlGroups, {
+      goalMetrics: [],
+      auditType: "aep_websdk",
+      interactionScope: ["button_click", "cta"],
+    })
+    expect(counts).toEqual({
+      total: 2,
+      open: 1,
+      blind: 0,
+      hiddenUnknown: 1,
+      orphan: 0,
+    })
+  })
+})

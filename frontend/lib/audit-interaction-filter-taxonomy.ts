@@ -123,5 +123,10 @@ export function resolveInteractionFilterKeySync(
     }
   }
 
+  const defaultClick = String(filters.defaultClickFilterKey || "").trim()
+  if (defaultClick && /^(aep_cta_|gtm_cta_)/.test(sid)) {
+    return defaultClick
+  }
+
   return null
 }

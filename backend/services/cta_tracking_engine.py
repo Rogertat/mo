@@ -69,6 +69,274 @@ async def _filter_cta_button_entries(entries, filter_fn, page=None):
             filtered.append(_pack_cta_button_entry(button, inventory_item))
     return filtered
 
+
+async def _cta_element_fingerprint(locator) -> str:
+    try:
+        fp = await locator.evaluate(
+            """
+            (el) => {
+              const tag = (el.tagName || '').toLowerCase();
+              const href = String(el.href || el.getAttribute('href') || '');
+              const id = el.id || '';
+              const cls = String(el.className || '').slice(0, 80);
+              const text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
+              return [tag, id, href, cls, text].join('|');
+            }
+            """
+        )
+        return str(fp or "").strip()
+    except Exception:
+        return str(id(locator))
+
+
+async def _infer_cta_filter_key_from_locator(locator) -> str:
+    try:
+        meta = await locator.evaluate(
+            """
+            (el) => {
+              const tag = (el.tagName || '').toLowerCase();
+              const href = String(el.href || el.getAttribute('href') || '').toLowerCase();
+              const cls = String(el.className || '').toLowerCase();
+              const role = String(el.getAttribute('role') || '').toLowerCase();
+              let inHeaderNav = false;
+              let cur = el;
+              for (let i = 0; i < 8 && cur; i++) {
+                const t = (cur.tagName || '').toLowerCase();
+                if (t === 'header' || t === 'nav' || t === 'footer') {
+                  inHeaderNav = true;
+                  break;
+                }
+                cur = cur.parentElement;
+              }
+              return { tag, href, cls, role, inHeaderNav };
+            }
+            """
+        )
+    except Exception:
+        return "button_click"
+
+    tag = str((meta or {}).get("tag") or "")
+    href = str((meta or {}).get("href") or "")
+    cls = str((meta or {}).get("cls") or "")
+    role = str((meta or {}).get("role") or "")
+    in_header_nav = bool((meta or {}).get("inHeaderNav"))
+
+    if tag in {"button", "input"} or role == "button":
+        return "button_click"
+    if in_header_nav and (href in {"", "/", "#"} or "logo" in cls or "home" in cls):
+        return "logo_home"
+    if "btn" in cls or "button" in cls or "cta" in cls:
+        return "cta"
+    if tag == "a" and href:
+        return "text_link"
+    return "button_click"
+
+
+def _synthetic_inventory_item(filter_key: str) -> Dict[str, Any]:
+    return {
+        "interaction_filter_key": filter_key,
+        "element_metadata": {},
+        "discovery_source": "dom_locator",
+    }
+
+
+async def _sort_cta_entries_main_content_first(entries: List[Any]) -> List[Any]:
+    primary: List[Any] = []
+    secondary: List[Any] = []
+    for entry in entries:
+        button, _ = _unpack_cta_button_entry(entry)
+        try:
+            is_main = await _is_main_content_cta_entry(button)
+        except Exception:
+            is_main = False
+        (primary if is_main else secondary).append(entry)
+    return primary + secondary
+
+
+async def _is_main_content_cta_entry(el) -> bool:
+    try:
+        return bool(
+            await el.evaluate(
+                """
+                (node) => {
+                  let cur = node;
+                  let depth = 0;
+                  while (cur && depth < 8) {
+                    const tag = (cur.tagName || '').toLowerCase();
+                    if (tag === 'header' || tag === 'nav' || tag === 'footer') return false;
+                    if (tag === 'main' || tag === 'article') return true;
+                    const role = String(cur.getAttribute && cur.getAttribute('role') || '').toLowerCase();
+                    if (role === 'main') return true;
+                    cur = cur.parentElement;
+                    depth += 1;
+                  }
+                  return false;
+                }
+                """
+            )
+        )
+    except Exception:
+        return False
+
+
+async def _scan_dom_cta_button_entries(
+    page,
+    *,
+    include_nav_ctas: bool = False,
+    audit_logger=None,
+    url: Optional[str] = None,
+) -> Tuple[List[Any], Dict[str, int]]:
+    """Full DOM scan for clickable CTAs (buttons + links)."""
+    matched_by_subtype: Dict[str, int] = {}
+    buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
+    button_entries = [_pack_cta_button_entry(button) for button in buttons]
+    if audit_logger:
+        from services.interaction_crawl_logging import log_probe_crawl
+
+        log_probe_crawl(
+            audit_logger,
+            url=url or getattr(page, "url", None),
+            stage="cta_tracking",
+            subtype_key="cta",
+            method="dom_locator",
+            matched_count=len(buttons),
+            extra={"selector": CTA_LOCATOR_SELECTOR},
+        )
+    button_entries = await _filter_cta_button_entries(
+        button_entries, filter_clickable_elements
+    )
+    if not include_nav_ctas:
+        button_entries = await _filter_cta_button_entries(
+            button_entries, filter_menu_elements, page
+        )
+    button_entries = await _filter_cta_button_entries(
+        button_entries, filter_hashtag_style_links
+    )
+    matched_by_subtype["cta"] = len(button_entries)
+    return button_entries, matched_by_subtype
+
+
+async def collect_merged_cta_button_entries(
+    page,
+    *,
+    interaction_inventory=None,
+    include_nav_ctas: bool = False,
+    audit_logger=None,
+    url: Optional[str] = None,
+    cta_filter_keys: Optional[List[str]] = None,
+    max_entries: int = 40,
+) -> Tuple[List[Any], Dict[str, int]]:
+    """
+    Merge discovery inventory with a full DOM scan so every visible CTA on the page
+    can be probed (inventory alone often misses hero/content buttons).
+    """
+    from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
+
+    dom_entries, matched_by_subtype = await _scan_dom_cta_button_entries(
+        page,
+        include_nav_ctas=include_nav_ctas,
+        audit_logger=audit_logger,
+        url=url,
+    )
+
+    inventory_pairs: List[tuple] = []
+    if interaction_inventory:
+        inventory_pairs = await collect_cta_locators_from_inventory(
+            page,
+            interaction_inventory,
+            filter_keys=cta_filter_keys,
+        )
+        if audit_logger and inventory_pairs:
+            from services.interaction_crawl_logging import (
+                inventory_samples,
+                log_inventory_subtype_probe_crawls,
+                log_probe_crawl,
+            )
+
+            groups: Dict[str, int] = {}
+            for item in interaction_inventory:
+                if not isinstance(item, dict):
+                    continue
+                key = str(item.get("interaction_filter_key") or "").strip()
+                if key:
+                    groups[key] = groups.get(key, 0) + 1
+            matched_by_subtype.update(groups)
+            log_inventory_subtype_probe_crawls(
+                audit_logger,
+                url=url or getattr(page, "url", None),
+                stage="cta_tracking",
+                inventory=interaction_inventory,
+                method="interaction_inventory",
+                subtype_keys=sorted(groups.keys()),
+            )
+            log_probe_crawl(
+                audit_logger,
+                url=url or getattr(page, "url", None),
+                stage="cta_tracking",
+                subtype_key="cta",
+                method="interaction_inventory",
+                matched_count=len(inventory_pairs),
+                samples=inventory_samples([pair[1] for pair in inventory_pairs]),
+            )
+
+    merged: List[Any] = []
+    seen: set[str] = set()
+
+    for entry in dom_entries:
+        button, inv_item = _unpack_cta_button_entry(entry)
+        fp = await _cta_element_fingerprint(button)
+        if not fp or fp in seen:
+            continue
+        seen.add(fp)
+        if inv_item is None:
+            inv_item = _synthetic_inventory_item(await _infer_cta_filter_key_from_locator(button))
+        merged.append(_pack_cta_button_entry(button, inv_item))
+
+    for locator, inv_item in inventory_pairs:
+        fp = await _cta_element_fingerprint(locator)
+        if not fp or fp in seen:
+            continue
+        seen.add(fp)
+        merged.append(_pack_cta_button_entry(locator, inv_item))
+
+    merged = await _sort_cta_entries_main_content_first(merged)
+
+    if cta_filter_keys:
+        allowed = {str(k).strip().lower() for k in cta_filter_keys if str(k).strip()}
+        if allowed:
+            scoped: List[Any] = []
+            for entry in merged:
+                button, inv_item = _unpack_cta_button_entry(entry)
+                key = ""
+                if isinstance(inv_item, dict):
+                    key = str(inv_item.get("interaction_filter_key") or "").strip().lower()
+                if not key:
+                    key = (await _infer_cta_filter_key_from_locator(button)).strip().lower()
+                    if isinstance(inv_item, dict):
+                        inv_item["interaction_filter_key"] = key
+                if key in allowed:
+                    scoped.append(_pack_cta_button_entry(button, inv_item))
+            merged = scoped
+
+    if len(merged) > max_entries:
+        if audit_logger:
+            audit_logger.info(
+                "CTA merge: limiting probes from %s to %s (main-content CTAs prioritized)",
+                len(merged),
+                max_entries,
+            )
+        merged = merged[:max_entries]
+
+    if audit_logger:
+        audit_logger.info(
+            "CTA merge: dom=%s inventory_visible=%s merged_unique=%s",
+            len(dom_entries),
+            len(inventory_pairs),
+            len(merged),
+        )
+
+    return merged, matched_by_subtype
+
 @dataclass
 class AggregatedResults:
     """Final aggregated results"""
@@ -629,123 +897,17 @@ async def _resolve_cta_buttons_for_page(
     url: Optional[str] = None,
     cta_filter_keys: Optional[List[str]] = None,
 ):
-    """Prefer discovery inventory CTA locators; fall back to full DOM scan.
-
-    Returns (buttons, matched_by_subtype) for crawl logging.
-    """
-    from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
-
-    matched_by_subtype: Dict[str, int] = {}
-
-    if interaction_inventory:
-        inventory_pairs = await collect_cta_locators_from_inventory(
-            page,
-            interaction_inventory,
-            filter_keys=cta_filter_keys,
-        )
-        if inventory_pairs:
-            if audit_logger:
-                from services.interaction_crawl_logging import (
-                    inventory_samples,
-                    log_inventory_subtype_probe_crawls,
-                    log_probe_crawl,
-                )
-
-                groups = {}
-                for item in interaction_inventory:
-                    if not isinstance(item, dict):
-                        continue
-                    key = str(item.get("interaction_filter_key") or "").strip()
-                    if key:
-                        groups[key] = groups.get(key, 0) + 1
-                matched_by_subtype = groups
-                log_inventory_subtype_probe_crawls(
-                    audit_logger,
-                    url=url or getattr(page, "url", None),
-                    stage="cta_tracking",
-                    inventory=interaction_inventory,
-                    method="interaction_inventory",
-                    subtype_keys=sorted(groups.keys()),
-                )
-                items = [pair[1] for pair in inventory_pairs]
-                log_probe_crawl(
-                    audit_logger,
-                    url=url or getattr(page, "url", None),
-                    stage="cta_tracking",
-                    subtype_key="cta",
-                    method="interaction_inventory",
-                    matched_count=len(inventory_pairs),
-                    samples=inventory_samples(items),
-                )
-            button_entries = [
-                _pack_cta_button_entry(pair[0], pair[1]) for pair in inventory_pairs
-            ]
-            button_entries = await _filter_cta_button_entries(
-                button_entries, filter_clickable_elements
-            )
-            if not include_nav_ctas:
-                button_entries = await _filter_cta_button_entries(
-                    button_entries, filter_menu_elements, page
-                )
-            button_entries = await _filter_cta_button_entries(
-                button_entries, filter_hashtag_style_links
-            )
-            return button_entries, matched_by_subtype
-
-    button_selector = (
-        "button, input[type='button'], input[type='submit'], [role='button']"
-    )
-    link_selector = "a.button, a.btn, a[href]"
-    buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
-    button_entries = [_pack_cta_button_entry(button) for button in buttons]
-    if audit_logger:
-        from services.interaction_crawl_logging import log_probe_crawl
-
-        button_count = await page.locator(button_selector).count()
-        link_count = await page.locator(link_selector).count()
-        page_url = url or getattr(page, "url", None)
-        if button_count:
-            matched_by_subtype["button_click"] = button_count
-            log_probe_crawl(
-                audit_logger,
-                url=page_url,
-                stage="cta_tracking",
-                subtype_key="button_click",
-                method="dom_locator",
-                matched_count=button_count,
-                extra={"selector": button_selector},
-            )
-        if link_count:
-            matched_by_subtype["text_link"] = link_count
-            log_probe_crawl(
-                audit_logger,
-                url=page_url,
-                stage="cta_tracking",
-                subtype_key="text_link",
-                method="dom_locator",
-                matched_count=link_count,
-                extra={"selector": link_selector},
-            )
-        log_probe_crawl(
-            audit_logger,
-            url=page_url,
-            stage="cta_tracking",
-            subtype_key="cta",
-            method="dom_locator",
-            matched_count=len(buttons),
-            extra={"selector": CTA_LOCATOR_SELECTOR},
-        )
-    button_entries = await _filter_cta_button_entries(
-        button_entries, filter_clickable_elements
-    )
-    if not include_nav_ctas:
-        button_entries = await _filter_cta_button_entries(
-            button_entries, filter_menu_elements, page
-        )
-    button_entries = await _filter_cta_button_entries(
-        button_entries, filter_hashtag_style_links
+    """Prefer merged DOM + inventory CTA locators for full page coverage."""
+    button_entries, matched_by_subtype = await collect_merged_cta_button_entries(
+        page,
+        interaction_inventory=interaction_inventory,
+        include_nav_ctas=include_nav_ctas,
+        audit_logger=audit_logger,
+        url=url,
+        cta_filter_keys=cta_filter_keys,
     )
     return button_entries, matched_by_subtype
+
 
 # ============================================================================
 # WORKER FUNCTION - Core Iteration Logic
@@ -1832,6 +1994,8 @@ async def run_cta_tracking_analysis_with_page(
     PAGE_LOAD_WAIT_SECS = 5.0
     BUTTON_CLICK_WINDOW_SECS = 3.0
     DUPLICATE_WINDOW_SECS = 1.0
+    CTA_CLICK_TIMEOUT_MS = 8000
+    MAX_CTA_PROBES = 40
 
     def _is_aep_url(u: str) -> bool:
         return any(p in u for p in AEP_PATHS)
@@ -1893,47 +2057,44 @@ async def run_cta_tracking_analysis_with_page(
             try:
                 if target == "_blank":
                     async with context_obj.expect_page(timeout=10000) as new_page_event:
-                        await btn.click(timeout=3000)
+                        await btn.click(timeout=CTA_CLICK_TIMEOUT_MS)
                 else:
                     async with context_obj.expect_page(timeout=10000) as new_page_event:
-                        await btn.click(timeout=3000, modifiers=["Control"])
+                        await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, modifiers=["Control"])
                 popup_page = await new_page_event.value
                 return True, errors, popup_page
             except Exception as e:
                 errors.append(f"same_page_new_tab_failed: {e}")
-                return False, errors, None
 
-        try:
-            await btn.click(timeout=3000)
-            return True, errors, None
-        except Exception as e:
-            errors.append(f"click_failed: {e}")
-            return False, errors, None
+        for force in (False, True):
+            try:
+                await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, force=force)
+                return True, errors, None
+            except Exception as e:
+                errors.append(f"click_failed{'_force' if force else ''}: {e}")
+        return False, errors, None
 
-    async def _is_main_content_cta(el) -> bool:
+    async def _restore_page_after_cta_click(landing_url: str) -> None:
+        """Return to the audited URL after a CTA navigates away so remaining CTAs can be probed."""
         try:
-            return bool(
-                await el.evaluate(
-                    """
-                    (node) => {
-                      let cur = node;
-                      let depth = 0;
-                      while (cur && depth < 8) {
-                        const tag = (cur.tagName || '').toLowerCase();
-                        if (tag === 'header' || tag === 'nav' || tag === 'footer') return false;
-                        if (tag === 'main' || tag === 'article') return true;
-                        const role = String(cur.getAttribute && cur.getAttribute('role') || '').toLowerCase();
-                        if (role === 'main') return true;
-                        cur = cur.parentElement;
-                        depth += 1;
-                      }
-                      return false;
-                    }
-                    """
-                )
-            )
+            current = page.url or ""
         except Exception:
-            return False
+            return
+        if _normalize_origin_path(current) == _normalize_origin_path(landing_url):
+            return
+        try:
+            if audit_logger:
+                audit_logger.info(
+                    "AEP CTA: restoring page after navigation (%s -> %s)",
+                    current[:120],
+                    landing_url[:120],
+                )
+            await page.goto(landing_url, wait_until="domcontentloaded", timeout=60000)
+            await handle_cookie_consent(page)
+            await asyncio.sleep(1.5)
+        except Exception as exc:
+            if audit_logger:
+                audit_logger.info(f"AEP CTA: page restore warning: {exc}")
 
     async def on_request(req):
         if req.method != "POST" or not _is_aep_url(req.url):
@@ -1998,79 +2159,43 @@ async def run_cta_tracking_analysis_with_page(
         if audit_logger:
             audit_logger.info(f"Page load wait: {PAGE_LOAD_WAIT_SECS}s, button window: {BUTTON_CLICK_WINDOW_SECS}s")
 
-        from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
-
-        inventory_pairs = await collect_cta_locators_from_inventory(
+        packed_button_entries, matched_by_subtype = await collect_merged_cta_button_entries(
             page,
-            interaction_inventory,
-            filter_keys=cta_filter_keys,
+            interaction_inventory=interaction_inventory,
+            include_nav_ctas=include_nav_ctas,
+            audit_logger=audit_logger,
+            url=url,
+            cta_filter_keys=cta_filter_keys,
+            max_entries=MAX_CTA_PROBES,
         )
-        matched_by_subtype: Dict[str, int] = {}
-        if inventory_pairs:
-            if audit_logger:
-                from services.interaction_crawl_logging import (
-                    inventory_samples,
-                    log_inventory_subtype_probe_crawls,
-                    log_probe_crawl,
-                )
-
-                for item in interaction_inventory or []:
-                    if not isinstance(item, dict):
-                        continue
-                    key = str(item.get("interaction_filter_key") or "").strip()
-                    if key:
-                        matched_by_subtype[key] = matched_by_subtype.get(key, 0) + 1
-                log_inventory_subtype_probe_crawls(
-                    audit_logger,
-                    url=url,
-                    stage="cta_tracking",
-                    inventory=interaction_inventory or [],
-                    method="interaction_inventory",
-                    subtype_keys=sorted(matched_by_subtype.keys()),
-                )
-                log_probe_crawl(
-                    audit_logger,
-                    url=url,
-                    stage="cta_tracking",
-                    subtype_key="cta",
-                    method="interaction_inventory",
-                    matched_count=len(inventory_pairs),
-                    samples=inventory_samples([pair[1] for pair in inventory_pairs]),
-                )
-                audit_logger.info(
-                    "AEP CTA using interaction inventory (%s visible candidates)",
-                    len(inventory_pairs),
-                )
-            buttons = [pair[0] for pair in inventory_pairs]
-        else:
-            buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
-            if audit_logger:
-                from services.interaction_crawl_logging import log_probe_crawl
-
-                log_probe_crawl(
-                    audit_logger,
-                    url=url,
-                    stage="cta_tracking",
-                    subtype_key="cta",
-                    method="dom_locator",
-                    matched_count=len(buttons),
-                    extra={"selector": CTA_LOCATOR_SELECTOR},
-                )
-            buttons = await filter_clickable_elements(buttons)
-            if not include_nav_ctas:
-                buttons = await filter_menu_elements(buttons, page)
-            buttons = await filter_hashtag_style_links(buttons)
-            primary_buttons = []
-            secondary_buttons = []
-            for candidate in buttons:
-                if await _is_main_content_cta(candidate):
-                    primary_buttons.append(candidate)
-                else:
-                    secondary_buttons.append(candidate)
-            buttons = primary_buttons + secondary_buttons
         successful = 0
         with_payload = 0
         scenarios = []
+
+        if not packed_button_entries:
+            if audit_logger:
+                audit_logger.warning("AEP CTA: no clickable button/link candidates found")
+            return {
+                "cta_scenarios": [
+                    {
+                        "scenario_id": "aep_cta_no_candidates",
+                        "scenario_title": "AEP Button Click",
+                        "status": "FAIL",
+                        "details": "No clickable CTA candidates found on page",
+                        "recommendation": "Ensure buttons/links are visible and in the DOM for click tracking validation.",
+                        "interaction_filter_key": "button_click",
+                        "source_url": requested_url,
+                        "evidence": [f"requested_url={requested_url}"],
+                    }
+                ],
+                "total_interactions": 0,
+                "successful_interactions": 0,
+                "failed_interactions": 0,
+                "tracking_calls_with_link_params": 0,
+                "requested_url": requested_url,
+                "landed_url": landed_url,
+                "requested_url_matched_landed_url": requested_url_matched_landed_url,
+            }
 
         async def _get_clean_cta_label(el) -> str:
             """
@@ -2117,18 +2242,49 @@ async def run_cta_tracking_analysis_with_page(
             except Exception:
                 return "<cta>"
 
-        for i, btn in enumerate(buttons):
+        for i, packed_entry in enumerate(packed_button_entries):
+            btn, inv_item = _unpack_cta_button_entry(packed_entry)
+            filter_key = "button_click"
+            element_metadata: Dict[str, Any] = {}
+            if isinstance(inv_item, dict):
+                filter_key = (
+                    str(inv_item.get("interaction_filter_key") or "button_click").strip()
+                    or "button_click"
+                )
+                raw_meta = inv_item.get("element_metadata")
+                if isinstance(raw_meta, dict):
+                    element_metadata = dict(raw_meta)
             try:
                 t0 = time.time()
                 captured.clear()
-                await btn.scroll_into_view_if_needed()
-                await asyncio.sleep(0.3)
+                await btn.scroll_into_view_if_needed(timeout=CTA_CLICK_TIMEOUT_MS)
+                await asyncio.sleep(0.4)
+                btn_label = await _get_clean_cta_label(btn)
                 clicked, click_errors, popup_page = await _click_cta_same_page(btn, page_context)
                 if audit_logger:
                     for err in click_errors:
                         audit_logger.info(f"AEP CTA button {i+1} click warning: {err}")
                 if not clicked:
-                    raise RuntimeError("; ".join(click_errors) or "click_failed")
+                    scenarios.append(
+                        {
+                            "scenario_id": f"aep_cta_{i+1}",
+                            "scenario_title": f"AEP Button Click - {btn_label}",
+                            "status": "FAIL",
+                            "evidence": [
+                                f"requested_url={requested_url}",
+                                f"landed_url={landed_url or 'N/A'}",
+                            ],
+                            "details": (
+                                "Could not simulate CTA click: "
+                                + ("; ".join(click_errors) if click_errors else "click_failed")
+                            ),
+                            "recommendation": "Ensure the CTA is visible, enabled, and clickable in the audit browser.",
+                            "interaction_filter_key": filter_key,
+                            "element_metadata": element_metadata,
+                            "source_url": requested_url,
+                        }
+                    )
+                    continue
                 await asyncio.sleep(BUTTON_CLICK_WINDOW_SECS)
                 if popup_page:
                     try:
@@ -2136,6 +2292,7 @@ async def run_cta_tracking_analysis_with_page(
                     except Exception as e:
                         if audit_logger:
                             audit_logger.info(f"AEP CTA button {i+1} popup close warning: {e}")
+                await _restore_page_after_cta_click(landed_url or requested_url)
                 t1 = time.time()
                 hits = [c for c in captured if t0 <= c["ts"] <= t1]
                 has_call = len(hits) > 0
@@ -2156,7 +2313,7 @@ async def run_cta_tracking_analysis_with_page(
                 if has_wi:
                     with_payload += 1
                 btn_info = await get_comprehensive_button_info(btn)
-                btn_label = await _get_clean_cta_label(btn)
+                # btn_label resolved before click attempt
                 # Evidence call: prefer expected eventType, else first call (matches aepaudit.py strategy)
                 ev = {}
                 if hits:
@@ -2232,6 +2389,9 @@ async def run_cta_tracking_analysis_with_page(
                     "evidence": evidence[:6],
                     "details": details,
                     "recommendation": recommendation,
+                    "interaction_filter_key": filter_key,
+                    "element_metadata": element_metadata,
+                    "source_url": requested_url,
                     "debug": {
                         "aep_calls_in_window": len(hits),
                         "matched_event_type": matched_event_type,
@@ -2253,16 +2413,33 @@ async def run_cta_tracking_analysis_with_page(
                 logger.debug(f"AEP CTA click {i+1} failed: {e}")
                 if audit_logger:
                     audit_logger.info(f"AEP CTA click {i+1} error: {e}")
+                label = "<cta>"
+                try:
+                    label = await _get_clean_cta_label(btn)
+                except Exception:
+                    pass
+                scenarios.append(
+                    {
+                        "scenario_id": f"aep_cta_{i+1}",
+                        "scenario_title": f"AEP Button Click - {label}",
+                        "status": "FAIL",
+                        "evidence": [f"requested_url={requested_url}"],
+                        "details": f"CTA probe error: {e}",
+                        "recommendation": "Check AEP sendEvent for button clicks.",
+                        "interaction_filter_key": filter_key,
+                        "source_url": requested_url,
+                    }
+                )
         try:
             request_target.off("request", on_request)
         except Exception:
             pass
-        failed = len(buttons) - successful
+        failed = len(packed_button_entries) - successful
         if audit_logger:
             audit_logger.info(f"AEP CTA: {successful} calls, {with_payload} with web.webInteraction, {failed} failed")
             from services.interaction_crawl_logging import log_cta_click_completion_crawls
 
-            completion_map = matched_by_subtype or {"cta": len(buttons)}
+            completion_map = matched_by_subtype or {"cta": len(packed_button_entries)}
             log_cta_click_completion_crawls(
                 audit_logger,
                 url=url,
@@ -2271,7 +2448,7 @@ async def run_cta_tracking_analysis_with_page(
             )
         return {
             "cta_scenarios": scenarios,
-            "total_interactions": len(buttons),
+            "total_interactions": len(packed_button_entries),
             "successful_interactions": successful,
             "failed_interactions": failed,
             "tracking_calls_with_link_params": with_payload,
@@ -2284,7 +2461,7 @@ async def run_cta_tracking_analysis_with_page(
             audit_logger.error(f"AEP CTA tracking failed: {e}")
         logger.error(f"AEP CTA tracking failed: {e}")
         return {
-            "cta_scenarios": [{"scenario_id": "aep_cta_error", "scenario_title": "AEP Button Click", "status": "FAIL", "details": str(e), "recommendation": "Check AEP sendEvent for button clicks"}],
+            "cta_scenarios": [{"scenario_id": "aep_cta_error", "scenario_title": "AEP Button Click", "status": "FAIL", "details": str(e), "recommendation": "Check AEP sendEvent for button clicks", "interaction_filter_key": "button_click"}],
             "total_interactions": 0, "successful_interactions": 0, "tracking_calls_with_link_params": 0,
         }
 

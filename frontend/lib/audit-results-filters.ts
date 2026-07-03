@@ -525,3 +525,54 @@ export function summarizeHealStates(
 
   return { none, active, rolledBack, healed }
 }
+
+export type JohariCountBucket = {
+  total: number
+  open: number
+  blind: number
+  hiddenUnknown: number
+  orphan: number
+}
+
+/** Johari quadrant counts using the same scope/infrastructure visibility as the results table. */
+export function computeJohariCountsFromUrlGroups(
+  urlGroups: ReadonlyArray<{ url?: string; allCategories?: unknown[] }>,
+  options: {
+    goalMetrics: GoalMetricSpec[]
+    auditType: string
+    showInfrastructureIssues?: boolean
+    interactionScope?: readonly string[]
+  }
+): JohariCountBucket {
+  const {
+    goalMetrics,
+    auditType,
+    showInfrastructureIssues = true,
+    interactionScope,
+  } = options
+
+  const counts: JohariCountBucket = {
+    total: 0,
+    open: 0,
+    blind: 0,
+    hiddenUnknown: 0,
+    orphan: 0,
+  }
+
+  urlGroups.forEach((ug) => {
+    const rows = applyAuditRowVisibility(
+      buildUrlGroupTableRows(ug, "all", goalMetrics, auditType),
+      { showInfrastructureIssues, interactionScope }
+    )
+    rows.forEach((row) => {
+      const status = String(row.status || "").toUpperCase()
+      if (status === "PASS") counts.open += 1
+      else if (status === "WARN") counts.blind += 1
+      else if (status === "FAIL") counts.hiddenUnknown += 1
+      else if (status === "ORPHAN") counts.orphan += 1
+    })
+  })
+
+  counts.total = counts.open + counts.blind + counts.hiddenUnknown + counts.orphan
+  return counts
+}

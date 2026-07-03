@@ -112,6 +112,26 @@ def test_unclassified_rows_are_dropped_when_scoped():
     assert ids == {"button_click_tracking"}
 
 
+def test_aep_cta_prefix_rows_kept_when_button_click_scoped():
+    runner = InteractionScopeRunner(interaction_scope=["button_click", "cta"])
+    scenarios = [
+        {
+            "scenario_id": "aep_cta_1",
+            "status": "FAIL",
+            "details": "No /interact or /ee request in click window",
+            "interaction_filter_key": "button_click",
+        },
+        {
+            "scenario_id": "scroll_depth_tracking",
+            "status": "FAIL",
+            "interaction_filter_key": "scroll",
+        },
+    ]
+    filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
+    ids = {s["scenario_id"] for s in filtered}
+    assert ids == {"aep_cta_1"}
+
+
 def test_location_scope_drops_unkeyed_click_and_scroll_placeholders():
     runner = InteractionScopeRunner(interaction_scope=["location"])
     scenarios = [
