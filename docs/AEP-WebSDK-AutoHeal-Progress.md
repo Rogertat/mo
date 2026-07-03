@@ -27,6 +27,47 @@ Legend: ✅ done · 🔄 in progress · ⬜ todo · ⛔ blocked.
 
 ## Dated log
 
+### 2026-07-02 (later) — vasopotweb.netlify.app live diagnosis: 6 more detection fixes ✅
+
+User ran two scoped AEP diagnoses on their own demo shop (Launch dev lib + alloy, datastream
+`80fbf240…`) and got wildly different results (33 vs 8). Ground truth was established with a
+read-only probe (per-control Edge payload capture), each defect root-caused and fixed:
+
+1. **Detection click-sampler navigated the audited page** (`_try_click_interactions` plain-clicked
+   nav links → landed on shop.html → false page_load failure, blank /ee capture, discovery ran on
+   the wrong page). Now skips navigating elements (`_element_navigates_document`) + restores the
+   URL if a JS handler still navigates.
+2. **Prescriptive false PASS on non-click events**: `has_web_interaction_link_click` counted ANY
+   `web.webInteraction` payload — a scroll-depth beacon satisfied the click contract (W wishlist
+   button). Now: eventType match, or the `linkClicks` metric present; a declared different
+   `web.webinteraction.*` subtype never matches.
+3. **No-blueprint = fabricated FAIL**: prescriptive probes for subtypes without contract rows
+   (image_click etc.) never performed the interaction and scored FAIL "0 tracking calls". AEP now
+   falls back to the legacy capture verdict (gap_code kept when tracking is absent); other
+   platforms unchanged.
+4. **Prescriptive CTA enrich re-keyed every row to "cta"** (dropping the inventory's card_click…)
+   and forced FAIL on missing contracts. Now respects the classified subtype, tries the generic
+   cta contract as fallback, and keeps the legacy verdict when no contract exists.
+5. **link_collector missed RELATIVE hrefs** (`shop.html`) — text_link/logo_home/nav/footer
+   candidates never existed on relative-href sites; `index.html` now also matches the logo rule.
+   (Shared collector — additive for Launch/GTM too.) Scoped CTA collection additionally picks up
+   unclassified generic buttons/links by tag (the classifier deliberately leaves them keyless).
+6. **Ctrl+click dead-end**: JS-handled links (preventDefault + location.href) never open a tab —
+   8/9 clicks burned 10 s each and produced NO row. Fallback: plain click + Launch-style restore;
+   page-view/decisioning events are now excluded from CTA hit evidence (positive-ID parity with
+   the probes) so the restore's page view can't read as CTA tracking.
+
+Frontend: INFO rows are now VISIBLE in the default results view (label "Not Present") — a scoped
+audit no longer looks like the selection was ignored; the label extractor no longer leaks the
+tracking count as the CTA label (`CTA: "2"`), and probe rows use their `Control:` evidence line.
+
+**Verified end-to-end on the live site**: final scoped prescriptive run reports exactly the ground
+truth — W=FAIL wrong_event (only a scroll event fires), ADD TO CART=FAIL missing_field (linkClicks
+w/o name/value), logo=FAIL missing_field (empty link name), HOME + category cards=WARN
+duplicate_tracking (the site genuinely fires linkClicks twice per click), image clicks=PASS,
+phone/whatsapp/back-to-top=Not Present. Tests: `tests/test_aep_vasopot_fixes.py` (21) + 2 frontend
+tests; suite **68 failed / 1758 passed / 9 skipped** (identical failure set).
+
 ### 2026-07-02 — AEP interaction-detection fix campaign (hands-free session) ✅
 
 User-reported: per-interaction detection "didn't work properly" across the 27 interaction types on

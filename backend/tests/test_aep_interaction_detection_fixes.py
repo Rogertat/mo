@@ -402,3 +402,71 @@ def test_scroll_websdk_rejects_noise():
     assert _is_websdk_scroll_url("https://googleads.g.doubleclick.net/pagead/interaction/?ai=x") is False
     assert _is_websdk_scroll_url("https://cdn.example.com/ee17e6c0/chunk.js") is False
     assert _is_websdk_scroll_url("") is False
+
+
+# ---------------------------------------------------------------------------
+# 6. (2026-07-02 evening) Beacon-capture NameError + page-drift restore
+# ---------------------------------------------------------------------------
+
+
+class TestBeaconCaptureNotShadowed:
+    """A function-local `from services.aep_xdm_utils import is_aep_tracking_url` inside
+    `_detect_aep_websdk` shadowed the module-level import, so the handle_request/handle_response
+    closures raised NameError on EVERY network request fired before that line ran (92-1,147 crashes
+    per audited page; see docs/AEP-Detection-Issues-2026-07-02.md Issue 1)."""
+
+    def test_is_aep_tracking_url_is_not_a_local_of_detect(self):
+        from services.aep_websdk_audit_engine import AepWebSdkAuditEngine
+
+        code = AepWebSdkAuditEngine._detect_aep_websdk.__code__
+        bound_names = set(code.co_varnames) | set(code.co_cellvars)
+        assert "is_aep_tracking_url" not in bound_names, (
+            "is_aep_tracking_url is bound locally inside _detect_aep_websdk (a local import?) — "
+            "this shadows the module-level import and crashes the request/response handlers with "
+            "NameError for every request fired before the binding executes."
+        )
+
+    def test_module_level_import_present(self):
+        import services.aep_websdk_audit_engine as engine_mod
+
+        assert callable(getattr(engine_mod, "is_aep_tracking_url", None))
+
+
+class TestAuditPageUrlsEquivalent:
+    """The presence-phase nudges (best-effort clicks + internal search typing 'test'+Enter) can
+    navigate the tab (vasopot -> shop.html?search=test, ibm.com -> /search?q=test). The engine now
+    restores the landed page when the URL drifted; `_audit_page_urls_equivalent` decides 'drifted'.
+    (docs/AEP-Detection-Issues-2026-07-02.md Issue 2)"""
+
+    def test_same_url_is_equivalent(self):
+        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+
+        assert _audit_page_urls_equivalent("https://a.com/x", "https://a.com/x")
+
+    def test_trailing_slash_is_equivalent(self):
+        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+
+        assert _audit_page_urls_equivalent("https://a.com/x/", "https://a.com/x")
+
+    def test_fragment_is_equivalent(self):
+        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+
+        assert _audit_page_urls_equivalent("https://a.com/x#section", "https://a.com/x")
+
+    def test_search_query_drift_is_not_equivalent(self):
+        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+
+        # the exact vasopot failure: '/' nudged to shop.html?search=test
+        assert not _audit_page_urls_equivalent(
+            "https://vasopotweb.netlify.app/shop.html?search=test",
+            "https://vasopotweb.netlify.app/",
+        )
+
+    def test_path_drift_is_not_equivalent(self):
+        from services.aep_websdk_audit_engine import _audit_page_urls_equivalent
+
+        # the exact ibm failure: '/' nudged to /search?lang=en&cc=in&q=test
+        assert not _audit_page_urls_equivalent(
+            "https://www.ibm.com/search?lang=en&cc=in&q=test",
+            "https://www.ibm.com/",
+        )

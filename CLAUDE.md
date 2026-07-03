@@ -76,6 +76,7 @@ Project context for Claude Code. Auto-loaded each session.
   - Report suites **empty** → **AEP Web SDK branch = CLOUD ONLY** (auth → tenant id → datatypes → field group → schema → dataset). It **does NOT touch Tags and does NOT create a datastream.**
   - Report suites **filled** → **Analytics/Launch branch = full Tags deploy** (extensions, data elements, rules, build, publish).
 - **Credentials** are entered in the deploy UI and stored in DB JSON column `auto_tag_schema_details` (NOT `.env`). Read via `resolve_adobe_credentials_from_storage`. Sandbox default `xerago3` in `backend/env_defaults.py`.
+- **All main-org credentials are ALREADY ON FILE — never ask the user/team for them again.** Values (client id/secret, scope, org id, company id, report suites) are recorded in `docs/AEP-Implementation-Credentials-Checklist.md` (top table). Only open credential asks: a **demo-org** (`65B229AE…@AdobeOrg`) API credential for the sandboxprovision test property, and the Platform API entitlement.
 - **Rollback/heal service:** `backend/services/adobe_rollback_service.py` (rolls back rules/data elements). Heal logic: `backend/services/adobe_heal_*.py`.
 
 ### Key symbols (all in `backend/autotag_main.py` unless noted)

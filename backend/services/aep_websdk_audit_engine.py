@@ -43,6 +43,22 @@ def _beacon_urls_for_capture(interact_urls: "List[Any]") -> "List[str]":
 ORG_ID_RE = re.compile(r"([A-Za-z0-9._-]+@AdobeOrg)")
 
 
+def _audit_page_urls_equivalent(current: str, original: str) -> bool:
+    """True when the browser is still on the page the audit was asked to run on.
+
+    Fragments are cosmetic and a trailing slash is not a navigation; anything else — a path change
+    or an added query such as ``?search=test`` from the internal-search nudge — means an
+    interaction nudge navigated the tab away and the page must be restored before the
+    interaction pipeline runs.
+    """
+
+    def _norm(u: str) -> str:
+        u = (u or "").split("#", 1)[0].strip()
+        return u[:-1] if u.endswith("/") else u
+
+    return _norm(current) == _norm(original)
+
+
 def _safe_json_loads(text: Optional[str]) -> Optional[Dict[str, Any]]:
     if not isinstance(text, str) or not text.strip():
         return None
@@ -267,22 +283,63 @@ def _extract_ee_event_records(payload: Dict[str, Any]) -> Tuple[List[Dict[str, A
     return records, issues
 
 
+async def _element_navigates_document(el) -> bool:
+    """True when clicking this element would navigate the page (real-href anchor / submit button)."""
+    try:
+        meta = await el.evaluate(
+            """(node) => {
+              const tag = (node.tagName || '').toLowerCase();
+              const href = String(node.getAttribute('href') || '').trim().toLowerCase();
+              const type = String(node.getAttribute('type') || '').trim().toLowerCase();
+              const inForm = !!node.closest('form');
+              return { tag, href, type, inForm };
+            }"""
+        ) or {}
+    except Exception:
+        return True  # can't tell -> treat as navigating (conservative)
+    tag = str(meta.get("tag") or "")
+    href = str(meta.get("href") or "")
+    if tag == "a":
+        if not href or href.startswith("#") or href.startswith("javascript:"):
+            return False
+        return True  # absolute OR relative real href navigates the document
+    if tag in ("button", "input"):
+        el_type = str(meta.get("type") or "")
+        # A button inside a form with no type defaults to submit -> navigates on many sites.
+        if el_type == "submit" or (tag == "button" and not el_type and meta.get("inForm")):
+            return True
+    return False
+
+
 async def _try_click_interactions(page: Page) -> None:
     """
     Best-effort click simulation to trigger webInteraction.linkClicks.
     Keep this conservative to avoid navigation storms.
+
+    NAVIGATION GUARD (2026-07-02): only elements that keep the page put are clicked — real-href
+    anchors and submit buttons are skipped. Previously this plain-clicked up to 10 CTAs including
+    nav LINKS, which navigated the audited page away (seen live: vasopotweb clicked 'SHOP' ->
+    landed on shop.html), making page_load report a false URL mismatch, blanking the /ee capture
+    for the requested page, and pointing discovery at the WRONG page. A URL-change check after
+    each click restores the requested page and stops the loop as a second line of defence.
     """
     try:
+        start_url = ""
+        try:
+            start_url = page.url or ""
+        except Exception:
+            start_url = ""
         candidates = await page.locator(CTA_LOCATOR_SELECTOR).all()
         candidates = await _filter_out_hashtag_style_links(candidates)
         count = len(candidates)
         if count <= 0:
             return
 
-        max_clicks = min(count, 10)
-        for i in range(max_clicks):
+        clicks_done = 0
+        for el in candidates:
+            if clicks_done >= 10:
+                break
             try:
-                el = candidates[i]
                 txt = ""
                 try:
                     txt = (await el.inner_text()).strip().lower()
@@ -290,11 +347,23 @@ async def _try_click_interactions(page: Page) -> None:
                     txt = ""
                 if any(x in txt for x in ["logout", "sign out", "delete", "remove", "unsubscribe"]):
                     continue
+                if await _element_navigates_document(el):
+                    continue
 
                 await el.scroll_into_view_if_needed(timeout=2000)
                 await asyncio.sleep(0.2)
                 await el.click(timeout=2000)
+                clicks_done += 1
                 await asyncio.sleep(1)
+
+                # Second line of defence: if a click still navigated (JS handler), go back to the
+                # audited page and stop sampling — detection must observe the REQUESTED page.
+                try:
+                    if start_url and (page.url or "") != start_url:
+                        await page.goto(start_url, wait_until="domcontentloaded", timeout=30000)
+                        break
+                except Exception:
+                    break
             except Exception:
                 continue
     except Exception:
@@ -1274,6 +1343,8 @@ class AepWebSdkAuditEngine:
             if tail > 0:
                 await asyncio.sleep(tail)
 
+            landed_url = self.page.url  # the page the audit must keep auditing (post-redirect)
+
             # Handle cookie consent
             try:
                 for selector in ['button:has-text("Accept")', '[id*="accept"]', '.cookie-accept']:
@@ -1308,6 +1379,22 @@ class AepWebSdkAuditEngine:
                     internal_search_attempted = False
             except Exception:
                 internal_search_attempted = False
+
+            # The nudges above (best-effort clicks + typing into site search) can NAVIGATE the tab —
+            # e.g. a GET search form lands on /search?q=test — and every stage after this point
+            # (discovery, CTA, forms, scroll, probes) would then audit the wrong page. Restore the
+            # landed page if we drifted. Duplicate detection is unaffected: its window is 1 second
+            # and this reload happens much later than the original page view.
+            try:
+                await asyncio.sleep(2.0)  # let the last nudge's beacons flush before restoring
+                if not _audit_page_urls_equivalent(self.page.url, landed_url):
+                    self.audit_logger.info(
+                        f"AEP Web SDK: interaction nudges navigated to {self.page.url}; restoring {landed_url}"
+                    )
+                    await self.page.goto(landed_url, wait_until="domcontentloaded", timeout=30000)
+                    await asyncio.sleep(2.0)
+            except Exception:
+                pass
 
             # Wait for network to settle to ensure all POST requests are captured
             try:
@@ -1443,9 +1530,11 @@ class AepWebSdkAuditEngine:
             # through the page-view check. Only runs when the readable path found nothing, and is fully
             # defensive so it can never break detection.
             if not page_view_evidence:
+                # NOTE: do NOT re-import is_aep_tracking_url here. A function-local import shadows
+                # the module-level name for the WHOLE enclosing function, which made the
+                # handle_request/handle_response closures raise NameError on every network request
+                # fired before this line ran — killing beacon capture during page load (2026-07-02).
                 try:
-                    from services.aep_xdm_utils import is_aep_tracking_url
-
                     sb_entries = await self.page.evaluate(
                         "() => (window.__aepSendBeaconCapture || []).map(function(e){"
                         " return {url: (e && e.url) || '', body: (e && e.body) || ''}; })"

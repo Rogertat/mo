@@ -2119,7 +2119,34 @@ async def run_cta_tracking_analysis_with_page(
                 return True, errors, popup_page
             except Exception as e:
                 errors.append(f"same_page_new_tab_failed: {e}")
-                return False, errors, None
+                # JS-handled links (preventDefault + location.href in the site's own click handler)
+                # never open a tab, so Ctrl+click times out and the link previously counted as a
+                # FAILED click with NO scenario row (vasopotweb nav links, 2026-07-02: 8/9 clicks
+                # lost 10s each and vanished from the results). Fall back to a plain click and
+                # RESTORE the page if it navigated (Launch-style): the click's beacons are still
+                # captured by the CONTEXT-level network listener, which survives navigation.
+                try:
+                    before_url = ""
+                    try:
+                        before_url = page.url or ""
+                    except Exception:
+                        before_url = ""
+                    await btn.click(timeout=3000)
+                    await asyncio.sleep(1.0)
+                    after_url = ""
+                    try:
+                        after_url = page.url or ""
+                    except Exception:
+                        after_url = ""
+                    if before_url and after_url and after_url != before_url:
+                        await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
+                        # Absorb the restore's page-view beacon here so it can't fall into the
+                        # NEXT candidate's click window and read as that CTA's tracking.
+                        await asyncio.sleep(2.5)
+                    return True, errors, None
+                except Exception as e2:
+                    errors.append(f"fallback_click_failed: {e2}")
+                    return False, errors, None
 
         try:
             await btn.click(timeout=3000)
@@ -2394,6 +2421,15 @@ async def run_cta_tracking_analysis_with_page(
                 # and time-windowed, so the filter below treats them identically.
                 captured.extend(await _read_sendbeacon_aep_hits(page, t0, t1))
                 hits = [c for c in captured if t0 <= c["ts"] <= t1]
+                # Exclude page-view / decisioning events from click evidence (same positive-ID rule
+                # as the probes' interaction_count): a page-view flushed by a navigating click — or
+                # by the restore-after-fallback-click above — must not read as CTA tracking.
+                from services.interaction_probes.beacon_capture import aep_event_type_is_interaction
+
+                hits = [
+                    h for h in hits
+                    if aep_event_type_is_interaction(str(h.get("event_type") or "").strip().lower())
+                ]
                 hits = _drop_positively_rejected_aep_hits(hits, edge_status_by_url, audit_logger)
                 has_call = len(hits) > 0
                 has_wi = any(h.get("has_web_interaction") for h in hits)

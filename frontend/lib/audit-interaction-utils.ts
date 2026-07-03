@@ -182,8 +182,15 @@ export function parseInteractionLabel(
   for (const src of sources) {
     const cta = src.match(/\bCTA\s+"([^"]+)"/i)
     if (cta?.[1]?.trim()) return cta[1].trim()
-    const quoted = src.match(/interaction:\s*([^\n•]+)/i)
-    if (quoted?.[1]?.trim()) return quoted[1].trim().slice(0, 120)
+    // Probe rows carry their control label as a "Control: <label>" evidence line.
+    const control = src.match(/^Control:\s*(.+)$/im)
+    if (control?.[1]?.trim()) return control[1].trim().slice(0, 120)
+    // "Interaction: <label>" — but NOT the metric line "Tracking calls after interaction: N",
+    // which used to leak the count as the label (image rows displayed CTA: "2" / CTA: "0").
+    if (!/tracking\s+calls\s+after\s+interaction/i.test(src)) {
+      const quoted = src.match(/interaction:\s*([^\n•]+)/i)
+      if (quoted?.[1]?.trim()) return quoted[1].trim().slice(0, 120)
+    }
     const form = src.match(/\bform\s+"([^"]+)"/i)
     if (form?.[1]?.trim()) return form[1].trim()
   }

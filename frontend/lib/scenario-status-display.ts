@@ -4,6 +4,9 @@ const SCENARIO_STATUS_JOHARI_LABEL: Record<string, string> = {
   WARN: "Mistracked",
   FAIL: "Dark Data",
   ORPHAN: "Unutilized",
+  // Neutral, score-free rows: the audit checked for the interaction but the page exposed no
+  // matching control (e.g. no WhatsApp link / back-to-top button on this page).
+  INFO: "Not Present",
 }
 
 export function scenarioStatusDisplayLabel(

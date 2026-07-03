@@ -21,6 +21,7 @@ __pycache__/
 
 # Log files
 backend/logs/
+backend/logs/interaction_detection/
 logs/
 *.log
 *.har

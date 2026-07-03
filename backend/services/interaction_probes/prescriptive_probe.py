@@ -73,6 +73,42 @@ async def evaluate_probe_interaction(
             session=session,
         )
         if expected is None:
+            # AEP: no blueprint for this subtype (e.g. image_click and the other 11 new subtypes
+            # have no contract rows) — fall back to the LEGACY capture-based verdict instead of a
+            # fabricated FAIL with "0 tracking calls" (on that path the interaction was never even
+            # performed, which tanked real-site scores: vasopotweb image clicks DO fire linkClicks
+            # yet scored FAIL/no_blueprint, 2026-07-02). gap_code=no_blueprint is kept as metadata
+            # when tracking is absent so the missing contract stays visible. Other platforms keep
+            # the hard-FAIL behaviour unchanged.
+            if str(platform or "").strip().lower() == "aep_websdk":
+                capture = await capture_tracking_during(page, action)
+                tracking_count = capture.interaction_count
+                fallback_evidence = list(evidence)
+                fallback_evidence.append(f"Tracking calls after interaction: {tracking_count}")
+                fallback_evidence.append(
+                    "No tracking blueprint configured for this interaction subtype - "
+                    "verdict from observed tracking (legacy evaluation)"
+                )
+                scenario = build_probe_scenario(
+                    scenario_id,
+                    scenario_title,
+                    interaction_kind=interaction_kind,
+                    link_kind=link_kind,
+                    control_label=control_label,
+                    evidence=fallback_evidence,
+                    tracking_count=tracking_count,
+                )
+                scenario["prescriptive_mode"] = True
+                if tracking_count == 0:
+                    scenario["gap_code"] = "no_blueprint"
+                scenario["interaction_filter_key"] = interaction_filter_key
+                if audit_logger:
+                    audit_logger.info(
+                        f"{scenario_title} prescriptive probe: {label} - no blueprint for "
+                        f"'{interaction_filter_key}' (aep_websdk); legacy verdict "
+                        f"{scenario['status']} from {tracking_count} tracking call(s)"
+                    )
+                return scenario
             return _no_blueprint_scenario(
                 scenario_id=scenario_id,
                 scenario_title=scenario_title,
@@ -361,7 +397,16 @@ def enrich_aep_cta_scenario_prescriptive(
         if text.startswith("Section:"):
             section = text.split(":", 1)[-1].strip().strip('"')
 
-    filter_key = _resolve_cta_filter_key(label, section, placement)
+    # Respect the row's already-classified subtype (card_click / hero_banner / ... from the
+    # discovery inventory) — re-resolving from the label collapsed every row back to "cta",
+    # which then CONTRADICTED the scoped-audit coverage check ("card_click: no matching control
+    # found" right after two card controls were clicked — vasopotweb, 2026-07-02). Only resolve
+    # from the label when the row carries no specific key.
+    existing_key = str(scenario.get("interaction_filter_key") or "").strip().lower()
+    if existing_key and existing_key != "cta":
+        filter_key = existing_key
+    else:
+        filter_key = _resolve_cta_filter_key(label, section, placement)
     element = {
         "text": label,
         "control_label": label,
@@ -370,11 +415,17 @@ def enrich_aep_cta_scenario_prescriptive(
         "nearest_heading": section,
     }
     expected = generate_contract(filter_key, platform, element, session=session)
+    if expected is None and filter_key != "cta":
+        # Subtype has no blueprint row — try the generic click contract before giving up, so a
+        # card_click/button_click row is still judged against the linkClicks contract.
+        expected = generate_contract("cta", platform, element, session=session)
     if expected is None:
+        # No contract at all: keep the row's LEGACY verdict (real captured evidence) instead of
+        # forcing FAIL with a fabricated gap — annotate the missing blueprint only.
         scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
+        if str(scenario.get("status") or "").upper() in ("", "FAIL"):
+            scenario["gap_code"] = "no_blueprint"
         scenario["interaction_filter_key"] = filter_key
-        scenario["status"] = "FAIL"
         return scenario
 
     beacons = [

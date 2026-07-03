@@ -130,6 +130,62 @@ The UI progress dialog shows completion. Note what did **not** happen yet: nobod
 the fix actually works on the website. That's deliberate — Launch takes time to propagate a new
 library, so proving immediately would false-fail and roll back a good fix.
 
+### Sanity check — is this the *correct* way to auto-heal? (yes, and here's why)
+
+This is not a flow we invented. On a Web SDK site, **tracking behaviour lives in the Launch
+property, not in the page's source code** — the website only carries one `<script>` tag (the
+"embed code") that downloads whatever the property publishes. So when an Adobe consultant fixes
+"button clicks aren't tracked" **by hand**, they do exactly these steps in the browser:
+
+1. Log in to experience.adobe.com → **Data Collection** → open the property.
+2. Create a **data element** describing the event payload (the XDM object).
+3. Create a **rule**: *Event* = Core extension "Click" on a CSS selector, *Action* = Web SDK
+   extension "Send Event" using that data element.
+4. Add both to a **library**, press **Build**, publish it through dev → staging → production.
+
+Our pipeline performs those same steps through **Adobe's official Reactor API**
+(`reactor.adobe.io`) — the API Adobe publishes precisely so this can be automated. The only other
+way to add tracking would be editing the website's own source code (inserting `alloy("sendEvent")`
+calls into the site's JS), which no external tool can do — that's exactly the problem tag managers
+like Launch exist to solve.
+
+**What this flow honestly cannot fix** (so you know the boundary):
+- **Removing bad calls fired by the site's own code.** Launch can only *add or change its own
+  rules*. If the website's JS itself fires a duplicate or empty-field beacon (vasopotweb does
+  both), we can deploy a *correct* event beside it, but we cannot delete the site's broken call —
+  that needs a site-side code fix.
+- **Data that exists nowhere on the page.** A rule can grab the button label, the URL, the page
+  title. It cannot conjure a product price the page never renders or exposes in a data layer.
+
+### Worked example — healing one button click, end to end (the "W" button on vasopotweb)
+
+The audit found: clicking **W** (wishlist) sends **no click event** — only a stray scroll beacon —
+so the row is FAIL, interaction key `card_click`, gap `wrong_event`. You tick it and press
+**Auto Heal Now**. Here is every hop, in order, assuming live mode:
+
+| # | Where it goes | What it does |
+|---|---|---|
+| 1 | *(no network)* | `card_click` → recipe **`aep_button_click_tracking`** (all 11 click sub-types — button, text link, logo, card, hero, popup, phone, WhatsApp, back-to-top, image, generic CTA — fan into this one recipe; they differ in *detection*, but the *cure* is the same kind of rule) |
+| 2 | `ims-na1.adobelogin.com/ims/token/v3` | Real login with client id + secret → bearer token |
+| 3 | `reactor.adobe.io` → `GET /properties/{id}/extensions` | Find the already-installed **Web SDK (alloy) extension** — reused, never reinstalled |
+| 4 | `POST /properties/{id}/data_elements` | Create **"AEP Heal - Link Clicks XDM"** — the event payload: `eventType: web.webinteraction.linkClicks`, `web.webInteraction.name` (the control's label), `.linkClicks.value: 1`, **plus the hidden `_xerago.healCorrelationId` fingerprint** |
+| 5 | `POST /properties/{id}/rules` + 2× `POST /rule_components` | Create rule **"AEP Heal - Button Click sendEvent"**: EVENT = Core click on a button/link selector; ACTION = Web SDK **Send Event** with the step-4 data element as its XDM |
+| 6 | `POST /properties/{id}/libraries` → add resources → build | Adobe compiles a **new JS bundle** onto `assets.adobedtm.com` and transitions it to the chosen environment (staging by default) |
+| 7 | *(nothing — this is the magic)* | **No change is made to the website itself.** Its existing embed `<script>` simply downloads the new bundle on the next page load. Visitor clicks W → the new rule fires → alloy sends the event to `edge.adobedc.net/ee/…/v1/interact` with the datastream id → the Edge writes it into the dataset |
+| 8 | Proof (`/aep/heal-runtime-proof`) | Headless browser opens the page, clicks W, and PASSes only if a `linkClicks` event **carrying our healCorrelationId** fires **and the Edge accepted it**. FAIL → rollback deletes exactly the step-4/5 resources and republishes |
+
+And the other two vasopot findings, for contrast:
+
+- **ADD TO CART — `missing_field`** (fires `linkClicks` but with an empty name): there is no
+  Tier-2 "field-fix" recipe yet, so this routes to the same Tier-1 click recipe — we deploy a
+  *correct* fully-populated event beside the site's broken one. Editing the site's own broken call
+  from Launch is impossible (see the boundary above).
+- **HOME — `duplicate_tracking`** (fires twice per click): routes to Tier-2
+  **`aep_duplicate_events`**, which *corrects an existing Launch rule* (dedupe) instead of adding
+  one. That works when the duplicate comes from a Launch rule; on vasopot the double-fire comes
+  from the **site's own code**, so no Launch write can remove it — the heal reports it as needing
+  a site-side fix rather than pretending.
+
 ---
 
 ## 5. Proving the fix worked (the closed loop)
@@ -168,14 +224,31 @@ persisted, and the UI reports success. Adobe itself is untouched. That is the in
 
 ## 7. What is missing before it works for real (the honest gap list)
 
-1. **A throwaway Launch test property.** The only properties our key sees are live client
-   production. Someone with Adobe admin access must create a test property (or grant access to
-   one). Then: pick it in the connect dialog, set `TAGS_MODE=live`, and the §4 writes become real.
-   **This is the single biggest blocker and it is not a code problem.**
-2. **AEP Platform API entitlement (403 today).** An Adobe System Admin must add "Adobe Experience
-   Platform API" to the API project in the Developer Console and grant the product profile access
-   to the sandbox. Until then, Tier-3 fixes (datastream/schema) and live sandbox operations can't
-   run. Your **free-trial application (2026-06-30)** would also solve this once granted.
+1. **A throwaway Launch test property.** Why this matters so much, in plain words: a Launch
+   property is a **container of JavaScript that every visitor of the connected website downloads**.
+   "Publish" literally means *ship new code to a live site*. The 25 properties our API key can see
+   belong to live client sites (banks/enterprises) — publishing our heal rule into one would make
+   it run in every real customer's browser. So before `TAGS_MODE=live` can ever be set, we need a
+   property whose embed code is only on a page we own. Creating one is **free and takes minutes**
+   for someone with admin rights in Data Collection — it is an org/permissions task, not a code
+   task. **UPDATE 2026-07-02 — SOLVED:** the digital analytics team provided exactly this — an
+   empty Launch property **"sandboxprovision - Demo System - Xerago (web-enablement)"**
+   (`PRfad223143a5841d89265b36e0960a9eb`) in demo org `65B229AE5ED637A00A495E96@AdobeOrg` (the
+   same org that serves vasopotweb). Its dev embed code has been added to the xerabank test site
+   (`xerabank.xerago.com`, repo cloned to Desktop). Remaining for live writes: **API credentials
+   for that demo org** (an API project in its Developer Console with the Tags/Reactor service),
+   since our stored credentials belong to the main org and cannot see this property.
+2. **AEP Platform API entitlement (403 today).** One key, two doors. Door 1 — the **Tags/Reactor
+   API** (`reactor.adobe.io`, everything in §4) — is **open**: our key authenticates and lists
+   properties successfully. Door 2 — the **AEP Platform API** (`platform.adobe.io`: schemas,
+   datasets, datastreams, and querying whether healed data actually *landed* in the dataset) —
+   returns **403 "Api Key is invalid"**, which in Adobe-speak means the Developer Console project
+   simply doesn't have the "Adobe Experience Platform API" service added (plus product-profile
+   access to the sandbox). Important consequence: **all 15 heal recipes only need door 1** — for a
+   button-click heal the entitlement is *not* a blocker; only the test property is. Door 2 is
+   needed for Tier-3 fixes (datastream/schema/dataset problems) and for dataset-level verification.
+   Fix: an Adobe System Admin adds the service in Developer Console — or your **free-trial sandbox
+   application (2026-06-30)** comes through.
 3. **One supervised live validation (Plan Phase 6).** The three payload shapes that were written
    to spec but never sent to a real Adobe (alloy send-event field shapes, publish-to-staging
    transition, datastream payload) should be validated read-only first, then one guarded

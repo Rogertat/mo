@@ -78,11 +78,26 @@ def aep_events_from_beacon(url: str, post_data: str = "") -> List[Dict[str, Any]
 
 
 def has_web_interaction_link_click(pushes: List[Dict[str, Any]]) -> bool:
+    """True when a push positively represents a LINK CLICK.
+
+    Match on the eventType, or — for sites that fire linkClicks payloads under a custom/absent
+    eventType — on a webInteraction object that actually carries the ``linkClicks`` metric.
+    A push whose eventType DECLARES a different web.webinteraction subtype (scroll / hover /
+    formStart / ...) never counts: a scroll-depth beacon firing while a CTA scrolls into view
+    used to satisfy the old any-webInteraction check and false-PASS the click contract
+    (seen live on vasopotweb: 'W' click -> only web.webinteraction.scroll -> PASS).
+    """
     for push in pushes or []:
         event = _normalize_event_type(push.get("event"))
         if event == "web.webinteraction.linkclicks":
             return True
+        if event.startswith("web.webinteraction.") and event != "web.webinteraction.linkclicks":
+            continue  # positively a different interaction subtype
         web = push.get("web")
-        if isinstance(web, dict) and isinstance(web.get("webInteraction"), dict):
-            return True
+        if isinstance(web, dict):
+            web_interaction = web.get("webInteraction")
+            if isinstance(web_interaction, dict) and isinstance(
+                web_interaction.get("linkClicks"), dict
+            ):
+                return True
     return False
