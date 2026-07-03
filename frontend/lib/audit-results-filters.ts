@@ -77,6 +77,9 @@ export type AuditTableRow = {
   gap_code?: string | null
   expected_contract?: TrackingContract | null
   prescriptive_mode?: boolean
+  element_metadata?: Record<string, unknown> | null
+  gap_details?: unknown[]
+  observed_contract?: Record<string, unknown> | null
 }
 
 export type RowHealState = "none" | "active" | "rolled_back"
@@ -204,9 +207,13 @@ export function buildUrlGroupTableRows(
           interactionFilterKey ||
           resolveInteractionFilterKeySync(scenarioId, elementMetadata)
         const gapDetails = readGapDetails({
-          gap_details: it.gap_details as string[] | undefined,
+          gap_details: it.gap_details as unknown[] | undefined,
           element_metadata: elementMetadata,
         })
+        const observedContract =
+          readPrescriptiveField<Record<string, unknown>>(it, "observed_contract") ||
+          (elementMetadata?.observed_contract as Record<string, unknown> | undefined) ||
+          null
         const enriched = enrichAuditRow(
           {
             scenario_id: scenarioId,
@@ -221,6 +228,7 @@ export function buildUrlGroupTableRows(
             interaction_filter_key: resolvedFilterKey ?? undefined,
             element_metadata: elementMetadata,
             expected_contract: expectedContract ?? undefined,
+            observed_contract: observedContract ?? undefined,
             prescriptive_mode: prescriptiveMode,
             gap_code: gapCode,
             gap_details: gapDetails.length ? gapDetails : undefined,
@@ -244,7 +252,8 @@ export function buildUrlGroupTableRows(
             it.details as string | undefined,
             it.recommendation as string | undefined,
             status,
-            gapDetails
+            gapDetails,
+            observedContract
           ),
           raw_details: String(it.details || ""),
           evidence: Array.isArray(it.evidence) ? it.evidence : [],
@@ -257,6 +266,9 @@ export function buildUrlGroupTableRows(
           gap_code: gapCode,
           expected_contract: expectedContract,
           prescriptive_mode: prescriptiveMode,
+          element_metadata: elementMetadata ?? null,
+          gap_details: gapDetails.length ? gapDetails : undefined,
+          observed_contract: observedContract,
         })
       })
     }
