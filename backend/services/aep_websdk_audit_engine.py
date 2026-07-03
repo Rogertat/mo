@@ -94,6 +94,26 @@ def _interact_request_url(item: Any) -> str:
     return str(item or "")
 
 
+def _is_ee_interact_request_url(url: str) -> bool:
+    """True when URL is an AEP /ee interact beacon (any Adobe edge host, including demdex)."""
+    low = str(url or "").lower()
+    return EE_PATH_MARKER in low and "interact" in low
+
+
+def count_ee_interact_requests(urls: List[str]) -> int:
+    """Count distinct /ee interact URLs (e.g. adobedc.demdex.net/ee/v1/interact)."""
+    seen: set[str] = set()
+    count = 0
+    for raw in urls or []:
+        u = str(raw or "").strip()
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        if _is_ee_interact_request_url(u):
+            count += 1
+    return count
+
+
 async def _filter_out_hashtag_style_links(elements: List[Any]) -> List[Any]:
     filtered: List[Any] = []
     for el in elements:
@@ -999,11 +1019,13 @@ class AepWebSdkAuditEngine:
             url_lower = url_str.lower()
             request_time = datetime.now(timezone.utc)
 
-            # Strict Web SDK detection per requirement: any adobedc.net/ee request
-            if EE_HOST_MARKER in url_lower and EE_PATH_MARKER in url_lower:
+            # Web SDK /ee signal (edge.adobedc.net or adobedc.demdex.net)
+            if EE_PATH_MARKER in url_lower and (
+                EE_HOST_MARKER in url_lower or "demdex.net" in url_lower
+            ):
                 websdk_detected_via_ee = True  # type: ignore[misc]
-                if "interact" in url_lower:
-                    ee_interact_calls += 1  # type: ignore[misc]
+            if _is_ee_interact_request_url(url_str):
+                ee_interact_calls += 1  # type: ignore[misc]
 
             # Detect /interact or /ee requests (no Edge host filter)
             if any(p in url_str for p in AEP_WEBSDK_PATHS):
@@ -1381,6 +1403,8 @@ class AepWebSdkAuditEngine:
                 failed_requests, console_errors, js_check, alloy_object_present
             )
             has_valid_page_view = len(page_view_evidence) > 0
+            # Align interact count with collected URLs (demdex /ee/v1/interact, edge /ee/.../interact).
+            ee_interact_calls = count_ee_interact_requests(interact_ee_requests)
 
             return {
                 "launch_scripts": launch_scripts,
@@ -1953,8 +1977,12 @@ class AepWebSdkAuditEngine:
                 "scenario_id": "aep_ee_interact_active",
                 "scenario_title": "AEP /ee Interact Calls (active tracking)",
                 "status": "PASS" if ee_interact_calls > 0 else "FAIL",
-                "evidence": [f"/ee calls containing 'interact': {ee_interact_calls}"],
-                "details": "Observed /ee interact calls" if ee_interact_calls > 0 else "No /ee interact calls observed",
+                "evidence": [f"/ee interact request(s): {ee_interact_calls}"],
+                "details": (
+                    f"Observed {ee_interact_calls} /ee interact call(s)"
+                    if ee_interact_calls > 0
+                    else "No /ee interact calls observed"
+                ),
                 "recommendation": "Active tracking detected" if ee_interact_calls > 0 else "Ensure sendEvent calls reach /ee/.../interact on user interactions",
             })
 

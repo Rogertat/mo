@@ -94,3 +94,30 @@ def test_ensure_aep_scenario_results_adds_fallback_when_empty():
     assert len(rows) == 1
     assert rows[0]["scenario_id"] == "aep_audit_no_scoped_results"
     assert rows[0]["status"] == "FAIL"
+
+
+def test_ee_interact_active_passes_for_demdex_interact_url():
+    """Luma-style traffic: demdex /ee/v1/interact must PASS aep_ee_interact_active."""
+    engine = AepWebSdkAuditEngine(None)
+    detection = {
+        "websdk_detected_via_ee": True,
+        "ee_interact_calls": 1,
+        "interact_ee_requests": [
+            "https://adobedc.demdex.net/ee/v1/interact?configId=test",
+            "https://edge.adobedc.net/ee/ind1/v1/collect?configId=test",
+        ],
+        "has_interact_ee": True,
+        "alloy_object_present": True,
+        "launch_scripts": ["https://assets.adobedtm.com/launch-abc.min.js"],
+        "config_id": "test",
+        "has_valid_page_view": True,
+        "page_view_evidence": ["page view ok"],
+        "ee_event_records": [{"eventType": "web.webpagedetails.pageViews"}],
+        "ee_event_issues": [],
+        "ee_classification_counts": {},
+        "xdm_payloads": [],
+    }
+    rows = engine._generate_aep_scenario_results(detection, None, None, None)
+    interact_row = next(r for r in rows if r["scenario_id"] == "aep_ee_interact_active")
+    assert interact_row["status"] == "PASS"
+    assert "1 /ee interact" in interact_row["details"]
