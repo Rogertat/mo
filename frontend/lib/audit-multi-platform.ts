@@ -192,6 +192,33 @@ export function buildMultiPlatformAuditPageUrl(input: {
   return `/audit?${params.toString()}`
 }
 
+export function buildAuditResultsPageUrl(input: {
+  projectId?: number
+  auditGroupId?: string | null
+  activePlatform?: AuditType
+  auditSessionId?: string | null
+  auditId?: number | null
+  auditType?: string
+  skipLoading?: boolean
+  interactionScope?: string[]
+}): string {
+  const params = new URLSearchParams()
+  params.set("fromNewTab", "true")
+  if (input.projectId != null) params.set("projectId", String(input.projectId))
+  if (input.auditGroupId) {
+    params.set("auditGroupId", input.auditGroupId)
+    if (input.activePlatform) params.set("activePlatform", input.activePlatform)
+  }
+  if (input.auditSessionId) params.set("auditSessionId", input.auditSessionId)
+  if (input.auditId != null) params.set("auditId", String(input.auditId))
+  if (input.auditType) params.set("auditType", input.auditType)
+  if (input.skipLoading) params.set("skipLoading", "true")
+  if (input.interactionScope?.length) {
+    params.set("interactionScope", input.interactionScope.join(","))
+  }
+  return `/audit?${params.toString()}`
+}
+
 export function mapGroupLookupToSessions(
   group: import("@/lib/audit-api").AuditGroupLookupResponse
 ): { sessions: AuditSessionMap; platforms: AuditType[] } {

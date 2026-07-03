@@ -110,7 +110,18 @@ def run_migration() -> None:
 
         if updated:
             connection.commit()
-        logger.info("Backfilled audit_group_id for %s row(s)", updated)
+        logger.info("Backfilled audit_group_id for %s row(s) from technical_details JSON", updated)
+
+        from services.legacy_audit_group_backfill import run_legacy_audit_group_backfill
+
+        legacy_stats = run_legacy_audit_group_backfill(connection)
+        if legacy_stats.get("rows_updated"):
+            connection.commit()
+        logger.info(
+            "Legacy audit group inference: %s group(s), %s row(s) updated",
+            legacy_stats.get("clusters", 0),
+            legacy_stats.get("rows_updated", 0),
+        )
 
 
 if __name__ == "__main__":

@@ -216,7 +216,11 @@ async def _safe_cleanup_browser_resources(context=None, browser=None, playwright
 
 
 async def shutdown_audit_playwright_resources() -> None:
-    """Tear down pooled Playwright resources before closing a per-audit event loop."""
+    """Tear down Playwright resources for the current audit thread's event loop only.
+
+    Multi-platform audits run in parallel threads; this must not shut down browsers
+    owned by sibling platform audits on other event loops.
+    """
     if not _has_running_event_loop():
         return
 

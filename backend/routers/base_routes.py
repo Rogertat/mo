@@ -414,6 +414,7 @@ def _serialize_analytics_presence_audit_summary(
         return {
             "id": audit.id,
             "audit_session_id": audit.audit_session_id,
+            "audit_group_id": audit.audit_group_id,
             "url": audit.url,
             "overall_status": snapshot["overall_status"],
             "health_score": snapshot["health_score"],
@@ -430,6 +431,7 @@ def _serialize_analytics_presence_audit_summary(
     return {
         "id": audit.id,
         "audit_session_id": audit.audit_session_id,
+        "audit_group_id": audit.audit_group_id,
         "url": audit.url,
         "overall_status": audit.overall_status,
         "health_score": audit.health_score,
@@ -450,6 +452,7 @@ def _analytics_presence_audit_list_options():
         AnalyticsPresenceAuditDB.id,
         AnalyticsPresenceAuditDB.project_id,
         AnalyticsPresenceAuditDB.audit_session_id,
+        AnalyticsPresenceAuditDB.audit_group_id,
         AnalyticsPresenceAuditDB.url,
         AnalyticsPresenceAuditDB.overall_status,
         AnalyticsPresenceAuditDB.health_score,
