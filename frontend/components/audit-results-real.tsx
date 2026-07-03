@@ -128,7 +128,6 @@ import {
   collectHealableIssueEntries,
   defaultAuditResultsRowFilters,
   filterAuditTableRows,
-  formatGapCodeLabel,
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
@@ -477,6 +476,16 @@ function issueTypeBadgeClass(rawStatus: string): string {
   if (status === "FAIL") return "border-red-200 bg-red-50 text-red-800"
   if (status === "ORPHAN") return "border-violet-200 bg-violet-50 text-violet-800"
   return "border-gray-200 bg-gray-50 text-gray-700"
+}
+
+function healPossibilityBadgeClass(confidence: string): string {
+  if (confidence === "full") {
+    return "text-green-700 border-green-200 bg-green-50"
+  }
+  if (confidence === "partial") {
+    return "text-amber-700 border-amber-200 bg-amber-50"
+  }
+  return "text-red-700 border-red-200 bg-red-50"
 }
 
 const AUTO_HEAL_BUTTON_CLASS =
@@ -4902,13 +4911,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       >
                                         {row.issueTypeLabel}
                                       </span>
-                                      {row.gap_code ? (
+                                      {row.healPossibilityLabel ? (
                                         <Badge
                                           variant="outline"
-                                          className="w-fit text-[0.6rem] font-medium text-red-700 border-red-200 bg-red-50"
-                                          title={`Prescriptive gap: ${row.gap_code}`}
+                                          className={`w-fit text-[0.6rem] font-medium ${healPossibilityBadgeClass(
+                                            row.healConfidence || "partial"
+                                          )}`}
+                                          title={`Heal confidence: ${row.healConfidence || "partial"}`}
                                         >
-                                          {formatGapCodeLabel(row.gap_code)}
+                                          {row.healPossibilityLabel}
                                         </Badge>
                                       ) : null}
                                     </div>
