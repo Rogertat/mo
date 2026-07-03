@@ -1,4 +1,4 @@
-from typing import List, Optional, Dict, Any
+from typing import List, Optional, Dict, Any, Union
 from pydantic import BaseModel, Field, ValidationError, EmailStr, field_validator
 from datetime import datetime
 
@@ -958,7 +958,7 @@ class AnalyticsPresenceScenarioBase(BaseModel):
     expected_contract: Optional[Dict[str, Any]] = Field(default=None)
     observed_contract: Optional[Dict[str, Any]] = Field(default=None)
     prescriptive_mode: Optional[bool] = Field(default=None)
-    gap_details: Optional[List[str]] = Field(default=None)
+    gap_details: Optional[List[Union[str, Dict[str, Any]]]] = Field(default=None)
 
 class AnalyticsPresenceScenarioCreate(AnalyticsPresenceScenarioBase):
     audit_id: int = Field(..., description="Parent audit ID")

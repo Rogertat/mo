@@ -1,5 +1,8 @@
 """Tests for prescriptive field persistence helpers."""
 
+from datetime import datetime, timezone
+
+from schemas import AnalyticsPresenceScenario
 from services.prescriptive_audit_fields import (
     enrich_scenario_api_dict,
     merge_prescriptive_element_metadata,
@@ -78,3 +81,50 @@ def test_prepare_scenario_db_kwargs_uses_fallback_source_url():
     )
     assert kwargs["source_url"] == "https://example.com/about"
     assert kwargs["evidence"][0] == "__METADATA_SOURCE_URL__:https://example.com/about__"
+
+
+def test_analytics_presence_scenario_accepts_structured_gap_details():
+    """GTM GA4 scenarios persist structured gap_details dicts in element_metadata."""
+    payload = enrich_scenario_api_dict(
+        {
+            "id": 1,
+            "audit_id": 89,
+            "created_date": datetime.now(timezone.utc),
+            "scenario_id": "ga4_duplicate_events",
+            "scenario_title": "Duplicate GA4 events via GTM",
+            "status": "WARN",
+            "element_metadata": {
+                "gap_details": [
+                    {
+                        "event_name": "page_view",
+                        "measurement_id": "G-031808",
+                        "count": 2,
+                    }
+                ],
+            },
+        }
+    )
+    scenario = AnalyticsPresenceScenario.model_validate(payload)
+    assert scenario.gap_details == [
+        {
+            "event_name": "page_view",
+            "measurement_id": "G-031808",
+            "count": 2,
+        }
+    ]
+
+
+def test_analytics_presence_scenario_accepts_string_gap_details():
+    payload = {
+        "id": 2,
+        "audit_id": 90,
+        "created_date": datetime.now(timezone.utc),
+        "scenario_id": "gtm_cta_tracking",
+        "scenario_title": "CTA tracking",
+        "status": "FAIL",
+        "gap_details": ["No data layer push for 'cta_click' after interaction"],
+    }
+    scenario = AnalyticsPresenceScenario.model_validate(payload)
+    assert scenario.gap_details == [
+        "No data layer push for 'cta_click' after interaction"
+    ]
