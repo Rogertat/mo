@@ -216,7 +216,11 @@ async def _safe_cleanup_browser_resources(context=None, browser=None, playwright
 
 
 async def shutdown_audit_playwright_resources() -> None:
-    """Tear down pooled Playwright resources before closing a per-audit event loop."""
+    """Tear down Playwright resources for the current audit thread's event loop only.
+
+    Multi-platform audits run in parallel threads; this must not shut down browsers
+    owned by sibling platform audits on other event loops.
+    """
     if not _has_running_event_loop():
         return
 
@@ -1322,7 +1326,19 @@ class ComprehensiveAuditService:
                     audit.warning_scenarios = audit_data.get("warning_scenarios", 0)
                     audit.evidence_summary = evidence_summary
                     audit.recommendations = audit_data.get("recommendations", [])
-                    audit.technical_details = technical_details
+                    existing_td = dict(audit.technical_details or {})
+                    merged_td = dict(technical_details or {})
+                    for preserve_key in (
+                        "audit_group_id",
+                        "audit_types_requested",
+                        "audit_depth_requested",
+                    ):
+                        if existing_td.get(preserve_key) and not merged_td.get(preserve_key):
+                            merged_td[preserve_key] = existing_td[preserve_key]
+                    audit.technical_details = merged_td
+                    group_id = merged_td.get("audit_group_id") or getattr(audit, "audit_group_id", None)
+                    if group_id:
+                        audit.audit_group_id = str(group_id)
                 else:
                     # Create new record if not found
                     audit = AnalyticsPresenceAuditDB(
@@ -1361,61 +1377,13 @@ class ComprehensiveAuditService:
                         logger.warning("No scenario results found in audit_data!")
                         logger.info(f"Available keys: {list(audit_data.keys())}")
                     
-                    for idx, scenario_data in enumerate(scenario_results):
-                        # Truncate fields to fit database constraints
-                        details = scenario_data.get("details", "")
-                        recommendation = scenario_data.get("recommendation", "")
-                        evidence = scenario_data.get("evidence", []) or []  # Ensure it's always a list
-                        source_url = scenario_data.get("source_url", "")
-                        
-                        # Store source_url in evidence array as metadata (for retrieval without DB changes)
-                        # Format: "__METADATA_SOURCE_URL__:<url>__" so frontend can extract it
-                        truncated_evidence = []
-                        if source_url:
-                            # Add source URL as metadata marker in evidence (escape any special characters in URL)
-                            # URL is safe to include as-is since we control the format
-                            metadata_marker = f"__METADATA_SOURCE_URL__:{source_url}__"
-                            truncated_evidence.append(metadata_marker)
-                        
-                        # Add regular evidence items
-                        if evidence and isinstance(evidence, list):
-                            for item in evidence:
-                                if isinstance(item, str) and len(item) > 2000:
-                                    truncated_evidence.append(item[:1997] + "...")
-                                else:
-                                    truncated_evidence.append(item)
-                        
-                        # Truncate details and recommendation to 1000 characters
-                        if len(details) > 1000:
-                            details = details[:997] + "..."
-                        if len(recommendation) > 1000:
-                            recommendation = recommendation[:997] + "..."
-                        
-                        element_metadata = None
-                        try:
-                            from services.prescriptive_audit_fields import (
-                                merge_prescriptive_element_metadata,
-                            )
+                    from services.prescriptive_audit_fields import prepare_scenario_db_kwargs
 
-                            merged_meta = merge_prescriptive_element_metadata(scenario_data)
-                            element_metadata = merged_meta or None
-                        except Exception:
-                            raw_meta = scenario_data.get("element_metadata")
-                            element_metadata = raw_meta if isinstance(raw_meta, dict) else None
-
+                    for scenario_data in scenario_results:
+                        db_kwargs = prepare_scenario_db_kwargs(scenario_data)
                         scenario = AnalyticsPresenceScenarioDB(
                             audit_id=audit.id,
-                            scenario_id=scenario_data["scenario_id"],
-                            scenario_title=scenario_data["scenario_title"],
-                            status=scenario_data["status"],
-                            evidence=truncated_evidence,
-                            details=details,
-                            recommendation=recommendation,
-                            source_url=source_url or None,
-                            interaction_filter_key=scenario_data.get("interaction_filter_key"),
-                            category=scenario_data.get("category"),
-                            ui_details=scenario_data.get("ui_details"),
-                            element_metadata=element_metadata,
+                            **db_kwargs,
                         )
                         audit_db.add(scenario)
                     
@@ -1573,36 +1541,16 @@ class ComprehensiveAuditService:
                 # Insert just THIS url's scenarios, mirroring the final-save formatting
                 # (source-url metadata marker + field truncation) so the Results page groups
                 # and renders them identically to a completed audit.
+                from services.prescriptive_audit_fields import prepare_scenario_db_kwargs
+
                 for scenario_data in (new_scenarios or []):
-                    details = scenario_data.get("details", "") or ""
-                    recommendation = scenario_data.get("recommendation", "") or ""
-                    evidence = scenario_data.get("evidence", []) or []
-                    row_source_url = scenario_data.get("source_url", "") or source_url or ""
-
-                    truncated_evidence = []
-                    if row_source_url:
-                        truncated_evidence.append(f"__METADATA_SOURCE_URL__:{row_source_url}__")
-                    if isinstance(evidence, list):
-                        for item in evidence:
-                            if isinstance(item, str) and len(item) > 2000:
-                                truncated_evidence.append(item[:1997] + "...")
-                            else:
-                                truncated_evidence.append(item)
-
-                    if len(details) > 1000:
-                        details = details[:997] + "..."
-                    if len(recommendation) > 1000:
-                        recommendation = recommendation[:997] + "..."
-
+                    db_kwargs = prepare_scenario_db_kwargs(
+                        scenario_data,
+                        fallback_source_url=source_url or "",
+                    )
                     live_db.add(AnalyticsPresenceScenarioDB(
                         audit_id=audit.id,
-                        scenario_id=scenario_data.get("scenario_id", ""),
-                        scenario_title=scenario_data.get("scenario_title", ""),
-                        status=scenario_data.get("status", "UNKNOWN"),
-                        evidence=truncated_evidence,
-                        details=details,
-                        recommendation=recommendation,
-                        source_url=row_source_url or None,
+                        **db_kwargs,
                     ))
                 live_db.flush()
 

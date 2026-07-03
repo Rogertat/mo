@@ -444,6 +444,56 @@ def create_db_and_tables():
             f" analytics_presence_audits.performance_metrics schema check completed. "
             f"(Took {time.time() - ensure_perf_metrics_start:.2f}s)"
         )
+
+        # Backward-compatible schema fix: ensure analytics_presence_audits.audit_group_id exists.
+        ensure_group_id_start = time.time()
+        with engine.connect() as connection:
+            inspector = inspect(connection)
+            audit_columns = {
+                col.get("name") for col in inspector.get_columns("analytics_presence_audits")
+            }
+            if "audit_group_id" not in audit_columns:
+                dialect = connection.dialect.name
+                if dialect == "sqlite":
+                    connection.execute(
+                        text(
+                            "ALTER TABLE analytics_presence_audits "
+                            "ADD COLUMN audit_group_id VARCHAR(64)"
+                        )
+                    )
+                else:
+                    connection.execute(
+                        text(
+                            "ALTER TABLE analytics_presence_audits "
+                            "ADD COLUMN audit_group_id VARCHAR(64) NULL"
+                        )
+                    )
+                connection.commit()
+                logger.info(" Added missing column analytics_presence_audits.audit_group_id")
+
+            indexes = {idx.get("name") for idx in inspector.get_indexes("analytics_presence_audits")}
+            if "ix_analytics_presence_audit_group" not in indexes:
+                dialect = connection.dialect.name
+                if dialect == "sqlite":
+                    connection.execute(
+                        text(
+                            "CREATE INDEX IF NOT EXISTS ix_analytics_presence_audit_group "
+                            "ON analytics_presence_audits (audit_group_id)"
+                        )
+                    )
+                else:
+                    connection.execute(
+                        text(
+                            "CREATE INDEX ix_analytics_presence_audit_group "
+                            "ON analytics_presence_audits (audit_group_id)"
+                        )
+                    )
+                connection.commit()
+                logger.info(" Added index ix_analytics_presence_audit_group")
+        logger.info(
+            f" analytics_presence_audits.audit_group_id schema check completed. "
+            f"(Took {time.time() - ensure_group_id_start:.2f}s)"
+        )
         
         end_time = time.time()
         logger.info(f" Database initialization completed successfully in {end_time - start_time:.2f} seconds!")

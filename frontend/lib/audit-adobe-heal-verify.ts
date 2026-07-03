@@ -1,5 +1,6 @@
 import {
   AuditApiService,
+  primaryAuditRunSlot,
   type AnalyticsPresenceAudit,
   type AnalyticsPresenceScenario,
 } from "@/lib/audit-api"
@@ -315,14 +316,15 @@ export async function runAdobePostHealVerification(input: {
     audit_depth: auditDepth,
     audit_type: "launch",
   })
+  const primary = primaryAuditRunSlot(start)
 
-  const sessionId = String(start.audit_session_id || "").trim()
+  const sessionId = String(primary.audit_session_id || "").trim()
   if (!sessionId) {
     throw new Error("Verification audit did not return a session id.")
   }
 
   const completed = await waitForAuditComplete(sessionId, 300_000, input.signal)
-  const auditId = completed.id ?? start.audit_id
+  const auditId = completed.id ?? primary.audit_id
   if (!auditId) {
     throw new Error("Verification audit completed without an audit id.")
   }

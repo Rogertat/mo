@@ -82,3 +82,24 @@ def test_launch_capabilities_include_promoted_subtypes_after_registry_sync():
 def test_validate_interaction_scope_accepts_promoted_subtypes_for_launch():
     sync_registry_audit_interaction_filters()
     validate_interaction_scope_for_audit_type(list(_PROMOTED_SUBTYPE_KEYS), "launch")
+
+
+def test_normalize_audit_types_dedupes_and_aliases():
+    from services.audit_diagnosis_capabilities import normalize_audit_types
+
+    assert normalize_audit_types(["launch", "adobe_launch", "gtm"]) == ["launch", "gtm"]
+    assert normalize_audit_types(["aep", "aep_websdk"]) == ["aep_websdk"]
+
+
+def test_normalize_audit_types_rejects_unknown():
+    from services.audit_diagnosis_capabilities import normalize_audit_types
+
+    with pytest.raises(ValueError):
+        normalize_audit_types(["launch", "unknown_platform"])
+
+
+def test_normalize_audit_types_requires_at_least_one():
+    from services.audit_diagnosis_capabilities import normalize_audit_types
+
+    with pytest.raises(ValueError):
+        normalize_audit_types([])

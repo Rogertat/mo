@@ -39,7 +39,10 @@ def _no_blueprint_scenario(
     scenario["prescriptive_mode"] = True
     scenario["gap_code"] = "no_blueprint"
     scenario["interaction_filter_key"] = interaction_filter_key
-    scenario["recommendation"] = "No tracking blueprint configured for this interaction subtype"
+    recommendation = "No tracking blueprint configured for this interaction subtype"
+    scenario["recommendation"] = recommendation
+    scenario["ui_details"] = recommendation
+    scenario["details"] = recommendation
     return scenario
 
 

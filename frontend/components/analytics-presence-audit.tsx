@@ -23,7 +23,8 @@ import {
   Trash2
 } from "lucide-react"
 import { 
-  AuditApiService, 
+  AuditApiService,
+  primaryAuditRunSlot,
   AnalyticsPresenceScenario,
   formatAuditDate,
   getHealthScoreColor,
@@ -96,11 +97,12 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
         max_concurrent: 3,
         audit_type: "launch",
       })
+      const primary = primaryAuditRunSlot(result)
 
-      if (result.audit_session_id) {
+      if (primary.audit_session_id) {
         saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
+          auditSessionId: primary.audit_session_id,
+          auditId: primary.audit_id ?? null,
           projectId,
           auditDepth: "single",
           auditType: "launch",
@@ -113,8 +115,8 @@ export function AnalyticsPresenceAudit({ projectId, projectName }: AnalyticsPres
       await loadAudits()
       
       // Auto-select the new audit and connect WebSocket
-      if (result.audit_id) {
-        const newAudit = audits.find(a => a.id === result.audit_id)
+      if (primary.audit_id) {
+        const newAudit = audits.find(a => a.id === primary.audit_id)
         if (newAudit) {
           setSelectedAudit(newAudit)
           loadScenarios(newAudit.id)
