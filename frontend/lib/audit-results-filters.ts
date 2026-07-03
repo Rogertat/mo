@@ -4,6 +4,11 @@ import {
   readGapDetails,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
+import {
+  extractSiteTrackingSignals,
+  resolveHealPossibilityLabel,
+  type HealConfidence,
+} from "@/lib/audit-heal-possibility"
 import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
 import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
@@ -72,6 +77,8 @@ export type AuditTableRow = {
   interactionType: string
   interactionFilterKey: string | null
   issueTypeLabel: string
+  healPossibilityLabel: string | null
+  healConfidence: HealConfidence
   interaction: string
   metadata: string
   gap_code?: string | null
@@ -169,6 +176,9 @@ export function buildUrlGroupTableRows(
 ): AuditTableRow[] {
   const url = String(ug?.url || "")
   const rows: AuditTableRow[] = []
+  const siteSignals = extractSiteTrackingSignals(
+    ug as { allCategories?: Array<{ iterations?: unknown[] }> }
+  )
 
   ;((ug.allCategories || []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
     (cat) => {
@@ -214,6 +224,12 @@ export function buildUrlGroupTableRows(
           readPrescriptiveField<Record<string, unknown>>(it, "observed_contract") ||
           (elementMetadata?.observed_contract as Record<string, unknown> | undefined) ||
           null
+        const healPossibility = resolveHealPossibilityLabel({
+          status,
+          gap_code: gapCode,
+          observed_contract: observedContract,
+          siteSignals,
+        })
         const enriched = enrichAuditRow(
           {
             scenario_id: scenarioId,
@@ -261,6 +277,8 @@ export function buildUrlGroupTableRows(
           interactionType: enriched.interactionType,
           interactionFilterKey: resolvedFilterKey,
           issueTypeLabel: enriched.issueType,
+          healPossibilityLabel: healPossibility.label,
+          healConfidence: healPossibility.confidence,
           interaction: enriched.interaction,
           metadata: enriched.metadata,
           gap_code: gapCode,

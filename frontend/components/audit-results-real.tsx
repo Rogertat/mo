@@ -128,7 +128,6 @@ import {
   collectHealableIssueEntries,
   defaultAuditResultsRowFilters,
   filterAuditTableRows,
-  formatGapCodeLabel,
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
@@ -470,13 +469,23 @@ const AUDIT_TABLE_HEADER_CLASS =
   "px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 whitespace-nowrap"
 const AUDIT_TABLE_CELL_CLASS = "px-4 py-3 align-top text-xs text-gray-700"
 
-function issueTypeBadgeClass(rawStatus: string): string {
+const JOHARI_MISTRACKED_TEXT_CLASS = "text-orange-800"
+const JOHARI_DARK_DATA_TEXT_CLASS = "text-red-800"
+
+function issueTypeTextClass(rawStatus: string): string {
   const status = String(rawStatus || "").toUpperCase()
-  if (status === "PASS") return "border-emerald-200 bg-emerald-50 text-emerald-800"
-  if (status === "WARN") return "border-orange-200 bg-orange-50 text-orange-800"
-  if (status === "FAIL") return "border-red-200 bg-red-50 text-red-800"
-  if (status === "ORPHAN") return "border-violet-200 bg-violet-50 text-violet-800"
-  return "border-gray-200 bg-gray-50 text-gray-700"
+  if (status === "PASS") return "text-emerald-800"
+  if (status === "WARN") return JOHARI_MISTRACKED_TEXT_CLASS
+  if (status === "FAIL") return JOHARI_DARK_DATA_TEXT_CLASS
+  if (status === "ORPHAN") return "text-violet-800"
+  return "text-gray-700"
+}
+
+function healPossibilityTextClass(label: string): string {
+  const normalized = String(label || "").trim()
+  if (/mistracked/i.test(normalized)) return JOHARI_MISTRACKED_TEXT_CLASS
+  if (/dark/i.test(normalized)) return JOHARI_DARK_DATA_TEXT_CLASS
+  return "text-gray-700"
 }
 
 const AUTO_HEAL_BUTTON_CLASS =
@@ -4896,20 +4905,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     </TooltipProvider>
                                   </td>
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
-                                    <div className="flex flex-col gap-1">
+                                    <div className="flex flex-col gap-0.5">
                                       <span
-                                        className={`inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${issueTypeBadgeClass(status)}`}
+                                        className={`text-xs font-medium whitespace-nowrap ${issueTypeTextClass(status)}`}
                                       >
                                         {row.issueTypeLabel}
                                       </span>
-                                      {row.gap_code ? (
-                                        <Badge
-                                          variant="outline"
-                                          className="w-fit text-[0.6rem] font-medium text-red-700 border-red-200 bg-red-50"
-                                          title={`Prescriptive gap: ${row.gap_code}`}
+                                      {row.healPossibilityLabel ? (
+                                        <span
+                                          className={`text-[0.65rem] font-medium whitespace-nowrap ${healPossibilityTextClass(
+                                            row.healPossibilityLabel
+                                          )}`}
+                                          title={`Heal confidence: ${row.healConfidence || "partial"}`}
                                         >
-                                          {formatGapCodeLabel(row.gap_code)}
-                                        </Badge>
+                                          {row.healPossibilityLabel}
+                                        </span>
                                       ) : null}
                                     </div>
                                   </td>
