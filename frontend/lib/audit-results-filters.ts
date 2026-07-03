@@ -177,7 +177,7 @@ export function buildUrlGroupTableRows(
   const url = String(ug?.url || "")
   const rows: AuditTableRow[] = []
   const siteSignals = extractSiteTrackingSignals(
-    ug as { allCategories?: Array<{ iterations?: unknown[] }> }
+    ug as { allCategories?: Array<{ iterations?: Record<string, unknown>[] }> }
   )
 
   ;((ug.allCategories || []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
