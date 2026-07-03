@@ -29,17 +29,6 @@ export const HEAL_POSSIBILITY_LABELS = {
   partialDark: "Partial Dark",
 } as const
 
-const HEAL_POSSIBILITY_BADGE_RED = "text-red-700 border-red-200 bg-red-50"
-const HEAL_POSSIBILITY_BADGE_AMBER = "text-amber-700 border-amber-200 bg-amber-50"
-
-/** Pill colors: Heal Mistracked = amber; all other heal subtitles = red. */
-export function healPossibilityBadgeClass(label: string | null | undefined): string {
-  if (label === HEAL_POSSIBILITY_LABELS.healMistracked) {
-    return HEAL_POSSIBILITY_BADGE_AMBER
-  }
-  return HEAL_POSSIBILITY_BADGE_RED
-}
-
 const LAUNCH_TAG_SCENARIO_IDS = new Set(["adobe_launch", "aep_alloy_launch"])
 const GTM_TAG_SCENARIO_IDS = new Set(["gtm_tag_presence"])
 const SITE_DL_SCENARIO_IDS = new Set(["adobe_analytics_js"])

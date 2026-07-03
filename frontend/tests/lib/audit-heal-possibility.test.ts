@@ -3,8 +3,6 @@ import {
   extractSiteTrackingSignals,
   hasDlPushes,
   hasSsBeacon,
-  healPossibilityBadgeClass,
-  HEAL_POSSIBILITY_LABELS,
   resolveHealPossibilityLabel,
   resolveRowTrackingSignals,
 } from "@/lib/audit-heal-possibility"
@@ -118,13 +116,6 @@ describe("audit-heal-possibility", () => {
       label: "Partial Dark",
       confidence: "partial",
     })
-  })
-
-  it("maps heal possibility badge colors: mistracked amber, others red", () => {
-    expect(healPossibilityBadgeClass(HEAL_POSSIBILITY_LABELS.healMistracked)).toContain("amber")
-    expect(healPossibilityBadgeClass(HEAL_POSSIBILITY_LABELS.healDark)).toContain("red")
-    expect(healPossibilityBadgeClass(HEAL_POSSIBILITY_LABELS.partialDark)).toContain("red")
-    expect(healPossibilityBadgeClass(HEAL_POSSIBILITY_LABELS.partialMistracked)).toContain("red")
   })
 
   it("returns no subtitle for PASS and no_blueprint rows", () => {
