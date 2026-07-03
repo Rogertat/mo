@@ -43,7 +43,12 @@ import { DashboardSectionDivider } from "@/components/dashboard-section-divider"
 import { getStoredUserFirstName } from "@/lib/dashboard-ui";
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog";
 import { UrlListAuditDialog } from "@/components/url-list-audit-dialog";
-import { AuditApiService, resolveDiscoveryModeForApi } from "@/lib/audit-api";
+import { AuditApiService, resolveDiscoveryModeForApi, type AuditType } from "@/lib/audit-api";
+import {
+  buildMultiPlatformAuditPageUrl,
+  startAnalyticsPresenceAudit,
+} from "@/lib/audit-multi-platform";
+import { saveActiveAuditSession, sessionsToStoredPayload } from "@/lib/active-audit-session";
 import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
 import {
@@ -52,7 +57,6 @@ import {
 } from "@/lib/project-analytics-tool";
 import { useDuplicateProjectToolDialog } from "@/hooks/use-duplicate-project-tool-dialog";
 import { useDiagnoseProjectRollback } from "@/hooks/use-diagnose-project-rollback";
-import { saveActiveAuditSession } from "@/lib/active-audit-session";
 import { ApiError } from "@/lib/api-config";
 import {
   canAuditAnySite,
@@ -938,7 +942,7 @@ export default function Dashboard() {
   const runDashboardPresenceAudit = useCallback(
     async (
       depth: string,
-      auditType?: string,
+      auditTypes: AuditType[],
       interactionScope?: string[],
       showInfrastructureIssues = true,
       urls?: string[],
@@ -948,6 +952,15 @@ export default function Dashboard() {
         toast({
           title: "Error",
           description: "Project information is missing. Please try again.",
+          variant: "destructive",
+        });
+        return false;
+      }
+
+      if (!auditTypes.length) {
+        toast({
+          title: "Error",
+          description: "Select at least one platform to audit.",
           variant: "destructive",
         });
         return false;
@@ -964,34 +977,21 @@ export default function Dashboard() {
         return false;
       }
 
-      const cleanAuditType =
-        auditType === "aep_websdk"
-          ? "aep_websdk"
-          : auditType === "gtm"
-            ? "gtm"
-            : "launch";
-
       try {
         let auditUrl = createdProject.url;
         if (!auditUrl.startsWith("http://") && !auditUrl.startsWith("https://")) {
           auditUrl = `https://${auditUrl}`;
         }
 
-        const result = await AuditApiService.runAnalyticsPresenceAudit({
-          project_id: createdProject.id,
+        const start = await startAnalyticsPresenceAudit({
+          projectId: createdProject.id,
           url: auditUrl,
-          ...(urls && urls.length > 0 ? { urls } : {}),
-          enable_proxy_rotation: true,
-          max_concurrent: 3,
-          audit_depth: cleanDepth,
-          audit_type: cleanAuditType,
-          ...(interactionScope && interactionScope.length > 0
-            ? {
-                interaction_scope: interactionScope,
-                show_infrastructure_issues: showInfrastructureIssues,
-              }
-            : {}),
-          discovery_mode: resolveDiscoveryModeForApi(discoveryMode),
+          urls,
+          auditDepth: cleanDepth,
+          auditTypes,
+          interactionScope,
+          showInfrastructureIssues,
+          discoveryMode: resolveDiscoveryModeForApi(discoveryMode),
         });
 
         toast({
@@ -999,25 +999,32 @@ export default function Dashboard() {
           description: "Your audit has been started successfully. Redirecting...",
         });
 
-        if (result.audit_session_id) {
+        const primaryPlatform = start.platforms[0] ?? auditTypes[0];
+        if (start.primarySessionId) {
           saveActiveAuditSession({
-            auditSessionId: result.audit_session_id,
-            auditId: result.audit_id ?? null,
+            auditSessionId: start.primarySessionId,
+            auditId: start.primaryAuditId ?? null,
             projectId: createdProject.id,
             auditDepth: cleanDepth,
-            auditType: String(cleanAuditType),
+            auditType: primaryPlatform,
+            auditGroupId: start.auditGroupId,
+            sessions: sessionsToStoredPayload(start.sessions),
+            activePlatform: primaryPlatform,
             interactionScope,
             showInfrastructureIssues,
           });
         }
 
         setTimeout(() => {
-          const scopeParam =
-            interactionScope && interactionScope.length > 0
-              ? `&interactionScope=${encodeURIComponent(interactionScope.join(","))}`
-              : "";
-          const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(cleanDepth)}&auditType=${encodeURIComponent(cleanAuditType)}${scopeParam}`;
-          navigate(auditPageUrl);
+          navigate(
+            buildMultiPlatformAuditPageUrl({
+              projectId: createdProject.id,
+              auditDepth: cleanDepth,
+              auditTypes,
+              start,
+              interactionScope,
+            })
+          );
         }, 500);
         clearDiagnoseFlow();
         return true;
@@ -1037,7 +1044,7 @@ export default function Dashboard() {
 
   const handleUrlListAuditConfirm = async (
     urls: string[],
-    selectedAuditType?: "adobe_launch" | "aep_websdk" | "gtm",
+    selectedAuditTypes: AuditType[],
     selectedAuditDepth?: "single" | "10" | "25" | "50" | "100" | "all" | "entire",
     interactionScope?: string[]
   ) => {
@@ -1072,14 +1079,8 @@ export default function Dashboard() {
       return;
     }
 
-    const resolvedAuditType = selectedAuditType ?? detectedAuditType;
-    const cleanAuditType =
-      resolvedAuditType === "aep_websdk"
-        ? "aep_websdk"
-        : resolvedAuditType === "gtm"
-          ? "gtm"
-          : "launch";
-
+    const resolvedAuditTypes =
+      selectedAuditTypes.length > 0 ? selectedAuditTypes : [detectedAuditType];
     const resolvedAuditDepth = selectedAuditDepth === "entire" ? "all" : (selectedAuditDepth ?? "single");
 
     try {
@@ -1088,16 +1089,14 @@ export default function Dashboard() {
         auditUrl = `https://${auditUrl}`;
       }
 
-      const result = await AuditApiService.runAnalyticsPresenceAudit({
-        project_id: createdProject.id,
+      const start = await startAnalyticsPresenceAudit({
+        projectId: createdProject.id,
         url: auditUrl,
         urls,
-        enable_proxy_rotation: true,
-        max_concurrent: 3,
-        audit_depth: resolvedAuditDepth,
-        audit_type: cleanAuditType,
-        interaction_scope: scope,
-        show_infrastructure_issues: urlListFromWizard ? pendingWizardInfra : true,
+        auditDepth: resolvedAuditDepth,
+        auditTypes: resolvedAuditTypes,
+        interactionScope: scope,
+        showInfrastructureIssues: urlListFromWizard ? pendingWizardInfra : true,
       });
 
       toast({
@@ -1107,22 +1106,31 @@ export default function Dashboard() {
 
       setUrlListFromWizard(false);
 
-      if (result.audit_session_id) {
+      const primaryPlatform = start.platforms[0] ?? resolvedAuditTypes[0];
+      if (start.primarySessionId) {
         saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
+          auditSessionId: start.primarySessionId,
+          auditId: start.primaryAuditId ?? null,
           projectId: createdProject.id,
           auditDepth: resolvedAuditDepth,
-          auditType: String(cleanAuditType),
+          auditType: primaryPlatform,
+          auditGroupId: start.auditGroupId,
+          sessions: sessionsToStoredPayload(start.sessions),
+          activePlatform: primaryPlatform,
           interactionScope: scope,
         });
       }
 
       setTimeout(() => {
-        const scopeParam =
-          scope.length > 0 ? `&interactionScope=${encodeURIComponent(scope.join(","))}` : "";
-        const auditPageUrl = `/audit?fromNewTab=true&projectId=${createdProject.id}&auditId=${result.audit_id ?? ""}&auditSessionId=${result.audit_session_id ?? ""}&auditDepth=${encodeURIComponent(resolvedAuditDepth)}&auditType=${encodeURIComponent(cleanAuditType)}${scopeParam}`;
-        navigate(auditPageUrl);
+        navigate(
+          buildMultiPlatformAuditPageUrl({
+            projectId: createdProject.id,
+            auditDepth: resolvedAuditDepth,
+            auditTypes: resolvedAuditTypes,
+            start,
+            interactionScope: scope,
+          })
+        );
       }, 500);
     } catch (error: any) {
       console.error("Failed to start URL list audit:", error);
@@ -1151,9 +1159,14 @@ export default function Dashboard() {
       }
     }
 
+    const auditTypes =
+      payload.auditTypes && payload.auditTypes.length > 0
+        ? payload.auditTypes
+        : [(payload.auditType as AuditType) || detectedAuditType];
+
     const ok = await runDashboardPresenceAudit(
       payload.depth,
-      payload.auditType,
+      auditTypes,
       payload.interactionScope,
       payload.showInfrastructureIssues,
       payload.urls,

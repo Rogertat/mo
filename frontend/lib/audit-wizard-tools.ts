@@ -152,11 +152,34 @@ export function mapWizardToolSelectionToAuditType(
   selectedToolIds: AuditWizardToolId[],
   fallback: AuditType = "adobe_launch"
 ): AuditType {
+  const types = mapWizardToolSelectionToAuditTypes(selectedToolIds, fallback)
+  return types[0] ?? fallback
+}
+
+export function mapWizardToolSelectionToAuditTypes(
+  selectedToolIds: AuditWizardToolId[],
+  fallback: AuditType = "adobe_launch"
+): AuditType[] {
+  const types: AuditType[] = []
+  const seen = new Set<AuditType>()
   for (const id of normalizeWizardToolIds(selectedToolIds)) {
     const tool = AUDIT_WIZARD_TOOL_CATALOG.find((t) => t.id === id)
-    if (tool?.auditType) return tool.auditType
+    if (tool?.auditType && !seen.has(tool.auditType)) {
+      seen.add(tool.auditType)
+      types.push(tool.auditType)
+    }
   }
-  return fallback
+  return types.length > 0 ? types : [fallback]
+}
+
+export function defaultToolSelectionFromDetected(
+  detected: Set<AuditWizardToolId>,
+  maxSelections = 3
+): AuditWizardToolId[] {
+  const auditable = AUDIT_WIZARD_TOOL_CATALOG.filter(
+    (tool) => tool.auditType && detected.has(tool.id)
+  )
+  return normalizeWizardToolIds(auditable.map((tool) => tool.id)).slice(0, maxSelections)
 }
 
 export function formatDiagnosingDomain(baseUrl?: string, projectName?: string): string | undefined {
