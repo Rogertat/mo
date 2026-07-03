@@ -80,6 +80,27 @@ def test_no_runner_keeps_all_rows():
     assert len(filtered) == 4
 
 
+def test_cta_scope_keeps_aep_baseline_rows_without_page_load_key():
+    runner = InteractionScopeRunner(interaction_scope=["cta"])
+    scenarios = [
+        {"scenario_id": "aep_interact_ee", "status": "FAIL"},
+        {
+            "scenario_id": "button_click_tracking",
+            "status": "WARN",
+            "interaction_filter_key": "cta",
+        },
+    ]
+    from services.audit_infrastructure_scenarios import AEP_BASELINE_SCENARIO_IDS
+
+    filtered = filter_out_of_scope_interaction_scenarios(
+        scenarios,
+        runner,
+        always_keep_scenario_ids=AEP_BASELINE_SCENARIO_IDS,
+    )
+    ids = {s["scenario_id"] for s in filtered}
+    assert ids == {"aep_interact_ee", "button_click_tracking"}
+
+
 def test_unclassified_rows_are_dropped_when_scoped():
     runner = InteractionScopeRunner(interaction_scope=["cta"])
     scenarios = [

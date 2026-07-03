@@ -15,6 +15,7 @@ import {
   getGtmAuditRecommendation,
   isGtmAuditType,
 } from '@/lib/gtm-audit-playbook';
+import { normalizeAuditUrl } from '@/lib/audit-url-normalize';
 
 /** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
@@ -318,11 +319,11 @@ export function transformAuditData(
   const requestedUrlsNormalized = Array.from(
     new Set(
       requestedUrlsRaw
-        .map((u) => normalizeUrl(String(u || '').trim()))
+        .map((u) => normalizeAuditUrl(String(u || '').trim()))
         .filter((u) => !!u && u !== '/')
     )
   );
-  const existingPageUrls = new Set(pages.map((p) => normalizeUrl(p.url)));
+  const existingPageUrls = new Set(pages.map((p) => normalizeAuditUrl(p.url)));
   requestedUrlsNormalized.forEach((url, idx) => {
     if (!existingPageUrls.has(url)) {
       pages.push({
@@ -453,24 +454,6 @@ export function transformAuditData(
 }
 
 /**
- * Normalize URL to match component normalization logic
- */
-function normalizeUrl(raw?: string): string {
-  try {
-    let u = String(raw ?? '').trim();
-    if (!u) return '/';
-    if (!u.startsWith('http')) u = 'https://' + u;
-    const parsed = new URL(u);
-    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-    let path = parsed.pathname || '/';
-    if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
-    return `https://${host}${path}`;
-  } catch {
-    return raw ?? '/';
-  }
-}
-
-/**
  * Resolve the audited page URL for a scenario row (multi-URL audits).
  */
 export function resolveScenarioSourceUrl(
@@ -532,12 +515,12 @@ export function computeAuditExportMetrics(
 
   const uniqueUrls = new Set<string>();
   requestedUrls.forEach((rawUrl) => {
-    const normalized = normalizeUrl(String(rawUrl || '').trim());
+    const normalized = normalizeAuditUrl(String(rawUrl || '').trim());
     if (normalized && normalized !== '/') uniqueUrls.add(normalized);
   });
 
   scenarios.forEach((scenario, index) => {
-    const url = normalizeUrl(getSourceUrl(scenario, index));
+    const url = normalizeAuditUrl(getSourceUrl(scenario, index));
     if (url && url !== '/') uniqueUrls.add(url);
   });
 
@@ -568,7 +551,7 @@ function getExportStatusLabel(status: string | undefined | null): string {
 function getPagesByUrl(data: AuditExportData): Record<string, typeof data.pages> {
   const pagesByUrl: Record<string, typeof data.pages> = {};
   data.pages.forEach((page) => {
-    const url = normalizeUrl(page.url);
+    const url = normalizeAuditUrl(page.url);
     if (!pagesByUrl[url]) pagesByUrl[url] = [];
     pagesByUrl[url].push(page);
   });
@@ -582,7 +565,7 @@ function getPagesByUrl(data: AuditExportData): Record<string, typeof data.pages>
 function getScenarioIdToUrlMapping(data: AuditExportData): Record<string, string> {
   const scenarioIdToUrl: Record<string, string> = {};
   data.pages.forEach((page) => {
-    const url = normalizeUrl(page.url);
+    const url = normalizeAuditUrl(page.url);
     scenarioIdToUrl[page.scenarioId] = url;
   });
   return scenarioIdToUrl;
@@ -604,7 +587,7 @@ function getIssuesByUrl(
     let url: string | undefined;
 
     // Prefer explicit page URL (supports duplicate scenario IDs across multiple audited URLs)
-    const pageUrl = normalizeUrl(issue.page);
+    const pageUrl = normalizeAuditUrl(issue.page);
     if (pagesByUrl[pageUrl]) {
       url = pageUrl;
     } else if (issue.scenarioId && issue.scenarioId !== 'N/A') {

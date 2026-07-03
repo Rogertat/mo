@@ -1820,6 +1820,7 @@ async def run_cta_tracking_analysis_with_page(
     platform: str = "aep_websdk",
     session=None,
     interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+    cta_filter_keys: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
     from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive

@@ -82,6 +82,8 @@ import {
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
+import { normalizeAuditUrl, matchScenarioUrlToRequestedBucket } from "@/lib/audit-url-normalize"
+import { resolveScenarioSourceUrl } from "@/lib/audit-export-utils"
 import { resolveShowInfrastructureIssues } from "@/lib/audit-validation-scope"
 import {
   getGtmAuditImpact,
@@ -1314,24 +1316,41 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   // When a finished status is observed, the backend's final save briefly deletes-then-reinserts
   // scenarios; a poll can catch that empty window. Re-fetch scenarios shortly after to land on
-  // the canonical, complete set. Only applies the result if it actually returns scenarios.
+  // the canonical, complete set. Also retry when the audit record reports scenarios but the
+  // client state is still empty (URL drift or race on first load).
   useEffect(() => {
     const id = auditData?.id
     if (!id || !isAuditRunFinished(auditData?.overall_status)) return
+    const expectedCount = Number(auditData?.total_scenarios ?? 0)
     let cancelled = false
-    const t = setTimeout(async () => {
+
+    const fetchFinalScenarios = async (attempt: number) => {
       try {
         const finalScenarios = await AuditApiService.getAuditScenarios(id)
-        if (!cancelled && finalScenarios.length > 0) setScenarios(finalScenarios)
+        if (cancelled) return
+        if (finalScenarios.length > 0) {
+          setScenarios(finalScenarios)
+          return
+        }
+        const shouldRetry =
+          attempt < 4 &&
+          (expectedCount > 0 || attempt < 2)
+        if (shouldRetry) {
+          window.setTimeout(() => fetchFinalScenarios(attempt + 1), 1500)
+        }
       } catch {
-        // Keep whatever scenarios we already have.
+        if (!cancelled && attempt < 4) {
+          window.setTimeout(() => fetchFinalScenarios(attempt + 1), 1500)
+        }
       }
-    }, 1800)
+    }
+
+    const t = window.setTimeout(() => fetchFinalScenarios(0), 800)
     return () => {
       cancelled = true
-      clearTimeout(t)
+      window.clearTimeout(t)
     }
-  }, [auditData?.overall_status, auditData?.id])
+  }, [auditData?.overall_status, auditData?.id, auditData?.total_scenarios])
 
   // Only surface errors to the user if they persist for a short time.
   // This prevents brief, non-terminal states from flashing an error card.
@@ -1634,86 +1653,28 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
   }
 
+  const scenarioIndexById = React.useMemo(() => {
+    const map = new Map<number, number>()
+    scenarios.forEach((s, i) => {
+      if (s.id != null) map.set(s.id, i)
+    })
+    return map
+  }, [scenarios])
+
   // Helper function to extract source_url from a scenario
-  const getSourceUrlForScenario = (scenario: AnalyticsPresenceScenario, index: number): string => {
-    // Get scenario URL mapping from technical_details
-    const technicalDetails = (auditData as any)?.technical_details || {};
-    const scenarioUrlMapping = technicalDetails.scenario_url_mapping || [];
+  const getSourceUrlForScenario = React.useCallback(
+    (scenario: AnalyticsPresenceScenario, displayIndex: number): string => {
+      if (!auditData) return "/"
+      const sourceIndex =
+        scenario.id != null && scenarioIndexById.has(scenario.id)
+          ? scenarioIndexById.get(scenario.id)!
+          : displayIndex
+      return resolveScenarioSourceUrl(auditData, scenario, sourceIndex)
+    },
+    [auditData, scenarioIndexById]
+  )
 
-    // Map position -> source_url (matches all_scenario_results / DB row order at save time).
-    // Do not key only by scenario_id — multi-URL AEP has many rows with the same scenario_id.
-    const mappingByPosition = new Map<number, string>();
-
-    scenarioUrlMapping.forEach((mapping: any) => {
-      if (mapping.position !== undefined && mapping.source_url) {
-        mappingByPosition.set(mapping.position, mapping.source_url);
-      }
-    });
-
-    // Helper: Extract URL from evidence item
-    const extractUrlFromEvidenceItem = (item: string): string | null => {
-      if (!item.includes('__METADATA_SOURCE_URL__:')) {
-        return null;
-      }
-      
-      const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
-      if (match?.[1]) {
-        return match[1];
-      }
-      
-      const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
-      if (altMatch?.[1]) {
-        return altMatch[1].replace(/__$/, '');
-      }
-      
-      return null;
-    };
-
-    // Extract source_url from evidence array
-    const extractSourceUrlFromEvidence = (): string | null => {
-      if (!scenario.evidence || !Array.isArray(scenario.evidence)) {
-        return null;
-      }
-
-      for (const item of scenario.evidence) {
-        if (typeof item !== 'string') {
-          continue;
-        }
-        
-        const url = extractUrlFromEvidenceItem(item);
-        if (url) {
-          return url;
-        }
-      }
-      
-      return null;
-    };
-
-    // Priority: explicit scenario.source_url -> evidence marker -> mapping by position -> audit root URL
-    return (
-      (scenario as any).source_url ||
-      extractSourceUrlFromEvidence() ||
-      mappingByPosition.get(index) ||
-      auditData?.url ||
-      '/'
-    );
-  };
-
-  // Normalize URL to match backend normalization: https, strip www, remove default trailing slash
-  const normalizeUrl = (raw?: string): string => {
-    try {
-      let u = String(raw ?? '').trim();
-      if (!u) return '/';
-      if (!u.startsWith('http')) u = 'https://' + u;
-      const parsed = new URL(u);
-      const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-      let path = parsed.pathname || '/';
-      if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
-      return `https://${host}${path}`;
-    } catch {
-      return raw ?? '/';
-    }
-  };
+  const normalizeUrl = normalizeAuditUrl
 
   // PRD-based scoring function with detailed interpretation
   const getScoreStatus = (score: number) => {
@@ -1974,7 +1935,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const requestedUrls = Array.isArray(technicalDetails.requested_urls)
       ? technicalDetails.requested_urls
       : [];
-    const normalizedRequestedUrls = requestedUrls
+    const auditRootUrl = String(auditData?.url || "").trim();
+    const urlsToSeed = [
+      ...requestedUrls,
+      ...(auditRootUrl ? [auditRootUrl] : []),
+    ];
+    const normalizedRequestedUrls = urlsToSeed
       .map((rawUrl: string) => normalizeUrl(rawUrl))
       .filter(Boolean);
     const requestedUrlSet = new Set(normalizedRequestedUrls);
@@ -1982,7 +1948,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     // Seed all requested/discovered URLs so UI shows all attempted pages,
     // including URLs that failed and produced no scenario rows.
-    requestedUrls.forEach((rawUrl: string) => {
+    urlsToSeed.forEach((rawUrl: string) => {
       const normalized = normalizeUrl(rawUrl);
       if (!byUrl[normalized]) {
         byUrl[normalized] = [];
@@ -1990,11 +1956,28 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     });
     
     (scenariosForDisplay || []).forEach((s, index) => {
-      const url = normalizeUrl(getSourceUrlForScenario(s, index));
-      if (hasRequestedUrlScope && !requestedUrlSet.has(url)) return;
-      if (!byUrl[url]) byUrl[url] = [];
-      byUrl[url].push(s);
-    });
+      const rawUrl = getSourceUrlForScenario(s, index)
+      let url = normalizeUrl(rawUrl)
+      if (hasRequestedUrlScope) {
+        const bucket = matchScenarioUrlToRequestedBucket(rawUrl, normalizedRequestedUrls)
+        if (bucket) {
+          url = bucket
+        } else if (!requestedUrlSet.has(url)) {
+          return
+        }
+      }
+      if (!byUrl[url]) byUrl[url] = []
+      byUrl[url].push(s)
+    })
+
+    // Last resort: scenarios loaded but none matched requested URL buckets (normalization drift).
+    if (hasRequestedUrlScope && (scenariosForDisplay?.length ?? 0) > 0) {
+      const totalAssigned = Object.values(byUrl).reduce((n, list) => n + list.length, 0)
+      if (totalAssigned === 0 && normalizedRequestedUrls.length > 0) {
+        const fallback = normalizedRequestedUrls[0]
+        byUrl[fallback] = [...(scenariosForDisplay || [])]
+      }
+    }
 
     const statusPriority: Record<string, number> = { ORPHAN: 4, FAIL: 3, WARN: 2, PASS: 1 };
 
@@ -3655,7 +3638,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     )
   }
 
-  const auditRunning = !!auditData && !isAuditRunFinished(auditData.overall_status)
+  const auditRunning =
+    isLive && !!auditData && !isAuditRunFinished(auditData.overall_status)
   const liveEvidence = (auditData?.evidence_summary ?? {}) as Record<string, unknown>
   const liveCompletedPages = Number(liveEvidence.completed_urls)
   const liveTotalPages = Number(liveEvidence.total_urls)

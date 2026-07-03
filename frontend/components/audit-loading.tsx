@@ -314,6 +314,8 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const logsRef = useRef<string[]>([])
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  const completionHandledRef = useRef(false)
+  const analysisCompleteRef = useRef(false)
   const progressStorageKey = auditSessionId
     ? `xelera:audit-loading-progress:${auditSessionId}`
     : null
@@ -642,6 +644,10 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
         const serverLogs = logData.logs || []
 
         const allFormattedLogs = formatLogs(serverLogs)
+
+        analysisCompleteRef.current = serverLogs.some((log: { message?: string }) =>
+          String(log?.message || "").toLowerCase().includes("all analysis complete")
+        )
 
         // Prefer structured counters if present, else fall back to parsing "x/y" log messages.
         const fromData = extractLatestUrlStatsFromRawLogs(serverLogs)
@@ -1036,6 +1042,14 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       // Check for explicit completion status first
       if (statusData.status === 'COMPLETED') {
         // Ensure the latest server logs are pulled before final completion handling.
+        await fetchLogs()
+        handleCompletionStatus()
+        return
+      }
+
+      const analysisCompleteInLogs = analysisCompleteRef.current
+      if (analysisCompleteInLogs && !completionHandledRef.current) {
+        completionHandledRef.current = true
         await fetchLogs()
         handleCompletionStatus()
         return

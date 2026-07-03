@@ -87,6 +87,13 @@ def _normalize_origin_path(raw_url: str) -> str:
         return str(raw_url or "").strip().lower()
 
 
+def _interact_request_url(item: Any) -> str:
+    """Normalize interact/ee request entries stored as URL strings or dict rows."""
+    if isinstance(item, dict):
+        return str(item.get("url") or item.get("URL") or "")
+    return str(item or "")
+
+
 async def _filter_out_hashtag_style_links(elements: List[Any]) -> List[Any]:
     filtered: List[Any] = []
     for el in elements:
@@ -310,6 +317,7 @@ class AepWebSdkAuditEngine:
         self.base_url: Optional[str] = None
         self._stage_timer = None
         self._interaction_inventory: List[Dict[str, Any]] = []
+        self._audit_data_layer_pushes: List[Dict[str, Any]] = []
 
     def _init_stage_timer(self) -> None:
         from services.audit_stage_timing import AuditStageTimer
@@ -323,12 +331,49 @@ class AepWebSdkAuditEngine:
 
     def _apply_interaction_filter_keys(self, scenarios):
         from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+        from services.audit_infrastructure_scenarios import is_aep_baseline_scenario_id
 
-        return apply_interaction_filter_keys(
+        result = apply_interaction_filter_keys(
             scenarios,
             session=getattr(self, "session", None),
             classification_cache=getattr(self, "_classification_cache", None),
         )
+        for scenario in result:
+            sid = str(scenario.get("scenario_id") or "")
+            if is_aep_baseline_scenario_id(sid) and not str(
+                scenario.get("interaction_filter_key") or ""
+            ).strip():
+                scenario["interaction_filter_key"] = "page_load"
+        return result
+
+    @staticmethod
+    def _ensure_aep_scenario_results(
+        scenario_results: List[Dict[str, Any]],
+        detection_results: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """Guarantee at least one diagnostic row when scoped filtering removes everything."""
+        if scenario_results:
+            return scenario_results
+        return [
+            {
+                "scenario_id": "aep_audit_no_scoped_results",
+                "scenario_title": "AEP Web SDK audit — no checks could be run",
+                "status": "FAIL",
+                "interaction_filter_key": "page_load",
+                "evidence": [
+                    f"alloy_present={bool(detection_results.get('alloy_object_present'))}",
+                    f"interact_ee={bool(detection_results.get('has_interact_ee'))}",
+                ],
+                "details": (
+                    "No AEP scenario rows were produced after interaction scoping. "
+                    "Verify the page loaded in the audit browser and that Web SDK traffic was captured."
+                ),
+                "recommendation": (
+                    "Re-run with Page Load in interaction scope, or confirm window.alloy and "
+                    "/interact or /ee requests fire on the audited URL."
+                ),
+            }
+        ]
 
     async def _run_timed_stage(self, stage: str, coro):
         if self._stage_timer is None:
@@ -440,7 +485,11 @@ class AepWebSdkAuditEngine:
             log_beacon_capture_step(
                 audit_logger,
                 url,
-                beacon_urls=[str(item.get("url") or item) for item in interact_urls if item],
+                beacon_urls=[
+                    _interact_request_url(item)
+                    for item in interact_urls
+                    if _interact_request_url(item)
+                ],
                 success=bool(interact_urls),
                 reason=None if interact_urls else "No AEP /interact or /ee requests captured",
             )
@@ -485,7 +534,10 @@ class AepWebSdkAuditEngine:
                 filter_out_of_scope_interaction_scenarios,
                 infrastructure_enabled,
             )
-            from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
+            from services.audit_infrastructure_scenarios import (
+                AEP_BASELINE_SCENARIO_IDS,
+                filter_out_infrastructure_scenarios,
+            )
 
             run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
 
@@ -507,7 +559,10 @@ class AepWebSdkAuditEngine:
                 detection_results, cta_results, form_results, scroll_results
             )
             if not run_infrastructure:
-                scenario_results = filter_out_infrastructure_scenarios(scenario_results)
+                scenario_results = filter_out_infrastructure_scenarios(
+                    scenario_results,
+                    preserve_ids=AEP_BASELINE_SCENARIO_IDS,
+                )
 
             if cta_results:
                 ui_cta_scenarios = [
@@ -548,7 +603,9 @@ class AepWebSdkAuditEngine:
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,
+                always_keep_scenario_ids=AEP_BASELINE_SCENARIO_IDS,
             )
+            scenario_results = self._ensure_aep_scenario_results(scenario_results, detection_results)
 
             total_scenarios = len(scenario_results)
             passed_scenarios = len([s for s in scenario_results if s.get("status") == "PASS"])
@@ -743,6 +800,31 @@ class AepWebSdkAuditEngine:
             "recommendations": ["Audit was cancelled by user"],
             "cancelled": True,
         }
+
+    async def _resync_data_layer_hooks_on_page(self) -> None:
+        if not self.page:
+            return
+        try:
+            await self.page.evaluate(
+                "() => window.__healProofResyncLayers && window.__healProofResyncLayers()"
+            )
+        except Exception as exc:
+            logger.debug("Data Layer hook resync skipped: %s", exc)
+
+    async def _merge_data_layer_pushes_from_page(self) -> None:
+        if not self.page:
+            return
+        await self._resync_data_layer_hooks_on_page()
+        try:
+            pushes = await self.page.evaluate("() => window.__healProofPushes || []")
+        except Exception as exc:
+            logger.debug("Failed to read Data Layer pushes from page: %s", exc)
+            return
+        if not isinstance(pushes, list):
+            return
+        for push in pushes:
+            if isinstance(push, dict):
+                self._audit_data_layer_pushes.append(push)
 
     async def _initialize_browser(self):
         """Initialize Playwright browser and context."""
@@ -1379,6 +1461,7 @@ class AepWebSdkAuditEngine:
     async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict]:
         """Run AEP Web SDK CTA tracking (web.webInteraction) with page-based analyzer."""
         try:
+            from services.audit_interaction_scope import scoped_cta_filter_keys
             from services.cta_tracking_engine import run_cta_tracking_analysis_with_page
             from services.interaction_discovery.platform_utils import prescriptive_probe_context
 
@@ -1388,6 +1471,7 @@ class AepWebSdkAuditEngine:
                 getattr(self, "discovery_mode", "off") or "off",
                 "aep_websdk",
             )
+            scope_runner = getattr(self, "interaction_scope_runner", None)
             return await run_cta_tracking_analysis_with_page(
                 url,
                 self.page,
@@ -1396,6 +1480,7 @@ class AepWebSdkAuditEngine:
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,
                 interaction_inventory=getattr(self, "_interaction_inventory", None),
+                cta_filter_keys=scoped_cta_filter_keys(scope_runner),
             )
         except Exception as e:
             self.audit_logger.error(f"CTA tracking analysis failed: {e}")
