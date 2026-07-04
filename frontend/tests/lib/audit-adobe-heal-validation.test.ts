@@ -84,7 +84,7 @@ describe("audit-adobe-heal-validation", () => {
 
     const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
     expect(dataLayer?.passed).toBe(false)
-    expect(dataLayer?.message).toContain("no metrics include both")
+    expect(dataLayer?.message).toContain("datalayer_event_name")
   })
 
   it("passes data layer check for Launch infrastructure scenarios when goals are saved", () => {
@@ -101,6 +101,7 @@ describe("audit-adobe-heal-validation", () => {
       goalMetrics: [],
       goalsLoaded: true,
       goalsConfigured: true,
+      goalsAutoSelectable: true,
     })
 
     const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
@@ -194,7 +195,22 @@ describe("audit-adobe-heal-validation", () => {
           allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
         },
       ],
-      goalMetrics: [baseMetric],
+      goalMetrics: [
+        {
+          goalName: "Goal",
+          kpiCategoryName: "Traffic and Engagement",
+          kpiName: "Click-Through Rate (CTR)",
+          metricId: 27,
+          metricName: "Internal Campaign Click",
+          eventName: "internalcampaignClick",
+          dimensions: [
+            { name: "Internal Campaign CTA Text", datalayerPaths: ["internalCampaign.ctatext"] },
+          ],
+          eventPaths: ["internalCampaign.category"],
+          hasPageloadTrigger: true,
+          triggerTypes: new Set(["pageload"]),
+        },
+      ],
       goalsLoaded: true,
       goalsConfigured: true,
     })
@@ -310,6 +326,41 @@ describe("audit-adobe-heal-validation", () => {
     expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
   })
 
+  it("passes error page validation when blueprint pageload metrics are auto-selectable", () => {
+    const pageLoadMetric: GoalMetricSpec = {
+      goalName: "Audit Prescription",
+      kpiCategoryName: "Error page",
+      kpiName: "Page Load",
+      metricId: -100042,
+      metricName: "Page Load",
+      eventName: "pageLoad",
+      dimensions: [{ name: "Page Name", datalayerPaths: ["page.pageName"] }],
+      eventPaths: ["page"],
+      hasPageloadTrigger: true,
+      triggerTypes: new Set(["pageload"]),
+    }
+
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/",
+      rows: [{ scenario_id: "page404_error_tagging", category: "Error Detection", status: "FAIL" }],
+      scenarioIds: ["page404_error_tagging"],
+      urlGroups: [
+        {
+          url: "https://example.com/",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [pageLoadMetric],
+      goalsLoaded: true,
+      goalsConfigured: false,
+      goalsAutoSelectable: true,
+    })
+
+    const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
+    expect(dataLayer?.passed).toBe(true)
+    expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
   it("passes data layer check when industry goals can supplement saved Define Goals", () => {
     const result = validateAdobeHealPrerequisites({
       healUrl: "https://example.com/contact",
@@ -379,6 +430,39 @@ describe("audit-adobe-heal-validation", () => {
     const dataLayer = result.checks.find((c) => c.id === "data_layer_values_missing")
     expect(dataLayer?.passed).toBe(true)
     expect(result.blockers.some((b) => b.id === "cms_code_changes_required")).toBe(false)
+  })
+
+  it("passes cms check when adobeDataLayer pushes exist but only GA4 beacons fire", () => {
+    const result = validateAdobeHealPrerequisites({
+      healUrl: "https://example.com/contact",
+      rows: [
+        {
+          scenario_id: "form_tracking_1_formStart",
+          category: "Form & Engagement Tracking Audit",
+          status: "FAIL",
+          gap_code: "missing_datalayer",
+          observed_contract: {
+            datalayer_pushes: [{ event: "formStart", form: { name: "Contact", category: "Lead" } }],
+            beacons: [{ url: "https://www.google-analytics.com/g/collect?v=2&tid=G-ABC" }],
+          },
+        },
+      ],
+      scenarioIds: ["form_tracking_1_formStart"],
+      urlGroups: [
+        {
+          url: "https://example.com/contact",
+          allCategories: [{ iterations: [{ scenario_id: "adobe_launch", status: "PASS" }] }],
+        },
+      ],
+      goalMetrics: [],
+      goalsLoaded: true,
+      goalsConfigured: false,
+      goalsAutoSelectable: false,
+    })
+
+    const cms = result.checks.find((c) => c.id === "cms_code_changes_required")
+    expect(cms?.passed).toBe(true)
+    expect(cms?.message).toContain("adobeDataLayer pushes were observed")
   })
 
   it("passes all checks when Launch, goals, and elements are present", () => {

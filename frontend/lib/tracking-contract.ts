@@ -2,10 +2,16 @@
  * Shared prescriptive tracking contract helpers for heal + technical fix.
  */
 
-import { API_CONFIG } from "@/lib/api-config"
-import { extractGoalMetricsFromProject } from "@/lib/define-goals-contract"
+import { API_CONFIG, joinApiPath } from "@/lib/api-config"
+import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
+import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
+import {
+  findMatchingGoalMetricForHeal,
+  isFormTrackingScenarioId,
+  type HealScenarioRow,
+} from "@/lib/audit-heal-scenario-registry"
+import { extractGoalMetricsFromProject, listHealReadyGoalMetrics } from "@/lib/define-goals-contract"
 import { formatTechnicalFixWithDeploymentGuidance } from "@/lib/audit-interaction-utils"
-import type { HealScenarioRow } from "@/lib/audit-heal-scenario-registry"
 import { getLaunchInfrastructureScenarioIds } from "@/lib/heal-interaction-config"
 import type { GoalMetricSpec } from "@/lib/audit-interaction-utils"
 
@@ -330,7 +336,7 @@ export async function generateBlueprintGoalsFromContracts(
     return { metrics: [], goals: [], metricCount: 0 }
   }
 
-  const response = await fetch(`${API_CONFIG.BASE_URL}/api/tracking/goals/generate`, {
+  const response = await fetch(joinApiPath(API_CONFIG.BASE_URL, "/tracking/goals/generate"), {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ contracts, dedupe: true }),
@@ -374,7 +380,7 @@ export async function generateInfrastructureBlueprintGoalsForHeal(
   }
 
   const previewResponse = await fetch(
-    `${API_CONFIG.BASE_URL}/api/tracking/contracts/preview`,
+    joinApiPath(API_CONFIG.BASE_URL, "/tracking/contracts/preview"),
     {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -404,6 +410,274 @@ export async function generateInfrastructureBlueprintGoalsForHeal(
   return generateBlueprintGoalsFromContracts([contract])
 }
 
+export const ERROR_PAGE_HEAL_SCENARIO_IDS = new Set([
+  "page404_error_tagging",
+  "gtm_error_detection",
+])
+
+export function healSelectionIncludesErrorPage(scenarioIds: string[]): boolean {
+  return scenarioIds.some((scenarioId) =>
+    ERROR_PAGE_HEAL_SCENARIO_IDS.has(String(scenarioId || "").trim().toLowerCase())
+  )
+}
+
+/** Build error-page pageload Define Goals when industry templates omit a 404 KPI. */
+export async function generateErrorPageBlueprintGoalsForHeal(
+  scenarioIds: string[],
+  platform: "adobe_launch" | "gtm" = "adobe_launch"
+): Promise<{
+  metrics: GoalMetricSpec[]
+  goals: unknown[]
+  metricCount: number
+}> {
+  if (!healSelectionIncludesErrorPage(scenarioIds)) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  const isGtm = platform === "gtm"
+  const previewResponse = await fetch(
+    joinApiPath(API_CONFIG.BASE_URL, "/tracking/contracts/preview"),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        interaction_filter_key: "page_load",
+        platform: isGtm ? "gtm" : "adobe_launch",
+        element: {},
+      }),
+    }
+  )
+
+  if (!previewResponse.ok) {
+    const detail = await previewResponse.text().catch(() => "")
+    throw new Error(detail || `Error page blueprint preview failed (${previewResponse.status})`)
+  }
+
+  const previewPayload = (await previewResponse.json()) as {
+    contract?: TrackingContract
+  }
+  const contract = previewPayload.contract
+  if (!contract?.datalayer_event_name) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  const errorPush = buildFallbackDataLayerFromFilterKey("page_load", isGtm, {
+    label: "",
+    href: "",
+    scenarioId: "page404_error_tagging",
+  })
+
+  const errorContract: TrackingContract = {
+    ...contract,
+    scenario_id: "page404_error_tagging",
+    issue_types: ["Error page"],
+    coarse_interaction: "Page Load",
+    expected_datalayer_push:
+      errorPush && typeof errorPush === "object" && !Array.isArray(errorPush)
+        ? errorPush
+        : contract.expected_datalayer_push,
+  }
+
+  return generateBlueprintGoalsFromContracts([errorContract])
+}
+
+/** Scenario id → tracking blueprint interaction_filter_key (extended catalog + defaults). */
+const SCENARIO_BLUEPRINT_FILTER_KEY: Readonly<Record<string, string>> = {
+  adobe_analytics_beacons: "page_load",
+  adobe_analytics_js: "page_load",
+  rsid_detection: "page_load",
+  pagename_detection: "page_load",
+  page404_error_tagging: "page_load",
+  button_click_tracking: "button_click",
+  button_tracking_summary: "button_click",
+  click_to_phone_tracking: "click_phone",
+  click_to_whatsapp_tracking: "click_whatsapp",
+  click_to_top_tracking: "click_to_top",
+  dropdown_menu_tracking: "dropdown",
+  image_click_tracking: "image_click",
+  menu_navigation_tracking: "menu_navigation",
+  hover_interaction_tracking: "hover",
+  hover_animation_tracking: "hover_animation",
+  hover_dropdown_tracking: "hover_dropdown",
+  hover_tooltip_tracking: "hover_tooltip",
+  hover_zoom_tracking: "hover_zoom",
+  scroll_depth_tracking: "scroll",
+  horizontal_scroll_tracking: "horizontal_scroll",
+  infinite_scroll_tracking: "infinite_scroll",
+  parallax_scroll_tracking: "parallax_scroll",
+  scroll_reveal_animation_tracking: "scroll_reveal_animation",
+  internal_search_tracking: "search",
+}
+
+function resolveBlueprintFilterKeyForRow(row: HealScenarioRow): string | null {
+  const fromRow = String(row.interaction_filter_key || "").trim()
+  if (fromRow) return fromRow
+
+  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  if (!scenarioId) return null
+  if (getLaunchInfrastructureScenarioIds().has(scenarioId)) return "page_load"
+  if (ERROR_PAGE_HEAL_SCENARIO_IDS.has(scenarioId)) return "page_load"
+
+  const fromRegistry = resolveInteractionFilterKeySync(
+    scenarioId,
+    row.element_metadata as Record<string, unknown> | undefined
+  )
+  if (fromRegistry) return fromRegistry
+
+  if (SCENARIO_BLUEPRINT_FILTER_KEY[scenarioId]) {
+    return SCENARIO_BLUEPRINT_FILTER_KEY[scenarioId]
+  }
+  if (isFormTrackingScenarioId(scenarioId)) return "form"
+  if (scenarioId.includes("hover")) return "hover"
+  if (scenarioId.includes("scroll")) return "scroll"
+
+  return null
+}
+
+async function previewBlueprintContract(
+  interactionFilterKey: string,
+  platform: "adobe_launch" | "gtm"
+): Promise<TrackingContract | null> {
+  const previewResponse = await fetch(
+    joinApiPath(API_CONFIG.BASE_URL, "/tracking/contracts/preview"),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        interaction_filter_key: interactionFilterKey,
+        platform: platform === "gtm" ? "gtm" : "adobe_launch",
+        element: {},
+      }),
+    }
+  )
+  if (!previewResponse.ok) return null
+  const previewPayload = (await previewResponse.json()) as { contract?: TrackingContract }
+  const contract = previewPayload.contract
+  if (!contract?.datalayer_event_name) return null
+  return contract
+}
+
+/** Generate blueprint Define Goals for heal rows not covered by industry or saved metrics. */
+export async function generateBlueprintGoalsForUncoveredHealRows(
+  healRows: HealScenarioRow[],
+  existingMetrics: GoalMetricSpec[],
+  platform: "adobe_launch" | "gtm" = "adobe_launch"
+): Promise<{
+  metrics: GoalMetricSpec[]
+  goals: unknown[]
+  metricCount: number
+}> {
+  if (healRows.length === 0) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  await ensureAuditInteractionFiltersLoaded()
+  const readyExisting = listHealReadyGoalMetrics(existingMetrics)
+  const uncoveredRows = healRows.filter(
+    (row) => findMatchingGoalMetricForHeal(readyExisting, row) === null
+  )
+  if (uncoveredRows.length === 0) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  const filterKeys = new Set<string>()
+  for (const row of uncoveredRows) {
+    const filterKey = resolveBlueprintFilterKeyForRow(row)
+    if (filterKey) filterKeys.add(filterKey)
+  }
+  if (filterKeys.size === 0) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  const contracts: TrackingContract[] = []
+  for (const filterKey of filterKeys) {
+    try {
+      const contract = await previewBlueprintContract(filterKey, platform)
+      if (contract) contracts.push(contract)
+    } catch {
+      // best-effort per interaction subtype
+    }
+  }
+
+  if (contracts.length === 0) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  return generateBlueprintGoalsFromContracts(contracts)
+}
+
 export function healRowsHavePrescriptiveContracts(rows: HealRowWithContract[]): boolean {
   return extractContractsFromHealRows(rows).length > 0
+}
+
+function readObservedContract(
+  row: HealRowWithContract
+): Record<string, unknown> | null {
+  const record = row as Record<string, unknown>
+  let raw = record.observed_contract
+  if ((!raw || typeof raw !== "object" || Array.isArray(raw)) && record.element_metadata) {
+    const meta = record.element_metadata
+    if (meta && typeof meta === "object" && !Array.isArray(meta)) {
+      raw = (meta as Record<string, unknown>).observed_contract
+    }
+  }
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return null
+  }
+  return raw as Record<string, unknown>
+}
+
+/** True when heal rows carry non-empty observed adobeDataLayer pushes. */
+export function healRowsHaveObservedDataLayerPushes(rows: HealRowWithContract[]): boolean {
+  for (const row of rows) {
+    const observed = readObservedContract(row)
+    const pushes = observed?.datalayer_pushes
+    if (Array.isArray(pushes) && pushes.length > 0) {
+      return true
+    }
+  }
+  return false
+}
+
+export async function generateObservedGoalsFromHealRows(
+  rows: HealRowWithContract[],
+  options?: { preferObservedOverExpected?: boolean }
+): Promise<{
+  metrics: GoalMetricSpec[]
+  goals: unknown[]
+  metricCount: number
+}> {
+  if (rows.length === 0) {
+    return { metrics: [], goals: [], metricCount: 0 }
+  }
+
+  const response = await fetch(
+    joinApiPath(API_CONFIG.BASE_URL, "/tracking/goals/generate-from-observed"),
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        heal_rows: rows,
+        prefer_observed_over_expected: options?.preferObservedOverExpected !== false,
+        dedupe: true,
+      }),
+    }
+  )
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => "")
+    throw new Error(detail || `Observed goal generation failed (${response.status})`)
+  }
+
+  const payload = (await response.json()) as {
+    goals?: unknown[]
+    metric_count?: number
+  }
+  const goals = Array.isArray(payload.goals) ? payload.goals : []
+  const metrics = extractGoalMetricsFromProject({ goals })
+  return {
+    metrics,
+    goals,
+    metricCount: Number(payload.metric_count ?? metrics.length),
+  }
 }
