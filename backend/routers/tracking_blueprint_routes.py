@@ -47,6 +47,12 @@ class GoalsGeneratePayload(BaseModel):
     dedupe: bool = True
 
 
+class ObservedGoalsGeneratePayload(BaseModel):
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    prefer_observed_over_expected: bool = True
+    dedupe: bool = True
+
+
 @router.get("/blueprints", response_model=Dict[str, Any])
 def read_tracking_blueprints(
     platform: Optional[str] = Query(default=None),
@@ -144,6 +150,27 @@ def generate_tracking_goals(payload: GoalsGeneratePayload) -> Dict[str, Any]:
         raise HTTPException(
             status_code=422,
             detail="No valid tracking contracts were provided",
+        )
+    return result
+
+
+@router.post("/goals/generate-from-observed", response_model=Dict[str, Any])
+def generate_tracking_goals_from_observed(
+    payload: ObservedGoalsGeneratePayload,
+) -> Dict[str, Any]:
+    from services.goal_generator_from_observed import generate_from_observed_heal_rows
+
+    if not payload.heal_rows:
+        raise HTTPException(status_code=422, detail="At least one heal row is required")
+    result = generate_from_observed_heal_rows(
+        payload.heal_rows,
+        prefer_observed_over_expected=payload.prefer_observed_over_expected,
+        dedupe=payload.dedupe,
+    )
+    if result["metric_count"] == 0:
+        raise HTTPException(
+            status_code=422,
+            detail="No observed data layer pushes were found on the provided heal rows",
         )
     return result
 
