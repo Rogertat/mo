@@ -4,6 +4,11 @@ import {
   readGapDetails,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
+import {
+  extractSiteTrackingSignals,
+  resolveHealPossibilityLabel,
+  type HealConfidence,
+} from "@/lib/audit-heal-possibility"
 import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
 import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
@@ -72,11 +77,16 @@ export type AuditTableRow = {
   interactionType: string
   interactionFilterKey: string | null
   issueTypeLabel: string
+  healPossibilityLabel: string | null
+  healConfidence: HealConfidence
   interaction: string
   metadata: string
   gap_code?: string | null
   expected_contract?: TrackingContract | null
   prescriptive_mode?: boolean
+  element_metadata?: Record<string, unknown> | null
+  gap_details?: unknown[]
+  observed_contract?: Record<string, unknown> | null
 }
 
 export type RowHealState = "none" | "active" | "rolled_back"
@@ -170,6 +180,9 @@ export function buildUrlGroupTableRows(
 ): AuditTableRow[] {
   const url = String(ug?.url || "")
   const rows: AuditTableRow[] = []
+  const siteSignals = extractSiteTrackingSignals(
+    ug as { allCategories?: Array<{ iterations?: Record<string, unknown>[] }> }
+  )
 
   ;((ug.allCategories || []) as Array<{ category?: string; iterations?: unknown[] }>).forEach(
     (cat) => {
@@ -208,8 +221,18 @@ export function buildUrlGroupTableRows(
           interactionFilterKey ||
           resolveInteractionFilterKeySync(scenarioId, elementMetadata)
         const gapDetails = readGapDetails({
-          gap_details: it.gap_details as string[] | undefined,
+          gap_details: it.gap_details as unknown[] | undefined,
           element_metadata: elementMetadata,
+        })
+        const observedContract =
+          readPrescriptiveField<Record<string, unknown>>(it, "observed_contract") ||
+          (elementMetadata?.observed_contract as Record<string, unknown> | undefined) ||
+          null
+        const healPossibility = resolveHealPossibilityLabel({
+          status,
+          gap_code: gapCode,
+          observed_contract: observedContract,
+          siteSignals,
         })
         const enriched = enrichAuditRow(
           {
@@ -225,6 +248,7 @@ export function buildUrlGroupTableRows(
             interaction_filter_key: resolvedFilterKey ?? undefined,
             element_metadata: elementMetadata,
             expected_contract: expectedContract ?? undefined,
+            observed_contract: observedContract ?? undefined,
             prescriptive_mode: prescriptiveMode,
             gap_code: gapCode,
             gap_details: gapDetails.length ? gapDetails : undefined,
@@ -248,7 +272,8 @@ export function buildUrlGroupTableRows(
             it.details as string | undefined,
             it.recommendation as string | undefined,
             status,
-            gapDetails
+            gapDetails,
+            observedContract
           ),
           raw_details: String(it.details || ""),
           evidence: Array.isArray(it.evidence) ? it.evidence : [],
@@ -256,11 +281,16 @@ export function buildUrlGroupTableRows(
           interactionType: enriched.interactionType,
           interactionFilterKey: resolvedFilterKey,
           issueTypeLabel: enriched.issueType,
+          healPossibilityLabel: healPossibility.label,
+          healConfidence: healPossibility.confidence,
           interaction: enriched.interaction,
           metadata: enriched.metadata,
           gap_code: gapCode,
           expected_contract: expectedContract,
           prescriptive_mode: prescriptiveMode,
+          element_metadata: elementMetadata ?? null,
+          gap_details: gapDetails.length ? gapDetails : undefined,
+          observed_contract: observedContract,
         })
       })
     }

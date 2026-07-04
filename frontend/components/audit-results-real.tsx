@@ -60,6 +60,7 @@ import { scenarioStatusDisplayLabel } from "@/lib/scenario-status-display"
 import {
   enrichAuditRow,
   getMistrackedDetailDisplay,
+  readGapDetails,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
 import {
@@ -128,7 +129,6 @@ import {
   collectHealableIssueEntries,
   defaultAuditResultsRowFilters,
   filterAuditTableRows,
-  formatGapCodeLabel,
   summarizeHealStates,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
@@ -470,13 +470,23 @@ const AUDIT_TABLE_HEADER_CLASS =
   "px-4 py-3 text-left text-[11px] font-semibold uppercase tracking-wide text-gray-500 whitespace-nowrap"
 const AUDIT_TABLE_CELL_CLASS = "px-4 py-3 align-top text-xs text-gray-700"
 
-function issueTypeBadgeClass(rawStatus: string): string {
+const JOHARI_MISTRACKED_TEXT_CLASS = "text-orange-800"
+const JOHARI_DARK_DATA_TEXT_CLASS = "text-red-800"
+
+function issueTypeTextClass(rawStatus: string): string {
   const status = String(rawStatus || "").toUpperCase()
-  if (status === "PASS") return "border-emerald-200 bg-emerald-50 text-emerald-800"
-  if (status === "WARN") return "border-orange-200 bg-orange-50 text-orange-800"
-  if (status === "FAIL") return "border-red-200 bg-red-50 text-red-800"
-  if (status === "ORPHAN") return "border-violet-200 bg-violet-50 text-violet-800"
-  return "border-gray-200 bg-gray-50 text-gray-700"
+  if (status === "PASS") return "text-emerald-800"
+  if (status === "WARN") return JOHARI_MISTRACKED_TEXT_CLASS
+  if (status === "FAIL") return JOHARI_DARK_DATA_TEXT_CLASS
+  if (status === "ORPHAN") return "text-violet-800"
+  return "text-gray-700"
+}
+
+function healPossibilityTextClass(label: string): string {
+  const normalized = String(label || "").trim()
+  if (/mistracked/i.test(normalized)) return JOHARI_MISTRACKED_TEXT_CLASS
+  if (/dark/i.test(normalized)) return JOHARI_DARK_DATA_TEXT_CLASS
+  return "text-gray-700"
 }
 
 const AUTO_HEAL_BUTTON_CLASS =
@@ -2203,6 +2213,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               if (!checked) {
                 delete perUrl[key]
               } else {
+                const elementMetadata =
+                  it.element_metadata && typeof it.element_metadata === "object"
+                    ? (it.element_metadata as Record<string, unknown>)
+                    : undefined
+                const gapDetails = readGapDetails({
+                  gap_details: it.gap_details as unknown[] | undefined,
+                  element_metadata: elementMetadata,
+                })
+                const observedContract =
+                  it.observed_contract && typeof it.observed_contract === "object"
+                    ? (it.observed_contract as Record<string, unknown>)
+                    : (elementMetadata?.observed_contract as Record<string, unknown> | undefined)
                 perUrl[key] = {
                   key,
                   category: categoryToToggle,
@@ -2213,7 +2235,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     it.ui_details,
                     it.details,
                     it.recommendation,
-                    it.status
+                    it.status,
+                    gapDetails,
+                    observedContract
                   ),
                   raw_details: String(it.details || ""),
                   status: it.status,
@@ -2500,6 +2524,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         status?: string
         evidence?: string[]
         recommendation?: string
+        interaction_filter_key?: string | null
+        interactionFilterKey?: string | null
+        element_metadata?: Record<string, unknown> | null
+        expected_contract?: Record<string, unknown> | null
+        prescriptive_mode?: boolean
+        gap_code?: string | null
       }>,
       options?: { deployAllGoals?: boolean; rowKeys?: string[] },
       validation?: AdobeHealValidationResult | null
@@ -2543,6 +2573,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               evidence: r.evidence,
               recommendation: r.recommendation,
               source_url: url,
+              interaction_filter_key:
+                r.interaction_filter_key ?? r.interactionFilterKey ?? undefined,
+              element_metadata: r.element_metadata ?? undefined,
+              expected_contract: r.expected_contract ?? undefined,
+              prescriptive_mode: r.prescriptive_mode,
+              gap_code: r.gap_code,
             },
             url,
             goalMetrics,
@@ -2582,6 +2618,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         status?: string
         evidence?: string[]
         recommendation?: string
+        interaction_filter_key?: string | null
+        interactionFilterKey?: string | null
+        element_metadata?: Record<string, unknown> | null
+        expected_contract?: Record<string, unknown> | null
+        prescriptive_mode?: boolean
+        gap_code?: string | null
       }>,
       options?: { deployAllGoals?: boolean; rowKeys?: string[] }
     ) => {
@@ -3610,7 +3652,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             it.ui_details,
             it.details,
             it.recommendation,
-            it.status
+            it.status,
+            readGapDetails({
+              gap_details: it.gap_details as unknown[] | undefined,
+              element_metadata:
+                it.element_metadata && typeof it.element_metadata === "object"
+                  ? (it.element_metadata as Record<string, unknown>)
+                  : undefined,
+            }),
+            it.observed_contract && typeof it.observed_contract === "object"
+              ? (it.observed_contract as Record<string, unknown>)
+              : undefined
           ),
         }))
       )
@@ -4856,15 +4908,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   source_url: ug.url,
                                   interaction_filter_key: row.interactionFilterKey ?? undefined,
                                   expected_contract: row.expected_contract ?? undefined,
+                                  observed_contract: row.observed_contract ?? undefined,
                                   prescriptive_mode: row.prescriptive_mode,
-                                  element_metadata: row.gap_code
-                                    ? {
-                                        gap_code: row.gap_code,
-                                        ...(row.expected_contract
-                                          ? { expected_contract: row.expected_contract }
-                                          : {}),
-                                      }
-                                    : undefined,
+                                  element_metadata: row.element_metadata ?? undefined,
+                                  gap_details: row.gap_details,
+                                  gap_code: row.gap_code,
                                 },
                                 ug.url,
                                 goalMetrics,
@@ -4920,20 +4968,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                     </TooltipProvider>
                                   </td>
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
-                                    <div className="flex flex-col gap-1">
+                                    <div className="flex flex-col gap-0.5">
                                       <span
-                                        className={`inline-flex w-fit items-center rounded-full border px-2.5 py-0.5 text-xs font-medium whitespace-nowrap ${issueTypeBadgeClass(status)}`}
+                                        className={`text-xs font-medium whitespace-nowrap ${issueTypeTextClass(status)}`}
                                       >
                                         {row.issueTypeLabel}
                                       </span>
-                                      {row.gap_code ? (
-                                        <Badge
-                                          variant="outline"
-                                          className="w-fit text-[0.6rem] font-medium text-red-700 border-red-200 bg-red-50"
-                                          title={`Prescriptive gap: ${row.gap_code}`}
+                                      {row.healPossibilityLabel ? (
+                                        <span
+                                          className={`text-[0.65rem] font-medium whitespace-nowrap ${healPossibilityTextClass(
+                                            row.healPossibilityLabel
+                                          )}`}
+                                          title={`Heal confidence: ${row.healConfidence || "partial"}`}
                                         >
-                                          {formatGapCodeLabel(row.gap_code)}
-                                        </Badge>
+                                          {row.healPossibilityLabel}
+                                        </span>
                                       ) : null}
                                     </div>
                                   </td>
@@ -5201,7 +5250,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 status: row.status,
                                                 evidence: row.evidence,
                                                 recommendation: row.recommendation,
-                                                interaction_filter_key: row.interaction_filter_key,
+                                                interaction_filter_key: row.interactionFilterKey,
+                                                element_metadata: row.element_metadata,
+                                                expected_contract: row.expected_contract,
+                                                prescriptive_mode: row.prescriptive_mode,
+                                                gap_code: row.gap_code,
                                               }
                                               void openHealConfirm(
                                                 ug.url,

@@ -10,7 +10,7 @@ import {
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
 
-const MAX_TOOL_SELECTIONS = 2
+const MAX_TOOL_SELECTIONS = 3
 
 type AuditWizardToolPickerProps = {
   readonly selectedToolIds: AuditWizardToolId[]
@@ -25,10 +25,7 @@ export function AuditWizardToolPicker({
   detectedToolIds,
   onChange,
   maxSelections = MAX_TOOL_SELECTIONS,
-  // AEP Web SDK is included so a site running both Adobe Analytics and AEP shows BOTH cards.
-  // The card still only renders when detectedToolIds includes it AND it has an auditType, so
-  // tools without an auditType (tealium/segment/meta_pixel) stay hidden.
-  tools = AUDIT_WIZARD_TOOL_CATALOG,
+  tools = AUDIT_WIZARD_TOOL_CATALOG.filter((tool) => tool.auditType),
 }: AuditWizardToolPickerProps) {
   const visibleTools = tools.filter(
     (tool) => detectedToolIds.has(tool.id) && tool.auditType
@@ -54,7 +51,7 @@ export function AuditWizardToolPicker({
         <div>
           <h3 className="text-sm font-semibold text-gray-900">Choose what to audit</h3>
           <p className="mt-0.5 text-xs text-gray-500">
-            Pick one or two of the tools TM detected.
+            Pick one or more of the tools TM detected (up to {maxSelections}).
           </p>
         </div>
         <span className="flex-shrink-0 rounded-full bg-[#F5E6D8] px-2 py-0.5 text-[11px] font-semibold text-[#9A6B3A]">

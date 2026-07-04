@@ -25,6 +25,7 @@ export interface AuditRequest {
   max_concurrent?: number
   audit_depth?: string
   audit_type?: string  // "launch" (Adobe Launch) or "aep_websdk" (AEP Web SDK)
+  audit_types?: string[]
   interaction_scope?: string[]
   show_infrastructure_issues?: boolean
   discovery_mode?: DiscoveryMode
@@ -35,6 +36,57 @@ export interface AuditResponse {
   status: string
   message: string
   audit_id?: number
+  task_id?: string | null
+  supported_interaction_keys?: string[]
+}
+
+export interface PlatformAuditSlot {
+  audit_type: string
+  audit_session_id: string
+  audit_id?: number
+  status: string
+  supported_interaction_keys?: string[]
+}
+
+export interface MultiPlatformAuditResponse {
+  audit_group_id: string
+  platforms: PlatformAuditSlot[]
+  message: string
+}
+
+export interface AuditGroupLookupResponse {
+  audit_group_id: string
+  project_id?: number
+  url?: string
+  platforms: PlatformAuditSlot[]
+}
+
+export function isMultiPlatformAuditResponse(
+  value: AuditResponse | MultiPlatformAuditResponse
+): value is MultiPlatformAuditResponse {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    "audit_group_id" in value &&
+    Array.isArray((value as MultiPlatformAuditResponse).platforms)
+  )
+}
+
+/** Primary session slot for single- or multi-platform run responses. */
+export function primaryAuditRunSlot(
+  response: AuditResponse | MultiPlatformAuditResponse
+): { audit_session_id: string; audit_id?: number } {
+  if (isMultiPlatformAuditResponse(response)) {
+    const slot = response.platforms[0]
+    return {
+      audit_session_id: slot?.audit_session_id ?? "",
+      audit_id: slot?.audit_id,
+    }
+  }
+  return {
+    audit_session_id: response.audit_session_id,
+    audit_id: response.audit_id,
+  }
 }
 
 export type AuditCategoryBreakdownEntry = {
@@ -86,6 +138,7 @@ export interface AuditWorkflowPerformanceMetrics {
 export interface AnalyticsPresenceAudit {
   id: number
   audit_session_id: string
+  audit_group_id?: string
   project_id?: number
   url: string
   overall_status: string
@@ -114,6 +167,7 @@ export interface AnalyticsPresenceAudit {
   }
   technical_details?: {
     audit_type?: string  // "launch" | "aep_websdk"
+    audit_group_id?: string
     interaction_scope?: string[]
     ran_engines?: string[]
     skipped_engines?: string[]
@@ -307,6 +361,7 @@ export interface AuditDashboardResponse {
 export interface DetectLaunchersResponse {
   adobe?: boolean
   gtm?: boolean
+  aep?: boolean
   error?: string
 }
 
@@ -318,9 +373,15 @@ export class AuditApiService {
   }
 
   // Run analytics presence audit (Adobe or GTM based on audit_type)
-  static async runAnalyticsPresenceAudit(request: AuditRequest): Promise<AuditResponse> {
+  static async runAnalyticsPresenceAudit(
+    request: AuditRequest
+  ): Promise<AuditResponse | MultiPlatformAuditResponse> {
     let payload = request
-    if (request.interaction_scope?.length && request.audit_type) {
+    if (
+      request.interaction_scope?.length &&
+      request.audit_type &&
+      !request.audit_types?.length
+    ) {
       try {
         const { fetchDiagnosisCapabilities, filterSupportedInteractionScope } = await import(
           "@/lib/diagnosis-capabilities"
@@ -340,13 +401,24 @@ export class AuditApiService {
         console.warn("Could not filter interaction_scope by capabilities", error)
       }
     }
-    return ApiClient.post<AuditResponse>('/analytics-presence-audit/run', payload)
+    return ApiClient.post<AuditResponse | MultiPlatformAuditResponse>(
+      '/analytics-presence-audit/run',
+      payload
+    )
   }
 
   // Get audit by session ID
   static async getAuditBySessionId(sessionId: string): Promise<AnalyticsPresenceAudit> {
     return ApiClient.get<AnalyticsPresenceAudit>(
       `/analytics-presence-audit/${sessionId}`,
+      undefined,
+      { timeoutMs: AUDIT_READ_TIMEOUT_MS }
+    )
+  }
+
+  static async getAuditsByGroup(auditGroupId: string): Promise<AuditGroupLookupResponse> {
+    return ApiClient.get<AuditGroupLookupResponse>(
+      `/analytics-presence-audit/by-group/${encodeURIComponent(auditGroupId)}`,
       undefined,
       { timeoutMs: AUDIT_READ_TIMEOUT_MS }
     )

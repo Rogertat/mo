@@ -7,9 +7,12 @@ import {
   getMistrackedDetailDisplay,
   parseInteractionLabel,
   buildClickMetadataSummary,
+  buildStructuredElementMetadata,
+  buildInfrastructureMetadata,
   buildTechnicalFixSnippet,
   formatTechnicalFixWithDeploymentGuidance,
   findMatchingGoalMetric,
+  readGapDetails,
   type GoalMetricSpec,
 } from "../../lib/audit-interaction-utils"
 import { setAuditInteractionFilters } from "../../lib/audit-interaction-filter-config"
@@ -167,13 +170,12 @@ describe("audit-interaction-utils", () => {
     const out = getMistrackedDetailDisplay(
       "ga4_events_without_parameters",
       "On this page load call, the custom event parameter is missing.",
-      "[site] Some GA4 events fire without custom event parameters (ep.*)",
+      "Some GA4 events fire without custom event parameters (ep.*)",
       "Add meaningful ep.* parameters to non-page_view events.",
-      "WARN"
+      "WARN",
+      [{ kind: "missing_parameters", event_name: "click", parameters: ["ep.event_category", "ep.event_label"] }]
     )
-    expect(out).toContain(
-      "Current: On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
-    )
+    expect(out).toContain("Current: Missing GA4 custom parameters: ep.event_category, ep.event_label")
     expect(out).toContain(
       "Expected: This GA4 collect call is missing custom event parameters (ep.*) such as page_location, page_title, or page_referrer."
     )
@@ -204,33 +206,104 @@ describe("audit-interaction-utils", () => {
     expect(out).not.toContain("Expected:")
   })
 
-  it("returns plain-language detail for GA4 page-load scenarios", () => {
+  it("returns live-evidence detail for GA4 page-load scenarios when gap_details present", () => {
     expect(
       getAuditDetailDisplay(
         "ga4_events_without_parameters",
         undefined,
-        "[site] Some GA4 events fire without custom event parameters (ep.*)"
+        "Some GA4 events fire without custom event parameters (ep.*)",
+        [{ event_name: "scroll", parameters: ["ep.*"] }]
       )
-    ).toBe(
-      "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
-    )
+    ).toBe("Missing GA4 custom parameters: ep.*")
     expect(
       getAuditDetailDisplay(
         "ga4_multiple_properties",
         undefined,
-        "[site] Multiple distinct GA4 measurement IDs detected"
+        "Multiple distinct GA4 measurement IDs detected",
+        [{ measurement_id: "G-AAA" }, { measurement_id: "G-BBB" }]
       )
-    ).toBe("On this page load, more than one measurement ID is in use.")
+    ).toBe("Multiple GA4 measurement IDs detected: G-AAA, G-BBB")
     expect(
       getAuditDetailDisplay(
         "ga4_duplicate_events",
         undefined,
-        "[site] Some GA4 events are firing more than once per page load."
+        "Some GA4 events are firing more than once per page load.",
+        [{ event_name: "page_view", count: 2 }]
       )
-    ).toBe("On this page load, more than one call is occurring for the same event.")
+    ).toBe("Duplicate GA4 events detected: page_view (×2)")
     expect(getAuditDetailDisplay("ga4_duplicate_events", "Custom UI copy", "legacy")).toBe(
       "Custom UI copy"
     )
+  })
+
+  it("falls back to generic GA4 copy when no structured gap_details", () => {
+    expect(
+      getAuditDetailDisplay(
+        "ga4_events_without_parameters",
+        undefined,
+        "Some GA4 events fire without custom event parameters (ep.*)"
+      )
+    ).toBe(
+      "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
+    )
+  })
+
+  it("prefers selector over fallback hover label in structured metadata", () => {
+    const md = buildStructuredElementMetadata({
+      element_metadata: {
+        control_label: "hover_animation #1",
+        selector: ".hero-banner img",
+        interaction_kind: "hover_animation",
+      },
+    })
+    expect(md).toContain("Selector: .hero-banner img")
+    expect(md).not.toContain('Element: "hover_animation"')
+  })
+
+  it("marks last-resort hover fallback label when no selector", () => {
+    const md = buildStructuredElementMetadata({
+      element_metadata: {
+        control_label: "hover_animation #1",
+        interaction_kind: "hover_animation",
+      },
+    })
+    expect(md).toContain("Element: hover_animation #1 (fallback label)")
+  })
+
+  it("builds infrastructure metadata with host and page from source_url", () => {
+    const md = buildInfrastructureMetadata(
+      {
+        scenario_id: "ga4_page_view_coverage",
+        details: "GA4 page_view detected on this page",
+        evidence: ["page_view hit"],
+      },
+      "https://xerabank.xerago.com/"
+    )
+    expect(md).toContain("Host: xerabank.xerago.com")
+    expect(md).toContain("Page: /")
+    expect(md).not.toContain("[xerabank")
+  })
+
+  it("strips legacy bracketed page label from infrastructure details", () => {
+    const md = buildInfrastructureMetadata(
+      {
+        scenario_id: "ga4_page_view_coverage",
+        details: "[xerabank.xerago.com/] GA4 page_view detected on this page",
+        element_metadata: { page_host: "xerabank.xerago.com", page_path: "/" },
+      },
+      "https://xerabank.xerago.com/"
+    )
+    expect(md).toContain("GA4 page_view detected on this page")
+    expect(md).toContain("Host: xerabank.xerago.com")
+    expect(md).not.toContain("[xerabank")
+  })
+
+  it("readGapDetails preserves structured objects", () => {
+    const gap = readGapDetails({
+      gap_details: [{ event_name: "click", parameters: ["ep.value"] }],
+    })
+    expect(gap).toHaveLength(1)
+    expect(gap[0]).toEqual({ event_name: "click", parameters: ["ep.value"] })
   })
 
   it("derives Click for gtm cta scenarios", () => {

@@ -14,13 +14,15 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { InteractionScopePicker } from "@/components/interaction-scope-picker"
 import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual-url-entry-panel"
+import { AuditPlatformPicker } from "@/components/audit-platform-picker"
+import type { AuditType } from "@/lib/audit-api"
 
 interface UrlListAuditDialogProps {
   readonly open: boolean
   readonly onClose: () => void
   readonly onConfirm: (
     urls: string[],
-    auditType?: "adobe_launch" | "aep_websdk" | "gtm",
+    auditTypes: AuditType[],
     auditDepth?: "single" | "10" | "25" | "50" | "100" | "all",
     interactionScope?: string[]
   ) => void
@@ -68,7 +70,7 @@ export function UrlListAuditDialog({
   const [urls, setUrls] = useState<string[]>([""])
   const [errorMessage, setErrorMessage] = useState("")
   const [currentPage, setCurrentPage] = useState(1)
-  const [selectedAuditType, setSelectedAuditType] = useState<"adobe_launch" | "aep_websdk" | "gtm">(defaultAuditType)
+  const [selectedAuditTypes, setSelectedAuditTypes] = useState<AuditType[]>([defaultAuditType])
   const [selectedAuditDepth, setSelectedAuditDepth] = useState<"single" | "10" | "25" | "50" | "100" | "all" | "manual_entry">("single")
   const [localInteractionScope, setLocalInteractionScope] = useState<string[]>([])
   const interactionScope = interactionScopeProp ?? localInteractionScope
@@ -104,11 +106,11 @@ export function UrlListAuditDialog({
     }
     setErrorMessage("")
     setCurrentPage(1)
-    setSelectedAuditType(
+    setSelectedAuditTypes([
       resolvedAllowedAuditTypes.includes(defaultAuditType)
         ? defaultAuditType
-        : resolvedAllowedAuditTypes[0] || "adobe_launch"
-    )
+        : resolvedAllowedAuditTypes[0] || "adobe_launch",
+    ])
     setSelectedAuditDepth(manualEntryOnly ? "manual_entry" : "single")
     if (!hideInteractionPicker) {
       setInteractionScope([])
@@ -186,7 +188,7 @@ export function UrlListAuditDialog({
       urlsToSubmit = validUrls.slice(0, 100)
     }
 
-    onConfirm(urlsToSubmit, selectedAuditType, auditDepthForApi, interactionScope)
+    onConfirm(urlsToSubmit, selectedAuditTypes, auditDepthForApi, interactionScope)
     handleClose()
   }
 
@@ -218,24 +220,14 @@ export function UrlListAuditDialog({
           ) : null}
           {allowAuditTypeSelection ? (
             <div className="pt-2">
-              <Label className="text-xs text-muted-foreground mb-1 block">
-                {listContext === "initial" ? "Select Platform" : "Select Platform for audit"}
-              </Label>
-              <select
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-sm"
-                value={selectedAuditType}
-                onChange={(e) => setSelectedAuditType(e.target.value as "adobe_launch" | "aep_websdk" | "gtm")}
-              >
-                {resolvedAllowedAuditTypes.includes("adobe_launch") && (
-                  <option value="adobe_launch">Adobe Launch</option>
-                )}
-                {resolvedAllowedAuditTypes.includes("aep_websdk") && (
-                  <option value="aep_websdk">AEP Web SDK</option>
-                )}
-                {resolvedAllowedAuditTypes.includes("gtm") && (
-                  <option value="gtm">Google Tag Manager (GTM)</option>
-                )}
-              </select>
+              <AuditPlatformPicker
+                value={selectedAuditTypes}
+                onChange={setSelectedAuditTypes}
+                allowedTypes={resolvedAllowedAuditTypes}
+                label={
+                  listContext === "initial" ? "Select platforms" : "Select platforms for audit"
+                }
+              />
             </div>
           ) : null}
           {!manualEntryOnly && (
@@ -347,7 +339,7 @@ export function UrlListAuditDialog({
           </Button>
           <Button
             onClick={handleConfirm}
-            disabled={interactionScope.length === 0}
+            disabled={interactionScope.length === 0 || selectedAuditTypes.length === 0}
             className="bg-green-600 hover:bg-green-700 disabled:opacity-50"
           >
             {manualEntryOnly ? "Start audit" : readOnlyList ? "Run Audit" : "Upload URLs & Audit"}

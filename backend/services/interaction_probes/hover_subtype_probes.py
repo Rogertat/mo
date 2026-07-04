@@ -60,6 +60,7 @@ async def _probe_hover_subtype_control(
     session,
     audit_logger,
     post_hover_check=None,
+    selector: str = "",
 ) -> Dict[str, Any]:
     async def _hover(target=control) -> None:
         await scroll_control_into_view_if_needed(target, timeout=3000)
@@ -73,7 +74,7 @@ async def _probe_hover_subtype_control(
         scenario_id=_SCENARIO_IDS.get(subtype_key, "hover_interaction_tracking"),
         scenario_title=f"{subtype_key.replace('_', ' ').title()} Tracking",
         interaction_filter_key=subtype_key,
-        element={"text": label, "control_label": label},
+        element={"text": label, "control_label": label, "selector": selector},
         prescriptive_mode=prescriptive_mode,
         platform=platform,
         session=session,
@@ -122,6 +123,7 @@ async def _run_from_inventory(
                     session=session,
                     audit_logger=audit_logger,
                     post_hover_check=post_check,
+                    selector=discovery_selector(item),
                 )
             )
             tested += 1
@@ -191,6 +193,7 @@ async def _run_from_dom(
                     session=session,
                     audit_logger=audit_logger,
                     post_hover_check=post_check,
+                    selector=selector,
                 )
             )
             tested += 1

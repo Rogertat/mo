@@ -30,6 +30,24 @@ def normalize_capabilities_audit_type(audit_type: str) -> str:
     return _AUDIT_TYPE_ALIASES.get(normalized, normalized)
 
 
+def normalize_audit_types(values: List[str]) -> List[str]:
+    """Normalize, dedupe (order preserved), and validate audit platform identifiers."""
+    if not values:
+        raise ValueError("audit_types must include at least one platform")
+    seen: Set[str] = set()
+    result: List[str] = []
+    for raw in values:
+        normalized = normalize_capabilities_audit_type(raw)
+        if normalized not in VALID_AUDIT_TYPES:
+            raise ValueError(
+                f"Unsupported audit_type '{raw}'. Expected one of: {', '.join(sorted(VALID_AUDIT_TYPES))}"
+            )
+        if normalized not in seen:
+            seen.add(normalized)
+            result.append(normalized)
+    return result
+
+
 def is_diagnosis_supported_filter_key(
     *,
     engine_gate: Optional[str],

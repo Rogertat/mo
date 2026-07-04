@@ -221,7 +221,11 @@ async def _safe_cleanup_browser_resources(context=None, browser=None, playwright
 
 
 async def shutdown_audit_playwright_resources() -> None:
-    """Tear down pooled Playwright resources before closing a per-audit event loop."""
+    """Tear down Playwright resources for the current audit thread's event loop only.
+
+    Multi-platform audits run in parallel threads; this must not shut down browsers
+    owned by sibling platform audits on other event loops.
+    """
     if not _has_running_event_loop():
         return
 
@@ -1336,7 +1340,19 @@ class ComprehensiveAuditService:
                     audit.warning_scenarios = audit_data.get("warning_scenarios", 0)
                     audit.evidence_summary = evidence_summary
                     audit.recommendations = audit_data.get("recommendations", [])
-                    audit.technical_details = technical_details
+                    existing_td = dict(audit.technical_details or {})
+                    merged_td = dict(technical_details or {})
+                    for preserve_key in (
+                        "audit_group_id",
+                        "audit_types_requested",
+                        "audit_depth_requested",
+                    ):
+                        if existing_td.get(preserve_key) and not merged_td.get(preserve_key):
+                            merged_td[preserve_key] = existing_td[preserve_key]
+                    audit.technical_details = merged_td
+                    group_id = merged_td.get("audit_group_id") or getattr(audit, "audit_group_id", None)
+                    if group_id:
+                        audit.audit_group_id = str(group_id)
                 else:
                     # Create new record if not found
                     audit = AnalyticsPresenceAuditDB(
