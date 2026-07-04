@@ -721,8 +721,9 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
     return scopeCurrent()
   }
 
+  const scopedGoals = scopeCurrent().goals
   const scopedMetricCount = countMetricsInGoalsTree(
-    Array.isArray(scopeCurrent().goals) ? scopeCurrent().goals : []
+    Array.isArray(scopedGoals) ? scopedGoals : []
   )
   const hadSavedMetrics = scopedMetricCount > 0
 
