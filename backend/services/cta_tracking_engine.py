@@ -1382,6 +1382,9 @@ async def run_launch_cta_tracking_with_page(
     """
     Adobe Launch CTA on an existing audit page — no parallel workers or extra contexts.
     """
+    from services.interaction_detection_logger import get_run_for_logger
+
+    detection_run = get_run_for_logger(audit_logger)
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
 
@@ -1468,6 +1471,7 @@ async def run_launch_cta_tracking_with_page(
             navigation_occurred = False
             popup_detected = False
             error_msg = None
+            click_started = time.time()
 
             try:
                 await button.scroll_into_view_if_needed()
@@ -1541,6 +1545,39 @@ async def run_launch_cta_tracking_with_page(
                 for call in link_calls
             ]
 
+            if detection_run is not None:
+                launch_notes = []
+                if error_msg:
+                    launch_notes.append(error_msg)
+                if navigation_occurred:
+                    launch_notes.append("click navigated the page (restored)")
+                if popup_detected:
+                    launch_notes.append("popup appeared")
+                launch_selector = None
+                if isinstance(inventory_item, dict):
+                    launch_selector = (inventory_item.get("element") or {}).get("selector")
+                detection_run.interaction_attempt(
+                    url=url,
+                    stage="cta_tracking",
+                    action="click",
+                    label=_extract_button_name(str(button_info or "")),
+                    index=iteration + 1,
+                    outcome=(
+                        "timeout" if timeout_occurred
+                        else "failed" if error_msg
+                        else "ok"
+                    ),
+                    duration_s=max(0.0, time.time() - click_started),
+                    selector=launch_selector,
+                    tracking=(
+                        f"{len(link_calls)} Launch call(s), link_type={link_type}"
+                        if has_link_tracking
+                        else f"{len(link_calls)} call(s), none with link tracking"
+                        if link_calls
+                        else "NONE"
+                    ),
+                    note="; ".join(launch_notes) if launch_notes else None,
+                )
             worker_results.append(
                 WorkerResult(
                     worker_id=1,
@@ -2022,6 +2059,18 @@ def _detect_duplicates_within_window(
     return dup_count > 0, dup_count
 
 
+def _should_skip_repeat_failure(
+    label_key: str,
+    last_failed_label: str,
+    consecutive_failures: int,
+    threshold: int = 2,
+) -> bool:
+    """Fix 1 (2026-07-03): True when a candidate's label has already failed
+    ``threshold`` times in a row - clicking it again will almost certainly waste
+    another timeout cycle (seen live: troweprice country picker)."""
+    return bool(label_key) and label_key == last_failed_label and consecutive_failures >= threshold
+
+
 async def run_cta_tracking_analysis_with_page(
     url: str,
     page,
@@ -2041,6 +2090,9 @@ async def run_cta_tracking_analysis_with_page(
     ``AUDIT_MAX_AEP_CTA_CLICKS`` (``DEFAULT_MAX_AEP_CTA_CLICKS``); 0 disables the cap. Main-content
     CTAs are ordered first, so the cap keeps the important ones."""
     from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+    from services.interaction_detection_logger import get_run_for_logger
+
+    detection_run = get_run_for_logger(audit_logger)
 
     EXPECTED_EVENT_TYPE = "web.webinteraction.linkClicks"
     captured = []
@@ -2396,9 +2448,56 @@ async def run_cta_tracking_analysis_with_page(
             except Exception:
                 return "<cta>"
 
+        async def _dismiss_open_overlay(reason: str) -> None:
+            # Fix 2 (2026-07-03): a clicked CTA can open a modal (seen live: troweprice
+            # "Change Site" country picker) that swallows every later candidate's click.
+            # Close it before moving on. Cheap when no popup is open (one JS check).
+            try:
+                if await check_popup_exists(page):
+                    closed, method = await escape_popup(page)
+                    if closed:
+                        if audit_logger:
+                            audit_logger.info(f"AEP CTA: dismissed overlay via {method} ({reason})")
+                        if detection_run is not None:
+                            detection_run.detail_line(f"Overlay dismissed via {method} ({reason})")
+            except Exception:
+                pass
+
+        # Fix 1 (2026-07-03): stop repeating identical failures. Once the same label has
+        # failed twice in a row, later candidates with that exact label are skipped
+        # (seen live: troweprice country picker - 14 "English" links x ~9s of timeouts each).
+        skipped_repeat_labels: Dict[str, int] = {}
+        last_failed_label = ""
+        consecutive_same_label_failures = 0
+
         for i, (btn, inv_item) in enumerate(button_entries):
             try:
                 t0 = time.time()
+                btn_label = await _get_clean_cta_label(btn)
+                label_key = btn_label.strip().lower()
+                if _should_skip_repeat_failure(
+                    label_key, last_failed_label, consecutive_same_label_failures
+                ):
+                    skipped_repeat_labels[label_key] = skipped_repeat_labels.get(label_key, 0) + 1
+                    if audit_logger:
+                        audit_logger.info(
+                            f"AEP CTA button {i+1} skipped: label '{btn_label}' already failed "
+                            f"{consecutive_same_label_failures} times in a row"
+                        )
+                    if detection_run is not None:
+                        detection_run.interaction_attempt(
+                            url=url,
+                            stage="cta_tracking",
+                            action="click",
+                            label=btn_label,
+                            index=i + 1,
+                            outcome="skipped",
+                            note=(
+                                f"identical label already failed "
+                                f"{consecutive_same_label_failures}x in a row"
+                            ),
+                        )
+                    continue
                 captured.clear()
                 await btn.scroll_into_view_if_needed()
                 await asyncio.sleep(0.3)
@@ -2408,6 +2507,8 @@ async def run_cta_tracking_analysis_with_page(
                         audit_logger.info(f"AEP CTA button {i+1} click warning: {err}")
                 if not clicked:
                     raise RuntimeError("; ".join(click_errors) or "click_failed")
+                last_failed_label = ""
+                consecutive_same_label_failures = 0
                 await asyncio.sleep(BUTTON_CLICK_WINDOW_SECS)
                 if popup_page:
                     try:
@@ -2449,7 +2550,7 @@ async def run_cta_tracking_analysis_with_page(
                 if has_wi:
                     with_payload += 1
                 btn_info = await get_comprehensive_button_info(btn)
-                btn_label = await _get_clean_cta_label(btn)
+                # btn_label already resolved at the top of this iteration (Fix 1).
                 # Evidence call: prefer expected eventType, else first call (matches aepaudit.py strategy)
                 ev = {}
                 if hits:
@@ -2579,10 +2680,54 @@ async def run_cta_tracking_analysis_with_page(
                         session=session,
                     )
                 scenarios.append(scenario_row)
+                if detection_run is not None:
+                    detection_run.interaction_attempt(
+                        url=url,
+                        stage="cta_tracking",
+                        action="click",
+                        label=btn_label,
+                        index=i + 1,
+                        outcome="ok",
+                        duration_s=t1 - t0,
+                        selector=row_meta.get("selector"),
+                        tracking=(
+                            f"{len(hits)} AEP call(s), eventType={ev.get('event_type') or 'N/A'}, "
+                            f"linkName={ev.get('link_name') or 'N/A'}, "
+                            f"linkClicks.value={ev.get('link_clicks_value') if ev.get('link_clicks_value') is not None else 'N/A'}"
+                            f"{', DUPLICATE' if is_duplicate else ''} -> verdict {status}"
+                            if hits
+                            else f"NONE -> verdict {status}"
+                        ),
+                        note=details,
+                    )
+                await _dismiss_open_overlay(f"after click {i+1}")
             except Exception as e:
                 logger.debug(f"AEP CTA click {i+1} failed: {e}")
                 if audit_logger:
                     audit_logger.info(f"AEP CTA click {i+1} error: {e}")
+                # Fix 1 bookkeeping: track consecutive failures of the same label.
+                if label_key and label_key == last_failed_label:
+                    consecutive_same_label_failures += 1
+                else:
+                    last_failed_label = label_key
+                    consecutive_same_label_failures = 1
+                if detection_run is not None:
+                    fail_selector = None
+                    if isinstance(inv_item, dict):
+                        fail_selector = (inv_item.get("element") or {}).get("selector")
+                    detection_run.interaction_attempt(
+                        url=url,
+                        stage="cta_tracking",
+                        action="click",
+                        label=btn_label,
+                        index=i + 1,
+                        outcome="failed",
+                        duration_s=max(0.0, time.time() - t0),
+                        selector=fail_selector,
+                        tracking=None,
+                        note=str(e),
+                    )
+                await _dismiss_open_overlay(f"after failed click {i+1}")
         try:
             request_target.off("request", on_request)
         except Exception:
@@ -2591,7 +2736,35 @@ async def run_cta_tracking_analysis_with_page(
             request_target.off("response", on_response)
         except Exception:
             pass
+        if skipped_repeat_labels:
+            skip_summary = ", ".join(
+                f"'{k}' x{v}" for k, v in skipped_repeat_labels.items()
+            )
+            if audit_logger:
+                audit_logger.info(
+                    f"AEP CTA: skipped repeat-failing labels (Fix 1): {skip_summary}"
+                )
+            if detection_run is not None:
+                detection_run.detail_line(
+                    f"CTA repeat-failure skips: {skip_summary}"
+                )
         failed = len(button_entries) - successful
+        # Suspicion signal (2026-07-03): the page loaded fine but EVERY clickable CTA
+        # failed to register any tracking. On a real site at least some clicks land — a
+        # clean sweep of failures usually means the site neutralizes automated clicks
+        # (bot protection), so downstream "0 tracking" verdicts are unreliable, not proof
+        # the site lacks tracking. Only flag when we actually tried a few (>=3).
+        attempted_clicks = successful + failed
+        if attempted_clicks >= 3 and successful == 0:
+            suspicion = (
+                f"Site likely blocks automated interaction: 0 of {attempted_clicks} CTA "
+                "clicks registered any tracking (page loaded, but every click was "
+                "neutralized). CTA results below are unreliable, not proof of missing tracking."
+            )
+            if audit_logger:
+                audit_logger.warning(f"AEP CTA: {suspicion}")
+            if detection_run is not None:
+                detection_run.line(f"SUSPECTED INTERACTION BLOCK: {suspicion}")
         if audit_logger:
             audit_logger.info(f"AEP CTA: {successful} calls, {with_payload} with web.webInteraction, {failed} failed")
             from services.interaction_crawl_logging import log_cta_click_completion_crawls

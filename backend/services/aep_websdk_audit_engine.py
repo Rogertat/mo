@@ -311,7 +311,38 @@ async def _element_navigates_document(el) -> bool:
     return False
 
 
-async def _try_click_interactions(page: Page) -> None:
+# Nudge-phase guard limits (2026-07-03). Shared with tests via _nudge_stop_reason.
+NUDGE_TIME_BUDGET_S = 25.0
+NUDGE_MAX_ATTEMPTS = 15
+NUDGE_MAX_CONSECUTIVE_FAILS = 5
+
+
+def _nudge_stop_reason(
+    *,
+    clicks_done: int,
+    attempted: int,
+    consecutive_fails: int,
+    elapsed_s: float,
+) -> Optional[str]:
+    """Return why the nudge phase should stop now, or None to keep going.
+
+    Guards a best-effort click phase from grinding through hundreds of failing
+    candidates on hostile pages (seen live: mlb.com, 604 candidates all failing)."""
+    if clicks_done >= 10:
+        return "reached 10 successful clicks"
+    if attempted >= NUDGE_MAX_ATTEMPTS:
+        return f"reached attempt cap ({NUDGE_MAX_ATTEMPTS})"
+    if elapsed_s >= NUDGE_TIME_BUDGET_S:
+        return f"reached time budget ({NUDGE_TIME_BUDGET_S:.0f}s)"
+    if consecutive_fails >= NUDGE_MAX_CONSECUTIVE_FAILS:
+        return (
+            f"{consecutive_fails} clicks failed in a row "
+            "(page likely blocks automated interaction)"
+        )
+    return None
+
+
+async def _try_click_interactions(page: Page, detection_run=None, url: str = "") -> None:
     """
     Best-effort click simulation to trigger webInteraction.linkClicks.
     Keep this conservative to avoid navigation storms.
@@ -322,7 +353,21 @@ async def _try_click_interactions(page: Page) -> None:
     landed on shop.html), making page_load report a false URL mismatch, blanking the /ee capture
     for the requested page, and pointing discovery at the WRONG page. A URL-change check after
     each click restores the requested page and stops the loop as a second line of defence.
+
+    ``detection_run`` (interaction-detection run logger) records every attempt — this phase
+    was previously invisible in the logs and burned minutes of click timeouts on
+    bot-protected sites with no trace.
     """
+    import time as _time
+
+    nudge_started = _time.time()
+    attempted = 0
+    failed_attempts = 0
+    consecutive_fails = 0
+    skipped_nav = 0
+    clicks_done = 0
+    candidate_count = 0
+    stop_reason = "all candidates processed"
     try:
         start_url = ""
         try:
@@ -331,13 +376,24 @@ async def _try_click_interactions(page: Page) -> None:
             start_url = ""
         candidates = await page.locator(CTA_LOCATOR_SELECTOR).all()
         candidates = await _filter_out_hashtag_style_links(candidates)
-        count = len(candidates)
-        if count <= 0:
+        candidate_count = len(candidates)
+        if candidate_count <= 0:
             return
 
-        clicks_done = 0
+        if detection_run is not None:
+            detection_run.detail_line(
+                f"Nudge phase started: {candidate_count} click candidate(s) on {url or start_url}"
+            )
+
         for el in candidates:
-            if clicks_done >= 10:
+            _stop = _nudge_stop_reason(
+                clicks_done=clicks_done,
+                attempted=attempted,
+                consecutive_fails=consecutive_fails,
+                elapsed_s=_time.time() - nudge_started,
+            )
+            if _stop:
+                stop_reason = _stop
                 break
             try:
                 txt = ""
@@ -348,12 +404,27 @@ async def _try_click_interactions(page: Page) -> None:
                 if any(x in txt for x in ["logout", "sign out", "delete", "remove", "unsubscribe"]):
                     continue
                 if await _element_navigates_document(el):
+                    skipped_nav += 1
                     continue
 
+                attempted += 1
+                t_click = _time.time()
                 await el.scroll_into_view_if_needed(timeout=2000)
                 await asyncio.sleep(0.2)
                 await el.click(timeout=2000)
                 clicks_done += 1
+                consecutive_fails = 0
+                if detection_run is not None:
+                    detection_run.interaction_attempt(
+                        url=url or start_url,
+                        stage="nudge",
+                        action="click",
+                        label=txt,
+                        index=attempted,
+                        outcome="ok",
+                        duration_s=_time.time() - t_click,
+                        tracking="(nudge only - beacons evaluated at page level)",
+                    )
                 await asyncio.sleep(1)
 
                 # Second line of defence: if a click still navigated (JS handler), go back to the
@@ -364,10 +435,32 @@ async def _try_click_interactions(page: Page) -> None:
                         break
                 except Exception:
                     break
-            except Exception:
+            except Exception as click_exc:
+                failed_attempts += 1
+                consecutive_fails += 1
+                if detection_run is not None:
+                    detection_run.interaction_attempt(
+                        url=url or start_url,
+                        stage="nudge",
+                        action="click",
+                        label=txt,
+                        index=attempted,
+                        outcome="failed",
+                        duration_s=_time.time() - t_click if attempted else None,
+                        tracking=None,
+                        note=str(click_exc),
+                    )
                 continue
     except Exception:
         return
+    finally:
+        if detection_run is not None and candidate_count > 0:
+            detection_run.detail_line(
+                f"Nudge phase done in {_time.time() - nudge_started:.1f}s ({stop_reason}): "
+                f"{clicks_done} clicked OK, {failed_attempts} failed, "
+                f"{skipped_nav} skipped (navigation links); "
+                f"{attempted} of {candidate_count} candidate(s) tried"
+            )
 
 
 def _has_running_event_loop() -> bool:
@@ -1297,6 +1390,10 @@ class AepWebSdkAuditEngine:
                         "timestamp": datetime.now(timezone.utc)
                     })
 
+        from services.interaction_detection_logger import get_run_for_logger
+
+        detection_run = get_run_for_logger(self.audit_logger)
+
         async def handle_console(msg):
             """Capture console errors related to AEP Web SDK."""
             nonlocal org_id_console
@@ -1319,12 +1416,45 @@ class AepWebSdkAuditEngine:
                         "timestamp": datetime.now(timezone.utc)
                     })
 
+            # Forward ALL error/warning console messages (not just Adobe ones) to the
+            # interaction-detection detail log — blocked scripts / CSP / JS errors are
+            # often the real reason an interaction fired no tracking.
+            try:
+                if detection_run is not None and msg.type in ("error", "warning"):
+                    detection_run.console_event(url, msg.type, txt_full)
+            except Exception:
+                pass
+
+        def handle_pageerror(err):
+            """Uncaught page exceptions -> interaction-detection detail log."""
+            try:
+                if detection_run is not None:
+                    detection_run.console_event(url, "pageerror", str(err))
+            except Exception:
+                pass
+
         self.page.on("request", handle_request)
         self.page.on("response", handle_response)
         self.page.on("console", handle_console)
+        self.page.on("pageerror", handle_pageerror)
 
         try:
-            await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            nav_response = await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            # Detect a bot/security block page (Akamai/Cloudflare/etc.). A block page loads
+            # fine but is not the real site, so detection would silently look empty. Record it
+            # so the audit result can say "site blocked us" rather than "site has no AEP".
+            try:
+                from services.block_detection import detect_block_from_page
+
+                block = await detect_block_from_page(self.page, nav_response)
+                if block.blocked:
+                    self.audit_logger.warning(
+                        f"AEP Web SDK: page appears BLOCKED — {block.reason}"
+                    )
+                    if detection_run is not None:
+                        detection_run.line(f"PAGE BLOCKED: {block.reason}")
+            except Exception as block_err:
+                logger.debug("AEP block detection failed: %s", block_err)
             # Poll early for page-view /interact before cookie/scroll; ~5s post-goto budget when PV is fast
             loop = asyncio.get_running_loop()
             t_after_goto = loop.time()
@@ -1366,7 +1496,25 @@ class AepWebSdkAuditEngine:
 
             # Trigger interactions to encourage /ee events (best-effort).
             try:
-                await _try_click_interactions(self.page)
+                await _try_click_interactions(self.page, detection_run=detection_run, url=url)
+            except Exception:
+                pass
+            # Fix 2 (2026-07-03): a nudge click can open a modal (seen live: troweprice
+            # country picker) that then poisons DISCOVERY and CTA - their "visible
+            # elements" become the modal's links. Close any overlay before moving on.
+            try:
+                from services.cta_tracking_engine import check_popup_exists, escape_popup
+
+                if await check_popup_exists(self.page):
+                    closed, method = await escape_popup(self.page)
+                    if closed:
+                        self.audit_logger.info(
+                            f"AEP Web SDK: dismissed overlay left by interaction nudges (via {method})"
+                        )
+                        if detection_run is not None:
+                            detection_run.detail_line(
+                                f"Overlay dismissed via {method} (after nudge phase)"
+                            )
             except Exception:
                 pass
             try:

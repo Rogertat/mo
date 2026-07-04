@@ -383,6 +383,10 @@ def empty_failure_result(url: str) -> Dict[str, Any]:
         "tealium_requests": [],
         "gtm_detected": False,
         "ga_detected": False,
+        "page_blocked": False,
+        "block_reason": None,
+        "block_vendor": None,
+        "block_status": None,
         "js_objects": {
             "hasS": False,
             "hasSatellite": False,

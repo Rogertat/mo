@@ -274,6 +274,10 @@ export interface QuickScanResponse {
     hasGoogleTagManager?: boolean
     hasGtag?: boolean
   }
+  page_blocked?: boolean
+  block_reason?: string | null
+  block_vendor?: string | null
+  block_status?: number | null
   error?: string
   scan_start_time?: string
   scan_end_time?: string

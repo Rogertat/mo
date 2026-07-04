@@ -220,8 +220,9 @@ class QuickAnalyticsScanService:
 
         logger.debug("Loading page: %s", url)
         t_nav = time.time()
+        nav_response = None
         try:
-            await self.page.goto(
+            nav_response = await self.page.goto(
                 url, wait_until="domcontentloaded", timeout=GOTO_TIMEOUT_MS
             )
             logger.debug("Page loaded")
@@ -385,6 +386,31 @@ class QuickAnalyticsScanService:
         js_check = await self._check_javascript_objects(scan_session_id)
         self._mark("js_check_ms", t_js)
 
+        # Distinguish "site has no analytics" from "a bot/security wall blocked us".
+        # A block page loads successfully but is not the real site, so detection would
+        # otherwise silently report zero tools. Surface it instead.
+        block_info = {
+            "page_blocked": False,
+            "block_reason": None,
+            "block_vendor": None,
+            "block_status": None,
+        }
+        try:
+            from services.block_detection import detect_block_from_page
+
+            block = await detect_block_from_page(self.page, nav_response)
+            block_info = block.to_dict()
+            if block.blocked:
+                logger.warning(
+                    "QUICK_SCAN_BLOCKED url=%s status=%s vendor=%s reason=%s",
+                    url,
+                    block.status,
+                    block.vendor,
+                    block.reason,
+                )
+        except Exception as block_err:
+            logger.debug("Block detection failed for %s: %s", url, block_err)
+
         try:
             final_url = self.page.url
             dom_script_count = len(await self.page.evaluate(DOM_SCRIPT_SOURCES_EVAL))
@@ -401,7 +427,9 @@ class QuickAnalyticsScanService:
             len(state.all_requests),
         )
 
-        return compile_results(state, url, js_check)
+        results = compile_results(state, url, js_check)
+        results.update(block_info)
+        return results
 
     async def _simulate_interactions(self) -> None:
         """Light scroll + mouse move to trigger delayed tags."""

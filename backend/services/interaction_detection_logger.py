@@ -1,16 +1,19 @@
-"""One human-readable log file per interaction-detection (audit) run.
+"""Per-run interaction-detection logs.
 
 Folder:   backend/logs/interaction_detection/   (gitignored)
-Filename: <YYYY-MM-DD_HH-MM-SS>_<audit_type>_<short-session>.txt
-          e.g. 2026-07-03_14-25-10_aep_websdk_323f3313.txt
 
-The file answers, at a glance: when the run happened, which platform was
-audited (AEP Web SDK / Adobe Launch / GTM), what was done on each page
-(stage by stage, with interaction counts), and the final results.
+Two files per audit run, sharing one filename stem:
 
-One file covers the WHOLE run — every URL in the run gets its own section
-inside the same file. Concurrent URLs may interleave stage lines, so every
-stage line is suffixed with its page URL.
+1. Summary  — <YYYY-MM-DD_HH-MM-SS>_<audit_type>_<short-session>.txt
+   30-line overview: when, which platform (AEP Web SDK / Adobe Launch / GTM),
+   what each page did stage-by-stage, final results.
+
+2. Detail   — <same stem>_details.txt   (created lazily on first detail event)
+   The diagnosis file: every interaction attempt (which element, what action,
+   outcome, duration, which tracking call fired), browser console errors and
+   page errors, and what discovery/probes found vs. actually exercised —
+   enough to judge from the log alone whether detection worked, missed
+   something, or misbehaved.
 
 Every public function/method here swallows its own errors: a logging
 problem must never break a live audit.
@@ -18,12 +21,13 @@ problem must never break a live audit.
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 import threading
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +35,10 @@ LOGS_SUBDIR = Path("logs") / "interaction_detection"
 
 _RULE = "=" * 78
 _PAGE_RULE = "-" * 78
+
+# Console noise control for the detail file.
+_CONSOLE_MAX_LINES = 400          # hard cap per run
+_CONSOLE_MAX_REPEATS = 3          # identical messages logged at most this many times
 
 PLATFORM_LABELS = {
     "aep_websdk": "AEP Web SDK",
@@ -54,8 +62,12 @@ def _short_session_id(audit_session_id) -> str:
     return sid[:8] or "run"
 
 
+def _squash(text, limit: int) -> str:
+    return " ".join(str(text or "").split())[:limit]
+
+
 class InteractionDetectionRunLogger:
-    """Appends run/page/stage events to a single per-run text file."""
+    """Appends run/page/stage/interaction events to the per-run log files."""
 
     def __init__(
         self,
@@ -73,13 +85,21 @@ class InteractionDetectionRunLogger:
         self.start_time = datetime.now()
         self._lock = threading.Lock()
         self._disabled = False
+        self._detail_disabled = False
+        self._detail_started = False
+        self._console_lines = 0
+        self._console_capped = False
+        self._console_seen: Dict[str, int] = {}
+        self._stage_started: Dict[Tuple[str, str], datetime] = {}
         self.file_path: Optional[Path] = None
+        self.detail_path: Optional[Path] = None
         try:
             root = Path(base_dir) if base_dir else LOGS_SUBDIR
             root.mkdir(parents=True, exist_ok=True)
             stamp = self.start_time.strftime("%Y-%m-%d_%H-%M-%S")
-            name = f"{stamp}_{self.audit_type}_{_short_session_id(self.audit_session_id)}.txt"
-            self.file_path = root / name
+            stem = f"{stamp}_{self.audit_type}_{_short_session_id(self.audit_session_id)}"
+            self.file_path = root / f"{stem}.txt"
+            self.detail_path = root / f"{stem}_details.txt"
             header = [
                 _RULE,
                 "INTERACTION DETECTION RUN",
@@ -91,6 +111,7 @@ class InteractionDetectionRunLogger:
                 header.append(f"Project   : {project_id}")
             if initial_url:
                 header.append(f"Start URL : {initial_url}")
+            header.append(f"Detail    : {self.detail_path.name}")
             header.append(_RULE)
             self._append(header)
         except Exception as exc:
@@ -111,16 +132,52 @@ class InteractionDetectionRunLogger:
             self._disabled = True
             logger.warning("Interaction-detection run log write failed: %s", exc)
 
+    def _append_detail(self, lines) -> None:
+        """Append to the detail file, writing its header on first use."""
+        if self._disabled or self._detail_disabled or self.detail_path is None:
+            return
+        try:
+            with self._lock:
+                with open(self.detail_path, "a", encoding="utf-8") as fh:
+                    if not self._detail_started:
+                        self._detail_started = True
+                        for line in (
+                            _RULE,
+                            "INTERACTION DETAIL LOG",
+                            f"Run       : {self.file_path.name if self.file_path else '?'}",
+                            f"Platform  : {self.platform} (audit_type={self.audit_type})",
+                            f"Session   : {self.audit_session_id}",
+                            "Contents  : interaction attempts (ATTEMPT), browser console"
+                            " (CONSOLE), discovery/probe coverage (DISCOVERY/PROBE),"
+                            " stage timeline",
+                            _RULE,
+                        ):
+                            fh.write(f"{line}\n")
+                    for line in lines:
+                        fh.write(f"{line}\n")
+        except Exception as exc:
+            self._detail_disabled = True
+            logger.warning("Interaction-detection detail log write failed: %s", exc)
+
     @staticmethod
     def _stamp() -> str:
         return datetime.now().strftime("%H:%M:%S")
 
-    # -- events ------------------------------------------------------------
+    # -- run/page/stage events (summary file, mirrored into detail) --------
 
     def line(self, message: str) -> None:
-        """Free-form single line (cancellations, notes)."""
+        """Free-form single line (cancellations, notes) in both files."""
         try:
-            self._append([f"[{self._stamp()}] {message}"])
+            out = f"[{self._stamp()}] {message}"
+            self._append([out])
+            self._append_detail([out])
+        except Exception:
+            pass
+
+    def detail_line(self, message: str) -> None:
+        """Free-form single line in the detail file only."""
+        try:
+            self._append_detail([f"[{self._stamp()}] {message}"])
         except Exception:
             pass
 
@@ -144,6 +201,7 @@ class InteractionDetectionRunLogger:
                 lines.append(f"[{self._stamp()}] Engine: {engine_label}")
             lines.append(_PAGE_RULE)
             self._append(lines)
+            self._append_detail(lines)
         except Exception:
             pass
 
@@ -156,16 +214,32 @@ class InteractionDetectionRunLogger:
         interaction_count: Optional[int] = None,
         skip_reason: Optional[str] = None,
     ) -> None:
-        """One line per pipeline stage event (started / skipped / completed / failed)."""
+        """One line per pipeline stage event (started / skipped / completed / failed).
+
+        Duration is added automatically when the matching "started" event was seen.
+        """
         try:
-            parts = [f"[{self._stamp()}]   {stage}: {str(status).upper()}"]
+            status_l = str(status).lower()
+            key = (str(url or ""), str(stage))
+            duration_txt = ""
+            if status_l == "started":
+                self._stage_started[key] = datetime.now()
+            elif status_l in ("completed", "failed"):
+                t0 = self._stage_started.pop(key, None)
+                if t0 is not None:
+                    duration_txt = (
+                        f" in {(datetime.now() - t0).total_seconds():.1f}s"
+                    )
+            parts = [f"[{self._stamp()}]   {stage}: {str(status).upper()}{duration_txt}"]
             if interaction_count is not None:
                 parts.append(f"({interaction_count} interaction(s) found)")
-            if skip_reason and str(status).lower() == "skipped":
+            if skip_reason and status_l == "skipped":
                 parts.append(f"(reason: {skip_reason})")
             if url:
                 parts.append(f"| {url}")
-            self._append([" ".join(parts)])
+            out = " ".join(parts)
+            self._append([out])
+            self._append_detail([out])
         except Exception:
             pass
 
@@ -191,9 +265,9 @@ class InteractionDetectionRunLogger:
                 else "Page"
             )
             if error:
-                self._append(
-                    [f"[{self._stamp()}] {pos} result: FAIL - could not analyze ({error}) | {url}"]
-                )
+                out = f"[{self._stamp()}] {pos} result: FAIL - could not analyze ({error}) | {url}"
+                self._append([out])
+                self._append_detail([out])
                 return
             parts = [f"[{self._stamp()}] {pos} result: {overall_status or 'UNKNOWN'}"]
             if health_score is not None:
@@ -204,9 +278,148 @@ class InteractionDetectionRunLogger:
                     f" ({total_scenarios} scenarios)"
                 )
             parts.append(f"| {url}")
-            self._append([" ".join(parts)])
+            out = " ".join(parts)
+            self._append([out])
+            self._append_detail([out])
         except Exception:
             pass
+
+    # -- diagnosis events (detail file only) --------------------------------
+
+    def interaction_attempt(
+        self,
+        *,
+        url: Optional[str] = None,
+        stage: Optional[str] = None,
+        action: str = "click",
+        label: Optional[str] = None,
+        index: Optional[int] = None,
+        outcome: str = "ok",
+        duration_s: Optional[float] = None,
+        selector: Optional[str] = None,
+        tracking: Optional[str] = None,
+        note: Optional[str] = None,
+    ) -> None:
+        """Record one attempted interaction: element, action, outcome, tracking evidence."""
+        try:
+            head = f"[{self._stamp()}] ATTEMPT {stage or '?'}"
+            if index is not None:
+                head += f" #{index}"
+            head += f" {action} \"{_squash(label, 80) or '<element>'}\" -> {str(outcome).upper()}"
+            if duration_s is not None:
+                head += f" in {float(duration_s):.1f}s"
+            if url:
+                head += f" | {url}"
+            lines = [head]
+            if selector:
+                lines.append(f"             selector: {_squash(selector, 200)}")
+            if note:
+                lines.append(f"             note: {_squash(note, 300)}")
+            lines.append(f"             tracking: {_squash(tracking, 300) if tracking else 'NONE'}")
+            self._append_detail(lines)
+        except Exception:
+            pass
+
+    def console_event(self, url: Optional[str], level: str, text) -> None:
+        """Record a browser console message / page error (deduped and capped)."""
+        try:
+            if self._console_capped:
+                return
+            if self._console_lines >= _CONSOLE_MAX_LINES:
+                self._console_capped = True
+                self._append_detail(
+                    [f"[{self._stamp()}] CONSOLE cap reached ({_CONSOLE_MAX_LINES} lines) - further messages suppressed"]
+                )
+                return
+            text_t = _squash(text, 300)
+            if not text_t:
+                return
+            key = f"{str(level).lower()}:{text_t}"
+            seen = self._console_seen.get(key, 0) + 1
+            if len(self._console_seen) < 1000:
+                self._console_seen[key] = seen
+            if seen > _CONSOLE_MAX_REPEATS:
+                return
+            suffix = (
+                " (further repeats suppressed)" if seen == _CONSOLE_MAX_REPEATS else ""
+            )
+            self._console_lines += 1
+            self._append_detail(
+                [f"[{self._stamp()}] CONSOLE {str(level).upper()}: {text_t}{suffix} | {url or ''}"]
+            )
+        except Exception:
+            pass
+
+    def detection_event(self, payload: Dict[str, Any], *, url: Optional[str] = None) -> None:
+        """Record a structured crawl event (discovery / probe coverage) in the detail file.
+
+        Understands the interaction-crawl payload shapes emitted through the
+        audit logger (scope_plan / collector_run / discovery_summary /
+        probe_crawl); unknown events are logged generically.
+        """
+        try:
+            if not isinstance(payload, dict):
+                return
+            event = str(payload.get("event") or "")
+            page_url = url or payload.get("url") or ""
+            ts = self._stamp()
+            if event == "scope_plan":
+                if payload.get("scoped"):
+                    keys = ", ".join(str(k) for k in (payload.get("interaction_scope") or []))
+                    self._append_detail(
+                        [f"[{ts}] SCOPE: scoped audit - only [{keys}] | {page_url}"]
+                    )
+                else:
+                    self._append_detail(
+                        [f"[{ts}] SCOPE: full audit (all interaction types) | {page_url}"]
+                    )
+            elif event == "collector_run":
+                self._append_detail(
+                    [
+                        f"[{ts}] DISCOVERY collector {payload.get('collector')}: "
+                        f"{payload.get('candidate_count')} candidate(s) | {page_url}"
+                    ]
+                )
+            elif event == "discovery_summary":
+                by_subtype = payload.get("by_subtype") or []
+                counts = ", ".join(
+                    f"{row.get('subtype_key') or 'unclassified'}={row.get('count')}"
+                    for row in by_subtype
+                    if isinstance(row, dict)
+                )
+                self._append_detail(
+                    [
+                        f"[{ts}] DISCOVERY SUMMARY: total={payload.get('total')} "
+                        f"classified={payload.get('classified')} "
+                        f"unclassified={payload.get('unclassified')} | {page_url}",
+                        f"             by subtype: {counts or 'n/a'}",
+                    ]
+                )
+            elif event == "probe_crawl":
+                lines = [
+                    f"[{ts}] PROBE {payload.get('stage')}/{payload.get('subtype_key')} "
+                    f"via {payload.get('method')}: matched={payload.get('matched_count')} "
+                    f"probed={payload.get('probed_count')} | {page_url}"
+                ]
+                samples = payload.get("samples") or []
+                for sample in samples[:2]:
+                    if isinstance(sample, dict):
+                        lines.append(
+                            "             sample: "
+                            f"\"{_squash(sample.get('text'), 60)}\" "
+                            f"({_squash(sample.get('selector'), 120)})"
+                        )
+                self._append_detail(lines)
+            elif event == "pipeline_stage":
+                # stage() already writes the stage timeline into the detail file.
+                return
+            else:
+                trimmed = _squash(json.dumps(payload, default=str), 400)
+                self._append_detail([f"[{ts}] EVENT {event or 'unknown'}: {trimmed}"])
+        except Exception:
+            pass
+
+    # -- end of run ---------------------------------------------------------
 
     def finalize(
         self,
@@ -220,7 +433,7 @@ class InteractionDetectionRunLogger:
         error: Optional[str] = None,
         note: Optional[str] = None,
     ) -> None:
-        """Write the end-of-run summary footer."""
+        """Write the end-of-run summary footer (both files)."""
         try:
             end = datetime.now()
             duration = (end - self.start_time).total_seconds()
@@ -244,13 +457,15 @@ class InteractionDetectionRunLogger:
                 )
             lines.append(_RULE)
             self._append(lines)
+            if self._detail_started:
+                self._append_detail(lines)
         except Exception:
             pass
 
 
 # -- run registry (keyed by audit_session_id) ------------------------------
-# Lets deep call sites (pipeline stages, per-URL workers) find the run's file
-# without threading a logger object through every signature.
+# Lets deep call sites (pipeline stages, CTA loops, console handlers) find
+# the run's files without threading a logger object through every signature.
 
 _ACTIVE_RUNS: Dict[str, InteractionDetectionRunLogger] = {}
 _REGISTRY_LOCK = threading.Lock()
@@ -264,7 +479,7 @@ def start_interaction_detection_run(
     initial_url: Optional[str] = None,
     base_dir=None,
 ) -> Optional[InteractionDetectionRunLogger]:
-    """Create + register the run log file. Returns None (never raises) on failure."""
+    """Create + register the run log files. Returns None (never raises) on failure."""
     try:
         run = InteractionDetectionRunLogger(
             audit_session_id,
@@ -288,6 +503,16 @@ def get_interaction_detection_run(
         return None
     with _REGISTRY_LOCK:
         return _ACTIVE_RUNS.get(str(audit_session_id))
+
+
+def get_run_for_logger(audit_logger) -> Optional[InteractionDetectionRunLogger]:
+    """Resolve the active run from an AuditLogger-like object (or None)."""
+    try:
+        return get_interaction_detection_run(
+            getattr(audit_logger, "audit_session_id", None)
+        )
+    except Exception:
+        return None
 
 
 def end_interaction_detection_run(
