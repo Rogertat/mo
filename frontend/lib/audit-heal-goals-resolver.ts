@@ -269,6 +269,36 @@ export function goalsAutoSelectableFromMergedMetrics(
   return healRowsCoveredByMetrics(readyMetrics, healRows, scenarioIds)
 }
 
+function healGoalsFullyCoverSelection(
+  projectData: Record<string, unknown>,
+  healRows: HealScenarioRow[],
+  scenarioIds: string[],
+  deployAllGoals: boolean
+): boolean {
+  const scoped = scopeProjectGoalsForHeal(projectData, {
+    deployAllGoals,
+    scenarioIds,
+    rows: healRows,
+  })
+  return goalsAutoSelectableFromMergedMetrics(
+    extractGoalMetricsFromProject(scoped),
+    healRows,
+    scenarioIds
+  )
+}
+
+function appendGoalsToProjectData(
+  projectData: Record<string, unknown>,
+  newGoals: unknown[]
+): Record<string, unknown> {
+  const normalized = newGoals.filter(Boolean)
+  if (normalized.length === 0) {
+    return projectData
+  }
+  const existing = Array.isArray(projectData.goals) ? projectData.goals : []
+  return { ...projectData, goals: [...existing, ...normalized] }
+}
+
 function mergeGoalMetricSpecs(
   primary: GoalMetricSpec[],
   supplemental: GoalMetricSpec[]
@@ -666,122 +696,130 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
   await ensureHealInteractionMappingsLoaded()
   const healRows =
     input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
+  const deployAllGoals = input.deployAllGoals === true
 
   const completeDetails = await ProjectsApi.getProjectCompleteDetails(input.projectId)
   let projectData = buildProjectDataFromPayload(completeDetails)
+  const initialGoalsSnapshot = JSON.stringify(projectData.goals ?? [])
 
-  const scopedSaved = scopeProjectGoalsForHeal(projectData, {
-    deployAllGoals: input.deployAllGoals,
-    scenarioIds: input.scenarioIds,
-    rows: healRows,
-  })
-
-  const scopedMetricCount = countMetricsInGoalsTree(
-    Array.isArray(scopedSaved.goals) ? scopedSaved.goals : []
-  )
-  if (
-    scopedMetricCount > 0 &&
-    goalsAutoSelectableFromMergedMetrics(
-      extractGoalMetricsFromProject(scopedSaved),
-      healRows,
-      input.scenarioIds
-    )
-  ) {
-    return scopedSaved
-  }
-
-  const persistGoals = async (goals: unknown[], sourceLabel: string, mergeWithSaved = false) => {
-    const project = await ProjectsApi.getProjectById(input.projectId)
-    const existingGoals = Array.isArray(projectData.goals) ? projectData.goals : []
-    const goalsToSave = mergeWithSaved ? [...existingGoals, ...goals] : goals
-    const saveResult = await saveProjectCompleteDetailsAction(input.projectId, {
-      project_title: project.title || project.project_name || `Project ${input.projectId}`,
-      goals: goalsToSave,
-    })
-    if (!saveResult.success) {
-      throw new Error(saveResult.message || `Failed to save ${sourceLabel} for Auto Heal.`)
-    }
-    projectData = { goals: goalsToSave }
-    const scoped = scopeProjectGoalsForHeal(projectData, {
-      deployAllGoals: input.deployAllGoals,
+  const scopeCurrent = () =>
+    scopeProjectGoalsForHeal(projectData, {
+      deployAllGoals,
       scenarioIds: input.scenarioIds,
       rows: healRows,
     })
-    if (
-      countMetricsInGoalsTree(Array.isArray(scoped.goals) ? scoped.goals : []) === 0
-    ) {
-      throw new Error(`${sourceLabel} did not include deployable metrics for the selected audit scenarios.`)
-    }
-    return scoped
-  }
 
-  try {
-    const goalDetails = await buildIndustryGoalDetails({
-      projectId: input.projectId,
+  const isFullyCovered = () =>
+    healGoalsFullyCoverSelection(
+      projectData,
       healRows,
-      deployAllGoals: input.deployAllGoals === true,
-    })
-    if (goalDetails.length > 0) {
-      return await persistGoals(goalDetails, "auto-selected industry goals")
-    }
-  } catch {
+      input.scenarioIds,
+      deployAllGoals
+    )
+
+  if (isFullyCovered()) {
+    return scopeCurrent()
   }
 
-  if (healRowsHaveObservedDataLayerPushes(healRows)) {
+  const scopedMetricCount = countMetricsInGoalsTree(
+    Array.isArray(scopeCurrent().goals) ? scopeCurrent().goals : []
+  )
+  const hadSavedMetrics = scopedMetricCount > 0
+
+  const appendGoals = (newGoals: unknown[]) => {
+    projectData = appendGoalsToProjectData(projectData, newGoals)
+  }
+
+  if (!hadSavedMetrics) {
+    try {
+      const goalDetails = await buildIndustryGoalDetails({
+        projectId: input.projectId,
+        healRows,
+        deployAllGoals,
+      })
+      appendGoals(goalDetails.filter(Boolean) as unknown[])
+    } catch {
+      // continue to blueprint supplements
+    }
+  }
+
+  if (!isFullyCovered() && healRowsHaveObservedDataLayerPushes(healRows)) {
     try {
       const generated = await generateObservedGoalsFromHealRows(healRows)
-      if (generated.goals.length > 0) {
-        return await persistGoals(generated.goals, "observed data layer goals")
-      }
+      appendGoals(generated.goals)
     } catch {
+      // best-effort
     }
   }
 
-  const contracts = extractContractsFromHealRows(healRows)
-  if (contracts.length > 0) {
-    const generated = await generateBlueprintGoalsFromContracts(contracts)
-    if (generated.goals.length > 0) {
-      return await persistGoals(generated.goals, "blueprint-generated goals")
+  if (!isFullyCovered()) {
+    const contracts = extractContractsFromHealRows(healRows)
+    if (contracts.length > 0) {
+      try {
+        const generated = await generateBlueprintGoalsFromContracts(contracts)
+        appendGoals(generated.goals)
+      } catch {
+        // best-effort
+      }
     }
   }
 
-  if (healSelectionIncludesInfrastructure(input.scenarioIds, healRows)) {
-    const generated = await generateInfrastructureBlueprintGoalsForHeal(input.scenarioIds)
-    if (generated.goals.length > 0) {
-      return await persistGoals(
-        generated.goals,
-        "blueprint-generated infrastructure goals",
-        true
+  if (
+    !isFullyCovered() &&
+    healSelectionIncludesInfrastructure(input.scenarioIds, healRows)
+  ) {
+    try {
+      const generated = await generateInfrastructureBlueprintGoalsForHeal(
+        input.scenarioIds
       )
+      appendGoals(generated.goals)
+    } catch {
+      // best-effort
     }
   }
 
-  if (healSelectionIncludesErrorPage(input.scenarioIds)) {
-    const generated = await generateErrorPageBlueprintGoalsForHeal(input.scenarioIds)
-    if (generated.goals.length > 0) {
-      return await persistGoals(
-        generated.goals,
-        "blueprint-generated error page goals",
-        scopedMetricCount > 0
+  if (!isFullyCovered() && healSelectionIncludesErrorPage(input.scenarioIds)) {
+    try {
+      const generated = await generateErrorPageBlueprintGoalsForHeal(input.scenarioIds)
+      appendGoals(generated.goals)
+    } catch {
+      // best-effort
+    }
+  }
+
+  if (!isFullyCovered()) {
+    try {
+      const generated = await generateBlueprintGoalsForUncoveredHealRows(
+        healRows,
+        extractGoalMetricsFromProject(scopeCurrent())
       )
+      appendGoals(generated.goals)
+    } catch {
+      // best-effort
     }
   }
 
-  const uncoveredGenerated = await generateBlueprintGoalsForUncoveredHealRows(
-    healRows,
-    extractGoalMetricsFromProject(projectData)
-  )
-  if (uncoveredGenerated.goals.length > 0) {
-    return await persistGoals(
-      uncoveredGenerated.goals,
-      "blueprint-generated interaction goals",
-      scopedMetricCount > 0
+  if (!isFullyCovered()) {
+    throw new Error(
+      "No deployable KPI metrics match the selected audit scenarios. Map additional KPIs in Define Goals, run a prescriptive audit, or broaden the heal selection."
     )
   }
 
-  throw new Error(
-    "No deployable KPI metrics match the selected audit scenarios. Map additional KPIs in Define Goals, run a prescriptive audit, or broaden the heal selection."
-  )
+  const goalsChanged = JSON.stringify(projectData.goals ?? []) !== initialGoalsSnapshot
+  if (goalsChanged) {
+    const project = await ProjectsApi.getProjectById(input.projectId)
+    const saveResult = await saveProjectCompleteDetailsAction(input.projectId, {
+      project_title: project.title || project.project_name || `Project ${input.projectId}`,
+      goals: projectData.goals,
+    })
+    if (!saveResult.success) {
+      throw new Error(
+        saveResult.message || "Failed to save merged Define Goals for Auto Heal."
+      )
+    }
+  }
+
+  return scopeCurrent()
 }
 
 export async function loadProjectGoalsState(

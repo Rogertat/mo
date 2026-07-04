@@ -7625,7 +7625,9 @@ async def execute_implementation(
                         else {}
                     ),
                 }
-                config.completion_details = completion_details
+                from services.adobe_deploy_manifest import compact_completion_details_for_storage
+
+                config.completion_details = compact_completion_details_for_storage(completion_details)
                 try:
                     implementation_results = (
                         json.loads(config.implementation_results)

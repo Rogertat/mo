@@ -145,6 +145,35 @@ def filter_manifest_for_rollback(
     return out
 
 
+def compact_adobe_manifest_for_storage(manifest: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Drop bulky rule component payloads before persisting manifest JSON."""
+    if not isinstance(manifest, dict):
+        return {}
+    out = deepcopy(manifest)
+    for bucket_name in ("created", "updated"):
+        bucket = out.get(bucket_name)
+        if not isinstance(bucket, dict):
+            continue
+        rules = bucket.get("rules")
+        if isinstance(rules, list):
+            bucket["rules"] = [
+                {key: value for key, value in item.items() if key != "components"}
+                for item in rules
+                if isinstance(item, dict)
+            ]
+    return out
+
+
+def compact_completion_details_for_storage(details: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """Shrink completion_details so large heal deploys fit database columns."""
+    if not isinstance(details, dict):
+        return {}
+    out = deepcopy(details)
+    if "deploy_manifest" in out:
+        out["deploy_manifest"] = compact_adobe_manifest_for_storage(out.get("deploy_manifest"))
+    return out
+
+
 def manifest_rollback_resource_ids(
     created: Dict[str, List[Dict[str, str]]],
 ) -> Dict[str, List[str]]:
