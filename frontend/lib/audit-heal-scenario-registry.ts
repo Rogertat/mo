@@ -163,6 +163,10 @@ export function healRowMatchesMetricSpec(metric: GoalMetricSpec, row: HealScenar
     return metric.hasPageloadTrigger === true || metricTriggerTypes(metric).has(PAGELOAD_CANONICAL)
   }
 
+  if (scenarioId === "page404_error_tagging" || scenarioId === "gtm_error_detection") {
+    return metric.hasPageloadTrigger === true || metricTriggerTypes(metric).has(PAGELOAD_CANONICAL)
+  }
+
   if (isFormTrackingScenarioId(scenarioId)) {
     const parsed = parseFormTrackingScenario(scenarioId)
     if (!parsed) return false

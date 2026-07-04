@@ -43,6 +43,23 @@ def test_generate_metric_from_phone_contract():
     assert metric["events"][0]["event_trigger_type"] == "Click"
     assert metric["metadata"]["source"] == SOURCE_BLUEPRINT_GENERATED
     assert metric["metadata"]["interaction_filter_key"] == "click_phone"
+    assert metric["dimensions"][0]["dimension_id"] < 0
+    assert metric["dimensions"][0]["evars"][0]["evar_id"] < 0
+
+
+def test_generated_goals_validate_complete_details_schema():
+    """Blueprint goals must include dimension_id and evar_id for complete-details save."""
+    from schemas import ProjectCompleteDetailsCreate
+
+    contract = _phone_contract()
+    goals = generate_goal_tree_from_contracts([contract])
+    payload = ProjectCompleteDetailsCreate(
+        project_title="Heal Test",
+        goals=goals,
+    )
+    kpi = payload.goals[0].kpi_categories[0].kpis[0]
+    assert kpi.dimensions[0].dimension_id < 0
+    assert kpi.dimensions[0].evars[0].evar_id < 0
 
 
 def test_dedupe_same_subtype_contracts():

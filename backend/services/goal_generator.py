@@ -157,11 +157,15 @@ def generate_metric_from_contract(contract: TrackingContract) -> Dict[str, Any]:
         if not name or not path:
             continue
         evar_index += 1
+        dim_seed = f"{contract.interaction_filter_key}|dim|{name}"
+        evar_seed = f"{contract.interaction_filter_key}|evar|{name}|{path}"
         dimensions.append(
             {
+                "dimension_id": _synthetic_id(dim_seed, offset=evar_index),
                 "dimension_name": name,
                 "evars": [
                     {
+                        "evar_id": _synthetic_id(evar_seed, offset=evar_index),
                         "evar_name": f"eVar{evar_index}",
                         "data_layer_path": [path],
                     }
