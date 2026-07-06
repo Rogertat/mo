@@ -92,11 +92,67 @@ function shouldPreferMappedDetailOverUi(scenarioId: string, ui: string): boolean
   return false
 }
 
+function parseCtaLabelFromScenarioTitle(scenarioTitle?: string): string | undefined {
+  const match = String(scenarioTitle || "").match(
+    /^(?:AEP|GTM)\s+Button\s+Click\s*-\s*(.+)$/i
+  )
+  if (match?.[1]?.trim()) return match[1].trim().slice(0, 120)
+  return undefined
+}
+
+/** Plain-language detail for prescriptive CTA rows saved before ui_details existed. */
+function simplifyPrescriptiveCtaDetail(
+  scenarioId?: string,
+  details?: string,
+  uiDetails?: string,
+  elementMetadata?: Record<string, unknown> | null,
+  scenarioTitle?: string
+): string | undefined {
+  if (String(uiDetails || "").trim()) return undefined
+  const id = String(scenarioId || "").toLowerCase()
+  if (!/^(aep_cta_|gtm_cta_|cta_interaction_)/.test(id)) return undefined
+  const det = String(details || "").trim()
+  if (!/prescriptive audit/i.test(det)) return undefined
+
+  const meta = elementMetadata || {}
+  const label =
+    String(meta.control_label || "").trim() ||
+    parseCtaLabelFromScenarioTitle(scenarioTitle) ||
+    "this button"
+  const section = String(meta.section_heading || meta.nearest_heading || "").trim()
+  const target = section ? `"${label}" in "${section}"` : `"${label}"`
+
+  if (/missing_tracking/i.test(det)) {
+    return `No tracking fired when ${target} was clicked.`
+  }
+  if (/wrong_event/i.test(det)) {
+    return `Wrong tracking event fired when ${target} was clicked.`
+  }
+  if (/missing_field/i.test(det)) {
+    return `Tracking for ${target} is missing required fields.`
+  }
+  if (/duplicate_tracking/i.test(det)) {
+    return `More than one tracking call fired when ${target} was clicked.`
+  }
+  if (/no_blueprint/i.test(det)) {
+    return `No tracking blueprint is configured for ${target}.`
+  }
+  if (/\bFAIL\b/i.test(det)) {
+    return `Tracking failed when ${target} was clicked.`
+  }
+  if (/\bWARN\b/i.test(det)) {
+    return `Tracking for ${target} needs a fix.`
+  }
+  return undefined
+}
+
 /** Detail text shown in the audit results table (prefers ui_details, then scenario copy). */
 export function getAuditDetailDisplay(
   scenarioId?: string,
   uiDetails?: string,
-  details?: string
+  details?: string,
+  elementMetadata?: Record<string, unknown> | null,
+  scenarioTitle?: string
 ): string {
   const id = String(scenarioId || "").trim().toLowerCase()
   const mapped = AUDIT_DETAIL_UI_BY_SCENARIO[id]
@@ -106,6 +162,16 @@ export function getAuditDetailDisplay(
     return mapped
   }
   if (ui) return ui
+
+  const simplified = simplifyPrescriptiveCtaDetail(
+    scenarioId,
+    details,
+    uiDetails,
+    elementMetadata,
+    scenarioTitle
+  )
+  if (simplified) return simplified
+
   if (mapped) return mapped
 
   const det = String(details || "").trim()
@@ -154,9 +220,17 @@ export function getMistrackedDetailDisplay(
   uiDetails?: string,
   details?: string,
   recommendation?: string,
-  status?: string
+  status?: string,
+  elementMetadata?: Record<string, unknown> | null,
+  scenarioTitle?: string
 ): string {
-  const current = getAuditDetailDisplay(scenarioId, uiDetails, details)
+  const current = getAuditDetailDisplay(
+    scenarioId,
+    uiDetails,
+    details,
+    elementMetadata,
+    scenarioTitle
+  )
   if (String(status || "").toUpperCase() !== "WARN") {
     return current
   }
@@ -272,6 +346,23 @@ function parseSectionHeading(...parts: string[]): string | undefined {
   return undefined
 }
 
+function readClickMetadataFromElementMeta(
+  meta: Record<string, unknown> | null | undefined
+): { section?: string; cta?: string; placement?: string } {
+  if (!meta || typeof meta !== "object") return {}
+  const section = String(meta.section_heading || meta.nearest_heading || "").trim()
+  const cta = String(meta.control_label || "").trim()
+  const placementRaw = String(meta.placement_id || "").trim()
+  const placement = placementRaw
+    ? placementRaw.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
+    : ""
+  return {
+    section: section || undefined,
+    cta: cta || undefined,
+    placement: placement || undefined,
+  }
+}
+
 /** CTA placement zone from audit evidence (header, hero/banner, card, etc.). */
 function parsePlacement(...parts: string[]): string | undefined {
   for (const p of parts) {
@@ -285,6 +376,8 @@ function parsePlacement(...parts: string[]): string | undefined {
 }
 
 function parseCtaLabelFromRow(row: AuditRowContext): string | undefined {
+  const fromTitle = parseCtaLabelFromScenarioTitle(row.scenario_title)
+  if (fromTitle) return fromTitle
   const sources = [
     String(row.details || ""),
     String(row.ui_details || ""),
@@ -331,9 +424,10 @@ export function buildClickMetadataSummary(row: AuditRowContext): string {
     if (pairs.length) return pairs.slice(0, 4).join(" | ")
   }
 
-  const placement = parsePlacement(...sources)
-  const section = parseSectionHeading(...sources)
-  const cta = parseCtaLabelFromRow(row)
+  const metaFields = readClickMetadataFromElementMeta(row.element_metadata)
+  const placement = parsePlacement(...sources) || metaFields.placement
+  const section = parseSectionHeading(...sources) || metaFields.section
+  const cta = parseCtaLabelFromRow(row) || metaFields.cta
   const parts: string[] = []
   if (placement) parts.push(`Placement: ${placement}`)
   if (section) parts.push(`Section: "${section}"`)

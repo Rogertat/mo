@@ -888,6 +888,124 @@ async def get_comprehensive_button_info(button):
         return "<unknown>"
 
 
+async def read_cta_context_fields(button) -> Dict[str, str]:
+    """Nearest section heading and placement zone for CTA metadata in audit UI."""
+    section_heading = ""
+    try:
+        from services.advanced_analytics_audit_engine import read_cta_card_context
+
+        section_heading = (await read_cta_card_context(button) or "").strip()
+    except Exception:
+        pass
+    if not section_heading:
+        try:
+            section_heading = (
+                await button.evaluate(
+                    """
+                    (el) => {
+                      const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+                      const headingSelector = 'h1,h2,h3,h4,h5,h6';
+                      let cur = el;
+                      while (cur) {
+                        if (cur.querySelector) {
+                          const h = cur.querySelector(headingSelector);
+                          const ht = h ? clean(h.innerText || h.textContent) : '';
+                          if (ht) return ht.substring(0, 120);
+                        }
+                        const parent = cur.parentElement;
+                        if (parent) {
+                          let sib = cur.previousElementSibling;
+                          while (sib) {
+                            if (sib.matches && sib.matches(headingSelector)) {
+                              const t = clean(sib.innerText || sib.textContent);
+                              if (t) return t.substring(0, 120);
+                            }
+                            if (sib.querySelector) {
+                              const hs = sib.querySelector(headingSelector);
+                              const st = hs ? clean(hs.innerText || hs.textContent) : '';
+                              if (st) return st.substring(0, 120);
+                            }
+                            sib = sib.previousElementSibling;
+                          }
+                        }
+                        cur = parent;
+                      }
+                      return '';
+                    }
+                    """
+                )
+                or ""
+            ).strip()
+        except Exception:
+            section_heading = ""
+
+    placement_id = "body"
+    placement_label = ""
+    try:
+        from services.cta_placement import cta_placement_display_label, read_cta_placement
+
+        placement_id = (await read_cta_placement(button) or "body").strip().lower()
+        placement_label = cta_placement_display_label(placement_id)
+    except Exception:
+        placement_id = "body"
+        placement_label = ""
+
+    return {
+        "section_heading": section_heading[:120],
+        "placement_id": placement_id,
+        "placement_label": placement_label,
+    }
+
+
+def merge_cta_element_metadata(
+    element_metadata: Optional[Dict[str, Any]],
+    *,
+    label: str,
+    section_heading: str,
+    placement_id: str,
+) -> Dict[str, Any]:
+    meta = dict(element_metadata or {})
+    if label:
+        meta["control_label"] = label
+    if section_heading:
+        meta["section_heading"] = section_heading
+        meta["nearest_heading"] = section_heading
+    if placement_id:
+        meta["placement_id"] = placement_id
+    return meta
+
+
+def build_cta_metadata_evidence(
+    *,
+    label: str = "",
+    section_heading: str = "",
+    placement_label: str = "",
+) -> List[str]:
+    lines: List[str] = []
+    if placement_label:
+        lines.append(f'Placement: "{placement_label}"')
+    if section_heading:
+        lines.append(f'Section: "{section_heading}"')
+    if label:
+        lines.append(f'CTA: "{label}"')
+    return lines
+
+
+def prepend_cta_metadata_evidence(
+    evidence: List[str],
+    *,
+    label: str = "",
+    section_heading: str = "",
+    placement_label: str = "",
+) -> List[str]:
+    meta_lines = build_cta_metadata_evidence(
+        label=label,
+        section_heading=section_heading,
+        placement_label=placement_label,
+    )
+    return meta_lines + list(evidence or [])
+
+
 async def _resolve_cta_buttons_for_page(
     page,
     *,
@@ -1986,6 +2104,13 @@ async def run_cta_tracking_analysis_with_page(
 ) -> Dict[str, Any]:
     """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
     from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+    from services.tracking_contract_comparator import (
+        GAP_DUPLICATE_TRACKING,
+        GAP_MISSING_FIELD,
+        GAP_MISSING_TRACKING,
+        GAP_WRONG_EVENT,
+        build_cta_prescriptive_ui_details,
+    )
 
     AEP_PATHS = ("/interact", "/ee")
     EXPECTED_EVENT_TYPE = "web.webinteraction.linkClicks"
@@ -2260,6 +2385,13 @@ async def run_cta_tracking_analysis_with_page(
                 await btn.scroll_into_view_if_needed(timeout=CTA_CLICK_TIMEOUT_MS)
                 await asyncio.sleep(0.4)
                 btn_label = await _get_clean_cta_label(btn)
+                cta_ctx = await read_cta_context_fields(btn)
+                element_metadata = merge_cta_element_metadata(
+                    element_metadata,
+                    label=btn_label,
+                    section_heading=cta_ctx.get("section_heading", ""),
+                    placement_id=cta_ctx.get("placement_id", ""),
+                )
                 clicked, click_errors, popup_page = await _click_cta_same_page(btn, page_context)
                 if audit_logger:
                     for err in click_errors:
@@ -2270,10 +2402,21 @@ async def run_cta_tracking_analysis_with_page(
                             "scenario_id": f"aep_cta_{i+1}",
                             "scenario_title": f"AEP Button Click - {btn_label}",
                             "status": "FAIL",
-                            "evidence": [
-                                f"requested_url={requested_url}",
-                                f"landed_url={landed_url or 'N/A'}",
-                            ],
+                            "evidence": prepend_cta_metadata_evidence(
+                                [
+                                    f"requested_url={requested_url}",
+                                    f"landed_url={landed_url or 'N/A'}",
+                                ],
+                                label=btn_label,
+                                section_heading=cta_ctx.get("section_heading", ""),
+                                placement_label=cta_ctx.get("placement_label", ""),
+                            ),
+                            "ui_details": build_cta_prescriptive_ui_details(
+                                status="FAIL",
+                                label=btn_label,
+                                section=cta_ctx.get("section_heading", ""),
+                                click_failed=True,
+                            ),
                             "details": (
                                 "Could not simulate CTA click: "
                                 + ("; ".join(click_errors) if click_errors else "click_failed")
@@ -2337,6 +2480,12 @@ async def run_cta_tracking_analysis_with_page(
                         f"requested_url={requested_url}",
                         f"landed_url={landed_url or 'N/A'}",
                     ]
+                evidence = prepend_cta_metadata_evidence(
+                    evidence,
+                    label=btn_label,
+                    section_heading=cta_ctx.get("section_heading", ""),
+                    placement_label=cta_ctx.get("placement_label", ""),
+                )
                 if is_duplicate:
                     evidence.append(
                         f"DUPLICATE: {dup_count} calls same event_type/identity within {DUPLICATE_WINDOW_SECS}s (3+ required)"
@@ -2382,12 +2531,29 @@ async def run_cta_tracking_analysis_with_page(
                     recommendation = (
                         "Confirm this page resolves to the intended route before validating CTA tracking."
                     )
+                ui_details = build_cta_prescriptive_ui_details(
+                    status=status,
+                    gap_code=(
+                        GAP_MISSING_TRACKING
+                        if not has_call
+                        else GAP_DUPLICATE_TRACKING
+                        if is_duplicate
+                        else GAP_WRONG_EVENT
+                        if has_wi and not matched_event_type
+                        else GAP_MISSING_FIELD
+                        if not matched_link_clicks_value_1 or not has_wi
+                        else None
+                    ),
+                    label=btn_label,
+                    section=cta_ctx.get("section_heading", ""),
+                )
                 scenario_row = {
                     "scenario_id": f"aep_cta_{i+1}",
                     "scenario_title": f"AEP Button Click - {btn_label}",
                     "status": status,
                     "evidence": evidence[:6],
                     "details": details,
+                    "ui_details": ui_details,
                     "recommendation": recommendation,
                     "interaction_filter_key": filter_key,
                     "element_metadata": element_metadata,
@@ -2414,8 +2580,16 @@ async def run_cta_tracking_analysis_with_page(
                 if audit_logger:
                     audit_logger.info(f"AEP CTA click {i+1} error: {e}")
                 label = "<cta>"
+                cta_ctx: Dict[str, str] = {}
                 try:
                     label = await _get_clean_cta_label(btn)
+                    cta_ctx = await read_cta_context_fields(btn)
+                    element_metadata = merge_cta_element_metadata(
+                        element_metadata,
+                        label=label,
+                        section_heading=cta_ctx.get("section_heading", ""),
+                        placement_id=cta_ctx.get("placement_id", ""),
+                    )
                 except Exception:
                     pass
                 scenarios.append(
@@ -2423,10 +2597,22 @@ async def run_cta_tracking_analysis_with_page(
                         "scenario_id": f"aep_cta_{i+1}",
                         "scenario_title": f"AEP Button Click - {label}",
                         "status": "FAIL",
-                        "evidence": [f"requested_url={requested_url}"],
+                        "evidence": prepend_cta_metadata_evidence(
+                            [f"requested_url={requested_url}"],
+                            label=label,
+                            section_heading=cta_ctx.get("section_heading", ""),
+                            placement_label=cta_ctx.get("placement_label", ""),
+                        ),
+                        "ui_details": build_cta_prescriptive_ui_details(
+                            status="FAIL",
+                            label=label,
+                            section=cta_ctx.get("section_heading", ""),
+                            click_failed=False,
+                        ),
                         "details": f"CTA probe error: {e}",
                         "recommendation": "Check AEP sendEvent for button clicks.",
                         "interaction_filter_key": filter_key,
+                        "element_metadata": element_metadata,
                         "source_url": requested_url,
                     }
                 )

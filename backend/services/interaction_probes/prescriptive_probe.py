@@ -7,7 +7,9 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from services.interaction_probes.beacon_capture import capture_tracking_during
 from services.interaction_probes.probe_common import build_probe_scenario
 from services.tracking_contract_comparator import (
+    GAP_NO_BLUEPRINT,
     apply_comparison_to_scenario,
+    build_cta_prescriptive_ui_details,
     build_observed_tracking,
     compare,
 )
@@ -172,9 +174,15 @@ def enrich_gtm_cta_scenario_prescriptive(
     expected = generate_contract(filter_key, platform, element, session=session)
     if expected is None:
         scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
+        scenario["gap_code"] = GAP_NO_BLUEPRINT
         scenario["interaction_filter_key"] = filter_key
         scenario["status"] = "FAIL"
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_NO_BLUEPRINT,
+            label=label,
+            section=section,
+        )
         return scenario
 
     pushes: List[Dict[str, Any]] = list(datalayer_pushes or [])
@@ -205,6 +213,7 @@ def enrich_gtm_cta_scenario_prescriptive(
         expected=expected,
         result=result,
         prescriptive_mode=True,
+        ui_context={"control_label": label, "section_heading": section},
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["element_metadata"] = {
@@ -370,9 +379,15 @@ def enrich_aep_cta_scenario_prescriptive(
     expected = generate_contract(filter_key, platform, element, session=session)
     if expected is None:
         scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
+        scenario["gap_code"] = GAP_NO_BLUEPRINT
         scenario["interaction_filter_key"] = filter_key
         scenario["status"] = "FAIL"
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_NO_BLUEPRINT,
+            label=label,
+            section=section,
+        )
         return scenario
 
     beacons = [
@@ -390,6 +405,7 @@ def enrich_aep_cta_scenario_prescriptive(
         expected=expected,
         result=result,
         prescriptive_mode=True,
+        ui_context={"control_label": label, "section_heading": section},
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["element_metadata"] = {
@@ -455,10 +471,16 @@ def enrich_cta_scenario_prescriptive(
     expected = generate_contract(filter_key, platform, element, session=session)
     if expected is None:
         scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
+        scenario["gap_code"] = GAP_NO_BLUEPRINT
         scenario["interaction_filter_key"] = filter_key
         scenario["status"] = "FAIL"
         scenario["element_metadata"] = element_metadata
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_NO_BLUEPRINT,
+            label=button_name,
+            section=section,
+        )
         return scenario
 
     beacons = list(link_beacons or [])
@@ -472,6 +494,7 @@ def enrich_cta_scenario_prescriptive(
         expected=expected,
         result=result,
         prescriptive_mode=True,
+        ui_context={"control_label": button_name, "section_heading": section},
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["element_metadata"] = element_metadata

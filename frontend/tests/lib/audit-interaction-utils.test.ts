@@ -275,6 +275,32 @@ describe("audit-interaction-utils", () => {
     expect(md).not.toContain("button/link")
   })
 
+  it("simplifies prescriptive CTA detail for older audit rows", () => {
+    const out = getAuditDetailDisplay(
+      "aep_cta_1",
+      undefined,
+      "Prescriptive audit: FAIL (missing_tracking)",
+      { control_label: "Sign In", section_heading: "Header" },
+      "AEP Button Click - Sign In"
+    )
+    expect(out).toBe('No tracking fired when "Sign In" in "Header" was clicked.')
+  })
+
+  it("builds AEP CTA metadata from element_metadata and scenario title", () => {
+    const md = buildClickMetadataSummary({
+      scenario_id: "aep_cta_3",
+      scenario_title: "AEP Button Click - Shop Women's",
+      element_metadata: {
+        section_heading: "WHAT'S NEW",
+        control_label: "Shop Women's",
+        placement_id: "hero",
+      },
+    })
+    expect(md).toContain(`Section: "WHAT'S NEW"`)
+    expect(md).toContain(`CTA: "Shop Women's"`)
+    expect(md).toContain("Placement: Hero")
+  })
+
   it("builds aggregate button_click_tracking metadata from per-CTA evidence", () => {
     const md = buildClickMetadataSummary({
       scenario_id: "button_click_tracking",

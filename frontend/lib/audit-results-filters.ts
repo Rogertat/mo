@@ -236,7 +236,9 @@ export function buildUrlGroupTableRows(
             it.ui_details as string | undefined,
             it.details as string | undefined,
             it.recommendation as string | undefined,
-            status
+            status,
+            elementMetadata,
+            scenarioTitle
           ),
           raw_details: String(it.details || ""),
           evidence: Array.isArray(it.evidence) ? it.evidence : [],

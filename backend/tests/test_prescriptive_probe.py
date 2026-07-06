@@ -55,6 +55,7 @@ def test_enrich_cta_scenario_hero_banner_missing_tracking():
     assert enriched["status"] == "FAIL"
     assert enriched["gap_code"] == GAP_MISSING_TRACKING
     assert enriched.get("expected_contract") is not None
+    assert enriched.get("ui_details") == 'No tracking fired when "Shop Now" in "Hero banner" was clicked.'
 
 
 def test_enrich_gtm_cta_scenario_missing_tracking():

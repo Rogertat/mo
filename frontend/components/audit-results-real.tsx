@@ -2196,7 +2196,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     it.ui_details,
                     it.details,
                     it.recommendation,
-                    it.status
+                    it.status,
+                    it.element_metadata as Record<string, unknown> | undefined,
+                    it.scenario_title
                   ),
                   raw_details: String(it.details || ""),
                   status: it.status,
