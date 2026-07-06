@@ -25,6 +25,11 @@ try:
 except ImportError:
     crawl_page = None
 from services.audit_issue_counting import count_ui_aligned_total_issues
+from services.interaction_detection_logger import (
+    end_interaction_detection_run,
+    get_interaction_detection_run,
+    start_interaction_detection_run,
+)
 from services.interaction_discovery.discovery_engine import DEFAULT_DISCOVERY_MODE
 from playwright.async_api import async_playwright  # Import Playwright for shared browser
 from services.playwright_audit_browser import get_chromium_launch_args
@@ -504,6 +509,15 @@ class ComprehensiveAuditService:
         try:
             audit_type_normalized = str(audit_type or "launch").strip().lower()
             audit_logger.info(f"Audit type: {audit_type_normalized}")
+
+            # One timestamped file per run in logs/interaction_detection/ recording
+            # the platform (AEP Web SDK / Adobe Launch / GTM), per-page stages, and results.
+            start_interaction_detection_run(
+                audit_session_id,
+                audit_type_normalized,
+                project_id=project_id,
+                initial_url=url,
+            )
 
             from services.audit_interaction_scope import InteractionScopeRunner
 
@@ -1559,6 +1573,16 @@ class ComprehensiveAuditService:
                 failed=audit_data.get("failed_scenarios", 0),
                 warnings=audit_data.get("warning_scenarios", 0)
             )
+
+            end_interaction_detection_run(
+                audit_session_id,
+                overall_status=audit_data.get("overall_status", "UNKNOWN"),
+                health_score=audit_data.get("health_score", 0),
+                total_scenarios=audit_data.get("total_scenarios", 0),
+                passed=audit_data.get("passed_scenarios", 0),
+                failed=audit_data.get("failed_scenarios", 0),
+                warnings=audit_data.get("warning_scenarios", 0),
+            )
             
             # Mark audit as completed in monitor (using retry for this too)
             def _complete_monitor(audit_db):
@@ -1606,7 +1630,9 @@ class ComprehensiveAuditService:
             # Improved error handling with MySQL connection retry
             logger.error(f"Error creating comprehensive audit: {e}")
             logger.error(f"Error type: {type(e)}")
-            
+
+            end_interaction_detection_run(audit_session_id, error=str(e))
+
             self._clear_url_progress_tracker(audit_session_id)
 
             # Send WebSocket error update
@@ -1618,6 +1644,16 @@ class ComprehensiveAuditService:
             
             raise
         finally:
+            # Close the per-run interaction-detection log if it is still open
+            # (cancellation / early-return paths never reach the summary above).
+            try:
+                if get_interaction_detection_run(audit_session_id) is not None:
+                    end_interaction_detection_run(
+                        audit_session_id,
+                        note="Run ended without a final summary (cancelled or early exit)",
+                    )
+            except Exception:
+                pass
             if timing.is_stage_open():
                 timing.end_stage(timing.open_stage_name())
             timing.finalize_total(includes_auto_heal=False)
@@ -1953,6 +1989,11 @@ class ComprehensiveAuditService:
                 # Check for cancellation before processing this URL
                 if self.is_audit_cancelled(audit_session_id):
                     audit_logger.info(f"Audit cancelled. Skipping URL {url_index}/{total_urls}: {normalized_url}")
+                    detection_run = get_interaction_detection_run(audit_session_id)
+                    if detection_run is not None:
+                        detection_run.line(
+                            f"Page {url_index}/{total_urls} skipped — audit cancelled by user: {normalized_url}"
+                        )
                     return {
                         "success": False,
                         "url": normalized_url,
@@ -1982,6 +2023,21 @@ class ComprehensiveAuditService:
                         "Using GTM audit engine (GA4-only mode)"
                         if audit_type_val == "gtm"
                         else "Using Adobe Launch audit engine"
+                    )
+
+                detection_run = get_interaction_detection_run(audit_session_id)
+                if detection_run is not None:
+                    detection_run.url_start(
+                        normalized_url,
+                        url_index=url_index,
+                        total_urls=total_urls,
+                        engine_label=(
+                            "AEP Web SDK audit engine"
+                            if audit_type_val == "aep_websdk"
+                            else "GTM audit engine (GA4-only mode)"
+                            if audit_type_val == "gtm"
+                            else "Adobe Launch audit engine"
+                        ),
                     )
 
                 audit_data = await engine.run_comprehensive_audit(
@@ -2027,6 +2083,18 @@ class ComprehensiveAuditService:
                         f"{url_summary['overall_status']} ({url_summary['health_score']}% health)",
                         data={"completed_url_result": url_summary},
                     )
+                    if detection_run is not None:
+                        detection_run.url_result(
+                            normalized_url,
+                            url_index=url_index,
+                            total_urls=total_urls,
+                            overall_status=url_summary["overall_status"],
+                            health_score=url_summary["health_score"],
+                            passed=passed_for_url,
+                            failed=failed_for_url,
+                            warning=warning_for_url,
+                            total_scenarios=len(scenario_results),
+                        )
                 except Exception as summary_err:
                     audit_logger.warning(f"Failed to log per-URL result for {normalized_url}: {summary_err}")
 
@@ -2078,6 +2146,16 @@ class ComprehensiveAuditService:
                 )
                 audit_logger.error(error_msg)
                 logger.error(f"URL processing error: {str(e)}")
+
+                # Re-fetch: the exception may have fired before detection_run was assigned.
+                failed_detection_run = get_interaction_detection_run(audit_session_id)
+                if failed_detection_run is not None:
+                    failed_detection_run.url_result(
+                        normalized_url,
+                        url_index=url_index,
+                        total_urls=total_urls,
+                        error=str(e),
+                    )
 
                 # Stream this URL's failure to the loading UI immediately (same rationale as success).
                 try:

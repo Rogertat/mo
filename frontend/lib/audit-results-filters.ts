@@ -146,7 +146,11 @@ export function applyHealDateRangeChange(
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
   const status = String(rawStatus || "").toUpperCase()
-  if (johariFilter === "all") return status !== "INFO"
+  // "all" includes INFO rows: a scoped audit emits an INFO row per selected interaction that had
+  // no matching control on the page ("checked - nothing to test"). Hiding them made a scoped
+  // audit look like the selection was silently ignored. INFO stays out of the four Johari
+  // quadrant views and their counts (it is neither an issue nor a pass).
+  if (johariFilter === "all") return true
   if (johariFilter === "open") return status === "PASS"
   if (johariFilter === "blind") return status === "WARN"
   if (johariFilter === "hiddenUnknown") return status === "FAIL"
@@ -446,6 +450,7 @@ export type HealableIssueEntry = {
     scenario_title?: string
     details?: string
     status?: string
+    element_metadata?: Record<string, unknown>
   }
 }
 
@@ -534,6 +539,9 @@ export function collectHealableIssueEntries(
           scenario_title: row.scenario_title,
           details: row.details,
           status: row.status,
+          // Phase 3: the element's address must ride into the heal request — dropping it
+          // here silently degraded every Select-All heal to one grouped rule.
+          element_metadata: row.element_metadata ?? undefined,
         },
       })
     })

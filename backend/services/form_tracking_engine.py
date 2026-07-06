@@ -429,20 +429,28 @@ async def run_form_tracking_analysis(
     all_requests = []
     
     async def on_request(req):
+        # Playwright's req.post_data decodes the POST body as UTF-8 and raises UnicodeDecodeError
+        # on binary/gzip bodies (0x8b is the gzip magic byte). Fetch it ONCE, defensively, so a
+        # compressed POST body can't crash this (swallowed-exception) listener and silently drop
+        # a form beacon on sites that POST compressed payloads.
+        try:
+            post_data = req.post_data
+        except Exception:
+            post_data = None
         # Capture ALL requests, not just Adobe ones, for debugging
         request_data = {
             "ts": time.time(),
             "method": req.method,
             "url": req.url,
             "headers": dict(req.headers),
-            "post_data": req.post_data
+            "post_data": post_data
         }
         all_requests.append(request_data)
         
         # Check if it's an Adobe request
         is_adobe = _is_adobe_url(req.url)
         if is_adobe:
-            payload = _extract_query(req.url) if req.method == "GET" else _parse_post(req.post_data)
+            payload = _extract_query(req.url) if req.method == "GET" else _parse_post(post_data)
             platform = _platform(req.url)
             # AEP Web SDK: parse XDM eventType for form events
             if platform == "AEP" and isinstance(payload, dict):
@@ -457,7 +465,7 @@ async def run_form_tracking_analysis(
                 "snippet": _snippet(req.url, payload),
                 "method": req.method,
                 "url": req.url,
-                "post_data": req.post_data or "",
+                "post_data": post_data or "",
             }
             
             beacons.append(beacon_data)
@@ -471,7 +479,7 @@ async def run_form_tracking_analysis(
                     "snippet": f"{req.method} {req.url}",
                     "method": req.method,
                     "url": req.url,
-                    "post_data": req.post_data or "",
+                    "post_data": post_data or "",
                 }
                 beacons.append(tracking_data)
         

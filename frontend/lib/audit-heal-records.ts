@@ -67,7 +67,7 @@ export type AuditHealRecord = {
   issueTypes: string[]
   categories: string[]
   scenarioIds?: string[]
-  platform?: "gtm" | "adobe_launch"
+  platform?: "gtm" | "adobe_launch" | "aep_websdk"
   rolledBack?: boolean
   rolledBackAt?: string
   verificationStatus?: HealVerificationStatus
@@ -80,6 +80,19 @@ export type AuditHealRecord = {
   categoryScoreDelta?: number
   verificationAuditId?: number
   history?: HealStatusEvent[]
+}
+
+/** The row's OWN scenario id (Phase 4 per-row rollback): from its healed history event,
+ * else parsed from the rowKey (`category::scenario::index`). */
+export function getRecordScenarioId(record: AuditHealRecord | undefined): string | undefined {
+  if (!record) return undefined
+  const healedEvent = [...(record.history || [])]
+    .reverse()
+    .find((event) => event.action === "healed" && event.scenarioId)
+  if (healedEvent?.scenarioId) return healedEvent.scenarioId
+  const parts = String(record.rowKey || "").split("::")
+  const fromKey = parts.length >= 3 ? String(parts[1] || "").trim() : ""
+  return fromKey || undefined
 }
 
 const storageKey = (projectId: number) => `audit_heal_records_${projectId}`
@@ -315,7 +328,7 @@ export function saveHealRecordsForBatch(
     issueTypes: string[]
     categories: string[]
     scenarioIds?: string[]
-    platform?: "gtm" | "adobe_launch"
+    platform?: "gtm" | "adobe_launch" | "aep_websdk"
     beforeSnapshots?: Record<
       string,
       { scenarioId: string; status: string; url: string; category?: string }
@@ -526,7 +539,7 @@ function pruneOrphanLocalHealRecords(
 export function mergeHealRecordsFromBackend(
   projectId: number,
   autotagRes: unknown,
-  options?: { historyKey?: "gtm_heal_history" | "adobe_heal_history"; platform?: "gtm" | "adobe_launch" }
+  options?: { historyKey?: "gtm_heal_history" | "adobe_heal_history"; platform?: "gtm" | "adobe_launch" | "aep_websdk" }
 ): Record<string, AuditHealRecord> {
   const historyKey = options?.historyKey || "gtm_heal_history"
   const platform = options?.platform || (historyKey === "adobe_heal_history" ? "adobe_launch" : "gtm")

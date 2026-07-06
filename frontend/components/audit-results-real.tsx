@@ -116,6 +116,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   rollbackAdobeAutoHealDeploy,
+  rollbackAepAutoHealDeploy,
   rollbackGtmAutoHealDeploy,
   runAuditAutoHealDeploy,
   persistAdobeHealVerification,
@@ -145,6 +146,7 @@ import {
   mergeAdobeHealRecordsFromBackend,
   mergeHealRecordsFromBackend,
   readHealRecords,
+  getRecordScenarioId,
   recordHealRollback,
   saveHealRecordsForBatch,
   type AuditHealRecord,
@@ -511,7 +513,7 @@ function isRowActiveHealReadyForRollback(
   rowKey: string,
   deployPlatform: string
 ): boolean {
-  if (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch") return false
+  if (!["gtm", "adobe_launch", "aep_websdk"].includes(deployPlatform)) return false
   const record = healRecords[healRecordStorageKey(url, rowKey)]
   return Boolean(record?.implementationId && !record.rolledBack)
 }
@@ -958,6 +960,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [])
 
   const getRollbackExplanationBullets = React.useCallback((issueTypes: string[]) => {
+    // AEP rollbacks remove Web SDK resources — the GTM-worded bullets below don't apply
+    // (they showed verbatim on the AEP dialog; found live 2026-07-05).
+    if (deployPlatform === "aep_websdk") {
+      return [
+        "Remove the Web SDK send-event rule(s) and XDM data element created by this Auto Heal deploy.",
+        "Rebuild and republish the library — everything else in it stays untouched.",
+      ]
+    }
     const bullets: string[] = []
     const types = Array.isArray(issueTypes) ? issueTypes : []
 
@@ -1016,14 +1026,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
 
     if (!bullets.length) {
-      bullets.push(
-        "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
-        "Publish an updated GTM container version after the entities are deleted."
-      )
+      if (deployPlatform === "adobe_launch") {
+        bullets.push(
+          "Remove the Adobe Launch rules and data elements created by this Auto Heal deploy.",
+          "Build and publish an updated library after the entities are deleted."
+        )
+      } else {
+        bullets.push(
+          "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
+          "Publish an updated GTM container version after the entities are deleted."
+        )
+      }
     }
 
     return bullets
-  }, [])
+  }, [deployPlatform])
 
   // Load Define Goals contract for the effective linked project (prop or URL).
   useEffect(() => {
@@ -2224,6 +2241,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   status: it.status,
                   evidence: Array.isArray(it.evidence) ? it.evidence : [],
                   recommendation: String(it.recommendation || ""),
+                  // Phase 3: keep the element's address on the selected row (it was computed
+                  // above but never stored — heals arrived address-less).
+                  element_metadata: elementMetadata,
                 }
               }
             })
@@ -2941,6 +2961,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       return
     }
 
+    if (deployPlatform === "aep_websdk") {
+      saveHealRecordsForBatch(pid, {
+        rowKeys: payload.batch.rowKeys,
+        url: payload.batch.url,
+        implementationId: payload.result.implementationId,
+        configId: payload.result.configId,
+        issueTypes: payload.batch.issueTypes,
+        categories: payload.batch.categories,
+        scenarioIds: payload.batch.scenarioIds,
+        platform: "aep_websdk",
+      })
+      setHealRecords(readHealRecords(pid))
+      setSelectedIssuesByUrl({})
+      lastHealDeployRef.current = null
+      return
+    }
+
     if (deployPlatform === "adobe_launch") {
       saveHealRecordsForBatch(pid, {
         rowKeys: payload.batch.rowKeys,
@@ -3089,7 +3126,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         !record ||
         record.rolledBack ||
         !record.implementationId ||
-        (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch")
+        (deployPlatform !== "gtm" &&
+          deployPlatform !== "adobe_launch" &&
+          deployPlatform !== "aep_websdk")
       ) {
         return
       }
@@ -3116,7 +3155,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const uniqueKeys = [...new Set(storageKeys.filter(Boolean))]
       if (
         uniqueKeys.length === 0 ||
-        (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch")
+        (deployPlatform !== "gtm" &&
+          deployPlatform !== "adobe_launch" &&
+          deployPlatform !== "aep_websdk")
       ) {
         return
       }
@@ -3127,6 +3168,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setRollbackConfirmOpen(true)
     },
     [deployPlatform]
+  )
+
+  // Phase 4: clear ONLY the rolled-back rows (per-bulb rollback keeps the rest active).
+  const finalizePartialRollbackUi = React.useCallback(
+    (pid: number, storageKeys: string[]) => {
+      const latest = readHealRecords(pid)
+      storageKeys.forEach((storageKey) => {
+        const record = latest[storageKey]
+        if (record?.implementationId && !record.rolledBack) {
+          recordHealRollback(pid, storageKey, record.implementationId)
+        }
+      })
+      setHealRecords(readHealRecords(pid))
+      setSelectedIssuesByUrl((prev) => {
+        const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
+        storageKeys.forEach((storageKey) => {
+          const record = latest[storageKey]
+          if (!record) return
+          const perUrl = { ...(next[record.url] || {}) }
+          delete perUrl[record.rowKey]
+          next[record.url] = perUrl
+        })
+        return next
+      })
+    },
+    []
   )
 
   const finalizeRollbackBatchUi = React.useCallback(
@@ -3267,6 +3334,73 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       return
     }
 
+    if (deployPlatform === "aep_websdk") {
+      let hadError = false
+      try {
+        for (const [implementationId, group] of implGroups) {
+          // Phase 4 (per-bulb rollback): when the selection does NOT cover every active
+          // row of this deploy, send the selected rows' scenario ids — the backend then
+          // removes only those rules and the other healed issues stay live.
+          const activeKeysForImpl = Object.entries(healRecords)
+            .filter(([, r]) => r.implementationId === implementationId && !r.rolledBack)
+            .map(([k]) => k)
+          const selectedSet = new Set(group.storageKeys)
+          const coversAll = activeKeysForImpl.every((k) => selectedSet.has(k))
+          const scenarioIds = group.storageKeys
+            .map((k) => getRecordScenarioId(healRecords[k]))
+            .filter((s): s is string => Boolean(s))
+          const requestPartial =
+            !coversAll && scenarioIds.length === group.storageKeys.length
+          try {
+            const result = await rollbackAepAutoHealDeploy(
+              pid,
+              group.configId,
+              implementationId,
+              {
+                includeBase: group.includeBase,
+                scenarioIds: requestPartial ? scenarioIds : undefined,
+              }
+            )
+            const rollbackOk =
+              result.aep_rollback_status === "completed" ||
+              result.status === "completed"
+            if (rollbackOk) {
+              // Trust the server's verdict: a requested partial can legally degrade to a
+              // full rollback (older grouped deploys) — clear accordingly.
+              if (result.partial) {
+                finalizePartialRollbackUi(pid, group.storageKeys)
+              } else {
+                finalizeRollbackBatchUi(pid, implementationId)
+              }
+              continue
+            }
+            hadError = true
+            setRollbackError(result.message || "Failed to roll back AEP Web SDK Auto Heal.")
+            break
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : "Failed to roll back AEP Web SDK Auto Heal."
+            if (isAlreadyRolledBackMessage(message)) {
+              finalizeRollbackBatchUi(pid, implementationId)
+              continue
+            }
+            hadError = true
+            setRollbackError(message)
+            break
+          }
+        }
+        if (!hadError) {
+          setRollbackConfirmOpen(false)
+          setPendingBulkRollbackKeys(null)
+          setPendingRollbackKey(null)
+          setPendingRollback(null)
+        }
+      } finally {
+        setRollingBackRowKey(null)
+      }
+      return
+    }
+
     setRollbackProgressError(null)
     setRollbackProgressWarning(null)
     setRollbackConfirmOpen(false)
@@ -3330,6 +3464,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [
     deployPlatform,
     effectiveProjectId,
+    finalizePartialRollbackUi,
     finalizeRollbackBatchUi,
     healRecords,
     pendingBulkRollbackKeys,
@@ -3834,12 +3969,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   <div>
                     {deployPlatform === "adobe_launch"
                       ? `We will remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
-                      : "We will remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version."}
+                      : deployPlatform === "aep_websdk"
+                        ? "We will remove the Web SDK send-event rule(s) created for the selected issue(s) and republish the library — other healed issues stay active. The shared XDM data element is removed only when the last healed issue is rolled back."
+                        : "We will remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version."}
                   </div>
                   {pendingRollback?.scenarioTitle ? (
                     <div className="mt-2 text-foreground">
                       <span className="font-medium">Issue:</span>{" "}
-                      {pendingRollback.scenarioTitle}
+                      {/* Quoted: element labels inside titles (e.g. Read More →) otherwise
+                          read like dialog controls. */}
+                      “{pendingRollback.scenarioTitle}”
                     </div>
                   ) : null}
                   {pendingRollback?.issueDetail ? (
@@ -5000,6 +5139,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 expected_contract: row.expected_contract ?? null,
                                                 gap_code: row.gap_code ?? null,
                                                 prescriptive_mode: row.prescriptive_mode,
+                                                // Phase 3: element address rides with the row.
+                                                element_metadata:
+                                                  row.element_metadata ?? undefined,
                                               }
                                             }
                                             return { ...prev, [url]: perUrl }
@@ -5022,7 +5164,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           !!healRecord?.implementationId &&
                                           !healRecord.rolledBack &&
                                           (deployPlatform === "gtm" ||
-                                            deployPlatform === "adobe_launch")
+                                            deployPlatform === "adobe_launch" ||
+                                            deployPlatform === "aep_websdk")
                                         const showAdobeHealed =
                                           deployPlatform === "adobe_launch" &&
                                           !!healRecord?.implementationId &&
@@ -5109,7 +5252,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   ? healConnectDisabledTitle
                                                   : !effectiveProjectId
                                                     ? "Project is required"
-                                                    : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
+                                                    : deployPlatform === "aep_websdk"
+                                                      ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
+                                                      : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
                                               }
                                               onClick={() => {
                                                 if (

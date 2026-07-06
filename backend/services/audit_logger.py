@@ -193,7 +193,11 @@ class AuditLogger:
         }
         
         self.logs.append(log_entry)
-        
+
+        # Mirror pipeline stage events into the per-run interaction-detection
+        # file (logs/interaction_detection/) so a run can be reviewed at a glance.
+        self._mirror_to_interaction_detection_log(data)
+
         # Log to file
         log_message = f"{message}"
         if data:
@@ -219,6 +223,35 @@ class AuditLogger:
         # Log to database for real-time access
         self.log_to_database(level, message, data, url=effective_url)
     
+    def _mirror_to_interaction_detection_log(self, data: Optional[Dict[str, Any]]) -> None:
+        """Copy interaction-crawl events into the per-run interaction-detection files.
+
+        pipeline_stage events become stage lines (summary + detail); the other
+        structured crawl events (scope_plan / collector_run / discovery_summary /
+        probe_crawl) go into the detail file so a run can be diagnosed from it.
+        """
+        try:
+            if not isinstance(data, dict) or not data.get("interaction_crawl"):
+                return
+            from services.interaction_detection_logger import get_interaction_detection_run
+
+            run = get_interaction_detection_run(self.audit_session_id)
+            if run is None:
+                return
+            if data.get("event") == "pipeline_stage":
+                run.stage(
+                    data.get("url"),
+                    str(data.get("stage") or "stage"),
+                    str(data.get("status") or ""),
+                    interaction_count=data.get("interaction_count"),
+                    skip_reason=data.get("skip_reason"),
+                )
+            else:
+                run.detection_event(data, url=data.get("url"))
+        except Exception:
+            # Never let run-log mirroring break an audit.
+            pass
+
     def log_to_database(
         self,
         level: str,

@@ -466,6 +466,9 @@ export function parseInteractionLabel(
     if (/tracking calls after interaction/i.test(src)) continue
     const cta = src.match(/\bCTA\s+"([^"]+)"/i)
     if (cta?.[1]?.trim()) return cta[1].trim()
+    // Probe rows carry their control label as a "Control: <label>" evidence line.
+    const control = src.match(/^Control:\s*(.+)$/im)
+    if (control?.[1]?.trim()) return control[1].trim().slice(0, 120)
     const quoted = src.match(/(?:^|[\n•]\s*)Interaction:\s*(.+)$/im)
     if (quoted?.[1]?.trim()) return quoted[1].trim().slice(0, 120)
     const form = src.match(/\bform\s+"([^"]+)"/i)

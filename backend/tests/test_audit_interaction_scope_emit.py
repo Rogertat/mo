@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
+
+from services.audit_interaction_filter_service import invalidate_audit_interaction_filters_cache
 from services.audit_interaction_scope import (
     GATE_INFRASTRUCTURE,
     InteractionScopeRunner,
@@ -13,6 +16,14 @@ from services.audit_interaction_scope import (
     should_emit_scroll_tracking_scenario,
     validate_interaction_scope_for_audit_type,
 )
+
+
+@pytest.fixture(autouse=True)
+def _cold_filter_cache():
+    # Guard against filter-cache state leaked by earlier tests in a full-suite
+    # run (the cache is a process-wide module global).
+    invalidate_audit_interaction_filters_cache()
+    yield
 
 
 def _sample_scenarios():

@@ -23,6 +23,7 @@ from services.quick_scan.config import (
     QUICK_SCAN_PERF_LOGGING,
     SKIP_COOKIES_IF_DETECTED,
     SKIP_FINAL_WAIT_IF_DETECTED,
+    WEBSDK_PROBE_TIMEOUT_MS,
 )
 from services.quick_scan.cookies import handle_cookies
 from services.quick_scan.detection import (
@@ -30,6 +31,7 @@ from services.quick_scan.detection import (
     DOM_SCRIPT_SOURCES_EVAL,
     JS_OBJECTS_EVAL,
     JS_WAIT_FUNCTION,
+    WEBSDK_PRESENT_JS,
     compile_results,
     empty_failure_result,
 )
@@ -218,8 +220,9 @@ class QuickAnalyticsScanService:
 
         logger.debug("Loading page: %s", url)
         t_nav = time.time()
+        nav_response = None
         try:
-            await self.page.goto(
+            nav_response = await self.page.goto(
                 url, wait_until="domcontentloaded", timeout=GOTO_TIMEOUT_MS
             )
             logger.debug("Page loaded")
@@ -367,9 +370,46 @@ class QuickAnalyticsScanService:
                 scan_session_id, 70, "loading", "Phase 2 complete: Analytics detection finished"
             )
 
+        # AEP Web SDK global (alloy / __alloyNS) often attaches a beat after the generic
+        # analytics-signal waits return (especially on Launch sites), which made hasAlloy a flaky
+        # false-negative. Give it a bounded chance to appear before the JS snapshot. No-op when already
+        # present; only non-Web-SDK sites pay the (tunable) timeout.
+        if WEBSDK_PROBE_TIMEOUT_MS > 0:
+            try:
+                await self.page.wait_for_function(
+                    WEBSDK_PRESENT_JS, timeout=WEBSDK_PROBE_TIMEOUT_MS
+                )
+            except Exception:
+                pass
+
         t_js = time.time()
         js_check = await self._check_javascript_objects(scan_session_id)
         self._mark("js_check_ms", t_js)
+
+        # Distinguish "site has no analytics" from "a bot/security wall blocked us".
+        # A block page loads successfully but is not the real site, so detection would
+        # otherwise silently report zero tools. Surface it instead.
+        block_info = {
+            "page_blocked": False,
+            "block_reason": None,
+            "block_vendor": None,
+            "block_status": None,
+        }
+        try:
+            from services.block_detection import detect_block_from_page
+
+            block = await detect_block_from_page(self.page, nav_response)
+            block_info = block.to_dict()
+            if block.blocked:
+                logger.warning(
+                    "QUICK_SCAN_BLOCKED url=%s status=%s vendor=%s reason=%s",
+                    url,
+                    block.status,
+                    block.vendor,
+                    block.reason,
+                )
+        except Exception as block_err:
+            logger.debug("Block detection failed for %s: %s", url, block_err)
 
         try:
             final_url = self.page.url
@@ -387,7 +427,9 @@ class QuickAnalyticsScanService:
             len(state.all_requests),
         )
 
-        return compile_results(state, url, js_check)
+        results = compile_results(state, url, js_check)
+        results.update(block_info)
+        return results
 
     async def _simulate_interactions(self) -> None:
         """Light scroll + mouse move to trigger delayed tags."""

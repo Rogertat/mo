@@ -16,11 +16,13 @@ MAX_TEL_LINKS = 3
 MAX_WHATSAPP_LINKS = 3
 MAX_GENERIC_LINKS = 15
 
-LINK_SELECTOR = (
-    'a[href^="tel:"], a[href*="tel:"], '
-    'a[href^="whatsapp:"], a[href*="wa.me"], a[href*="whatsapp.com"], '
-    'a[href^="http"], a[href^="/"], a[href^="#"]'
-)
+# Any anchor with an href — including RELATIVE hrefs ("shop.html", "product.html?id=1"), which the
+# previous prefix list (tel:/whatsapp/http/"/"/"#") silently excluded: on sites built with relative
+# links (common on static hosts) the collector found ZERO text links, so text_link / logo_home /
+# header-nav / footer candidates never existed (vasopotweb, 2026-07-02). javascript:/mailto: are
+# filtered in code below.
+LINK_SELECTOR = "a[href]"
+_SKIP_HREF_SCHEMES = ("javascript:", "mailto:")
 
 
 async def _visible_items(locator, limit: int) -> List[Any]:
@@ -76,6 +78,10 @@ def _is_probable_logo_home(href: str, text: str, placement_id: str) -> bool:
         path = urlparse(low_href).path or "/"
         if path in {"/", ""}:
             return True
+        # Relative-href sites: the home link is "index.html" (or ".../index.htm"), not "/".
+        last_segment = path.rstrip("/").rsplit("/", 1)[-1]
+        if last_segment in {"index.html", "index.htm"}:
+            return True
     except Exception:
         pass
     return False
@@ -107,6 +113,8 @@ async def collect_link_candidates(
             element = await _element_snapshot(link, page_url=page_url)
             href = str(element.get("href") or "").strip()
             if not href:
+                continue
+            if href.lower().startswith(_SKIP_HREF_SCHEMES):
                 continue
 
             link_kind = resolve_link_kind(

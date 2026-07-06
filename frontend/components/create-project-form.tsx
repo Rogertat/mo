@@ -16,7 +16,11 @@ import { ProjectSetupSidebar } from "@/components/project-setup-sidebar"
 import { SmartScanStep } from "@/components/smart-scan-step"
 import { ScanResultStep } from "@/components/scan-result-step"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
-import { getDetectedTools } from "@/lib/quick-scan-detected-tools"
+import {
+  getDetectedTools,
+  persistDetectedAuditTypesForProject,
+  resolveDetectedToolsString,
+} from "@/lib/quick-scan-detected-tools"
 import { AuditApiService, primaryAuditRunSlot, resolveDiscoveryModeForApi } from "@/lib/audit-api"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import {
@@ -241,9 +245,22 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
   const handleSmartScanComplete = useCallback((results: any) => {
     // Store scan results
     setScanResults(results)
+    // Persist what the scan detected so the dashboard tables reflect it (the home-page
+    // diagnose flow does the same; without this the wizard path never stores detected tools).
+    const projectId = createdProject?.id
+    if (projectId) {
+      persistDetectedAuditTypesForProject(projectId, results)
+      const detectedToolsString = resolveDetectedToolsString(results)
+      setCreatedProject((prev) => (prev ? { ...prev, detectedTools: detectedToolsString } : prev))
+      ProjectsApi.updateProject(projectId, { detectedTools: detectedToolsString }).catch(
+        (error) => {
+          console.warn("Failed to persist detected analytics tools:", error)
+        }
+      )
+    }
     // Move to step 3 (Scan Result)
     setCurrentStep(3)
-  }, []) // Empty deps since it only uses setState functions
+  }, [createdProject?.id])
 
   const handleToolSelected = useCallback(
     async (tool: string) => {

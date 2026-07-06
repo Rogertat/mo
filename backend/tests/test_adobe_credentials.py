@@ -1,5 +1,7 @@
 """Adobe credential normalization for Reactor API requests."""
 
+import json
+
 import pytest
 from fastapi import HTTPException
 

@@ -33,7 +33,9 @@ class TestPasswordFunctions:
         assert hashed is not None
         assert isinstance(hashed, str)
         assert hashed != password
-        assert len(hashed) == 64  # SHA-256 produces 64 character hex string
+        # Current implementation is bcrypt (modular-crypt format), not raw SHA-256
+        assert hashed.startswith("$2")
+        assert verify_password(password, hashed) is True
     
     def test_verify_password_correct(self):
         """Test password verification with correct password"""

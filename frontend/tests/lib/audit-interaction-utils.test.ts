@@ -37,6 +37,31 @@ describe("audit-interaction-utils", () => {
     expect(parseInteractionLabel("", [], "Button Click Tracking")).toBe("Button Click Tracking")
   })
 
+  it("does not leak the tracking count as the label (probe rows)", () => {
+    // Image-click probe rows carry details "Tracking calls after interaction: N" — the label
+    // must fall back to the scenario title, not display CTA "2" / CTA "0".
+    expect(
+      parseInteractionLabel("Tracking calls after interaction: 2", [], "Image Click Tracking")
+    ).toBe("Image Click Tracking")
+    expect(
+      parseInteractionLabel(
+        "Tracking calls after interaction: 0",
+        ["Tracking calls after interaction: 0"],
+        "Image Click Tracking"
+      )
+    ).toBe("Image Click Tracking")
+  })
+
+  it("prefers the probe's Control evidence line as the label", () => {
+    expect(
+      parseInteractionLabel(
+        "Tracking calls after interaction: 2",
+        ["Control: Matt Black", "Method: interaction_inventory"],
+        "Image Click Tracking"
+      )
+    ).toBe("Matt Black")
+  })
+
   it("prefers control_label from element_metadata over regex parsing", () => {
     expect(
       parseInteractionLabel("", [], "Generic Title", { control_label: "Call Us" })

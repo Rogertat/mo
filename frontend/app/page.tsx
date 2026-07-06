@@ -49,7 +49,10 @@ import {
   startAnalyticsPresenceAudit,
 } from "@/lib/audit-multi-platform";
 import { saveActiveAuditSession, sessionsToStoredPayload } from "@/lib/active-audit-session";
-import { getDetectedTools, isAepWebSdkDetectedFromScan } from "@/lib/quick-scan-detected-tools";
+import {
+  getDetectedTools,
+  persistDetectedAuditTypesForProject,
+} from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
 import {
   persistProjectSelectedTool,
@@ -866,30 +869,8 @@ export default function Dashboard() {
   };
 
   const persistDetectedAuditTypes = useCallback((projectId: number, results: any) => {
-    if (!projectId) return;
-    try {
-      const detected: Array<"adobe_launch" | "aep_websdk" | "gtm"> = [];
-      const hasLaunch = !!results?.launch_container_detected || !!results?.js_objects?.hasSatellite;
-      const hasWebSdk = isAepWebSdkDetectedFromScan(results);
-      const hasGtm = !!results?.gtm_detected || !!results?.js_objects?.hasDataLayer || !!results?.js_objects?.hasGoogleTagManager;
-
-      if (hasLaunch) detected.push("adobe_launch");
-      if (hasWebSdk) detected.push("aep_websdk");
-      if (hasGtm) detected.push("gtm");
-
-      if (detected.length === 0) return;
-
-      const storageKey = "detected_audit_types_by_project";
-      const existingRaw = localStorage.getItem(storageKey);
-      const existing = existingRaw ? JSON.parse(existingRaw) : {};
-      existing[String(projectId)] = Array.from(new Set(detected));
-      localStorage.setItem(storageKey, JSON.stringify(existing));
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("detected_audit_types_updated")); // keep in sync with RecentProjectsSummary
-      }
-    } catch (err) {
-      console.warn("Could not persist detected audit types:", err);
-    }
+    // Shared with the create-project wizard — keeps RecentProjectsSummary + audit dashboard in sync.
+    persistDetectedAuditTypesForProject(projectId, results);
   }, []);
 
   /** Scan results in localStorage + project tool — drives Select Audit Depth / URL list platform options */

@@ -106,11 +106,12 @@ class TestAuthFunctions:
     def test_verify_password_edge_cases(self):
         """Test edge cases for password verification"""
         from auth import verify_password, get_password_hash
-        
-        # Test with empty password
-        hash_empty = get_password_hash("")
-        assert verify_password("", hash_empty) is True
-        
+
+        # Empty passwords are rejected: hashing raises, verification is False
+        with pytest.raises(ValueError, match="Password is required"):
+            get_password_hash("")
+        assert verify_password("", get_password_hash("nonempty")) is False
+
         # Test with special characters
         special_pass = "!@#$%^&*()"
         hash_special = get_password_hash(special_pass)
@@ -123,10 +124,10 @@ class TestAuthFunctions:
         password = "test_password_123"
         hash1 = get_password_hash(password)
         hash2 = get_password_hash(password)
-        
-        # Should produce different hashes (with current implementation)
-        assert hash1 == hash2
-        
+
+        # bcrypt salts each hash, so the same password produces different hashes
+        assert hash1 != hash2
+
         # But both should verify
         assert verify_password(password, hash1) is True
         assert verify_password(password, hash2) is True

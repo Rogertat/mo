@@ -105,6 +105,41 @@ def test_enrich_aep_cta_scenario_pass():
     assert enriched["interaction_filter_key"] == "cta"
 
 
+def test_enrich_aep_cta_scenario_preserves_element_selector():
+    # Phase 1 regression (2026-07-05, audit 116): the enrich used to REPLACE element_metadata
+    # wholesale, silently destroying the live-captured per-element selector the heal needs
+    # for per-issue rules/rollback. It must MERGE.
+    from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+
+    scenario = {
+        "scenario_id": "aep_cta_1",
+        "scenario_title": "AEP Button Click - Shop Now",
+        "status": "FAIL",
+        "evidence": [],
+        "element_metadata": {
+            "control_label": "Shop Now",
+            "selector": 'a[href="/shop.html"]',
+            "selector_source": "href",
+            "selector_unique": True,
+            "discovery_id": "abc123",
+        },
+    }
+    enriched = enrich_aep_cta_scenario_prescriptive(
+        scenario,
+        label="Shop Now",
+        aep_hits=[],
+        href="https://example.com/shop",
+        platform="aep_websdk",
+    )
+    meta = enriched["element_metadata"]
+    assert meta["selector"] == 'a[href="/shop.html"]'
+    assert meta["selector_source"] == "href"
+    assert meta["selector_unique"] is True
+    assert meta["discovery_id"] == "abc123"
+    assert meta["control_label"] == "Shop Now"
+    assert meta["href"] == "https://example.com/shop"
+
+
 def test_enrich_cta_scenario_defaults_to_cta_filter_key():
     scenario = {
         "scenario_id": "cta_interaction_2",
