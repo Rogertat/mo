@@ -10,7 +10,8 @@ from services.adobe_analytics_beacon import (
     BEACON_KIND_PAGE_VIEW,
     classify_ss_beacon,
 )
-from services.adobe_heal_runtime_proof import push_matches_event_key, resolve_data_layer_path
+from services.adobe_heal_runtime_proof import resolve_data_layer_path
+from services.datalayer_event_matcher import filter_pushes_matching_event_key
 from services.aep_xdm_utils import aep_events_from_beacon, has_web_interaction_link_click
 from services.ga4_collect_utils import ga4_events_from_beacon
 from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
@@ -182,6 +183,9 @@ def _matching_dl_pushes(
     event_name: str,
     *,
     platform: str = "",
+    datalayer_root: str = "",
+    interaction_filter_key: str = "",
+    event_paths: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
     expected = str(event_name or "").strip()
     if not expected:
@@ -194,25 +198,39 @@ def _matching_dl_pushes(
             for push in pushes
             if str(push.get("event") or "").strip().lower() == expected_low
         ]
-    return [push for push in pushes if push_matches_event_key(push, expected)]
+    return filter_pushes_matching_event_key(
+        pushes,
+        expected,
+        datalayer_root=datalayer_root or None,
+        interaction_filter_key=interaction_filter_key or None,
+        event_paths=event_paths,
+    )
 
 
 def _classify_beacon(url: str, post_data: str = "") -> Dict[str, Any]:
-    row: Dict[str, Any] = {"url": url, "post_data": post_data or ""}
+    from services.adobe_analytics_beacon import build_structured_beacon_record
+
     if "/b/ss/" not in str(url or ""):
-        row["kind"] = "UNKNOWN"
-        return row
-    classification = classify_ss_beacon(url, post_data or None)
-    row.update(
-        {
-            "kind": classification.get("kind"),
-            "method": classification.get("method"),
-            "pe": classification.get("pe"),
-            "link_type": classification.get("link_type"),
-            "events": classification.get("events"),
-            "interaction": classification.get("interaction"),
-        }
-    )
+        return {"url": url, "post_data": post_data or "", "kind": "UNKNOWN"}
+    record = build_structured_beacon_record(url, post_data or None)
+    row: Dict[str, Any] = {
+        "url": url,
+        "post_data": post_data or "",
+        "raw_url": record.get("raw_url") or url,
+        "kind": record.get("kind"),
+        "method": record.get("method"),
+        "pe": record.get("pe"),
+        "link_type": record.get("link_type"),
+        "events": record.get("events"),
+        "interaction": record.get("interaction"),
+        "pageName": record.get("pageName"),
+        "reportSuite": record.get("reportSuite"),
+        "g": record.get("g"),
+        "eVars": record.get("eVars") or {},
+        "props": record.get("props") or {},
+        "products": record.get("products"),
+        "campaign": record.get("campaign"),
+    }
     return row
 
 
@@ -399,7 +417,19 @@ def _compare_adobe_launch(
     beacons = list(observed.beacons or [])
     pushes = list(observed.datalayer_pushes or [])
     event_name = str(expected.datalayer_event_name or "").strip()
-    matching_pushes = _matching_dl_pushes(pushes, event_name, platform=expected.platform)
+    event_paths = [
+        str(path).strip()
+        for path in (expected.required_field_paths or [])
+        if str(path).strip()
+    ]
+    matching_pushes = _matching_dl_pushes(
+        pushes,
+        event_name,
+        platform=expected.platform,
+        datalayer_root=str(expected.datalayer_root or ""),
+        interaction_filter_key=str(expected.interaction_filter_key or ""),
+        event_paths=event_paths,
+    )
     ss_beacons = [b for b in beacons if str(b.get("kind") not in ("UNKNOWN", ""))]
     has_beacon_activity = bool(beacons)
     has_dl_activity = bool(pushes)
@@ -522,7 +552,19 @@ def _compare_gtm(
     synthetic = _synthetic_pushes_from_beacons(beacons, platform=PLATFORM_GTM)
     merged_pushes = pushes + synthetic
     event_name = str(expected.datalayer_event_name or "").strip()
-    matching_pushes = _matching_dl_pushes(merged_pushes, event_name, platform=PLATFORM_GTM)
+    event_paths = [
+        str(path).strip()
+        for path in (expected.required_field_paths or [])
+        if str(path).strip()
+    ]
+    matching_pushes = _matching_dl_pushes(
+        merged_pushes,
+        event_name,
+        platform=PLATFORM_GTM,
+        datalayer_root=str(expected.datalayer_root or ""),
+        interaction_filter_key=str(expected.interaction_filter_key or ""),
+        event_paths=event_paths,
+    )
     has_ga4_activity = bool(synthetic)
     has_dl_activity = bool(pushes)
     has_any_activity = has_dl_activity or has_ga4_activity

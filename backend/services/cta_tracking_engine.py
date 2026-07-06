@@ -3368,6 +3368,13 @@ def _generate_cta_scenarios(
                 session=session,
                 link_beacons=worker_result.link_beacons,
             )
+        elif worker_result.link_beacons:
+            from services.interaction_tracking_evidence import attach_observed_tracking_evidence
+
+            scenario_dict = attach_observed_tracking_evidence(
+                scenario_dict,
+                beacons=worker_result.link_beacons,
+            )
         
         scenarios.append(scenario_dict)
     

@@ -273,6 +273,9 @@ class AdobeHealValidationLogRequest(BaseModel):
     goals_configured: Optional[bool] = None
     goals_auto_selectable: Optional[bool] = None
     checks: List[Dict[str, Any]] = Field(default_factory=list)
+    heal_scope: Optional[Dict[str, Any]] = None
+    site_blocker_ids: List[str] = Field(default_factory=list)
+    launch_blocker_ids: List[str] = Field(default_factory=list)
 
 
 class AdobeHealRuntimeProofRequest(BaseModel):
@@ -2639,6 +2642,39 @@ async def execute_autotag_implementation_with_db_update(
                 success=True,
                 implementation_id=implementation_id,
             )
+
+        if heal_context.get("auto_verify"):
+            try:
+                from services.adobe_heal_runtime_proof import run_post_heal_auto_verify
+
+                scoped_project_data = heal_context.get("scoped_project_data")
+                if not isinstance(scoped_project_data, dict):
+                    scoped_project_data = (
+                        implementation_request.xdr_config
+                        if isinstance(implementation_request.xdr_config, dict)
+                        else {}
+                    )
+                verify_context = {
+                    **heal_context,
+                    "project_id": project_id,
+                }
+                proof_result = await run_post_heal_auto_verify(
+                    scoped_project_data,
+                    verify_context,
+                )
+                logger.info(
+                    "Auto-verify after heal %s: skipped=%s rows=%s",
+                    implementation_id,
+                    proof_result.get("skipped"),
+                    len(proof_result.get("row_results") or {}),
+                )
+            except Exception as verify_error:
+                logger.warning(
+                    "Auto-verify after heal %s failed: %s",
+                    implementation_id,
+                    verify_error,
+                    exc_info=True,
+                )
 
     except Exception as e:
         if original_audit_id:
@@ -5848,6 +5884,9 @@ async def log_adobe_heal_validation(
             goals_configured=request.goals_configured,
             goals_auto_selectable=request.goals_auto_selectable,
             checks=list(request.checks or []),
+            heal_scope=request.heal_scope,
+            site_blocker_ids=list(request.site_blocker_ids or []),
+            launch_blocker_ids=list(request.launch_blocker_ids or []),
             actor_user_id=getattr(current_user, "id", None),
             actor_email=getattr(current_user, "email", None),
         )

@@ -24,6 +24,9 @@ def log_heal_validation_result(
     goals_configured: Optional[bool] = None,
     goals_auto_selectable: Optional[bool] = None,
     checks: Optional[List[Dict[str, Any]]] = None,
+    heal_scope: Optional[Dict[str, Any]] = None,
+    site_blocker_ids: Optional[List[str]] = None,
+    launch_blocker_ids: Optional[List[str]] = None,
     actor_user_id: Optional[int] = None,
     actor_email: Optional[str] = None,
 ) -> Dict[str, Any]:
@@ -45,6 +48,9 @@ def log_heal_validation_result(
         "failed_count": len(failed),
         "passed_count": len(passed),
         "failed_check_ids": [str(c.get("id") or "") for c in failed if c.get("id")],
+        "heal_scope": heal_scope,
+        "site_blocker_ids": list(site_blocker_ids or []),
+        "launch_blocker_ids": list(launch_blocker_ids or []),
         "actor_user_id": actor_user_id,
         "actor_email": actor_email,
     }

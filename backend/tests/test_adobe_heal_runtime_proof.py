@@ -105,4 +105,9 @@ def test_combine_heal_verification_status_prefers_stricter_proof():
 def test_push_matches_event_key():
     assert push_matches_event_key({"event": "ctaClick"}, "ctaClick") is True
     assert push_matches_event_key({"eventKey": "ctaClick"}, "ctaClick") is True
+    assert push_matches_event_key(
+        {"event": "hoverInteraction", "hover": {"element": "menu"}},
+        "hoverAnimation",
+        datalayer_root="hover",
+    ) is True
     assert beacon_has_evar({"v10": "x"}, "eVar10") is True

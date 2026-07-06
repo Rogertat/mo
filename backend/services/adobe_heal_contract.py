@@ -38,6 +38,7 @@ HEAL_ROW_CONTRACT_FIELDS = (
     "interaction_filter_key",
     "gap_code",
     "expected_contract",
+    "observed_contract",
     "element_context",
     "element_metadata",
     "prescriptive_mode",
@@ -95,7 +96,7 @@ def normalize_heal_row(item: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         value = item.get(field)
         if value is None:
             continue
-        if field == "expected_contract" and not isinstance(value, dict):
+        if field in {"expected_contract", "observed_contract"} and not isinstance(value, dict):
             continue
         row[field] = value
     return row
@@ -343,11 +344,44 @@ def merge_contract_goals_into_scoped_data(
     return result
 
 
+def merge_observed_goals_into_scoped_data(
+    scoped_data: Dict[str, Any],
+    heal_rows: List[Dict[str, Any]],
+) -> Dict[str, Any]:
+    """Merge goals inferred from observed datalayer_pushes on heal rows."""
+    from services.adobe_heal_metrics import count_metrics_in_goals
+    from services.goal_generator_from_observed import (
+        generate_from_observed_heal_rows,
+        heal_rows_have_observed_pushes,
+    )
+
+    if not heal_rows_have_observed_pushes(heal_rows):
+        return scoped_data
+
+    generated = generate_from_observed_heal_rows(heal_rows)
+    observed_goals = generated.get("goals") or []
+    if not observed_goals:
+        return scoped_data
+
+    result = copy.deepcopy(scoped_data)
+    existing_goals = result.get("goals") or []
+    if not isinstance(existing_goals, list) or not existing_goals:
+        result["goals"] = observed_goals
+        return result
+
+    if count_metrics_in_goals(existing_goals) == 0:
+        result["goals"] = observed_goals
+        return result
+
+    result["goals"] = list(existing_goals) + list(observed_goals)
+    return result
+
+
 def enrich_scoped_project_data_with_contracts(
     scoped_data: Dict[str, Any],
     heal_context: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Apply contract-driven goals when heal rows carry ``expected_contract``."""
+    """Apply contract- and observed-evidence goals when heal rows carry evidence."""
     heal_context = heal_context or {}
     heal_rows = heal_context.get("heal_rows") or heal_context.get("rows") or []
     if not isinstance(heal_rows, list) or not heal_rows:
@@ -359,9 +393,11 @@ def enrich_scoped_project_data_with_contracts(
     ]
     if not normalized_rows:
         return scoped_data
-    if not extract_contracts_from_heal_rows(normalized_rows):
-        return scoped_data
-    return merge_contract_goals_into_scoped_data(scoped_data, normalized_rows)
+
+    result = scoped_data
+    if extract_contracts_from_heal_rows(normalized_rows):
+        result = merge_contract_goals_into_scoped_data(result, normalized_rows)
+    return merge_observed_goals_into_scoped_data(result, normalized_rows)
 
 
 def resolve_contract_heal_actions(
@@ -456,6 +492,7 @@ __all__ = [
     "contract_runtime_proof_row",
     "element_context_from_heal_row",
     "enrich_scoped_project_data_with_contracts",
+    "merge_observed_goals_into_scoped_data",
     "extract_contracts_from_heal_rows",
     "merge_contract_goals_into_scoped_data",
     "normalize_heal_row",
