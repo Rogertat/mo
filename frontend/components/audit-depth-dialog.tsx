@@ -23,11 +23,15 @@ import { ManualUrlEntryPanel, normalizeManualUrlList } from "@/components/manual
 import {
   formatDiagnosingDomain,
   mapWizardToolSelectionToAuditType,
+  mapWizardToolSelectionToAuditTypes,
+  defaultToolSelectionFromDetected,
+  normalizeWizardToolIds,
   resolveAuditWizardDetectedToolIds,
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
 import {
   DEFAULT_DISCOVERY_MODE,
+  AuditApiService,
   type AuditType,
   type DiscoveryMode,
 } from "@/lib/audit-api"
@@ -40,6 +44,7 @@ export type { DiscoveryMode }
 export type AuditDepthConfirmPayload = {
   depth: string
   auditType: string
+  auditTypes?: AuditType[]
   interactionScope: string[]
   showInfrastructureIssues: boolean
   discoveryMode?: DiscoveryMode
@@ -122,6 +127,11 @@ export function AuditDepthDialog({
   const [manualUrlError, setManualUrlError] = useState("")
   const manualEntryUploadRef = useRef<HTMLDivElement>(null)
   const { handleConflict, dialog: duplicateProjectDialog } = useDuplicateProjectToolDialog()
+  const [launcherDetection, setLauncherDetection] = useState<{
+    adobe?: boolean
+    gtm?: boolean
+    aep?: boolean
+  } | null>(null)
 
   const resolvedAllowedAuditTypes = useMemo(
     () =>
@@ -131,19 +141,26 @@ export function AuditDepthDialog({
     [allowedAuditTypes]
   )
 
-  const detectedToolIds = useMemo(
-    () =>
-      resolveAuditWizardDetectedToolIds({
-        allowedAuditTypes: resolvedAllowedAuditTypes,
-        detectedToolsRaw,
-        projectAnalyticsTool,
-      }),
-    [resolvedAllowedAuditTypes, detectedToolsRaw, projectAnalyticsTool]
-  )
+  const detectedToolIds = useMemo(() => {
+    const detected = resolveAuditWizardDetectedToolIds({
+      allowedAuditTypes: resolvedAllowedAuditTypes,
+      detectedToolsRaw,
+      projectAnalyticsTool,
+    })
+    if (launcherDetection?.adobe) detected.add("adobe_analytics")
+    if (launcherDetection?.gtm) detected.add(GTM_GA4_WIZARD_TOOL_ID)
+    if (launcherDetection?.aep) detected.add("aep_websdk")
+    return detected
+  }, [
+    resolvedAllowedAuditTypes,
+    detectedToolsRaw,
+    projectAnalyticsTool,
+    launcherDetection,
+  ])
 
-  const auditType = useMemo(
+  const auditTypes = useMemo(
     () =>
-      mapWizardToolSelectionToAuditType(
+      mapWizardToolSelectionToAuditTypes(
         selectedToolIds,
         defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
           ? defaultAuditType
@@ -151,6 +168,8 @@ export function AuditDepthDialog({
       ),
     [selectedToolIds, defaultAuditType, resolvedAllowedAuditTypes]
   )
+
+  const auditType = auditTypes[0] ?? "adobe_launch"
 
   const isManualEntry = selectedDepth === "manual_entry"
   const fullStepCount = 4
@@ -178,15 +197,50 @@ export function AuditDepthDialog({
         (seededUrls.length > 0 ? "manual_entry" : "single")
     )
     setManualUrlError("")
-    setSelectedToolIds([])
+    const fallbackType =
+      defaultAuditType && resolvedAllowedAuditTypes.includes(defaultAuditType)
+        ? defaultAuditType
+        : resolvedAllowedAuditTypes[0] || "adobe_launch"
+    const baseDetected = resolveAuditWizardDetectedToolIds({
+      allowedAuditTypes: resolvedAllowedAuditTypes,
+      detectedToolsRaw,
+      projectAnalyticsTool,
+    })
+    const defaultSelection = defaultToolSelectionFromDetected(baseDetected)
+    setSelectedToolIds(
+      normalizeWizardToolIds(
+        defaultSelection.length > 0
+          ? defaultSelection
+          : defaultToolSelectionForAuditType(fallbackType, baseDetected)
+      )
+    )
   }, [
     open,
     startStep,
     initialInteractionScope,
+    detectedToolIds,
     initialManualUrls,
     initialDepth,
     maxManualUrls,
   ])
+
+  useEffect(() => {
+    if (!open || !baseUrl?.trim()) {
+      setLauncherDetection(null)
+      return
+    }
+    let cancelled = false
+    void AuditApiService.detectLaunchers(baseUrl)
+      .then((result) => {
+        if (!cancelled) setLauncherDetection(result)
+      })
+      .catch(() => {
+        if (!cancelled) setLauncherDetection(null)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, baseUrl])
 
   useEffect(() => {
     try {
@@ -288,6 +342,7 @@ export function AuditDepthDialog({
     onConfirm({
       depth: selectedDepth,
       auditType,
+      auditTypes,
       interactionScope,
       showInfrastructureIssues: resolveShowInfrastructureIssues(
         interactionScope,
@@ -345,6 +400,7 @@ export function AuditDepthDialog({
                 selectedToolIds={selectedToolIds}
                 detectedToolIds={detectedToolIds}
                 onChange={setSelectedToolIds}
+                maxSelections={3}
               />
             ) : null}
 

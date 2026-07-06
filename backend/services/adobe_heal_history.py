@@ -6,6 +6,8 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, Optional, Tuple
 
+from services.adobe_deploy_manifest import compact_adobe_manifest_for_storage
+
 HEAL_HISTORY_SCHEMA_KEYS = ("adobe_heal_history", "gtm_heal_history")
 
 ADOBE_HEAL_DEPLOY_STATUS_RUNNING = "running"
@@ -175,7 +177,7 @@ def append_adobe_heal_history(
             "actor_user_id": actor_user_id or heal_manifest.get("healed_by_user_id"),
             "row_keys": list(heal_context.get("row_keys") or []),
             "scenario_ids": list(heal_context.get("scenario_ids") or []),
-            "heal_manifest": heal_manifest,
+            "heal_manifest": compact_adobe_manifest_for_storage(heal_manifest),
         }
     )
     schema["adobe_heal_history"] = history[-30:]

@@ -699,10 +699,17 @@ def apply_comparison_to_scenario(
         if result.status == "PASS"
         else _prescriptive_recommendation(result.gap_code, expected)
     )
-    scenario["details"] = (
-        f"Prescriptive audit: {result.status}"
-        + (f" ({result.gap_code})" if result.gap_code else "")
-    )
+    prior_details = str(scenario.get("details") or "").strip()
+    generic_prescriptive = prior_details.startswith("Prescriptive audit:")
+    if result.gap_details:
+        joined = "\n".join(result.gap_details)
+        scenario["ui_details"] = joined
+        scenario["details"] = prior_details if prior_details and not generic_prescriptive else joined
+    elif not prior_details or generic_prescriptive:
+        scenario["details"] = (
+            f"Prescriptive audit: {result.status}"
+            + (f" ({result.gap_code})" if result.gap_code else "")
+        )
     if prescriptive_mode and _is_cta_prescriptive_scenario(scenario, expected):
         ctx = _resolve_cta_ui_context(scenario, ui_context)
         scenario["ui_details"] = build_cta_prescriptive_ui_details(

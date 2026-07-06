@@ -20,20 +20,29 @@ import {
   healRowsCoveredByMetrics,
   healRowsFromScenarioIds,
   ensureHealInteractionMappingsLoaded,
+  healSelectionRequiresSiteDataLayerPush,
   normalizeTriggerType,
   type HealScenarioRow,
 } from "@/lib/audit-heal-scenario-registry"
 import {
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
-import { listHealReadyGoalMetrics } from "@/lib/define-goals-contract"
+import {
+  listAdobeDeployReadyGoalMetrics,
+  listHealReadyGoalMetrics,
+} from "@/lib/define-goals-contract"
 import { KpiApi, type Kpi, type KpiCategory } from "@/lib/api/kpi-api"
 import { ProjectsApi } from "@/lib/api/projects-api"
 import {
   extractContractsFromHealRows,
+  generateBlueprintGoalsForUncoveredHealRows,
   generateBlueprintGoalsFromContracts,
+  generateErrorPageBlueprintGoalsForHeal,
   generateInfrastructureBlueprintGoalsForHeal,
+  generateObservedGoalsFromHealRows,
+  healRowsHaveObservedDataLayerPushes,
   healRowsHavePrescriptiveContracts,
+  healSelectionIncludesErrorPage,
 } from "@/lib/tracking-contract"
 import { getLaunchInfrastructureScenarioIds } from "@/lib/heal-interaction-config"
 
@@ -249,6 +258,47 @@ async function loadIndustryGoalMetricSpecs(input: {
   return allMetricSpecs.filter((metric) => allowedMetricIds.has(Number(metric.metricId || 0)))
 }
 
+export function goalsAutoSelectableFromMergedMetrics(
+  metrics: GoalMetricSpec[],
+  healRows: HealScenarioRow[],
+  scenarioIds: string[]
+): boolean {
+  const readyMetrics = healSelectionRequiresSiteDataLayerPush(healRows, scenarioIds)
+    ? listAdobeDeployReadyGoalMetrics(metrics)
+    : listHealReadyGoalMetrics(metrics)
+  return healRowsCoveredByMetrics(readyMetrics, healRows, scenarioIds)
+}
+
+function healGoalsFullyCoverSelection(
+  projectData: Record<string, unknown>,
+  healRows: HealScenarioRow[],
+  scenarioIds: string[],
+  deployAllGoals: boolean
+): boolean {
+  const scoped = scopeProjectGoalsForHeal(projectData, {
+    deployAllGoals,
+    scenarioIds,
+    rows: healRows,
+  })
+  return goalsAutoSelectableFromMergedMetrics(
+    extractGoalMetricsFromProject(scoped),
+    healRows,
+    scenarioIds
+  )
+}
+
+function appendGoalsToProjectData(
+  projectData: Record<string, unknown>,
+  newGoals: unknown[]
+): Record<string, unknown> {
+  const normalized = newGoals.filter(Boolean)
+  if (normalized.length === 0) {
+    return projectData
+  }
+  const existing = Array.isArray(projectData.goals) ? projectData.goals : []
+  return { ...projectData, goals: [...existing, ...normalized] }
+}
+
 function mergeGoalMetricSpecs(
   primary: GoalMetricSpec[],
   supplemental: GoalMetricSpec[]
@@ -263,6 +313,16 @@ function mergeGoalMetricSpecs(
     }
   }
   return Array.from(mergedById.values())
+}
+
+async function loadObservedGeneratedGoalMetricSpecs(
+  healRows: HealScenarioRow[]
+): Promise<GoalMetricSpec[]> {
+  if (!healRowsHaveObservedDataLayerPushes(healRows)) {
+    return []
+  }
+  const generated = await generateObservedGoalsFromHealRows(healRows)
+  return generated.metrics
 }
 
 async function loadBlueprintGeneratedGoalMetricSpecs(
@@ -289,6 +349,7 @@ export async function resolveGoalMetricsForHealValidation(input: {
   industryAutoSelectable: boolean
   supplementedFromBlueprint: boolean
   blueprintAutoSelectable: boolean
+  mergedAutoSelectable: boolean
 }> {
   await ensureHealInteractionMappingsLoaded()
   const healRows =
@@ -303,6 +364,7 @@ export async function resolveGoalMetricsForHealValidation(input: {
       industryAutoSelectable: false,
       supplementedFromBlueprint: false,
       blueprintAutoSelectable: false,
+      mergedAutoSelectable: true,
     }
   }
 
@@ -331,6 +393,7 @@ export async function resolveGoalMetricsForHealValidation(input: {
         industryAutoSelectable,
         supplementedFromBlueprint: false,
         blueprintAutoSelectable: false,
+        mergedAutoSelectable: true,
       }
     }
   } catch {
@@ -339,6 +402,21 @@ export async function resolveGoalMetricsForHealValidation(input: {
 
   let supplementedFromBlueprint = false
   let blueprintAutoSelectable = false
+
+  if (
+    !healRowsCoveredByMetrics(listHealReadyGoalMetrics(mergedMetrics), healRows, input.scenarioIds) &&
+    healSelectionIncludesErrorPage(input.scenarioIds)
+  ) {
+    try {
+      const errorGenerated = await generateErrorPageBlueprintGoalsForHeal(input.scenarioIds)
+      if (errorGenerated.metrics.length > 0) {
+        supplementedFromBlueprint = true
+        mergedMetrics = mergeGoalMetricSpecs(mergedMetrics, errorGenerated.metrics)
+      }
+    } catch {
+      // error page blueprint is best-effort during validation
+    }
+  }
 
   if (
     !healRowsCoveredByMetrics(listHealReadyGoalMetrics(mergedMetrics), healRows, input.scenarioIds) &&
@@ -362,6 +440,11 @@ export async function resolveGoalMetricsForHealValidation(input: {
             industryAutoSelectable,
             supplementedFromBlueprint: true,
             blueprintAutoSelectable,
+            mergedAutoSelectable: goalsAutoSelectableFromMergedMetrics(
+              mergedMetrics,
+              healRows,
+              input.scenarioIds
+            ),
           }
         }
       }
@@ -388,12 +471,55 @@ export async function resolveGoalMetricsForHealValidation(input: {
     }
   }
 
+  if (
+    !healRowsCoveredByMetrics(listHealReadyGoalMetrics(mergedMetrics), healRows, input.scenarioIds) &&
+    healRowsHaveObservedDataLayerPushes(healRows)
+  ) {
+    try {
+      const observedSpecs = await loadObservedGeneratedGoalMetricSpecs(healRows)
+      if (observedSpecs.length > 0) {
+        supplementedFromBlueprint = true
+        mergedMetrics = mergeGoalMetricSpecs(mergedMetrics, observedSpecs)
+        const observedReady = listHealReadyGoalMetrics(observedSpecs)
+        blueprintAutoSelectable =
+          blueprintAutoSelectable ||
+          healRowsCoveredByMetrics(observedReady, healRows, input.scenarioIds)
+      }
+    } catch {
+      // observed inference is best-effort during validation
+    }
+  }
+
+  if (
+    !goalsAutoSelectableFromMergedMetrics(mergedMetrics, healRows, input.scenarioIds)
+  ) {
+    try {
+      const uncoveredGenerated = await generateBlueprintGoalsForUncoveredHealRows(
+        healRows,
+        mergedMetrics
+      )
+      if (uncoveredGenerated.metrics.length > 0) {
+        supplementedFromBlueprint = true
+        mergedMetrics = mergeGoalMetricSpecs(mergedMetrics, uncoveredGenerated.metrics)
+      }
+    } catch {
+      // uncovered blueprint generation is best-effort during validation
+    }
+  }
+
+  const mergedAutoSelectable = goalsAutoSelectableFromMergedMetrics(
+    mergedMetrics,
+    healRows,
+    input.scenarioIds
+  )
+
   return {
     metrics: mergedMetrics,
     supplementedFromIndustry,
-    industryAutoSelectable,
+    industryAutoSelectable: industryAutoSelectable || mergedAutoSelectable,
     supplementedFromBlueprint,
-    blueprintAutoSelectable,
+    blueprintAutoSelectable: blueprintAutoSelectable || mergedAutoSelectable,
+    mergedAutoSelectable,
   }
 }
 
@@ -547,37 +673,17 @@ export async function canAutoSelectGoalsForHeal(input: {
     input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
 
   try {
-    if (healRowsHavePrescriptiveContracts(healRows)) {
-      const blueprintSpecs = await loadBlueprintGeneratedGoalMetricSpecs(healRows)
-      const blueprintReady = listHealReadyGoalMetrics(blueprintSpecs)
-      if (healRowsCoveredByMetrics(blueprintReady, healRows, input.scenarioIds)) {
-        return true
-      }
-    }
-    const industrySpecs = await loadIndustryGoalMetricSpecs({
+    const resolved = await resolveGoalMetricsForHealValidation({
       projectId: input.projectId,
-      healRows,
+      savedMetrics: [],
+      rows: healRows,
+      scenarioIds: input.scenarioIds,
       deployAllGoals: input.deployAllGoals === true,
     })
-    const industryReady = listHealReadyGoalMetrics(industrySpecs)
-    if (healRowsCoveredByMetrics(industryReady, healRows, input.scenarioIds)) {
-      return true
-    }
+    return resolved.mergedAutoSelectable
   } catch {
-    // continue to infrastructure blueprint fallback
+    return false
   }
-
-  if (healSelectionIncludesInfrastructure(input.scenarioIds, healRows)) {
-    try {
-      const infraGenerated = await generateInfrastructureBlueprintGoalsForHeal(input.scenarioIds)
-      const infraReady = listHealReadyGoalMetrics(infraGenerated.metrics)
-      return healRowsCoveredByMetrics(infraReady, healRows, input.scenarioIds)
-    } catch {
-      return false
-    }
-  }
-
-  return false
 }
 
 export async function ensureProjectGoalsForAdobeHeal(input: {
@@ -590,79 +696,131 @@ export async function ensureProjectGoalsForAdobeHeal(input: {
   await ensureHealInteractionMappingsLoaded()
   const healRows =
     input.rows.length > 0 ? input.rows : healRowsFromScenarioIds(input.scenarioIds)
+  const deployAllGoals = input.deployAllGoals === true
 
   const completeDetails = await ProjectsApi.getProjectCompleteDetails(input.projectId)
   let projectData = buildProjectDataFromPayload(completeDetails)
+  const initialGoalsSnapshot = JSON.stringify(projectData.goals ?? [])
 
-  const scopedSaved = scopeProjectGoalsForHeal(projectData, {
-    deployAllGoals: input.deployAllGoals,
-    scenarioIds: input.scenarioIds,
-    rows: healRows,
-  })
-
-  if (countMetricsInGoalsTree(Array.isArray(scopedSaved.goals) ? scopedSaved.goals : []) > 0) {
-    return scopedSaved
-  }
-
-  const persistGoals = async (goals: unknown[], sourceLabel: string, mergeWithSaved = false) => {
-    const project = await ProjectsApi.getProjectById(input.projectId)
-    const existingGoals = Array.isArray(projectData.goals) ? projectData.goals : []
-    const goalsToSave = mergeWithSaved ? [...existingGoals, ...goals] : goals
-    const saveResult = await saveProjectCompleteDetailsAction(input.projectId, {
-      project_title: project.title || project.project_name || `Project ${input.projectId}`,
-      goals: goalsToSave,
-    })
-    if (!saveResult.success) {
-      throw new Error(saveResult.message || `Failed to save ${sourceLabel} for Auto Heal.`)
-    }
-    projectData = { goals: goalsToSave }
-    const scoped = scopeProjectGoalsForHeal(projectData, {
-      deployAllGoals: input.deployAllGoals,
+  const scopeCurrent = () =>
+    scopeProjectGoalsForHeal(projectData, {
+      deployAllGoals,
       scenarioIds: input.scenarioIds,
       rows: healRows,
     })
-    if (
-      countMetricsInGoalsTree(Array.isArray(scoped.goals) ? scoped.goals : []) === 0
-    ) {
-      throw new Error(`${sourceLabel} did not include deployable metrics for the selected audit scenarios.`)
-    }
-    return scoped
-  }
 
-  try {
-    const goalDetails = await buildIndustryGoalDetails({
-      projectId: input.projectId,
+  const isFullyCovered = () =>
+    healGoalsFullyCoverSelection(
+      projectData,
       healRows,
-      deployAllGoals: input.deployAllGoals === true,
+      input.scenarioIds,
+      deployAllGoals
+    )
+
+  if (isFullyCovered()) {
+    return scopeCurrent()
+  }
+
+  const scopedGoals = scopeCurrent().goals
+  const scopedMetricCount = countMetricsInGoalsTree(
+    Array.isArray(scopedGoals) ? scopedGoals : []
+  )
+  const hadSavedMetrics = scopedMetricCount > 0
+
+  const appendGoals = (newGoals: unknown[]) => {
+    projectData = appendGoalsToProjectData(projectData, newGoals)
+  }
+
+  if (!hadSavedMetrics) {
+    try {
+      const goalDetails = await buildIndustryGoalDetails({
+        projectId: input.projectId,
+        healRows,
+        deployAllGoals,
+      })
+      appendGoals(goalDetails.filter(Boolean) as unknown[])
+    } catch {
+      // continue to blueprint supplements
+    }
+  }
+
+  if (!isFullyCovered() && healRowsHaveObservedDataLayerPushes(healRows)) {
+    try {
+      const generated = await generateObservedGoalsFromHealRows(healRows)
+      appendGoals(generated.goals)
+    } catch {
+      // best-effort
+    }
+  }
+
+  if (!isFullyCovered()) {
+    const contracts = extractContractsFromHealRows(healRows)
+    if (contracts.length > 0) {
+      try {
+        const generated = await generateBlueprintGoalsFromContracts(contracts)
+        appendGoals(generated.goals)
+      } catch {
+        // best-effort
+      }
+    }
+  }
+
+  if (
+    !isFullyCovered() &&
+    healSelectionIncludesInfrastructure(input.scenarioIds, healRows)
+  ) {
+    try {
+      const generated = await generateInfrastructureBlueprintGoalsForHeal(
+        input.scenarioIds
+      )
+      appendGoals(generated.goals)
+    } catch {
+      // best-effort
+    }
+  }
+
+  if (!isFullyCovered() && healSelectionIncludesErrorPage(input.scenarioIds)) {
+    try {
+      const generated = await generateErrorPageBlueprintGoalsForHeal(input.scenarioIds)
+      appendGoals(generated.goals)
+    } catch {
+      // best-effort
+    }
+  }
+
+  if (!isFullyCovered()) {
+    try {
+      const generated = await generateBlueprintGoalsForUncoveredHealRows(
+        healRows,
+        extractGoalMetricsFromProject(scopeCurrent())
+      )
+      appendGoals(generated.goals)
+    } catch {
+      // best-effort
+    }
+  }
+
+  if (!isFullyCovered()) {
+    throw new Error(
+      "No deployable KPI metrics match the selected audit scenarios. Map additional KPIs in Define Goals, run a prescriptive audit, or broaden the heal selection."
+    )
+  }
+
+  const goalsChanged = JSON.stringify(projectData.goals ?? []) !== initialGoalsSnapshot
+  if (goalsChanged) {
+    const project = await ProjectsApi.getProjectById(input.projectId)
+    const saveResult = await saveProjectCompleteDetailsAction(input.projectId, {
+      project_title: project.title || project.project_name || `Project ${input.projectId}`,
+      goals: projectData.goals,
     })
-    if (goalDetails.length > 0) {
-      return await persistGoals(goalDetails, "auto-selected industry goals")
-    }
-  } catch {
-  }
-
-  const contracts = extractContractsFromHealRows(healRows)
-  if (contracts.length > 0) {
-    const generated = await generateBlueprintGoalsFromContracts(contracts)
-    if (generated.goals.length > 0) {
-      return await persistGoals(generated.goals, "blueprint-generated goals")
-    }
-  }
-
-  if (healSelectionIncludesInfrastructure(input.scenarioIds, healRows)) {
-    const generated = await generateInfrastructureBlueprintGoalsForHeal(input.scenarioIds)
-    if (generated.goals.length > 0) {
-      return await persistGoals(
-        generated.goals,
-        "blueprint-generated infrastructure goals",
-        true
+    if (!saveResult.success) {
+      throw new Error(
+        saveResult.message || "Failed to save merged Define Goals for Auto Heal."
       )
     }
   }
 
-  throw new Error(
-    "No deployable KPI metrics match the selected audit scenarios. Map additional KPIs in Define Goals, run a prescriptive audit, or broaden the heal selection."
-  )
+  return scopeCurrent()
 }
 
 export async function loadProjectGoalsState(

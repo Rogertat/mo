@@ -10,10 +10,13 @@ import {
   type AuditWizardToolId,
 } from "@/lib/audit-wizard-tools"
 
+const MAX_TOOL_SELECTIONS = 3
+
 type AuditWizardToolPickerProps = {
   readonly selectedToolIds: AuditWizardToolId[]
   readonly detectedToolIds: Set<AuditWizardToolId>
   readonly onChange: (toolIds: AuditWizardToolId[]) => void
+  readonly maxSelections?: number
   readonly tools?: AuditWizardToolDefinition[]
 }
 
@@ -21,10 +24,11 @@ export function AuditWizardToolPicker({
   selectedToolIds,
   detectedToolIds,
   onChange,
+  maxSelections = MAX_TOOL_SELECTIONS,
   tools = AUDITABLE_WIZARD_TOOLS,
 }: AuditWizardToolPickerProps) {
   const visibleTools = tools.filter((tool) => detectedToolIds.has(tool.id))
-  const selectionLimit = Math.max(visibleTools.length, 1)
+  const selectionLimit = Math.min(maxSelections, Math.max(visibleTools.length, 1))
 
   const normalizedSelectedToolIds = normalizeWizardToolIds(selectedToolIds)
 

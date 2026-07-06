@@ -20,171 +20,7 @@ import {
 } from "@/components/ui/alert-dialog"
 import { cn } from "@/lib/utils"
 import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup"
-
-/** Latest URL counters from audit log rows (engine writes these in `data`). */
-function extractLatestUrlStatsFromRawLogs(serverLogs: unknown[]): {
-  totalUrls?: number
-  completedUrls?: number
-  currentUrlIndex?: number
-} {
-  let totalUrls: number | undefined
-  let completedUrls: number | undefined
-  let currentUrlIndex: number | undefined
-  for (let i = serverLogs.length - 1; i >= 0; i--) {
-    const row = serverLogs[i] as { data?: unknown }
-    const d = row?.data
-    if (!d || typeof d !== "object") continue
-    const data = d as Record<string, unknown>
-    if (completedUrls === undefined && data.completed_urls != null) {
-      const v = Number(data.completed_urls)
-      if (Number.isFinite(v) && v >= 0) completedUrls = Math.floor(v)
-    }
-    if (totalUrls === undefined && data.total_urls != null) {
-      const v = Number(data.total_urls)
-      if (Number.isFinite(v) && v > 0) totalUrls = Math.floor(v)
-    }
-    if (currentUrlIndex === undefined && data.current_url_index != null) {
-      const v = Number(data.current_url_index)
-      if (Number.isFinite(v) && v >= 1) currentUrlIndex = Math.floor(v)
-    }
-    if (
-      totalUrls !== undefined &&
-      completedUrls !== undefined &&
-      currentUrlIndex !== undefined
-    ) {
-      break
-    }
-  }
-  return { totalUrls, completedUrls, currentUrlIndex }
-}
-
-function extractUrlStatsFromFormattedLogs(logs: string[]): {
-  totalUrls?: number
-  completedUrls?: number
-  currentUrlIndex?: number
-} {
-  let totalUrls: number | undefined
-  let completedUrls = 0
-
-  // Patterns we see in backend logs:
-  // - "Completed 2/5 URLs..."
-  // - "Successfully completed URL 2/5"
-  // - "Processing URL 2/5"
-  for (const line of logs) {
-    const a = /completed\s+(\d+)\s*\/\s*(\d+)\s+urls/i.exec(line)
-    if (a) {
-      const c = Number(a[1])
-      const t = Number(a[2])
-      if (Number.isFinite(t) && t > 0) totalUrls = t
-      if (Number.isFinite(c) && c >= 0) completedUrls = Math.max(completedUrls, c)
-      continue
-    }
-
-    const b = /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (b) {
-      const idx = Number(b[1])
-      const t = Number(b[2])
-      if (Number.isFinite(t) && t > 0) totalUrls = t
-      if (Number.isFinite(idx) && idx >= 0) completedUrls = Math.max(completedUrls, idx)
-      continue
-    }
-
-    // Avoid parsing URL paths like "/404" as total URL count.
-  }
-
-  // Best-effort "current URL" extraction (e.g. "Processing URL 2/5", "Completed URL 2/5")
-  let currentUrlIndex: number | undefined
-  for (let i = logs.length - 1; i >= 0; i--) {
-    const line = logs[i]
-    const m = /\burl\s+(\d+)\s*\/\s*(\d+)\b/i.exec(line)
-    if (!m) continue
-    const idx = Number(m[1])
-    if (Number.isFinite(idx) && idx >= 1) {
-      currentUrlIndex = Math.floor(idx)
-      break
-    }
-  }
-
-  return {
-    totalUrls: totalUrls !== undefined ? Math.floor(totalUrls) : undefined,
-    completedUrls: Math.max(0, Math.floor(completedUrls)),
-    currentUrlIndex,
-  }
-}
-
-function extractParallelUrlProgressFromFormattedLogs(logs: string[]): {
-  totalUrls?: number
-  completedCount: number
-  inProgressCount: number
-} {
-  let totalUrls: number | undefined
-  const started = new Set<number>()
-  const completed = new Set<number>()
-
-  const seenTotal = (t: number) => {
-    if (Number.isFinite(t) && t > 0) totalUrls = Math.floor(t)
-  }
-
-  for (const line of logs) {
-    const s1 = /starting analysis for url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (s1) {
-      const idx = Number(s1[1])
-      const t = Number(s1[2])
-      if (Number.isFinite(idx) && idx >= 1) started.add(Math.floor(idx))
-      seenTotal(t)
-      continue
-    }
-
-    const s2 = /processing url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (s2) {
-      const idx = Number(s2[1])
-      const t = Number(s2[2])
-      if (Number.isFinite(idx) && idx >= 1) started.add(Math.floor(idx))
-      seenTotal(t)
-      continue
-    }
-
-    const c1 = /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (c1) {
-      const idx = Number(c1[1])
-      const t = Number(c1[2])
-      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
-      seenTotal(t)
-      continue
-    }
-
-    const c2 = /\bcompleted url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (c2) {
-      const idx = Number(c2[1])
-      const t = Number(c2[2])
-      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
-      seenTotal(t)
-      continue
-    }
-
-    const c3 = /successfully completed analysis for url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
-    if (c3) {
-      const idx = Number(c3[1])
-      const t = Number(c3[2])
-      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
-      seenTotal(t)
-      continue
-    }
-  }
-
-  const completedCount = completed.size
-  const totalSafe = totalUrls ?? Math.max(1, completedCount)
-  const inProgressCount = Math.min(
-    Math.max(0, started.size - completedCount),
-    Math.max(0, totalSafe - completedCount)
-  )
-
-  return {
-    totalUrls,
-    completedCount,
-    inProgressCount,
-  }
-}
+import { STATIC_AUDIT_LOGS } from "@/lib/static-audit-logs"
 
 function AuditPageProgressGrid({
   totalPlannedPages,
@@ -303,19 +139,13 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const [isCancelled, setIsCancelled] = useState<boolean>(false)
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
-  const lastLogIndexRef = useRef(0)
+  const staticLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
-  const backendProgressStateRef = useRef<{ valid: boolean; ts: number }>({
-    valid: false,
-    ts: 0,
-  })
   const totalUrlsRef = useRef(1)
   const completedUrlsRef = useRef(0)
   const logsRef = useRef<string[]>([])
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
   const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
-  const completionHandledRef = useRef(false)
-  const analysisCompleteRef = useRef(false)
   const progressStorageKey = auditSessionId
     ? `xelera:audit-loading-progress:${auditSessionId}`
     : null
@@ -412,19 +242,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   }
 
   useEffect(() => {
-    // Reset per-session incremental state to avoid skipping logs from new audits.
-    lastLogIndexRef.current = 0
-    delayedLogTimersRef.current.forEach((timerId) => clearTimeout(timerId))
-    delayedLogTimersRef.current = []
-
     const isMultiUrl = depth !== "single" || hasManualMultiUrlInput
-    const auditMode = isMultiUrl ? 'multi-URL' : 'single-page'
-    const pageCount = isMultiUrl ? ` (${depth} pages)` : ''
-    const startingMessage = `[${fmtUtc()}] Starting ${auditMode} audit${pageCount}`
-    const startingLogs = [
-      startingMessage,
-      `[${fmtUtc()}] Initializing audit engine...`
-    ]
 
     const restoreFromStorage = () => {
       if (!progressStorageKey || typeof window === "undefined") return false
@@ -480,7 +298,6 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
 
     const restored = restoreFromStorage()
     if (!restored) {
-      setLogs(startingLogs)
       const initialProgress = isMultiUrl ? 0 : 5
       currentProgressRef.current = initialProgress
       setProgress(initialProgress)
@@ -644,10 +461,6 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
         const serverLogs = logData.logs || []
 
         const allFormattedLogs = formatLogs(serverLogs)
-
-        analysisCompleteRef.current = serverLogs.some((log: { message?: string }) =>
-          String(log?.message || "").toLowerCase().includes("all analysis complete")
-        )
 
         // Prefer structured counters if present, else fall back to parsing "x/y" log messages.
         const fromData = extractLatestUrlStatsFromRawLogs(serverLogs)
@@ -887,6 +700,25 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     )
   }
 
+  const emitCompletionEvents = (auditId: number | undefined) => {
+    if (typeof window === 'undefined') return
+
+    if (window.parent) {
+      window.parent.postMessage({
+        type: 'audit_completed',
+        progress: 100,
+        auditId: auditId
+      }, window.location.origin)
+    }
+
+    window.dispatchEvent(new CustomEvent('auditCompleted', {
+      detail: {
+        progress: 100,
+        auditId: auditId
+      }
+    }))
+  }
+
   // Helper: Handle completion status with events (driven by backend status, not log keywords)
   const handleCompletionStatus = () => {
     if (100 > currentProgressRef.current) {
@@ -1033,16 +865,9 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       if (!statusResponse.ok) return
 
       const statusData = await statusResponse.json()
-      const backendProgress = Number(statusData?.progress_percentage)
-      backendProgressStateRef.current = {
-        valid: Number.isFinite(backendProgress) && backendProgress >= 0,
-        ts: Date.now(),
-      }
 
       // Check for explicit completion status first
       if (statusData.status === 'COMPLETED') {
-        // Ensure the latest server logs are pulled before final completion handling.
-        await fetchLogs()
         handleCompletionStatus()
         return
       }
@@ -1082,30 +907,14 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   useEffect(() => {
     const handlePollingTick = () => {
       if (auditSessionId) {
-        fetchLogs()
         fetchStatus()
-      } else {
-        // Update waiting message
-        setLogs(prev => {
-          if (prev.length <= 2) {
-            const depthText = depth === "single" ? "1 page (single)" : `${depth} pages`
-            const timeString = new Date().toLocaleTimeString()
-            return [
-              `[${timeString}] Starting audit with depth: ${depthText}`,
-              `[${timeString}] Waiting for session ID...`
-            ]
-          }
-          return prev
-        })
       }
     }
 
     const startPolling = () => {
       pollingRef.current = setInterval(handlePollingTick, 2000)
-      
-      // Initial fetch if session ID is available
+
       if (auditSessionId) {
-        fetchLogs()
         fetchStatus()
       }
     }
@@ -1116,8 +925,6 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       if (pollingRef.current) {
         clearInterval(pollingRef.current)
       }
-      delayedLogTimersRef.current.forEach((timerId) => clearTimeout(timerId))
-      delayedLogTimersRef.current = []
     }
   }, [auditSessionId, depth])
 

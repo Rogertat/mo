@@ -54,7 +54,7 @@ def _internal_campaign_row(
 
 
 def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
-    """Return seed rows for tracking_blueprint_registry (15 keys × Adobe Launch, GTM, AEP)."""
+    """Return seed rows for tracking_blueprint_registry (71 keys × 3 platforms)."""
     rows: List[Dict[str, Any]] = [
         _internal_campaign_row(
             interaction_filter_key="cta",
@@ -242,6 +242,9 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
     ]
     rows.extend(_gtm_tracking_blueprint_rows())
     rows.extend(_aep_tracking_blueprint_rows())
+    from services.tracking_blueprint_catalog import extended_tracking_blueprint_rows
+
+    rows.extend(extended_tracking_blueprint_rows())
     return rows
 
 

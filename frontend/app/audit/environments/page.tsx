@@ -14,7 +14,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu"
 import { ProjectsApi, Project } from "@/lib/api/projects-api"
-import { AuditApiService, resolveDiscoveryModeForApi } from "@/lib/audit-api"
+import { AuditApiService, primaryAuditRunSlot, resolveDiscoveryModeForApi } from "@/lib/audit-api"
 import { enrichProjectFromAudits } from "@/lib/audit-project-status"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import { AuditDepthDialog, type AuditDepthConfirmPayload } from "@/components/audit-depth-dialog"
@@ -340,11 +340,12 @@ export default function EnvironmentDetailsPage() {
         show_infrastructure_issues: payload.showInfrastructureIssues,
         discovery_mode: resolveDiscoveryModeForApi(payload.discoveryMode),
       })
+      const primary = primaryAuditRunSlot(result)
 
-      if (result.audit_session_id) {
+      if (primary.audit_session_id) {
         saveActiveAuditSession({
-          auditSessionId: result.audit_session_id,
-          auditId: result.audit_id ?? null,
+          auditSessionId: primary.audit_session_id,
+          auditId: primary.audit_id ?? null,
           projectId: selectedEnvironment.projectId,
           auditDepth: cleanDepth,
           auditType: String(auditType),
@@ -359,8 +360,8 @@ export default function EnvironmentDetailsPage() {
           : ""
       const auditUrl =
         `/audit?fromNewTab=true&projectId=${selectedEnvironment.projectId}` +
-        `&auditId=${result.audit_id ?? ""}` +
-        `&auditSessionId=${result.audit_session_id ?? ""}` +
+        `&auditId=${primary.audit_id ?? ""}` +
+        `&auditSessionId=${primary.audit_session_id ?? ""}` +
         `&auditDepth=${encodeURIComponent(cleanDepth)}` +
         `&auditType=${encodeURIComponent(cleanAuditType)}${scopeParam}`
       navigate(auditUrl)

@@ -30,6 +30,11 @@ GTM_PATTERNS = [
     re.compile(r"/gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
     re.compile(r"metrics\.unionbankph\.com/gtm\.js\?id=GTM-[A-Z0-9]+", re.I),
 ]
+AEP_WEB_SDK_PATTERNS = [
+    re.compile(r"alloy\.min\.js", re.I),
+    re.compile(r"/alloy/", re.I),
+    re.compile(r"adobedc\.net/.*/alloy", re.I),
+]
 
 CONSENT_COOKIE_CANDIDATES = [
     ("cookie_consent_level", "functional,marketing"),
@@ -77,8 +82,10 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
 
     adobe_from_network = False
     gtm_from_network = False
+    aep_from_network = False
     adobe_from_js = False
     gtm_from_js = False
+    aep_from_js = False
     request_urls: list = []
 
     async def handle_request(request):
@@ -125,6 +132,11 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
                     if pattern.search(req_url):
                         gtm_from_network = True
                         break
+            if not aep_from_network:
+                for pattern in AEP_WEB_SDK_PATTERNS:
+                    if pattern.search(req_url):
+                        aep_from_network = True
+                        break
 
         js_check = await page.evaluate(
             """
@@ -133,20 +145,24 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
                     adobe: typeof window._satellite !== 'undefined' || typeof window.s !== 'undefined' || typeof window.AppMeasurement !== 'undefined',
                     gtm: (Array.isArray(window.dataLayer) && window.dataLayer.length > 0) ||
                          typeof window.google_tag_manager !== 'undefined',
+                    aep: typeof window.alloy === 'function' || typeof window.adobeDataLayer !== 'undefined',
                 };
             }
             """
         )
         adobe_from_js = js_check.get("adobe", False)
         gtm_from_js = js_check.get("gtm", False)
+        aep_from_js = js_check.get("aep", False)
 
         adobe = adobe_from_network or adobe_from_js
         gtm = gtm_from_network or gtm_from_js
+        aep = aep_from_network or aep_from_js
 
         method = "both" if (request_urls and js_check) else ("network" if request_urls else "js")
         return {
             "adobe": bool(adobe),
             "gtm": bool(gtm),
+            "aep": bool(aep),
             "error": None,
             "detection_method": method,
         }
@@ -155,6 +171,7 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
         return {
             "adobe": False,
             "gtm": False,
+            "aep": False,
             "error": str(e),
             "detection_method": "none",
         }

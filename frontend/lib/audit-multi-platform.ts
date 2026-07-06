@@ -1,0 +1,254 @@
+import {
+  AuditApiService,
+  type AuditType,
+  type DiscoveryMode,
+  type MultiPlatformAuditResponse,
+  type AuditResponse,
+  isMultiPlatformAuditResponse,
+  resolveDiscoveryModeForApi,
+} from "@/lib/audit-api"
+
+export type PlatformAuditSession = {
+  sessionId: string
+  auditId?: number | null
+}
+
+export type AuditSessionMap = Partial<Record<AuditType, PlatformAuditSession>>
+
+export const AUDIT_PLATFORM_LABELS: Record<AuditType, string> = {
+  adobe_launch: "Adobe Launch",
+  gtm: "GTM",
+  aep_websdk: "AEP Web SDK",
+}
+
+export function backendTypeToFrontend(type: string): AuditType {
+  const normalized = String(type || "").trim().toLowerCase()
+  if (normalized === "launch" || normalized === "adobe_launch" || normalized === "adobe") {
+    return "adobe_launch"
+  }
+  if (normalized === "gtm") return "gtm"
+  return "aep_websdk"
+}
+
+export function frontendTypeToBackend(type: AuditType): string {
+  return type === "adobe_launch" ? "launch" : type
+}
+
+export function frontendTypesToBackend(types: AuditType[]): string[] {
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const type of types) {
+    const backend = frontendTypeToBackend(type)
+    if (!seen.has(backend)) {
+      seen.add(backend)
+      out.push(backend)
+    }
+  }
+  return out
+}
+
+export function dedupeAuditTypes(types: AuditType[]): AuditType[] {
+  const seen = new Set<AuditType>()
+  const out: AuditType[] = []
+  for (const type of types) {
+    if (!seen.has(type)) {
+      seen.add(type)
+      out.push(type)
+    }
+  }
+  return out
+}
+
+export type AuditRunStartResult = {
+  isMultiPlatform: boolean
+  auditGroupId?: string
+  sessions: AuditSessionMap
+  platforms: AuditType[]
+  primarySessionId: string
+  primaryAuditId?: number | null
+}
+
+export function mapRunResponseToStartResult(
+  response: AuditResponse | MultiPlatformAuditResponse,
+  requestedTypes: AuditType[]
+): AuditRunStartResult {
+  if (isMultiPlatformAuditResponse(response)) {
+    const sessions: AuditSessionMap = {}
+    const platforms: AuditType[] = []
+    for (const slot of response.platforms) {
+      const platform = backendTypeToFrontend(slot.audit_type)
+      platforms.push(platform)
+      sessions[platform] = {
+        sessionId: slot.audit_session_id,
+        auditId: slot.audit_id ?? null,
+      }
+    }
+    const primaryPlatform = platforms[0] ?? requestedTypes[0] ?? "adobe_launch"
+    const primary = sessions[primaryPlatform]
+    return {
+      isMultiPlatform: true,
+      auditGroupId: response.audit_group_id,
+      sessions,
+      platforms: platforms.length > 0 ? platforms : dedupeAuditTypes(requestedTypes),
+      primarySessionId: primary?.sessionId ?? response.platforms[0]?.audit_session_id ?? "",
+      primaryAuditId: primary?.auditId ?? response.platforms[0]?.audit_id ?? null,
+    }
+  }
+
+  const platform = requestedTypes[0] ?? "adobe_launch"
+  return {
+    isMultiPlatform: false,
+    sessions: {
+      [platform]: {
+        sessionId: response.audit_session_id,
+        auditId: response.audit_id ?? null,
+      },
+    },
+    platforms: [platform],
+    primarySessionId: response.audit_session_id,
+    primaryAuditId: response.audit_id ?? null,
+  }
+}
+
+export async function startAnalyticsPresenceAudit(input: {
+  projectId: number
+  url: string
+  urls?: string[]
+  auditTypes: AuditType[]
+  auditDepth: string
+  interactionScope?: string[]
+  showInfrastructureIssues?: boolean
+  discoveryMode?: DiscoveryMode
+}): Promise<AuditRunStartResult> {
+  const auditTypes = dedupeAuditTypes(input.auditTypes)
+  if (auditTypes.length === 0) {
+    throw new Error("Select at least one platform to audit")
+  }
+
+  const backendTypes = frontendTypesToBackend(auditTypes)
+  const basePayload = {
+    project_id: input.projectId,
+    url: input.url,
+    ...(input.urls && input.urls.length > 0 ? { urls: input.urls } : {}),
+    enable_proxy_rotation: true,
+    max_concurrent: 3,
+    audit_depth: input.auditDepth,
+    interaction_scope:
+      input.interactionScope && input.interactionScope.length > 0
+        ? input.interactionScope
+        : undefined,
+    show_infrastructure_issues: input.showInfrastructureIssues ?? true,
+    discovery_mode: resolveDiscoveryModeForApi(input.discoveryMode),
+  }
+
+  const response = await AuditApiService.runAnalyticsPresenceAudit(
+    backendTypes.length > 1
+      ? { ...basePayload, audit_types: backendTypes }
+      : { ...basePayload, audit_type: backendTypes[0] }
+  )
+
+  return mapRunResponseToStartResult(response, auditTypes)
+}
+
+export async function cancelAuditGroup(sessions: AuditSessionMap): Promise<void> {
+  const sessionIds = Object.values(sessions)
+    .map((slot) => slot?.sessionId)
+    .filter((id): id is string => Boolean(id))
+  await Promise.allSettled(sessionIds.map((id) => AuditApiService.cancelAudit(id)))
+}
+
+export function buildMultiPlatformAuditPageUrl(input: {
+  projectId: number
+  auditDepth: string
+  auditTypes: AuditType[]
+  start: AuditRunStartResult
+  interactionScope?: string[]
+}): string {
+  const params = new URLSearchParams()
+  params.set("fromNewTab", "true")
+  params.set("projectId", String(input.projectId))
+  params.set("auditDepth", input.auditDepth)
+  params.set(
+    "auditType",
+    input.start.platforms[0] ?? input.auditTypes[0] ?? "adobe_launch"
+  )
+
+  if (input.start.isMultiPlatform && input.start.auditGroupId) {
+    params.set("auditGroupId", input.start.auditGroupId)
+    params.set("activePlatform", input.start.platforms[0] ?? "adobe_launch")
+  }
+
+  if (input.start.primarySessionId) {
+    params.set("auditSessionId", input.start.primarySessionId)
+  }
+  if (input.start.primaryAuditId != null) {
+    params.set("auditId", String(input.start.primaryAuditId))
+  }
+
+  if (input.interactionScope && input.interactionScope.length > 0) {
+    params.set("interactionScope", input.interactionScope.join(","))
+  }
+
+  return `/audit?${params.toString()}`
+}
+
+export function buildAuditResultsPageUrl(input: {
+  projectId?: number
+  auditGroupId?: string | null
+  activePlatform?: AuditType
+  auditSessionId?: string | null
+  auditId?: number | null
+  auditType?: string
+  skipLoading?: boolean
+  interactionScope?: string[]
+}): string {
+  const params = new URLSearchParams()
+  params.set("fromNewTab", "true")
+  if (input.projectId != null) params.set("projectId", String(input.projectId))
+  if (input.auditGroupId) {
+    params.set("auditGroupId", input.auditGroupId)
+    if (input.activePlatform) params.set("activePlatform", input.activePlatform)
+  }
+  if (input.auditSessionId) params.set("auditSessionId", input.auditSessionId)
+  if (input.auditId != null) params.set("auditId", String(input.auditId))
+  if (input.auditType) params.set("auditType", input.auditType)
+  if (input.skipLoading) params.set("skipLoading", "true")
+  if (input.interactionScope?.length) {
+    params.set("interactionScope", input.interactionScope.join(","))
+  }
+  return `/audit?${params.toString()}`
+}
+
+export function mapGroupLookupToSessions(
+  group: import("@/lib/audit-api").AuditGroupLookupResponse
+): { sessions: AuditSessionMap; platforms: AuditType[] } {
+  const sessions: AuditSessionMap = {}
+  const platforms: AuditType[] = []
+  for (const slot of group.platforms || []) {
+    const platform = backendTypeToFrontend(slot.audit_type)
+    if (!slot.audit_session_id) continue
+    platforms.push(platform)
+    sessions[platform] = {
+      sessionId: slot.audit_session_id,
+      auditId: slot.audit_id ?? null,
+    }
+  }
+  return { sessions, platforms }
+}
+
+export function mapStoredSessionsToAuditSessionMap(
+  stored?: Partial<Record<AuditType, { sessionId: string; auditId?: number | null }>>
+): AuditSessionMap {
+  if (!stored) return {}
+  const sessions: AuditSessionMap = {}
+  for (const [platform, session] of Object.entries(stored) as Array<
+    [AuditType, { sessionId: string; auditId?: number | null } | undefined]
+  >) {
+    if (!session?.sessionId) continue
+    sessions[platform] = {
+      sessionId: session.sessionId,
+      auditId: session.auditId ?? null,
+    }
+  }
+  return sessions
+}

@@ -501,6 +501,23 @@ class AdvancedAnalyticsAuditEngine:
         except Exception:
             return str(url or "/")
 
+    @staticmethod
+    def _ga4_page_element_metadata(url: str) -> Dict[str, str]:
+        """Structured host/path metadata for GA4 page-load scenario rows."""
+        try:
+            parsed = urlparse(url or "")
+            host = (parsed.hostname or "").lower()
+            path = parsed.path or "/"
+            if path != "/" and path.endswith("/"):
+                path = path[:-1]
+            search = parsed.query or ""
+            return {
+                "page_host": host,
+                "page_path": f"{path}{('?' + search) if search else ''}",
+            }
+        except Exception:
+            return {}
+
     async def _apply_tracking_consent_cookies(self, page_url: str) -> None:
         """Preseed common consent cookie values so consent-gated tags can execute."""
         if not self.context:
@@ -789,6 +806,33 @@ class AdvancedAnalyticsAuditEngine:
                     f"g/collect requests={len(request_ids)}"
                 )
         return dup_evidence
+
+    @staticmethod
+    def _duplicate_ga4_gap_details(
+        events_for_page: List[Dict[str, Any]],
+    ) -> List[Dict[str, Any]]:
+        """Structured duplicate-event evidence for frontend Detail rendering."""
+        request_ids_by_key: Dict[Tuple[str, str], set] = {}
+        for event in events_for_page:
+            key = (event.get("eventName", ""), event.get("measurementId", ""))
+            request_id = event.get("collectRequestId")
+            bucket = request_ids_by_key.setdefault(key, set())
+            if request_id is not None:
+                bucket.add(request_id)
+            else:
+                bucket.add(f"legacy:{id(event)}")
+
+        gap_details: List[Dict[str, Any]] = []
+        for (name, mid), request_ids in request_ids_by_key.items():
+            if len(request_ids) > 1:
+                gap_details.append(
+                    {
+                        "event_name": name,
+                        "measurement_id": mid,
+                        "count": len(request_ids),
+                    }
+                )
+        return gap_details
 
     def _normalize_url_for_cta_dr_match(self, u: str) -> str:
         """Normalize URL for comparing dl/dr/origin (scheme, www, trailing slash, no query)."""
@@ -5034,7 +5078,7 @@ class AdvancedAnalyticsAuditEngine:
                 return u.strip().lower().lstrip("www/")
 
         normalized_current = _normalize(current_url)
-        page_label = self._page_label(current_url)
+        page_meta = self._ga4_page_element_metadata(current_url)
 
         events_for_page: List[Dict[str, Any]] = []
         measurement_ids: set[str] = set()
@@ -5055,7 +5099,8 @@ class AdvancedAnalyticsAuditEngine:
             "scenario_title": "GA4 page_view coverage",
             "status": "PASS" if has_page_view else "FAIL",
             "evidence": [] if has_page_view else [f"Missing GA4 page_view on {current_url}"],
-            "details": f"[{page_label}] GA4 page_view detected on this page" if has_page_view else f"[{page_label}] GA4 page_view event is not detected on this page",
+            "details": "GA4 page_view detected on this page" if has_page_view else "GA4 page_view event is not detected on this page",
+            "element_metadata": dict(page_meta),
             "recommendation": (
                 "Ensure GA4 page_view fires for this template via GTM triggers."
                 if not has_page_view
@@ -5076,13 +5121,16 @@ class AdvancedAnalyticsAuditEngine:
             current_url,
         )
         if dup_evidence:
+            dup_gap_details = self._duplicate_ga4_gap_details(page_load_events_for_page)
             scenarios.append({
                 "scenario_id": "ga4_duplicate_events",
                 "scenario_title": "Duplicate GA4 events via GTM",
                 "status": "WARN",
                 "evidence": dup_evidence,
-                "details": f"[{page_label}] Some GA4 events are firing more than once per page load.",
+                "gap_details": dup_gap_details,
+                "details": "Some GA4 events are firing more than once per page load.",
                 "ui_details": "On this page load, more than one call is occurring for the same event.",
+                "element_metadata": dict(page_meta),
                 "recommendation": "Review GTM triggers for the reported events and ensure each event fires only once per page load unless intentional.",
             })
 
@@ -5096,9 +5144,10 @@ class AdvancedAnalyticsAuditEngine:
                 f'{e.get("eventName")} on {e.get("pageUrl")} params={json.dumps(e.get("parameters", {}))}'
                 for e in biz_hits
             ][:10],
-            "details": f"[{page_label}] Business events (e.g., purchase, add_to_cart, form_submit) detected on this page"
+            "details": "Business events (e.g., purchase, add_to_cart, form_submit) detected on this page"
             if biz_hits
-            else f"[{page_label}] No business events detected in GA4 on this page",
+            else "No business events detected in GA4 on this page",
+            "element_metadata": dict(page_meta),
             "recommendation": (
                 "Configure GTM to send key business events (e.g., add_to_cart, purchase, form_submit) to GA4 from this page."
                 if not biz_hits
@@ -5112,6 +5161,24 @@ class AdvancedAnalyticsAuditEngine:
             if e.get("eventName") != "page_view" and not e.get("parameters")
         ]
         if bare_events:
+            missing_gap_details: List[Dict[str, Any]] = []
+            for e in bare_events[:10]:
+                event_name = str(e.get("eventName") or "").strip()
+                params = e.get("parameters") if isinstance(e.get("parameters"), dict) else {}
+                missing_keys = [
+                    str(k)
+                    for k in params.keys()
+                    if str(k).startswith("ep.") and not params.get(k)
+                ]
+                if not missing_keys:
+                    missing_keys = ["ep.*"]
+                missing_gap_details.append(
+                    {
+                        "kind": "missing_parameters",
+                        "event_name": event_name,
+                        "parameters": missing_keys,
+                    }
+                )
             scenarios.append({
                 "scenario_id": "ga4_events_without_parameters",
                 "scenario_title": "GA4 events missing custom parameters",
@@ -5120,8 +5187,10 @@ class AdvancedAnalyticsAuditEngine:
                     f'{e.get("eventName")} on {e.get("pageUrl")} (no ep.* parameters)'
                     for e in bare_events
                 ][:10],
-                "details": f"[{page_label}] Some GA4 events fire without custom event parameters (ep.*), limiting reporting detail.",
+                "gap_details": missing_gap_details,
+                "details": "Some GA4 events fire without custom event parameters (ep.*), limiting reporting detail.",
                 "ui_details": "On this page load call, the custom event parameter is missing.",
+                "element_metadata": dict(page_meta),
                 "recommendation": "Add meaningful ep.* parameters (e.g., ep.value, ep.item_id, ep.form_id) to non-page_view events so GA4 reports have useful context.",
             })
 
@@ -5132,8 +5201,13 @@ class AdvancedAnalyticsAuditEngine:
                 "scenario_title": "Multiple GA4 properties via GTM",
                 "status": "WARN",
                 "evidence": [f"Measurement IDs: {', '.join(sorted(measurement_ids))}"],
-                "details": f"[{page_label}] Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
+                "gap_details": [
+                    {"measurement_id": mid, "name": mid}
+                    for mid in sorted(measurement_ids)
+                ],
+                "details": "Multiple distinct GA4 measurement IDs detected in GA4 traffic.",
                 "ui_details": "On this page load, more than one measurement ID is in use.",
+                "element_metadata": dict(page_meta),
                 "recommendation": "Confirm that using multiple GA4 properties is intentional. If not, consolidate to a single property or scope each property to specific domains/environments.",
             })
 

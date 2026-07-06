@@ -7,9 +7,12 @@ import {
   getMistrackedDetailDisplay,
   parseInteractionLabel,
   buildClickMetadataSummary,
+  buildStructuredElementMetadata,
+  buildInfrastructureMetadata,
   buildTechnicalFixSnippet,
   formatTechnicalFixWithDeploymentGuidance,
   findMatchingGoalMetric,
+  readGapDetails,
   type GoalMetricSpec,
 } from "../../lib/audit-interaction-utils"
 import { setAuditInteractionFilters } from "../../lib/audit-interaction-filter-config"
@@ -32,6 +35,32 @@ describe("audit-interaction-utils", () => {
 
   it("uses scenario title as fallback interaction label", () => {
     expect(parseInteractionLabel("", [], "Button Click Tracking")).toBe("Button Click Tracking")
+  })
+
+  it("prefers control_label from element_metadata over regex parsing", () => {
+    expect(
+      parseInteractionLabel("", [], "Generic Title", { control_label: "Call Us" })
+    ).toBe("Call Us")
+  })
+
+  it("does not parse probe telemetry as interaction label", () => {
+    expect(
+      parseInteractionLabel("Tracking calls after interaction: 0", [], "Hover Animation Tracking")
+    ).toBe("Hover Animation Tracking")
+  })
+
+  it("builds metadata from element_metadata without evidence parsing", () => {
+    const summary = buildClickMetadataSummary({
+      scenario_id: "click_to_phone_tracking",
+      element_metadata: {
+        placement_id: "header_nav",
+        section_heading: "Contact",
+        control_label: "Call Us",
+      },
+    })
+    expect(summary).toContain("Placement: header_nav")
+    expect(summary).toContain('Section: "Contact"')
+    expect(summary).toContain('CTA: "Call Us"')
   })
 
   it("shows technical fix only for Dark Data, Mistracked, and Unutilized", () => {
@@ -90,11 +119,10 @@ describe("audit-interaction-utils", () => {
     )
     expect(enriched.interactionType).toBe("Unclassified")
     expect(enriched.interaction).toBe("Scroll Depth Tracking")
-    expect(enriched.metadata).toBe("Not Applicable")
-    expect(enriched.technicalFix).toContain("dataLayer.push")
-    expect(enriched.technicalFix).toContain("Step 1:")
-    expect(enriched.technicalFix).toContain("Step 2: Publish the GTM container.")
-    expect(enriched.technicalFix).toContain("Step 3:")
+    expect(enriched.metadata).toContain("Scroll Depth Tracking")
+    expect(enriched.metadata).toContain("Page: /page")
+    expect(enriched.technicalFixAvailable).toBe(false)
+    expect(enriched.technicalFix).toBe("")
   })
 
   it("formats technical fix snippets as numbered deployment steps", () => {
@@ -117,13 +145,12 @@ describe("audit-interaction-utils", () => {
     const out = getMistrackedDetailDisplay(
       "ga4_events_without_parameters",
       "On this page load call, the custom event parameter is missing.",
-      "[site] Some GA4 events fire without custom event parameters (ep.*)",
+      "Some GA4 events fire without custom event parameters (ep.*)",
       "Add meaningful ep.* parameters to non-page_view events.",
-      "WARN"
+      "WARN",
+      [{ kind: "missing_parameters", event_name: "click", parameters: ["ep.event_category", "ep.event_label"] }]
     )
-    expect(out).toContain(
-      "Current: On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
-    )
+    expect(out).toContain("Current: Missing GA4 custom parameters: ep.event_category, ep.event_label")
     expect(out).toContain(
       "Expected: This GA4 collect call is missing custom event parameters (ep.*) such as page_location, page_title, or page_referrer."
     )
@@ -154,33 +181,104 @@ describe("audit-interaction-utils", () => {
     expect(out).not.toContain("Expected:")
   })
 
-  it("returns plain-language detail for GA4 page-load scenarios", () => {
+  it("returns live-evidence detail for GA4 page-load scenarios when gap_details present", () => {
     expect(
       getAuditDetailDisplay(
         "ga4_events_without_parameters",
         undefined,
-        "[site] Some GA4 events fire without custom event parameters (ep.*)"
+        "Some GA4 events fire without custom event parameters (ep.*)",
+        [{ event_name: "scroll", parameters: ["ep.*"] }]
       )
-    ).toBe(
-      "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
-    )
+    ).toBe("Missing GA4 custom parameters: ep.*")
     expect(
       getAuditDetailDisplay(
         "ga4_multiple_properties",
         undefined,
-        "[site] Multiple distinct GA4 measurement IDs detected"
+        "Multiple distinct GA4 measurement IDs detected",
+        [{ measurement_id: "G-AAA" }, { measurement_id: "G-BBB" }]
       )
-    ).toBe("On this page load, more than one measurement ID is in use.")
+    ).toBe("Multiple GA4 measurement IDs detected: G-AAA, G-BBB")
     expect(
       getAuditDetailDisplay(
         "ga4_duplicate_events",
         undefined,
-        "[site] Some GA4 events are firing more than once per page load."
+        "Some GA4 events are firing more than once per page load.",
+        [{ event_name: "page_view", count: 2 }]
       )
-    ).toBe("On this page load, more than one call is occurring for the same event.")
+    ).toBe("Duplicate GA4 events detected: page_view (×2)")
     expect(getAuditDetailDisplay("ga4_duplicate_events", "Custom UI copy", "legacy")).toBe(
       "Custom UI copy"
     )
+  })
+
+  it("falls back to generic GA4 copy when no structured gap_details", () => {
+    expect(
+      getAuditDetailDisplay(
+        "ga4_events_without_parameters",
+        undefined,
+        "Some GA4 events fire without custom event parameters (ep.*)"
+      )
+    ).toBe(
+      "On this page load, the GA4 collect call does not include the required custom event parameters (ep.*)."
+    )
+  })
+
+  it("prefers selector over fallback hover label in structured metadata", () => {
+    const md = buildStructuredElementMetadata({
+      element_metadata: {
+        control_label: "hover_animation #1",
+        selector: ".hero-banner img",
+        interaction_kind: "hover_animation",
+      },
+    })
+    expect(md).toContain("Selector: .hero-banner img")
+    expect(md).not.toContain('Element: "hover_animation"')
+  })
+
+  it("marks last-resort hover fallback label when no selector", () => {
+    const md = buildStructuredElementMetadata({
+      element_metadata: {
+        control_label: "hover_animation #1",
+        interaction_kind: "hover_animation",
+      },
+    })
+    expect(md).toContain("Element: hover_animation #1 (fallback label)")
+  })
+
+  it("builds infrastructure metadata with host and page from source_url", () => {
+    const md = buildInfrastructureMetadata(
+      {
+        scenario_id: "ga4_page_view_coverage",
+        details: "GA4 page_view detected on this page",
+        evidence: ["page_view hit"],
+      },
+      "https://xerabank.xerago.com/"
+    )
+    expect(md).toContain("Host: xerabank.xerago.com")
+    expect(md).toContain("Page: /")
+    expect(md).not.toContain("[xerabank")
+  })
+
+  it("strips legacy bracketed page label from infrastructure details", () => {
+    const md = buildInfrastructureMetadata(
+      {
+        scenario_id: "ga4_page_view_coverage",
+        details: "[xerabank.xerago.com/] GA4 page_view detected on this page",
+        element_metadata: { page_host: "xerabank.xerago.com", page_path: "/" },
+      },
+      "https://xerabank.xerago.com/"
+    )
+    expect(md).toContain("GA4 page_view detected on this page")
+    expect(md).toContain("Host: xerabank.xerago.com")
+    expect(md).not.toContain("[xerabank")
+  })
+
+  it("readGapDetails preserves structured objects", () => {
+    const gap = readGapDetails({
+      gap_details: [{ event_name: "click", parameters: ["ep.value"] }],
+    })
+    expect(gap).toHaveLength(1)
+    expect(gap[0]).toEqual({ event_name: "click", parameters: ["ep.value"] })
   })
 
   it("derives Click for gtm cta scenarios", () => {
@@ -426,6 +524,14 @@ describe("audit-interaction-utils", () => {
         interaction_filter_key: "cta",
         details: 'CTA "Get Started" was clicked but no GA4 collect hit was detected',
         evidence: ['Button: <a> "Talk to Us" pos=(0,0) [section="Grow with Confidence"]'],
+        expected_contract: {
+          interaction_filter_key: "cta",
+          datalayer_event_name: "cta_click",
+          expected_datalayer_push: {
+            event: "cta_click",
+            cta: { text: "Get Started", section: "Grow with Confidence" },
+          },
+        },
       },
       "https://example.com/",
       [],
@@ -482,6 +588,7 @@ describe("audit-interaction-utils", () => {
         gap_code: "missing_tracking",
         expected_contract: {
           interaction_filter_key: "click_phone",
+          platform: "adobe_launch",
           datalayer_event_name: "internalcampaignClick",
           expected_datalayer_push: {
             event: "internalcampaignClick",
@@ -499,12 +606,51 @@ describe("audit-interaction-utils", () => {
       "Dark Data"
     )
     expect(enriched.technicalFix).toContain("internalcampaignClick")
+    expect(enriched.technicalFix).toContain("adobeDataLayer.push")
     expect(enriched.technicalFix).toContain("Phone Click")
     expect(enriched.technicalFix).toContain("Call Us")
     expect(enriched.technicalFix).not.toContain("cta_click")
   })
 
-  it("uses filter-key fallback for phone click without expected_contract", () => {
+  it("uses AEP expected_contract for alloy sendEvent technical fix", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "hover_animation_tracking",
+        scenario_title: "Hover Animation",
+        category: "Hover",
+        status: "FAIL",
+        interaction_filter_key: "hover_animation",
+        prescriptive_mode: true,
+        gap_code: "missing_tracking",
+        expected_contract: {
+          interaction_filter_key: "hover_animation",
+          platform: "aep_websdk",
+          datalayer_event_name: "web.webinteraction.linkClicks",
+          datalayer_root: "web.webInteraction",
+          expected_datalayer_push: {
+            event: "web.webinteraction.linkClicks",
+            "web.webInteraction": {
+              name: "Animated CTA",
+              URL: "https://example.com/cta",
+              type: "other",
+            },
+          },
+        },
+      },
+      "https://example.com/",
+      [],
+      "aep_websdk",
+      "Dark Data"
+    )
+    expect(enriched.technicalFixAvailable).toBe(true)
+    expect(enriched.technicalFix).toContain('alloy("sendEvent"')
+    expect(enriched.technicalFix).toContain("web.webinteraction.linkClicks")
+    expect(enriched.technicalFix).toContain("Animated CTA")
+    expect(enriched.technicalFix).toContain("/interact or /ee")
+    expect(enriched.technicalFix).not.toContain("adobeDataLayer.push")
+  })
+
+  it("omits technical fix when expected_contract is absent", () => {
     setAuditInteractionFilters({
       filterKeys: [
         {
@@ -538,11 +684,11 @@ describe("audit-interaction-utils", () => {
       "launch",
       "Dark Data"
     )
-    expect(enriched.technicalFix).toContain("internalcampaignClick")
-    expect(enriched.technicalFix).toContain("Phone Click")
+    expect(enriched.technicalFixAvailable).toBe(false)
+    expect(enriched.technicalFix).toBe("")
   })
 
-  it("uses filter-key GTM scroll fallback without Define Goals", () => {
+  it("omits technical fix for scroll rows without expected_contract", () => {
     setAuditInteractionFilters({
       filterKeys: [
         {
@@ -575,12 +721,11 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
-    expect(enriched.technicalFix).toContain('"event": "scroll"')
-    expect(enriched.technicalFix).toContain("percent_scrolled")
-    expect(enriched.technicalFix).not.toContain("scrollDepth")
+    expect(enriched.technicalFixAvailable).toBe(false)
+    expect(enriched.technicalFix).toBe("")
   })
 
-  it("builds fallback page-load technical fix for gtm error detection", () => {
+  it("omits page-load technical fix without expected_contract", () => {
     const enriched = enrichAuditRow(
       {
         scenario_id: "gtm_error_detection",
@@ -594,8 +739,7 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
-    expect(enriched.technicalFixAvailable).toBe(true)
-    expect(enriched.technicalFix).toContain("page_view")
-    expect(enriched.technicalFix).toContain("https://seha.ae/")
+    expect(enriched.technicalFixAvailable).toBe(false)
+    expect(enriched.technicalFix).toBe("")
   })
 })
