@@ -14,7 +14,7 @@ from services.tracking_contract_comparator import (
     build_observed_tracking,
     compare,
 )
-from services.aep_xdm_utils import aep_hits_have_link_click_evidence
+from services.aep_xdm_utils import aep_hits_have_link_click_evidence, describe_aep_cta_miss_reason, dedupe_aep_hits_by_payload
 from services.tracking_contract_generator import generate_contract
 
 ProbeAction = Callable[[], Awaitable[None]]
@@ -456,13 +456,23 @@ def _downgrade_aep_cta_without_link_click_evidence(
     *,
     label: str,
     section: str = "",
+    aep_hits: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     """Never leave a CTA row as PASS/WARN when no link-click XDM was captured."""
     scenario["status"] = "FAIL"
     scenario["gap_code"] = GAP_MISSING_TRACKING
     scenario["details"] = (
-        "No link-click XDM observed (web.webinteraction.linkClicks with linkClicks.value). "
-        "A destination page-view /ee call alone does not prove CTA click tracking."
+        describe_aep_cta_miss_reason(
+            [
+                {"url": str(h.get("url") or ""), "post_data": str(h.get("post_data") or "")}
+                for h in (aep_hits or [])
+            ]
+        )
+        if aep_hits
+        else (
+            "No link-click XDM observed (web.webinteraction.linkClicks with linkClicks.value). "
+            "A destination page-view /ee call alone does not prove CTA click tracking."
+        )
     )
     scenario["recommendation"] = (
         "Implement AEP sendEvent with eventType=web.webinteraction.linkClicks "
@@ -522,7 +532,7 @@ def enrich_aep_cta_scenario_prescriptive(
         scenario["interaction_filter_key"] = filter_key
         if not aep_hits_have_link_click_evidence(aep_hits):
             return _downgrade_aep_cta_without_link_click_evidence(
-                scenario, label=label, section=section
+                scenario, label=label, section=section, aep_hits=aep_hits
             )
         if str(scenario.get("status") or "").upper() in ("", "FAIL"):
             scenario["gap_code"] = GAP_NO_BLUEPRINT
@@ -534,13 +544,17 @@ def enrich_aep_cta_scenario_prescriptive(
             )
         return scenario
 
+    deduped_hits = dedupe_aep_hits_by_payload(
+        [h for h in (aep_hits or []) if isinstance(h, dict)]
+    )
     beacons = [
         {
             "url": str(hit.get("url") or ""),
             "post_data": str(hit.get("post_data") or ""),
+            "via_sendbeacon": bool(hit.get("via_sendbeacon")),
         }
-        for hit in (aep_hits or [])
-        if isinstance(hit, dict) and hit.get("url")
+        for hit in deduped_hits
+        if hit.get("url")
     ]
     observed = build_observed_tracking(beacons=beacons)
     result = compare(expected, observed)
@@ -562,7 +576,7 @@ def enrich_aep_cta_scenario_prescriptive(
     scenario["element_metadata"] = merged_meta
     if not aep_hits_have_link_click_evidence(aep_hits):
         scenario = _downgrade_aep_cta_without_link_click_evidence(
-            scenario, label=label, section=section
+            scenario, label=label, section=section, aep_hits=aep_hits
         )
     return scenario
 

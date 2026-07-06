@@ -2223,54 +2223,6 @@ def _extract_event_type_from_payload(post_data: str) -> Optional[str]:
     return None
 
 
-def _normalize_cta_attribution_text(value: Any) -> str:
-    return re.sub(r"\s+", " ", str(value or "").strip().lower())
-
-
-def _href_path_for_attribution(href: str) -> str:
-    raw = str(href or "").strip()
-    if not raw or raw.startswith("#") or raw.lower().startswith("javascript:"):
-        return ""
-    try:
-        parsed = urlparse(raw if "://" in raw else f"https://placeholder{raw if raw.startswith('/') else f'/{raw}'}")
-        path = (parsed.path or "").rstrip("/").lower()
-        return path or ""
-    except Exception:
-        return raw.rstrip("/").lower()
-
-
-def _aep_link_click_hit_matches_cta(
-    hit: Dict[str, Any],
-    *,
-    label: str,
-    href: str = "",
-) -> bool:
-    """True when link-click XDM plausibly belongs to the CTA that was clicked.
-
-  Rejects unrelated linkClicks that land in the click window (e.g. alloy firing linkClicks on
-  Ctrl+new-tab while the real same-tab navigation only produces a destination page-view — seen on
-  Luma enablementadobe.com)."""
-    link_name = _normalize_cta_attribution_text(hit.get("link_name") or "")
-    link_url = str(hit.get("link_url") or "").strip().lower()
-    label_n = _normalize_cta_attribution_text(label)
-    href_path = _href_path_for_attribution(href)
-
-    if label_n and label_n not in ("<cta>", "n/a"):
-        if link_name and (label_n in link_name or link_name in label_n):
-            return True
-        label_tokens = set(re.findall(r"[a-z0-9]+", label_n))
-        name_tokens = set(re.findall(r"[a-z0-9]+", link_name))
-        if label_tokens and name_tokens:
-            overlap = label_tokens & name_tokens
-            if len(overlap) >= max(1, (len(label_tokens) + 1) // 2):
-                return True
-
-    if href_path and link_url and href_path in link_url:
-        return True
-
-    return False
-
-
 async def _read_sendbeacon_aep_hits(target_page, t0: float, t1: float) -> List[Dict]:
     """AEP /collect link-click payloads sent via navigator.sendBeacon (Blob bodies the network layer
     hides from Playwright), recovered from the in-page hook (services.audit_sendbeacon_hook) and shaped
@@ -2355,7 +2307,7 @@ def _detect_duplicates_within_window(
     """
     Detect true CTA duplicates conservatively.
     Same CTA identity (event_type + link_name/link_url + linkClicks.value=1) must appear
-    at least 3 times within window_secs; pairs of rapid calls are often normal (batching).
+    at least 2 times within window_secs for the same click interaction.
     """
     if len(hits) <= 1:
         return False, 0
@@ -2382,7 +2334,7 @@ def _detect_duplicates_within_window(
 
     dup_count = 0
     for _, timestamps in grouped.items():
-        if len(timestamps) < 3:
+        if len(timestamps) < 2:
             continue
         timestamps.sort()
         if timestamps[-1] - timestamps[0] <= window_secs:
@@ -2482,6 +2434,7 @@ async def run_cta_tracking_analysis_with_page(
     async def _click_cta_same_page(btn, context_obj):
         errors: List[str] = []
         popup_page = None
+        navigated = False
         try:
             meta = await btn.evaluate(
                 """
@@ -2511,7 +2464,7 @@ async def run_cta_tracking_analysis_with_page(
                         async with context_obj.expect_page(timeout=10000) as new_page_event:
                             await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, modifiers=["Control"])
                     popup_page = await new_page_event.value
-                    return True, errors, popup_page
+                    return True, errors, popup_page, True
                 except Exception as e:
                     errors.append(f"same_page_new_tab_failed: {e}")
             # AEP: mirror a real same-tab navigation click. Ctrl+new-tab let Luma-style demos
@@ -2531,22 +2484,37 @@ async def run_cta_tracking_analysis_with_page(
                 except Exception:
                     after_url = ""
                 if before_url and after_url and after_url != before_url:
+                    navigated = True
                     await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
                     # Absorb the restore's page-view beacon here so it can't fall into the
                     # NEXT candidate's click window and read as that CTA's tracking.
                     await asyncio.sleep(2.5)
-                return True, errors, None
+                return True, errors, None, navigated
             except Exception as e2:
                 errors.append(f"fallback_click_failed: {e2}")
-                return False, errors, None
+                return False, errors, None, False
 
         for force in (False, True):
             try:
+                try:
+                    before_click_url = page.url or ""
+                except Exception:
+                    before_click_url = ""
                 await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, force=force)
-                return True, errors, None
+                try:
+                    after_click_url = page.url or ""
+                except Exception:
+                    after_click_url = ""
+                if (
+                    before_click_url
+                    and after_click_url
+                    and after_click_url != before_click_url
+                ):
+                    navigated = True
+                return True, errors, None, navigated
             except Exception as e:
                 errors.append(f"click_failed{'_force' if force else ''}: {e}")
-        return False, errors, None
+        return False, errors, None, False
 
     async def _restore_page_after_cta_click(landing_url: str) -> None:
         """Return to the audited URL after a CTA navigates away so remaining CTAs can be probed."""
@@ -2818,23 +2786,15 @@ async def run_cta_tracking_analysis_with_page(
                 await asyncio.sleep(0.4)
                 btn_label = await _get_clean_cta_label(btn)
                 cta_ctx = await read_cta_context_fields(btn)
-                cta_href = ""
-                try:
-                    cta_href = str(
-                        await btn.evaluate(
-                            "(el) => String(el.getAttribute('href') || el.href || '').trim()"
-                        )
-                        or ""
-                    )
-                except Exception:
-                    cta_href = ""
                 element_metadata = merge_cta_element_metadata(
                     element_metadata,
                     label=btn_label,
                     section_heading=cta_ctx.get("section_heading", ""),
                     placement_id=cta_ctx.get("placement_id", ""),
                 )
-                clicked, click_errors, popup_page = await _click_cta_same_page(btn, page_context)
+                clicked, click_errors, popup_page, click_navigated = await _click_cta_same_page(btn, page_context)
+                if popup_page:
+                    click_navigated = True
                 if audit_logger:
                     for err in click_errors:
                         audit_logger.info(f"AEP CTA button {i+1} click warning: {err}")
@@ -2909,30 +2869,41 @@ async def run_cta_tracking_analysis_with_page(
                 # Keep only beacons that positively carry link-click XDM. Page-view-only payloads
                 # (web.webPageDetails.pageView — common when a CTA navigates and alloy flushes a
                 # destination page-view into the click window, e.g. Luma demo) must not count.
-                from services.aep_xdm_utils import aep_post_data_is_link_click_evidence
+                from services.aep_xdm_utils import (
+                    aep_has_duplicate_link_click_tracking,
+                    aep_hits_have_page_view_evidence,
+                    aep_post_data_is_link_click_evidence,
+                    dedupe_aep_hits_by_payload,
+                    describe_aep_cta_miss_reason,
+                    enrich_aep_cta_hits_link_click_fields,
+                )
 
+                raw_window_hits = dedupe_aep_hits_by_payload(raw_window_hits)
                 hits = [
                     h for h in hits
                     if aep_post_data_is_link_click_evidence(str(h.get("post_data") or ""))
                 ]
-                hits = [
-                    h for h in hits
-                    if _aep_link_click_hit_matches_cta(h, label=btn_label, href=cta_href)
-                ]
+                hits = enrich_aep_cta_hits_link_click_fields(hits)
+                hits = dedupe_aep_hits_by_payload(hits)
                 hits = _drop_positively_rejected_aep_hits(hits, edge_status_by_url, audit_logger)
                 has_call = len(hits) > 0
                 has_wi = any(h.get("has_web_interaction") for h in hits)
+                page_view_in_window = aep_hits_have_page_view_evidence(raw_window_hits)
+                is_duplicate, dup_count = _detect_duplicates_within_window(
+                    hits,
+                    DUPLICATE_WINDOW_SECS,
+                    EXPECTED_EVENT_TYPE,
+                )
+                if not is_duplicate:
+                    is_duplicate = aep_has_duplicate_link_click_tracking(hits, min_count=2)
+                    if is_duplicate:
+                        dup_count = max(dup_count, 2)
                 matched_event_type = any(
                     isinstance(h.get("event_type"), str)
                     and (h["event_type"] or "").strip().lower() == EXPECTED_EVENT_TYPE.lower()
                     for h in hits
                 )
                 matched_link_clicks_value_1 = any(h.get("link_clicks_value") == 1 for h in hits)
-                is_duplicate, dup_count = _detect_duplicates_within_window(
-                    hits,
-                    DUPLICATE_WINDOW_SECS,
-                    EXPECTED_EVENT_TYPE,
-                )
                 if has_call:
                     successful += 1
                 if has_wi:
@@ -2970,7 +2941,7 @@ async def run_cta_tracking_analysis_with_page(
                 )
                 if is_duplicate:
                     evidence.append(
-                        f"DUPLICATE: {dup_count} calls same event_type/identity within {DUPLICATE_WINDOW_SECS}s (3+ required)"
+                        f"DUPLICATE: {dup_count} link-click call(s) same identity within {DUPLICATE_WINDOW_SECS}s (2+ = mistracked)"
                     )
                     if audit_logger:
                         audit_logger.info(
@@ -2982,47 +2953,40 @@ async def run_cta_tracking_analysis_with_page(
                 # - linkClicks.value should be 1
                 # - web.webInteraction context should exist (name/URL)
                 if not has_call:
-                    status = "FAIL"
-                    details = (
-                        "No link-click XDM in click window "
-                        "(web.webinteraction.linkClicks with linkClicks.value). "
-                        "A page-view-only /ee call does not count as button-click tracking."
-                    )
-                    observed_types = sorted(
-                        {
-                            str(h.get("event_type") or "").strip()
-                            for h in raw_window_hits
-                            if str(h.get("event_type") or "").strip()
-                        }
-                    )
-                    if observed_types:
-                        details += f" Observed eventType(s): {', '.join(observed_types[:5])}."
-                    if raw_window_hits and not hits:
-                        details += (
-                            " Only destination page-view /ee traffic was observed for this click;"
-                            " that does not prove per-CTA link-click tracking."
+                    if not click_navigated and page_view_in_window:
+                        status = "WARN"
+                        details = (
+                            "Page-view Edge call fired on a non-navigating CTA click without "
+                            "link-click XDM — wrongly tracked (expected web.webinteraction.linkClicks)."
                         )
-                    recommendation = "Implement AEP sendEvent with eventType=web.webinteraction.linkClicks and web.webInteraction.linkClicks.value=1 on CTA clicks."
-                elif matched_event_type and matched_link_clicks_value_1 and has_wi:
-                    status = "PASS" if not is_duplicate else "WARN"
-                    details = "Captured expected CTA click eventType with web.webInteraction and linkClicks.value=1"
-                    recommendation = (
-                        "CTA click tracking looks correct."
-                        if not is_duplicate
-                        else "CTA click tracking present, but duplicates detected; ensure only one sendEvent fires per click."
-                    )
-                elif matched_event_type and has_wi and not matched_link_clicks_value_1:
+                        recommendation = (
+                            "Do not fire page-view sendEvent on in-page CTA clicks; use "
+                            "eventType=web.webinteraction.linkClicks with linkClicks.value=1."
+                        )
+                    else:
+                        status = "FAIL"
+                        details = describe_aep_cta_miss_reason(raw_window_hits)
+                        recommendation = "Implement AEP sendEvent with eventType=web.webinteraction.linkClicks and web.webInteraction.linkClicks.value=1 on CTA clicks."
+                elif is_duplicate:
                     status = "WARN"
-                    details = "eventType matched and web.webInteraction present, but linkClicks.value!=1 (or missing)"
-                    recommendation = "Set web.webInteraction.linkClicks.value=1 for linkClicks events."
-                elif has_wi and not matched_event_type:
+                    details = "Duplicate link-click XDM events in click window"
+                    recommendation = "CTA click tracking present, but duplicates detected; ensure only one sendEvent fires per click."
+                elif matched_link_clicks_value_1 and matched_event_type:
+                    status = "PASS"
+                    details = "Captured link-click XDM in /interact|/ee payload (web.webinteraction.linkClicks, linkClicks.value=1)"
+                    recommendation = "CTA click tracking looks correct."
+                elif matched_link_clicks_value_1 or matched_event_type:
                     status = "WARN"
-                    details = "web.webInteraction present but eventType did not match expected linkClicks"
-                    recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE}."
+                    if matched_event_type and not matched_link_clicks_value_1:
+                        details = "link-click eventType present but linkClicks.value is missing or not 1"
+                        recommendation = "Set web.webInteraction.linkClicks.value=1 for linkClicks events."
+                    else:
+                        details = "linkClicks.value=1 present but eventType is not web.webinteraction.linkClicks"
+                        recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE}."
                 else:
                     status = "WARN"
-                    details = "AEP call captured but missing expected CTA click fields (eventType/webInteraction/linkClicks.value)"
-                    recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE} with web.webInteraction name/URL and linkClicks.value=1."
+                    details = "Edge payload carried link-click hints but required link-click fields were incomplete"
+                    recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE} with web.webInteraction.linkClicks.value=1."
                 if not requested_url_matched_landed_url and status == "PASS":
                     status = "WARN"
                     details = (
@@ -3034,7 +2998,9 @@ async def run_cta_tracking_analysis_with_page(
                 ui_details = build_cta_prescriptive_ui_details(
                     status=status,
                     gap_code=(
-                        GAP_MISSING_TRACKING
+                        GAP_WRONG_EVENT
+                        if not has_call and not click_navigated and page_view_in_window
+                        else GAP_MISSING_TRACKING
                         if not has_call
                         else GAP_DUPLICATE_TRACKING
                         if is_duplicate

@@ -134,3 +134,142 @@ def aep_post_data_is_link_click_evidence(post_data: str) -> bool:
     if not str(post_data or "").strip():
         return False
     return has_web_interaction_link_click(parse_aep_post_data(post_data))
+
+
+def extract_link_click_fields_from_post_data(post_data: str) -> Dict[str, Any]:
+    """Read link-click fields from the link-click push inside a batched Edge body.
+
+    Batched interact payloads often lead with a page-view event; the verdict must use the
+    link-click event's eventType / linkClicks.value, not the first event in the array."""
+    for push in parse_aep_post_data(post_data):
+        if not has_web_interaction_link_click([push]):
+            continue
+        web = push.get("web") if isinstance(push.get("web"), dict) else {}
+        wi = web.get("webInteraction") if isinstance(web.get("webInteraction"), dict) else {}
+        lc = wi.get("linkClicks") if isinstance(wi.get("linkClicks"), dict) else {}
+        event = str(push.get("event") or "").strip()
+        lc_val = lc.get("value") if isinstance(lc.get("value"), (int, float)) else None
+        name = wi.get("name") or wi.get("linkName")
+        url = wi.get("URL") or wi.get("linkUrl")
+        return {
+            "event_type": event or None,
+            "link_clicks_value": int(lc_val) if lc_val is not None else None,
+            "link_name": str(name) if name else None,
+            "link_url": str(url) if url else None,
+            "has_web_interaction": bool(wi),
+        }
+    return {}
+
+
+def observed_event_types_from_post_data(post_data: str) -> List[str]:
+    return [
+        str(push.get("event") or "").strip()
+        for push in parse_aep_post_data(post_data)
+        if str(push.get("event") or "").strip()
+    ]
+
+
+def describe_aep_cta_miss_reason(raw_hits: List[Dict[str, Any]]) -> str:
+    """Explain why a CTA click window has no qualifying link-click XDM (Dark Data)."""
+    if not raw_hits:
+        return "No /interact or /ee Edge request in the click window."
+    readable = [h for h in raw_hits if str(h.get("post_data") or "").strip()]
+    if not readable:
+        return (
+            "Edge (/interact|/ee) request(s) fired but the payload had no readable XDM "
+            "(query-string configId/requestId only) — not button-click tracking."
+        )
+    types: List[str] = []
+    for hit in readable:
+        types.extend(observed_event_types_from_post_data(str(hit.get("post_data") or "")))
+    uniq = sorted({t for t in types if t})
+    if uniq and all(_is_page_view_event_type(t) for t in uniq):
+        return (
+            f"Only page-view Edge XDM observed ({', '.join(uniq[:3])}); "
+            "expected web.webinteraction.linkClicks with linkClicks.value in the payload."
+        )
+    if uniq:
+        return (
+            "Edge call(s) observed but no link-click XDM in the payload "
+            f"(saw eventType(s): {', '.join(uniq[:5])})."
+        )
+    return "Edge call(s) observed but payload did not contain a link-click XDM event."
+
+
+def enrich_aep_cta_hits_link_click_fields(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Re-parse each hit's POST body for link-click-specific metadata (not first-event bias)."""
+    enriched: List[Dict[str, Any]] = []
+    for hit in hits or []:
+        if not isinstance(hit, dict):
+            continue
+        row = dict(hit)
+        fields = extract_link_click_fields_from_post_data(str(row.get("post_data") or ""))
+        if fields.get("event_type"):
+            row["event_type"] = fields["event_type"]
+        for key in ("link_clicks_value", "link_name", "link_url", "has_web_interaction"):
+            if fields.get(key) is not None:
+                row[key] = fields[key]
+        enriched.append(row)
+    return enriched
+
+
+def dedupe_aep_hits_by_payload(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Drop sendBeacon-hook copies when the same POST body was already network-captured.
+
+    Two separate /ee|/interact requests with identical bodies are kept — that is duplicate
+    mistracked firing. Only the network+sendBeacon double-capture of one request is removed."""
+    network_posts = {
+        str(hit.get("post_data") or "").strip()
+        for hit in (hits or [])
+        if isinstance(hit, dict)
+        and not hit.get("via_sendbeacon")
+        and str(hit.get("post_data") or "").strip()
+    }
+    out: List[Dict[str, Any]] = []
+    for hit in hits or []:
+        if not isinstance(hit, dict):
+            continue
+        post_data = str(hit.get("post_data") or "").strip()
+        if hit.get("via_sendbeacon") and post_data and post_data in network_posts:
+            continue
+        out.append(hit)
+    return out
+
+
+def aep_hits_have_page_view_evidence(hits: List[Dict[str, Any]]) -> bool:
+    """True when any captured hit carries page-view XDM (not link-click)."""
+    for hit in hits or []:
+        if not isinstance(hit, dict):
+            continue
+        types = observed_event_types_from_post_data(str(hit.get("post_data") or ""))
+        if any(_is_page_view_event_type(t) for t in types):
+            return True
+    return False
+
+
+def aep_has_duplicate_link_click_tracking(
+    beacons: List[Dict[str, Any]],
+    *,
+    min_count: int = 2,
+) -> bool:
+    """True when a single interaction produced min_count+ link-click XDM events.
+
+    Counts per Edge request body — batched pageView+linkClick is one request / one event.
+    Two separate /ee|/interact bodies with link-click XDM (or two link-click events inside
+    one body) qualify as mistracked duplicate firing."""
+    link_click_events = 0
+    for beacon in beacons or []:
+        if not isinstance(beacon, dict):
+            continue
+        post_data = str(beacon.get("post_data") or "")
+        if not post_data.strip():
+            continue
+        link_pushes = [
+            push
+            for push in parse_aep_post_data(post_data)
+            if has_web_interaction_link_click([push])
+        ]
+        if len(link_pushes) >= min_count:
+            return True
+        link_click_events += len(link_pushes)
+    return link_click_events >= min_count

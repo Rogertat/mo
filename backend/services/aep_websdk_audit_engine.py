@@ -2225,6 +2225,7 @@ class AepWebSdkAuditEngine:
         """Analyze AEP Web SDK tag firing behavior for duplicate events, multiple datastreams, and excessive firing."""
         analysis = {
             "duplicate_events": False,
+            "duplicate_page_view_events": False,
             "multiple_datastreams": False,
             "excessive_firing": False,
             "duplicate_count": 0,
@@ -2337,6 +2338,8 @@ class AepWebSdkAuditEngine:
                 if key in seen_in_same_request:
                     duplicate_count += 1
                     analysis["duplicate_events"] = True
+                    if _classify_ee_event(et_norm, {}, None, None, None) == "page_view":
+                        analysis["duplicate_page_view_events"] = True
                     dup_logger.warning(f"⚠️  DUPLICATE DETECTED (same request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}")
                     if audit_log:
                         audit_log.log("WARNING", f"Duplicate detected (same request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}")
@@ -2351,6 +2354,8 @@ class AepWebSdkAuditEngine:
                     if diff < 1.0:
                         duplicate_count += 1
                         analysis["duplicate_events"] = True
+                        if _classify_ee_event(et_norm, {}, None, None, None) == "page_view":
+                            analysis["duplicate_page_view_events"] = True
                         dup_logger.warning(f"⚠️  DUPLICATE DETECTED (cross-request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}, timeDiff={diff:.3f}s")
                         if audit_log:
                             audit_log.log("WARNING", f"Duplicate detected (cross-request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}, timeDiff={diff:.3f}s")
@@ -2527,22 +2532,35 @@ class AepWebSdkAuditEngine:
         # detection window closes — same late-Edge-call staleness as aep_interact_ee above).
         page_view_evidence = detection.get("page_view_evidence", []) or []
         page_view_valid = bool(page_view_evidence) or detection.get("has_valid_page_view", False)
+        tag_firing_pv = detection.get("tag_firing_analysis", {}) or {}
+        page_view_dup = bool(tag_firing_pv.get("duplicate_page_view_events"))
         xdm_payloads = detection.get("xdm_payloads", [])
+        if page_view_valid and page_view_dup:
+            pv_status = "WARN"
+            pv_details = (
+                "Valid page view detected but duplicate page-view /ee|/interact calls "
+                "observed within 1 second — mistracked."
+            )
+            pv_rec = "Ensure only one page-view sendEvent fires per page load."
+        elif page_view_valid:
+            pv_status = "PASS"
+            pv_details = (
+                "Valid page view detected: web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
+            )
+            pv_rec = "Page view events correctly configured"
+        else:
+            pv_status = "FAIL"
+            pv_details = (
+                "Page view not found. Ensure XDM includes web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
+            )
+            pv_rec = "Add web.webPageDetails.pageViews.value=1 to XDM in sendEvent for page loads"
         scenarios.append({
             "scenario_id": "aep_page_view",
             "scenario_title": "AEP Page View (web.webPageDetails.pageViews.value=1)",
-            "status": "PASS" if page_view_valid else "FAIL",
+            "status": pv_status,
             "evidence": page_view_evidence if page_view_evidence else [str(p) for p in xdm_payloads[:2]],
-            "details": (
-                "Valid page view detected: web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
-                if page_view_valid
-                else "Page view not found. Ensure XDM includes web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
-            ),
-            "recommendation": (
-                "Page view events correctly configured"
-                if page_view_valid
-                else "Add web.webPageDetails.pageViews.value=1 to XDM in sendEvent for page loads"
-            ),
+            "details": pv_details,
+            "recommendation": pv_rec,
         })
 
         # ------------------------------------------------------------------
