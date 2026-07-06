@@ -128,9 +128,11 @@ def test_real_xdm_data_element_delegates_with_extension_id():
     res = _run(client.create_xdm_data_element("PR1", "Form XDM", "xdm.form"))
     assert res == {"data_element_id": "DE1"}
     # event_type + correlation_id/tenant + web.webInteraction type/name thread through as trailing
-    # args (all default "").
+    # args (all default ""); schema binding threads as kwargs (required live — Reactor 409s an
+    # empty schema block).
     service.create_xdm_data_element.assert_awaited_once_with(
-        "tok", _CREDS, "PR1", "EXalloy", "Form XDM", "xdm.form", "", "", "", "", ""
+        "tok", _CREDS, "PR1", "EXalloy", "Form XDM", "xdm.form", "", "", "", "", "",
+        schema_id="", schema_version="1.0", sandbox_name="",
     )
 
 
@@ -141,9 +143,13 @@ def test_real_websdk_rule_delegates_with_extension_id():
     client._extension_id = "EXalloy"
     res = _run(client.create_websdk_rule("PR1", "Form Rule", ["DE1"]))
     assert res == {"rule_id": "RL1"}
-    # B1: the trigger ("click" by default) is passed through to the service.
+    # B1: the trigger ("click" by default) is passed through to the service; Phase 3 adds
+    # the per-element selector (empty = grouped rule, the default); item 4 adds the
+    # custom-code condition source (empty = no doorman, the default).
     service.create_websdk_rule.assert_awaited_once_with(
-        "tok", _CREDS, "PR1", "EXalloy", "Form Rule", ["DE1"], "click"
+        "tok", _CREDS, "PR1", "EXalloy", "Form Rule", ["DE1"], "click",
+        element_selector="",
+        condition_source="",
     )
 
 
@@ -161,9 +167,22 @@ def test_real_delete_resources_delegates_per_id():
 def test_real_build_and_publish_delegates():
     service = AsyncMock()
     service.build_and_publish_websdk.return_value = {"library_id": "LB1", "status": "succeeded"}
-    res = _run(_real(service).build_and_publish("PR1", "staging"))
+    res = _run(_real(service).build_and_publish(
+        "PR1", "staging",
+        environment_id="ENdev",
+        resource_ids={"rules": ["RL1"], "data_elements": ["DE1"]},
+    ))
     assert res == {"library_id": "LB1", "status": "succeeded"}
-    service.build_and_publish_websdk.assert_awaited_once_with("tok", _CREDS, "PR1", "staging")
+    service.build_and_publish_websdk.assert_awaited_once_with(
+        "tok", _CREDS, "PR1", "staging",
+        library_name=None,
+        environment_id="ENdev",
+        resource_ids={"rules": ["RL1"], "data_elements": ["DE1"]},
+        library_id="",
+        remove_resource_ids=None,
+        remove_revision_rows=None,
+        remove_rows_by_origin=None,
+    )
 
 
 # --------------------------------------------------------------------------- #

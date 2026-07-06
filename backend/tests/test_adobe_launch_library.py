@@ -1547,6 +1547,12 @@ def test_publish_launch_library_to_staging_skips_when_no_publishable_changes():
     async def fake_extension_deps(_token, _creds, resources):
         return resources
 
+    async def fake_required_property_extensions(_token, _creds, _property_id, **_kwargs):
+        # publish_launch_library now also merges required property extension head ids
+        # (core/data-layer/analytics) before preparing the library; fake it so the
+        # test stays network-free and still exercises the "nothing to publish" path.
+        return []
+
     async def fake_prepare(_token, _creds, resources, **kwargs):
         return {"rules": [], "data_elements": [], "extensions": []}
 
@@ -1554,6 +1560,7 @@ def test_publish_launch_library_to_staging_skips_when_no_publishable_changes():
     service.capture_environment_upstream_extension_revision_ids = fake_capture  # type: ignore[method-assign]
     service.resolve_launch_library_resources = fake_resolve  # type: ignore[method-assign]
     service.resolve_launch_library_extension_dependencies = fake_extension_deps  # type: ignore[method-assign]
+    service.collect_required_property_extension_head_ids = fake_required_property_extensions  # type: ignore[method-assign]
     service.prepare_launch_resources_for_library = fake_prepare  # type: ignore[method-assign]
 
     result = asyncio.run(

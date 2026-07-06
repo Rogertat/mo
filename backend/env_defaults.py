@@ -84,6 +84,19 @@ def env_scheduled_recheck_enabled() -> bool:
     return value in ("1", "true", "yes", "on")
 
 
+def env_aep_tenant() -> str:
+    """XDM tenant namespace for the heal correlation field (default ``_aeppsemea``).
+
+    The heal stamps ``xdm._{tenant}.healCorrelationId`` into deployed data elements and the
+    runtime proof matches the same path. ``_aeppsemea`` is the demo org's tenant, confirmed
+    live 2026-07-04 via ``schemaregistry/stats`` (and visible in the real rule payloads in
+    ``docs/aep-live-rule-samples/``). Override with ``AEP_TENANT`` for another org. The value
+    is normalized to carry exactly one leading underscore.
+    """
+    value = _first_non_blank(os.getenv("AEP_TENANT"), "_aeppsemea").strip()
+    return "_" + value.lstrip("_") if value.lstrip("_") else "_aeppsemea"
+
+
 def env_aep_heal_enabled() -> bool:
     """Whether AEP Web SDK heal is routed through the generic resolver (default OFF).
 

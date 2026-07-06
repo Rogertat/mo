@@ -53,6 +53,7 @@ class TagsClient(ABC):
         self, property_id: str, name: str, xdm_path: str, event_type: str = "",
         correlation_id: str = "", tenant: str = "",
         web_interaction_type: str = "", web_interaction_name: str = "",
+        schema_id: str = "", schema_version: str = "1.0", sandbox_name: str = "",
     ) -> Dict[str, Any]:
         """Create an XDM data element (WBS 2.2). Returns ``{data_element_id, ...}``.
 
@@ -61,18 +62,56 @@ class TagsClient(ABC):
         ``web.webInteraction.type``/``name`` fields to keep non-click interactions (e.g. hover)
         distinct from clicks in reporting. ``correlation_id``/``tenant`` (optional) stamp
         ``_{tenant}.healCorrelationId`` so a runtime proof can confirm this healed rule fired
-        (default ``""`` adds nothing).
+        (default ``""`` adds nothing). ``schema_id``/``schema_version``/``sandbox_name`` bind the
+        data element to a real XDM schema — REQUIRED live (Reactor 409s an empty schema block,
+        live-verified 2026-07-04); pass the sandbox's Web Events schema id.
         """
 
     @abstractmethod
     async def create_websdk_rule(
-        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None, trigger: str = "click"
+        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None,
+        trigger: str = "click", element_selector: str = "", condition_source: str = "",
     ) -> Dict[str, Any]:
-        """Create a Web SDK 'send event' rule with an XDM payload + a trigger (WBS 2.2 / B1)."""
+        """Create a Web SDK 'send event' rule with an XDM payload + a trigger (WBS 2.2 / B1).
+
+        ``element_selector`` (Phase 3) scopes a click trigger to ONE element — the per-bulb
+        switch; empty keeps the recipe's default (grouped) trigger settings.
+        ``condition_source`` (item 4) installs a custom-code condition ("doorman") gating the
+        action — e.g. field-error rules send only when the field is actually invalid.
+        """
 
     @abstractmethod
-    async def build_and_publish(self, property_id: str, environment: str = "staging") -> Dict[str, Any]:
-        """Build + publish the library so the Web SDK rules go live (WBS 2.3)."""
+    async def build_and_publish(
+        self,
+        property_id: str,
+        environment: str = "staging",
+        *,
+        environment_id: str = "",
+        resource_ids: Optional[Dict[str, List[str]]] = None,
+        library_id: str = "",
+        remove_resource_ids: Optional[Dict[str, List[str]]] = None,
+        remove_revision_rows: Optional[Dict[str, List[str]]] = None,
+        remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
+        library_name: str = "",
+    ) -> Dict[str, Any]:
+        """Build + publish the library so the Web SDK rules go live (WBS 2.3).
+
+        ``remove_rows_by_origin`` (Phase 4) strips only the library rows whose ORIGIN
+        resource id matches — the per-row rollback: one rule leaves the library, every
+        other row survives.
+
+        ``resource_ids`` (``{"rules": [...], "data_elements": [...]}``) attaches the created
+        resources to the library — a Reactor build only ships what the library carries (+ the
+        published upstream baseline). ``environment_id`` pins the exact environment the site's
+        snippet loads (stage-name resolution refuses to guess between several same-stage envs).
+
+        Phase 2 (library reuse): a deploy JOINS the library already occupying the environment
+        (never deletes/replaces it) and reports ``library_ownership`` + the exact relationship
+        rows it added (``attached_revision_rows``). Rollback republish passes ``library_id`` +
+        ``remove_revision_rows`` (surgical — occupant content untouched); legacy manifests
+        without recorded rows fall back to ``remove_resource_ids`` (strip-everything, only
+        safe on pipeline-created libraries).
+        """
 
     @abstractmethod
     async def delete_resources(self, property_id: str, resource_ids: Dict[str, List[str]]) -> Dict[str, Any]:
@@ -127,6 +166,7 @@ class MockTagsClient(TagsClient):
         self, property_id: str, name: str, xdm_path: str, event_type: str = "",
         correlation_id: str = "", tenant: str = "",
         web_interaction_type: str = "", web_interaction_name: str = "",
+        schema_id: str = "", schema_version: str = "1.0", sandbox_name: str = "",
     ) -> Dict[str, Any]:
         return {
             "data_element_id": f"DE{_stable_hex(f'de:{property_id}:{name}')}",
@@ -135,27 +175,62 @@ class MockTagsClient(TagsClient):
             "event_type": event_type,
             "web_interaction_type": web_interaction_type,
             "correlation_id": correlation_id,
+            "schema_id": schema_id,
+            "sandbox_name": sandbox_name,
             "mock": True,
         }
 
     async def create_websdk_rule(
-        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None, trigger: str = "click"
+        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None,
+        trigger: str = "click", element_selector: str = "", condition_source: str = "",
     ) -> Dict[str, Any]:
         return {
             "rule_id": f"RL{_stable_hex(f'rule:{property_id}:{name}')}",
             "event_component_id": f"EC{_stable_hex(f'evt:{property_id}:{name}:{trigger}')}",
+            "condition_component_id": (
+                f"CC{_stable_hex(f'cond:{property_id}:{name}')}" if str(condition_source or "").strip() else ""
+            ),
             "name": name,
             "trigger": trigger,
+            "element_selector": element_selector,
+            "condition_source": condition_source,
             "data_element_refs": list(data_element_refs or []),
             "mock": True,
         }
 
-    async def build_and_publish(self, property_id: str, environment: str = "staging") -> Dict[str, Any]:
+    async def build_and_publish(
+        self,
+        property_id: str,
+        environment: str = "staging",
+        *,
+        environment_id: str = "",
+        resource_ids: Optional[Dict[str, List[str]]] = None,
+        library_id: str = "",
+        remove_resource_ids: Optional[Dict[str, List[str]]] = None,
+        remove_revision_rows: Optional[Dict[str, List[str]]] = None,
+        remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
+        library_name: str = "",
+    ) -> Dict[str, Any]:
+        # Deterministic fake revision rows per attached resource — lets the manifest /
+        # surgical-rollback pipeline (Phase 2) run end-to-end in mock mode.
+        attached_revision_rows = {
+            rtype: [f"RV{_stable_hex(f'rev:{rtype}:{rid}')}" for rid in ids]
+            for rtype, ids in (resource_ids or {}).items()
+            if ids
+        }
         return {
-            "library_id": f"LB{_stable_hex(f'lib:{property_id}')}",
+            "library_id": library_id or f"LB{_stable_hex(f'lib:{property_id}')}",
             "build_id": f"BLD{_stable_hex(f'build:{property_id}:{environment}', 20)}",
             "status": "succeeded",
             "environment": environment,
+            "environment_id": environment_id,
+            "resource_ids": {k: list(v) for k, v in (resource_ids or {}).items()},
+            "removed_resource_ids": {k: list(v) for k, v in (remove_resource_ids or {}).items()},
+            "removed_revision_rows": {k: list(v) for k, v in (remove_revision_rows or {}).items()},
+            "removed_rows_by_origin": {k: list(v) for k, v in (remove_rows_by_origin or {}).items()},
+            "attached_extension_ids": list((resource_ids or {}).get("extensions") or []),
+            "attached_revision_rows": attached_revision_rows,
+            "library_ownership": "existing" if library_id else "created",
             "mock": True,
         }
 
@@ -215,22 +290,46 @@ class RealTagsClient(TagsClient):
         self, property_id: str, name: str, xdm_path: str, event_type: str = "",
         correlation_id: str = "", tenant: str = "",
         web_interaction_type: str = "", web_interaction_name: str = "",
+        schema_id: str = "", schema_version: str = "1.0", sandbox_name: str = "",
     ) -> Dict[str, Any]:
         return await self._service.create_xdm_data_element(
             self._token, self._credentials, property_id, self._extension_id, name, xdm_path,
             event_type, correlation_id, tenant, web_interaction_type, web_interaction_name,
+            schema_id=schema_id, schema_version=schema_version, sandbox_name=sandbox_name,
         )
 
     async def create_websdk_rule(
-        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None, trigger: str = "click"
+        self, property_id: str, name: str, data_element_refs: Optional[List[str]] = None,
+        trigger: str = "click", element_selector: str = "", condition_source: str = "",
     ) -> Dict[str, Any]:
         return await self._service.create_websdk_rule(
-            self._token, self._credentials, property_id, self._extension_id, name, data_element_refs, trigger
+            self._token, self._credentials, property_id, self._extension_id, name, data_element_refs, trigger,
+            element_selector=element_selector,
+            condition_source=condition_source,
         )
 
-    async def build_and_publish(self, property_id: str, environment: str = "staging") -> Dict[str, Any]:
+    async def build_and_publish(
+        self,
+        property_id: str,
+        environment: str = "staging",
+        *,
+        environment_id: str = "",
+        resource_ids: Optional[Dict[str, List[str]]] = None,
+        library_id: str = "",
+        remove_resource_ids: Optional[Dict[str, List[str]]] = None,
+        remove_revision_rows: Optional[Dict[str, List[str]]] = None,
+        remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
+        library_name: str = "",
+    ) -> Dict[str, Any]:
         return await self._service.build_and_publish_websdk(
-            self._token, self._credentials, property_id, environment
+            self._token, self._credentials, property_id, environment,
+            library_name=library_name or None,
+            environment_id=environment_id,
+            resource_ids=resource_ids,
+            library_id=library_id,
+            remove_resource_ids=remove_resource_ids,
+            remove_revision_rows=remove_revision_rows,
+            remove_rows_by_origin=remove_rows_by_origin,
         )
 
     async def delete_resources(self, property_id: str, resource_ids: Dict[str, List[str]]) -> Dict[str, Any]:

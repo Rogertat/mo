@@ -65,7 +65,9 @@ def test_build_plan_empty_context():
         ("aep_commerce_events_classified", "commerce.productViews", "pageload"),
         ("aep_form_field_error_tracking", "web.webinteraction.formError", "change"),
         ("aep_form_load_tracking", "web.webinteraction.formView", "formview"),
-        ("aep_form_abandon_tracking", "web.webinteraction.formAbandon", "blur"),
+        # Item 6 (2026-07-05): abandon upgraded from the blur/click approximation to a
+        # custom-code EVENT with started/submitted tracking (fires only on real abandons).
+        ("aep_form_abandon_tracking", "web.webinteraction.formAbandon", "formabandon"),
     ],
 )
 def test_tier1_recipe_shapes(scenario, event_type, trigger):

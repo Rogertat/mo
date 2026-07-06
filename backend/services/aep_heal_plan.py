@@ -63,10 +63,10 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "event_type": "web.webinteraction.formStart",
         "web_interaction_type": "other",
         "web_interaction_name": "Form start",
-        # Core has no native "focus" event. We approximate form-start with a Core click on a form
-        # field (input/textarea/select) — see websdk_rules.event_delegate_for_trigger /
-        # default_event_settings("focus"). This is a real native rule (Adobe's own form-start is
-        # only a data-layer placeholder), but the field selector is best-effort until live-validated.
+        # Uses the REAL Core focus event (core::events::focus — live-verified 2026-07-05; the
+        # earlier "Core has no focus event" belief was wrong), scoped to form fields. See
+        # websdk_rules.event_delegate_for_trigger / default_event_settings("focus"). Caveat:
+        # fires per field focus (no once-per-form frequency on Core focus) — documented.
         "trigger": "focus",
         "data_element_name": "AEP Heal - Form Start XDM",
         "rule_name": "AEP Heal - Form Start sendEvent",
@@ -85,6 +85,14 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "web_interaction_type": "other",
         "web_interaction_name": "Form field error",
         "trigger": "change",
+        # The doorman (item 4, 2026-07-05): without it the change trigger fires on EVERY
+        # field edit and every normal visitor counts as an "error" — mistracked data by
+        # design. The custom-code condition (core::conditions::custom-code, live-verified)
+        # lets the event through ONLY when the changed field is actually invalid.
+        "condition_source": (
+            "return !!(event && event.element && event.element.willValidate && "
+            "!event.element.checkValidity());"
+        ),
         "data_element_name": "AEP Heal - Form Field Error XDM",
         "rule_name": "AEP Heal - Form Field Error sendEvent",
     },
@@ -104,10 +112,12 @@ AEP_HEAL_RECIPES: Dict[str, Dict[str, Any]] = {
         "event_type": "web.webinteraction.formAbandon",
         "web_interaction_type": "other",
         "web_interaction_name": "Form abandon",
-        # Best-effort: Core has no blur/beforeunload event, so this maps to a scoped form-field click
-        # (see default_event_settings("blur")) and overlaps form-start. True abandon (interacted but
-        # never submitted) needs the site's data layer / custom code — placeholder, live-validate.
-        "trigger": "blur",
+        # Item 6 (2026-07-05): HONEST abandon via a custom-code EVENT (live-verified delegate)
+        # whose source tracks started(input)/submitted(submit) per form and fires trigger()
+        # on pagehide/beforeunload only when started && !submitted. Replaces the old
+        # blur/click approximation that over-fired on every field exit. Delivery-at-unload
+        # is the documented risk — validated live.
+        "trigger": "formabandon",
         "data_element_name": "AEP Heal - Form Abandon XDM",
         "rule_name": "AEP Heal - Form Abandon sendEvent",
     },
@@ -229,10 +239,13 @@ _AEP_KEYWORD_RECIPE = (
     (("search",), "aep_internal_search_classified"),
     (("scroll",), "aep_scroll_depth"),
     (("hover",), "aep_hover_tracking"),
-    # Specific form PHASES before the generic ("form",) fallback, so phase variant labels route right.
+    # Specific form PHASES before the generic ("form",) fallback, so phase variant labels route right
+    # (incl. per-form rows like aep_form_start_2 — without the form_start entry they would fall
+    # through to the submit recipe).
     (("form_field_error", "field_error", "fielderror", "validation_error"), "aep_form_field_error_tracking"),
     (("form_load", "formload", "form_view", "formview", "form_impression"), "aep_form_load_tracking"),
     (("form_abandon", "formabandon"), "aep_form_abandon_tracking"),
+    (("form_start", "formstart"), "aep_form_start_tracking"),
     (("form",), "aep_form_submit_classified"),
     (("page_view", "pageview", "page_views"), "aep_page_view"),
     (("button", "cta", "click", "link"), "aep_button_click_tracking"),
@@ -351,6 +364,62 @@ def aep_fix_action_payload(
     }
 
 
+def _clean_rule_label(raw: Any) -> str:
+    """Printable, compact label for a scoped rule name (audit labels can carry arrows etc.)."""
+    text = " ".join(str(raw or "").split())
+    text = "".join(ch for ch in text if ch.isascii() and ch.isprintable())
+    text = " ".join(text.split()).strip(" -–—>")
+    return text[:40].strip() or "element"
+
+
+def _selector_hash(selector: str) -> str:
+    import hashlib
+
+    return hashlib.sha1(selector.encode("utf-8", "replace")).hexdigest()[:6]
+
+
+# Triggers whose recipes support per-element fan-out (one scoped rule per audited element),
+# with the human-readable kind used in the rule name. All these Core event delegates accept an
+# elementSelector override (submit + focus + change live-verified 2026-07-05 against the
+# demo-org Core package: settings schema allows elementSelector).
+_SCOPED_TRIGGER_KIND = {
+    "click": "Click",
+    "submit": "Form Submit",
+    "focus": "Form Start",
+    "change": "Form Field Error",
+    # enters-viewport watches the form ELEMENT itself (selector unchanged); the settings
+    # helper (websdk_rules.event_settings_for) preserves frequency=firstEntry on override.
+    "formview": "Form View",
+    # custom-code event: the form selector is embedded INSIDE the event source by
+    # event_settings_for — element_selector still carries the form's identity for naming.
+    "formabandon": "Form Abandon",
+}
+
+
+def _scoped_event_selector(trigger: str, selector: str) -> str:
+    """The selector the deployed rule actually fires on, given the ROW's element selector.
+
+    Click/submit rules fire on the element itself. Form-start (focus) and field-error
+    (change) rows carry the FORM's selector, but those events happen on the fields INSIDE
+    it — scope to those.
+    """
+    if str(trigger or "") in ("focus", "change"):
+        return f"{selector} input, {selector} textarea, {selector} select"
+    return selector
+
+
+def build_scoped_rule_name(label: str, selector: str, kind: str = "Click") -> str:
+    """Unique per-element rule name — the bulb's own switch (Phase 3, 2026-07-05).
+
+    The hash comes from the element's SELECTOR (its identity), so the same element always
+    maps to the same rule name: a re-heal of an already-healed element collides on the name
+    and is skipped as already-healed instead of deploying a duplicate double-firing rule.
+    ``kind`` names the interaction in the rule ("Click" / "Form Submit"), keyed off the
+    recipe trigger via _SCOPED_TRIGGER_KIND.
+    """
+    return f"AEP Heal - {kind}: {_clean_rule_label(label)} [{_selector_hash(selector)}]"
+
+
 def build_aep_heal_plan(
     config_data: Optional[Dict[str, Any]],
     heal_context: Optional[Dict[str, Any]],
@@ -359,14 +428,27 @@ def build_aep_heal_plan(
 
     ``heal_context["scenario_ids"]`` is the list of detected scenarios the user chose to heal.
     Scenarios without a recipe are reported in ``skipped_scenarios`` (not silently dropped).
+
+    Phase 3 (2026-07-05) — per-element fan-out: a scenario on a scoped-capable recipe
+    (click or form submit, see _SCOPED_TRIGGER_KIND) whose heal row carries a captured
+    ``element_metadata.selector`` gets its OWN rule scoped to exactly that element
+    (unique name, shared XDM data element per recipe). Rows without a selector — and
+    recipes on other triggers — keep the grouped one-rule-per-recipe behavior and are
+    reported in ``grouped_scenarios`` so the UI can say those bulbs share a switch.
     """
     heal_context = heal_context or {}
     scenario_ids = [str(s).strip() for s in (heal_context.get("scenario_ids") or []) if str(s).strip()]
+    rows_by_scenario: Dict[str, Dict[str, Any]] = {}
+    for row in heal_context.get("heal_rows") or []:
+        if isinstance(row, dict) and str(row.get("scenario_id") or "").strip():
+            rows_by_scenario.setdefault(str(row["scenario_id"]).strip(), row)
 
     fixes: List[Dict[str, Any]] = []
     skipped: List[str] = []
+    grouped: List[str] = []
     seen = set()
     seen_recipes = set()
+    seen_selectors = set()
     for sid in scenario_ids:
         if sid in seen:
             continue
@@ -375,8 +457,41 @@ def build_aep_heal_plan(
         if recipe_id is None:
             skipped.append(sid)
             continue
+        recipe = AEP_HEAL_RECIPES[recipe_id]
+
+        row = rows_by_scenario.get(sid) or {}
+        meta = row.get("element_metadata") if isinstance(row.get("element_metadata"), dict) else {}
+        selector = str((meta or {}).get("selector") or "").strip()
+        trigger = str(recipe.get("trigger") or "")
+        scoped_kind = _SCOPED_TRIGGER_KIND.get(trigger)
+        if (
+            selector
+            and scoped_kind
+            and recipe.get("fix_type") != "correct_firing"
+        ):
+            # Dedup per (recipe, element): two rows pointing the SAME recipe at the SAME
+            # physical element share one switch. The recipe is part of the key — healing
+            # submit AND form-start for the same form is two different switches.
+            dedup_key = (recipe_id, selector)
+            if dedup_key in seen_selectors:
+                continue
+            seen_selectors.add(dedup_key)
+            label = (meta or {}).get("control_label") or row.get("scenario_title") or ""
+            fixes.append({
+                "scenario_id": sid,
+                "recipe_id": recipe_id,
+                **recipe,
+                # Name hashes the ROW's selector (the element's identity); the deployed
+                # trigger may fire on a derived selector (focus -> fields inside the form).
+                "rule_name": build_scoped_rule_name(str(label), selector, scoped_kind),
+                "element_selector": _scoped_event_selector(trigger, selector),
+                "control_label": _clean_rule_label(label),
+            })
+            continue
+
+        # Grouped fallback: one rule per recipe (pre-Phase-3 behavior).
         if recipe_id in seen_recipes:
-            # A different label for the same interaction is already covered in this plan.
+            grouped.append(sid)
             continue
         seen_recipes.add(recipe_id)
         # Keep the DETECTED scenario_id (for manifest/rollback) + the canonical recipe_id used.
@@ -386,5 +501,6 @@ def build_aep_heal_plan(
         "flow": "aep_websdk_heal",
         "fixes": fixes,
         "skipped_scenarios": skipped,
+        "grouped_scenarios": grouped,
         "scenario_ids": scenario_ids,
     }

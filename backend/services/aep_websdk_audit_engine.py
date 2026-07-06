@@ -224,6 +224,18 @@ def _classify_ee_event(
         return "internal_search"
 
     if "form" in et_low:
+        # Split by form PHASE (2026-07-05). Everything form-ish used to classify as
+        # form_submit, so a site tracking only form STARTS wrongly PASSed the submit rows —
+        # including our own healed form-start rules on re-audit. Order matters: phase words
+        # first, generic form events keep the historical submit bucket.
+        if "start" in et_low:
+            return "form_start"
+        if "error" in et_low or "invalid" in et_low:
+            return "form_error"
+        if "view" in et_low or "load" in et_low or "impression" in et_low:
+            return "form_view"
+        if "abandon" in et_low:
+            return "form_abandon"
         return "form_submit"
 
     if _looks_like_scroll_event(et_norm, web_interaction):
@@ -1829,16 +1841,65 @@ class AepWebSdkAuditEngine:
                 getattr(self, "discovery_mode", "off") or "off",
                 "aep_websdk",
             )
-            return await run_form_tracking_analysis(
+            results = await run_form_tracking_analysis(
                 url,
                 self.page,
                 self.audit_logger,
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,
             )
+            # Per-bulb addresses for forms (2026-07-05): capture each visible form's durable
+            # selector while the page is still live, so _generate_aep_scenario_results can emit
+            # one healable submit row per SPECIFIC form (same Phase-1 ladder the CTA rows use).
+            if isinstance(results, dict) and int(results.get("forms_found", 0) or 0) > 0:
+                try:
+                    results["form_addresses"] = await self._capture_form_addresses()
+                except Exception as exc:
+                    self.audit_logger.warning(
+                        f"Form selector capture failed (form rows will heal grouped): {exc}"
+                    )
+            return results
         except Exception as e:
             self.audit_logger.error(f"Form tracking analysis failed: {e}")
             return None
+
+    async def _capture_form_addresses(self) -> List[Dict]:
+        """Durable selector + label for each visible form — the per-bulb address for form rows.
+
+        Mirrors form_tracking_engine's form enumeration (document order, offsetWidth/offsetHeight
+        visibility, 1-based index) so ``form_index`` lines up with its ``scenario_results`` rows.
+        Selector comes from the services.element_selector ladder (uniqueness-verified in-page).
+        Capture must never break an audit: failures yield [] / selector-less entries, which heal
+        grouped instead of per-element.
+        """
+        from services.element_selector import build_element_selector
+
+        addresses: List[Dict] = []
+        handles = await self.page.query_selector_all("form")
+        index = 0
+        for handle in handles:
+            try:
+                visible = await handle.evaluate("el => !!(el.offsetWidth || el.offsetHeight)")
+            except Exception:
+                visible = False
+            if not visible:
+                continue
+            index += 1
+            info = await build_element_selector(handle)
+            try:
+                label = await handle.evaluate(
+                    "el => el.getAttribute('aria-label') || el.id || el.getAttribute('name') || ''"
+                )
+            except Exception:
+                label = ""
+            addresses.append({
+                "form_index": index,
+                "selector": str(info.get("selector") or ""),
+                "selector_source": str(info.get("source") or ""),
+                "selector_unique": bool(info.get("unique")),
+                "label": str(label or "").strip() or f"Form {index}",
+            })
+        return addresses
 
     async def _run_scroll_depth_analysis(self, url: str) -> Optional[Dict]:
         """Run scroll depth analysis (reuses existing engine with Web SDK support)."""
@@ -2414,6 +2475,10 @@ class AepWebSdkAuditEngine:
             })
 
             # Form submit: INFO if absent (site might not submit during audit)
+            # interaction_filter_key "form" (2026-07-05): no AEP form row had a mapping to the
+            # 'form' scope key, so form-scoped audits dropped them ALL and saved only the
+            # "no matching control found" fallback (audit 119). Stamped here; the taxonomy
+            # merge preserves pre-set keys when the DB resolver has no mapping.
             scenarios.append({
                 "scenario_id": "aep_form_submit_classified",
                 "scenario_title": "AEP Form Submit Tracking",
@@ -2421,6 +2486,7 @@ class AepWebSdkAuditEngine:
                 "evidence": [f"Form submit events: {int(ee_counts.get('form_submit', 0) or 0)}"],
                 "details": "Form submit events detected" if int(ee_counts.get("form_submit", 0) or 0) > 0 else "No form submit events detected in /ee payloads",
                 "recommendation": "Form submit tracking detected" if int(ee_counts.get("form_submit", 0) or 0) > 0 else "Ensure form submissions trigger sendEvent with a form-related eventType and relevant XDM context",
+                "interaction_filter_key": "form",
             })
 
             # Commerce: INFO if absent (not every site is e-commerce)
@@ -2626,6 +2692,15 @@ class AepWebSdkAuditEngine:
                         )
                         form_reco = "Form start tracking via AEP Web SDK is implemented correctly."
 
+            form_addresses = form_results.get("form_addresses") or []
+            if form_addresses:
+                # Per-form rows (emitted below) carry the healable verdicts; the aggregate
+                # becomes a neutral summary. Otherwise the UI would offer BOTH the grouped
+                # aggregate heal AND the per-form scoped heals for the same forms — deploying
+                # both would double-fire (the grouped rule's field selector covers every form).
+                form_status = "INFO"
+                form_details += " Per-form rows below carry the verdicts."
+
             scenarios.append({
                 "scenario_id": "aep_form_start_tracking",
                 "scenario_title": "AEP Form Start Tracking",
@@ -2637,7 +2712,241 @@ class AepWebSdkAuditEngine:
                 ],
                 "details": form_details,
                 "recommendation": form_reco,
+                "interaction_filter_key": "form",
             })
+
+            # Per-form START + SUBMIT rows (2026-07-05) — one healable row per visible form
+            # per phase, each carrying the form's durable selector (captured in
+            # _run_form_tracking_analysis), so the heal deploys one scoped Core rule per
+            # SPECIFIC form and rollback flips one form's switch without darkening the others.
+            # Deliberately NOT gated on websdk_ee: forms exist (and are untracked) whether or
+            # not the SDK fired anything. START evidence is genuinely per-form (the form engine
+            # simulates formStart on each form). SUBMIT evidence is page-level (the classifier
+            # cannot attribute an /ee event to one form), so presence of ANY form-submit event
+            # marks the page's forms PASS; absence marks each form FAIL and healable.
+            form_submit_events = int(ee_counts.get("form_submit", 0) or 0)
+            form_error_events = int(ee_counts.get("form_error", 0) or 0)
+            form_view_events = int(ee_counts.get("form_view", 0) or 0)
+            form_abandon_events = int(ee_counts.get("form_abandon", 0) or 0)
+            has_alloy = bool(detection.get("has_alloy_library"))
+            for address in form_addresses:
+                idx = int(address.get("form_index", 0) or 0)
+                form_label = str(address.get("label") or "").strip() or f"Form {idx}"
+                form_selector = str(address.get("selector") or "")
+                form_metadata = {
+                    "selector": form_selector,
+                    "selector_source": str(address.get("selector_source") or ""),
+                    "selector_unique": bool(address.get("selector_unique")),
+                    "control_label": form_label,
+                    "interaction_kind": "form",
+                }
+
+                # Per-form START row — unlike submit, the evidence here IS per-form: the form
+                # engine simulated a formStart on each form and recorded which produced AEP hits.
+                start_hits = int(forms_with_aep.get(idx, 0) or 0)
+                if not has_alloy:
+                    start_status = "FAIL"
+                    start_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so form-start interactions cannot reach AEP."
+                    )
+                    start_reco = "Implement AEP Web SDK, then add form-start tracking (sendEvent on field focus)."
+                elif start_hits == 0:
+                    start_status = "FAIL"
+                    start_details = (
+                        f'Form "{form_label}": the simulated form-start interaction produced no '
+                        "AEP Web SDK event — starting this form is not tracked."
+                    )
+                    start_reco = (
+                        "Deploy a Web SDK rule that fires sendEvent when this form's fields "
+                        "receive focus (Core focus event scoped to the form's fields)."
+                    )
+                elif start_hits > 1:
+                    start_status = "WARN"
+                    start_details = (
+                        f'Form "{form_label}" fired {start_hits} AEP events for a single '
+                        "form-start interaction (duplicate tracking)."
+                    )
+                    start_reco = "Review form-start rules to avoid multiple sendEvent calls per interaction."
+                else:
+                    start_status = "PASS"
+                    start_details = f'Form "{form_label}" tracked its form-start interaction in AEP.'
+                    start_reco = "Form-start tracking works for this form."
+                scenarios.append({
+                    "scenario_id": f"aep_form_start_{idx}",
+                    "scenario_title": f'AEP Form Start - "{form_label}"',
+                    "status": start_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"AEP formStart events during simulation: {start_hits}",
+                    ],
+                    "details": start_details,
+                    "recommendation": start_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
+                if form_submit_events > 0:
+                    row_status = "PASS"
+                    row_details = (
+                        f"Form submit events were detected on this page during the audit "
+                        f"({form_submit_events})."
+                    )
+                    row_reco = "Form submit tracking detected on this page."
+                elif not detection.get("has_alloy_library"):
+                    row_status = "FAIL"
+                    row_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so its submissions cannot reach AEP."
+                    )
+                    row_reco = "Implement AEP Web SDK, then add form submit tracking (sendEvent on submit)."
+                else:
+                    row_status = "FAIL"
+                    row_details = (
+                        f'Form "{form_label}" produced no form-submit event in /ee payloads — '
+                        "submissions of this form are not tracked in AEP."
+                    )
+                    row_reco = (
+                        "Deploy a Web SDK rule that fires sendEvent on this form's submit "
+                        "(Core submit event scoped to the form)."
+                    )
+                scenarios.append({
+                    "scenario_id": f"aep_form_submit_{idx}",
+                    "scenario_title": f'AEP Form Submit - "{form_label}"',
+                    "status": row_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"Form submit events on page: {form_submit_events}",
+                    ],
+                    "details": row_details,
+                    "recommendation": row_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
+
+                # Per-form FIELD-ERROR row (item 4). Page-level evidence like submit: the
+                # classifier's form_error bucket (formError/invalid eventTypes) — the audit
+                # does not deliberately trigger validation errors, so absence means
+                # "no error tracking observed", the honest healable claim.
+                if form_error_events > 0:
+                    err_status = "PASS"
+                    err_details = (
+                        f"Form field-error events were detected on this page during the audit "
+                        f"({form_error_events})."
+                    )
+                    err_reco = "Field-error tracking detected on this page."
+                elif not has_alloy:
+                    err_status = "FAIL"
+                    err_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so its field-validation errors cannot reach AEP."
+                    )
+                    err_reco = "Implement AEP Web SDK, then add field-error tracking."
+                else:
+                    err_status = "FAIL"
+                    err_details = (
+                        f'Form "{form_label}" produced no field-error event in /ee payloads — '
+                        "visitors' validation errors in this form are not tracked in AEP."
+                    )
+                    err_reco = (
+                        "Deploy a Web SDK rule on this form's fields (Core change event + an "
+                        "invalid-field condition) so only REAL validation errors are sent."
+                    )
+                scenarios.append({
+                    "scenario_id": f"aep_form_field_error_{idx}",
+                    "scenario_title": f'AEP Form Field Error - "{form_label}"',
+                    "status": err_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"Form field-error events on page: {form_error_events}",
+                    ],
+                    "details": err_details,
+                    "recommendation": err_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
+
+                # Per-form VIEW row (item 5). Page-level evidence (form_view bucket):
+                # formView events fire when a form scrolls into sight — knowing which forms
+                # get SEEN vs which get USED is the funnel's first step.
+                if form_view_events > 0:
+                    view_status = "PASS"
+                    view_details = (
+                        f"Form-view events were detected on this page during the audit "
+                        f"({form_view_events})."
+                    )
+                    view_reco = "Form-view tracking detected on this page."
+                elif not has_alloy:
+                    view_status = "FAIL"
+                    view_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so form-view impressions cannot reach AEP."
+                    )
+                    view_reco = "Implement AEP Web SDK, then add form-view tracking."
+                else:
+                    view_status = "FAIL"
+                    view_details = (
+                        f'Form "{form_label}" produced no form-view event in /ee payloads — '
+                        "AEP never learns this form was even seen."
+                    )
+                    view_reco = (
+                        "Deploy a Web SDK rule that fires sendEvent once when this form "
+                        "enters the viewport (enters-viewport event, firstEntry)."
+                    )
+                scenarios.append({
+                    "scenario_id": f"aep_form_view_{idx}",
+                    "scenario_title": f'AEP Form View - "{form_label}"',
+                    "status": view_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"Form-view events on page: {form_view_events}",
+                    ],
+                    "details": view_details,
+                    "recommendation": view_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
+
+                # Per-form ABANDON row (item 6). Page-level evidence (form_abandon bucket).
+                # The audit never abandons a form itself, so absence = "no abandon tracking
+                # observed" — the honest healable claim.
+                if form_abandon_events > 0:
+                    ab_status = "PASS"
+                    ab_details = (
+                        f"Form-abandon events were detected on this page during the audit "
+                        f"({form_abandon_events})."
+                    )
+                    ab_reco = "Form-abandon tracking detected on this page."
+                elif not has_alloy:
+                    ab_status = "FAIL"
+                    ab_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so abandoned attempts cannot reach AEP."
+                    )
+                    ab_reco = "Implement AEP Web SDK, then add form-abandon tracking."
+                else:
+                    ab_status = "FAIL"
+                    ab_details = (
+                        f'Form "{form_label}" produced no form-abandon event — visitors who '
+                        "start this form and leave are invisible to AEP."
+                    )
+                    ab_reco = (
+                        "Deploy a Web SDK rule that fires when a visitor typed in this form, "
+                        "never submitted it, and left the page (custom event with "
+                        "started/submitted tracking)."
+                    )
+                scenarios.append({
+                    "scenario_id": f"aep_form_abandon_{idx}",
+                    "scenario_title": f'AEP Form Abandon - "{form_label}"',
+                    "status": ab_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"Form-abandon events on page: {form_abandon_events}",
+                    ],
+                    "details": ab_details,
+                    "recommendation": ab_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
 
         return scenarios
 

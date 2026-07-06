@@ -505,11 +505,14 @@ def enrich_aep_cta_scenario_prescriptive(
         prescriptive_mode=True,
     )
     scenario["interaction_filter_key"] = filter_key
-    scenario["element_metadata"] = {
-        "control_label": label,
-        "section_heading": section,
-        "href": href,
-    }
+    # MERGE — never replace: the row already carries the live-captured per-element
+    # selector (Phase 1, services/element_selector.py); a wholesale rewrite here
+    # silently destroyed it (found on audit 116, 2026-07-05).
+    merged_meta = dict(scenario.get("element_metadata") or {})
+    merged_meta["control_label"] = label
+    merged_meta["section_heading"] = section
+    merged_meta["href"] = href
+    scenario["element_metadata"] = merged_meta
     return scenario
 
 

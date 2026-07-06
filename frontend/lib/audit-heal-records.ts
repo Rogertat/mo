@@ -82,6 +82,19 @@ export type AuditHealRecord = {
   history?: HealStatusEvent[]
 }
 
+/** The row's OWN scenario id (Phase 4 per-row rollback): from its healed history event,
+ * else parsed from the rowKey (`category::scenario::index`). */
+export function getRecordScenarioId(record: AuditHealRecord | undefined): string | undefined {
+  if (!record) return undefined
+  const healedEvent = [...(record.history || [])]
+    .reverse()
+    .find((event) => event.action === "healed" && event.scenarioId)
+  if (healedEvent?.scenarioId) return healedEvent.scenarioId
+  const parts = String(record.rowKey || "").split("::")
+  const fromKey = parts.length >= 3 ? String(parts[1] || "").trim() : ""
+  return fromKey || undefined
+}
+
 const storageKey = (projectId: number) => `audit_heal_records_${projectId}`
 
 export function getStoredActor(): { email?: string; name?: string; role?: string } {

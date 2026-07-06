@@ -31,7 +31,9 @@ def test_xdm_data_element_payload():
     data = payload["data"]
     assert data["type"] == "data_elements"
     assert data["attributes"]["delegate_descriptor_id"] == XDM_DATA_ELEMENT_DELEGATE
-    assert "xdm.form" in data["attributes"]["settings"]
+    # NESTED data map (live-sample shape) — a dotted flat key would be sent as a literal field.
+    data_map = json.loads(data["attributes"]["settings"])["data"]
+    assert data_map == {"xdm": {"form": "%event%"}}
     assert data["relationships"]["extension"]["data"]["id"] == "EXalloy"
 
 
@@ -43,7 +45,7 @@ def test_xdm_data_element_payload_stamps_event_type():
     )
     data_map = json.loads(payload["data"]["attributes"]["settings"])["data"]
     assert data_map["eventType"] == "web.webinteraction.linkClicks"
-    assert data_map["web.webInteraction.linkClicks"] == "%event%"
+    assert data_map["web"]["webInteraction"]["linkClicks"] == "%event%"
 
 
 def test_xdm_data_element_payload_omits_empty_event_type():
@@ -56,14 +58,17 @@ def test_xdm_data_element_payload_omits_empty_event_type():
 def test_xdm_data_element_payload_stamps_web_interaction_type_and_name():
     # Non-click interactions (e.g. hover) carry web.webInteraction.type="other" + a descriptive
     # name so they stay DISTINCT from real clicks in reporting -- the XDM analog of Adobe's pe=o.
+    # type/name MERGE into the same nested web.webInteraction object as the xdm_path value.
     payload = build_xdm_data_element_payload(
         "Hover XDM", "EXalloy", "web.webInteraction.linkClicks", "web.webinteraction.hover",
         web_interaction_type="other", web_interaction_name="Hover interaction",
     )
     data_map = json.loads(payload["data"]["attributes"]["settings"])["data"]
     assert data_map["eventType"] == "web.webinteraction.hover"
-    assert data_map["web.webInteraction.type"] == "other"
-    assert data_map["web.webInteraction.name"] == "Hover interaction"
+    wi = data_map["web"]["webInteraction"]
+    assert wi["type"] == "other"
+    assert wi["name"] == "Hover interaction"
+    assert wi["linkClicks"] == "%event%"  # nested merge did not clobber the xdm_path value
 
 
 def test_xdm_data_element_payload_omits_empty_web_interaction_fields():
@@ -72,8 +77,28 @@ def test_xdm_data_element_payload_omits_empty_web_interaction_fields():
         "Click XDM", "EXalloy", "web.webInteraction.linkClicks", "web.webinteraction.linkClicks"
     )
     data_map = json.loads(payload["data"]["attributes"]["settings"])["data"]
-    assert "web.webInteraction.type" not in data_map
-    assert "web.webInteraction.name" not in data_map
+    wi = data_map["web"]["webInteraction"]
+    assert "type" not in wi
+    assert "name" not in wi
+
+
+def test_xdm_data_element_payload_schema_and_sandbox_optional():
+    # Default: empty schema, no sandbox block (pre-live behaviour). With schema_id/sandbox_name:
+    # the live-sample schema reference shape {"id": ..., "version": "1.0"} + sandbox block.
+    plain = json.loads(
+        build_xdm_data_element_payload("DE", "EX", "x")["data"]["attributes"]["settings"]
+    )
+    assert plain["schema"] == {}
+    assert "sandbox" not in plain
+
+    bound = json.loads(
+        build_xdm_data_element_payload(
+            "DE", "EX", "x",
+            schema_id="https://ns.adobe.com/aeppsemea/schemas/d1ecd7a9", sandbox_name="prod",
+        )["data"]["attributes"]["settings"]
+    )
+    assert bound["schema"] == {"id": "https://ns.adobe.com/aeppsemea/schemas/d1ecd7a9", "version": "1.0"}
+    assert bound["sandbox"] == {"name": "prod"}
 
 
 def test_websdk_rule_payload():
@@ -83,13 +108,28 @@ def test_websdk_rule_payload():
 
 
 def test_send_event_component_payload_binds_rule_extension_and_xdm():
-    payload = build_send_event_component_payload("RL1", "EXalloy", "Send Event", "DE1")
+    # Live-sample settings shape: {"xdm":"%<data element NAME>%","instanceName":"alloy"}.
+    payload = build_send_event_component_payload("RL1", "EXalloy", "Send Event", "Click XDM")
     data = payload["data"]
     assert data["type"] == "rule_components"
     assert data["attributes"]["delegate_descriptor_id"] == SEND_EVENT_DELEGATE
-    assert json.loads(data["attributes"]["settings"])["xdm"] == "%DE1%"
+    settings = json.loads(data["attributes"]["settings"])
+    assert settings["xdm"] == "%Click XDM%"
+    assert settings["instanceName"] == "alloy"
     assert data["relationships"]["extension"]["data"]["id"] == "EXalloy"
     assert data["relationships"]["rules"]["data"][0]["id"] == "RL1"
+
+
+def test_send_event_component_payload_instance_name_override_and_no_ref():
+    # instanceName follows the property's alloy extension settings; always present, even when
+    # no data element ref was resolved (the action still needs an SDK instance to run on).
+    custom = build_send_event_component_payload("RL1", "EX", "SE", "DE Name", instance_name="alloy2")
+    assert json.loads(custom["data"]["attributes"]["settings"])["instanceName"] == "alloy2"
+
+    bare = json.loads(
+        build_send_event_component_payload("RL1", "EX", "SE")["data"]["attributes"]["settings"]
+    )
+    assert bare == {"instanceName": "alloy"}
 
 
 @pytest.mark.parametrize("extractor", [extract_data_element_id, extract_rule_id, extract_rule_component_id])

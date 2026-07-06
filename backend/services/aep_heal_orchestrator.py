@@ -58,7 +58,19 @@ _VALID_GAP_CODES = {g.value for g in GapCode}
 
 # Default XDM tenant namespace for the heal correlation field when none is resolved (mock/dev).
 # Matches the namespace the runtime-proof tests use; a live run resolves the real tenant.
-DEFAULT_AEP_TENANT = "_xerago"
+def _default_aep_tenant() -> str:
+    """Env-driven tenant namespace (AEP_TENANT, default the demo org's ``_aeppsemea``)."""
+    from env_defaults import env_aep_tenant
+
+    return env_aep_tenant()
+
+
+def _manifest_has_created(manifest: Optional[Dict[str, Any]]) -> bool:
+    """True when the deploy manifest recorded any created rule / data element to clean up."""
+    created = (manifest or {}).get("created") if isinstance(manifest, dict) else None
+    if not isinstance(created, dict):
+        return False
+    return any(created.get(kind) for kind in ("rules", "data_elements"))
 
 
 def _gap_code_for_fix(fix: Dict[str, Any]) -> str:
@@ -153,7 +165,11 @@ class AepHealOrchestrator:
         property_id: str,
         datastream_id: str = "",
         environment: str = "staging",
+        environment_id: str = "",
         tenant: str = "",
+        schema_id: str = "",
+        schema_version: str = "1.0",
+        sandbox_name: str = "",
         proof_driver: Any,
         correlation_id: Optional[str] = None,
         rollback_on_fail: bool = True,
@@ -192,13 +208,34 @@ class AepHealOrchestrator:
                 property_id=property_id,
                 datastream_id=datastream_id,
                 environment=environment,
+                environment_id=environment_id,
                 correlation_id=correlation_id,
-                tenant=tenant or DEFAULT_AEP_TENANT,
+                tenant=tenant or _default_aep_tenant(),
+                schema_id=schema_id,
+                schema_version=schema_version,
+                sandbox_name=sandbox_name,
             )
-        except Exception as exc:  # deploy error -> nothing applied, nothing to roll back
+        except Exception as exc:
+            # A mid-deploy failure (e.g. the rule was created but publish 4xx'd) leaves the
+            # manifest carrying already-created resources — run_aep_heal_fix mutates it in place.
+            # Clean those up so a failed attempt never leaves orphans on the property (this bit
+            # the live campaign: runs where create succeeded but publish failed needed manual
+            # cleanup by name). Rollback is best-effort and never masks the original error.
             result.status = "DEPLOY_FAILED"
             result.note = f"AEP heal deploy failed: {exc}"
             logger.warning("AEP heal deploy failed: %s", exc)
+            if _manifest_has_created(manifest):
+                logger.warning(
+                    "AEP heal deploy failed after creating resources; cleaning up partial deploy."
+                )
+                await self._rollback(
+                    manifest,
+                    property_id=property_id,
+                    environment=environment,
+                    environment_id=environment_id,
+                )
+                result.rolled_back = True
+                result.note += " (partial deploy cleaned up)"
             self._log(result)
             return result
 
@@ -248,6 +285,7 @@ class AepHealOrchestrator:
                 deploy_result.get("manifest", manifest),
                 property_id=property_id,
                 environment=environment,
+                environment_id=environment_id,
             )
             result.rolled_back = True
             result.status = "PROOF_FAILED_ROLLED_BACK"
@@ -277,13 +315,17 @@ class AepHealOrchestrator:
                 regressed_rows.append(score_row)
         return compute_score_delta(healed_rows=healed_rows, regressed_rows=regressed_rows)
 
-    async def _rollback(self, manifest: Dict[str, Any], *, property_id: str, environment: str) -> None:
+    async def _rollback(
+        self, manifest: Dict[str, Any], *, property_id: str, environment: str,
+        environment_id: str = "",
+    ) -> None:
         try:
             await run_aep_heal_rollback(
                 self.tags_client,
                 manifest=manifest,
                 property_id=property_id,
                 environment=environment,
+                environment_id=environment_id,
             )
         except Exception as exc:  # rollback is best-effort; never mask the original failure
             logger.warning("AEP heal rollback failed: %s", exc)

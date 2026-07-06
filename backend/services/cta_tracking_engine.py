@@ -2470,9 +2470,12 @@ async def run_cta_tracking_analysis_with_page(
         last_failed_label = ""
         consecutive_same_label_failures = 0
 
+        from services.element_selector import build_element_selector
+
         for i, (btn, inv_item) in enumerate(button_entries):
             try:
                 t0 = time.time()
+                btn_selector_info: Dict[str, Any] = {}
                 btn_label = await _get_clean_cta_label(btn)
                 label_key = btn_label.strip().lower()
                 if _should_skip_repeat_failure(
@@ -2498,6 +2501,10 @@ async def run_cta_tracking_analysis_with_page(
                             ),
                         )
                     continue
+                # Per-bulb address (Phase 1, 2026-07-05): capture the element's durable CSS
+                # selector BEFORE the click — a navigating click can detach the handle. Rows
+                # without one heal grouped (shared rule) instead of per-element.
+                btn_selector_info = await build_element_selector(btn)
                 captured.clear()
                 await btn.scroll_into_view_if_needed()
                 await asyncio.sleep(0.3)
@@ -2645,6 +2652,13 @@ async def run_cta_tracking_analysis_with_page(
                 # resolver over the row key, so carrying placement_id/link_kind here would let it
                 # override the scoped remap above.
                 row_meta: Dict[str, Any] = {"control_label": btn_label}
+                # Live-captured selector wins (verified unique on the page at click time);
+                # the discovery inventory's snapshot is only a fallback — it was observed
+                # EMPTY on real audits (Phase 0 finding, 2026-07-05).
+                if btn_selector_info.get("selector"):
+                    row_meta["selector"] = btn_selector_info["selector"]
+                    row_meta["selector_source"] = btn_selector_info.get("source", "")
+                    row_meta["selector_unique"] = bool(btn_selector_info.get("unique"))
                 if isinstance(inv_item, dict):
                     if inv_item.get("discovery_id"):
                         row_meta["discovery_id"] = inv_item.get("discovery_id")
@@ -2652,8 +2666,9 @@ async def run_cta_tracking_analysis_with_page(
                     if inv_meta.get("section_heading"):
                         row_meta["section_heading"] = inv_meta["section_heading"]
                     inv_element = inv_item.get("element") or {}
-                    if inv_element.get("selector"):
+                    if inv_element.get("selector") and not row_meta.get("selector"):
                         row_meta["selector"] = inv_element["selector"]
+                        row_meta["selector_source"] = "inventory"
                 scenario_row = {
                     "scenario_id": f"aep_cta_{i+1}",
                     "scenario_title": f"AEP Button Click - {btn_label}",

@@ -3,7 +3,12 @@ import logging
 from services.adobe_heal_validation_logging import log_heal_validation_result
 
 
-def test_log_heal_validation_result_writes_failed_checks(caplog):
+def test_log_heal_validation_result_writes_failed_checks(caplog, monkeypatch):
+    # logging_config._configure_heal_validation_logging() (run when the app is imported
+    # elsewhere in the suite) sets propagate=False on "heal.validation" when ENABLE_LOGS
+    # is off, attaching its own console handler instead. caplog captures via a root
+    # handler, so re-enable propagation for the duration of this test.
+    monkeypatch.setattr(logging.getLogger("heal.validation"), "propagate", True)
     caplog.set_level(logging.WARNING, logger="heal.validation")
 
     summary = log_heal_validation_result(

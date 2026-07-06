@@ -24,8 +24,10 @@ def _data_map(payload):
 def test_payload_without_correlation_is_unchanged():
     payload = build_xdm_data_element_payload("DE", "EX1", "web.webInteraction.linkClicks", "web.webinteraction.linkClicks")
     data = _data_map(payload)
-    assert data == {"web.webInteraction.linkClicks": "%event%", "eventType": "web.webinteraction.linkClicks"}
-    assert not any("healCorrelationId" in k for k in data)
+    # NESTED data map (2026-07-04, per the live rule samples) — the proof's tenant-namespace
+    # scan and alloy's XDM serialization both need real nesting, not dotted flat keys.
+    assert data == {"web": {"webInteraction": {"linkClicks": "%event%"}}, "eventType": "web.webinteraction.linkClicks"}
+    assert "healCorrelationId" not in json.dumps(data)
 
 
 def test_payload_stamps_correlation_under_tenant_namespace():
@@ -34,19 +36,20 @@ def test_payload_stamps_correlation_under_tenant_namespace():
         correlation_id="heal-1", tenant="xerago",
     )
     data = _data_map(payload)
-    assert data["_xerago.healCorrelationId"] == "heal-1"
+    # Nested tenant object — the exact shape aep_heal_runtime_proof scans for.
+    assert data["_xerago"]["healCorrelationId"] == "heal-1"
 
 
 def test_tenant_normalization_idempotent_leading_underscore():
     p1 = build_xdm_data_element_payload("DE", "EX", "x", correlation_id="c", tenant="xerago")
     p2 = build_xdm_data_element_payload("DE", "EX", "x", correlation_id="c", tenant="_xerago")
-    assert _data_map(p1)["_xerago.healCorrelationId"] == "c"
-    assert _data_map(p2)["_xerago.healCorrelationId"] == "c"
+    assert _data_map(p1)["_xerago"]["healCorrelationId"] == "c"
+    assert _data_map(p2)["_xerago"]["healCorrelationId"] == "c"
 
 
 def test_correlation_without_tenant_adds_nothing():
     data = _data_map(build_xdm_data_element_payload("DE", "EX", "x", correlation_id="heal-1", tenant=""))
-    assert not any("healCorrelationId" in k for k in data)
+    assert "healCorrelationId" not in json.dumps(data)
 
 
 async def test_mock_client_accepts_and_echoes_correlation():
@@ -88,8 +91,10 @@ async def test_orchestrator_threads_same_correlation_and_tenant_to_deploy(monkey
     plan = build_aep_heal_plan(None, {"scenario_ids": ["aep_button_click_tracking"]})
     res = await AepHealOrchestrator(MockTagsClient()).execute(
         heal_plan=plan, url="https://site.com", property_id="P",
+        environment_id="ENdev1",
         proof_driver=_match_driver(), correlation_id="heal-77", retry_delay_s=0,
     )
     assert captured["correlation_id"] == "heal-77"  # same id used for proof
-    assert captured["tenant"] == "_xerago"  # default tenant resolved
+    assert captured["tenant"] == "_aeppsemea"  # env default (AEP_TENANT; demo-org tenant)
+    assert captured["environment_id"] == "ENdev1"  # publish pinned to the site's env
     assert res.correlation_id == "heal-77"

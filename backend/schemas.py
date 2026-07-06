@@ -13,6 +13,17 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     password: str
 
+    @field_validator("password")
+    @classmethod
+    def _password_not_blank(cls, value: str) -> str:
+        # A blank password would otherwise reach auth.get_password_hash, which raises
+        # ValueError("Password is required") — unhandled in register_user/create_user_admin_only,
+        # surfacing as an HTTP 500. Reject it at the request boundary so callers get a clean 422.
+        # (Value is returned unchanged; passwords are not stripped/mutated.)
+        if value is None or not str(value).strip():
+            raise ValueError("Password is required")
+        return value
+
 class UserLogin(BaseModel):
     email: EmailStr
     password: str

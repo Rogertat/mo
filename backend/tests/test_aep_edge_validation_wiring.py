@@ -85,9 +85,11 @@ class FakePage:
         if self.emit_request is not None:
             for cb in list(self._req_handlers):
                 cb(self.emit_request)
+        # Response handlers are SYNCHRONOUS (2026-07-05 fix — the driver stashes the response
+        # object and reads its body after settle; real Playwright calls sync handlers this way).
         for resp in self.emit_responses:
             for cb in list(self._resp_handlers):
-                await cb(resp)
+                cb(resp)
 
     async def hover(self, *_a, **_kw):
         return None

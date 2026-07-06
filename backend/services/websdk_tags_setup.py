@@ -81,16 +81,23 @@ async def run_websdk_tags_setup(
     rule_ids: Dict[str, str] = {}
     for module in _MODULE_ORDER:
         if selected_modules.get(module):
-            refs = [data_element_ids[module]] if data_element_ids.get(module) else []
+            # Reference the data element by NAME — Launch's %…% token resolves names, not ids.
+            refs = [f"{project_title} {module} XDM"] if data_element_ids.get(module) else []
             rule = await tags_client.create_websdk_rule(
                 property_id, f"{project_title} {module} Send Event", refs
             )
             rule_ids[module] = str(rule.get("rule_id") or "")
     await report("websdk_rules", "completed", tagged({"rule_ids": rule_ids}))
 
-    # Step: build + publish
+    # Step: build + publish — attach the created resources so the build actually ships them.
     await report("library_build", "running")
-    publish = await tags_client.build_and_publish(property_id, environment)
+    publish = await tags_client.build_and_publish(
+        property_id, environment,
+        resource_ids={
+            "rules": [rid for rid in rule_ids.values() if rid],
+            "data_elements": [did for did in data_element_ids.values() if did],
+        },
+    )
     await report(
         "library_build",
         "completed",

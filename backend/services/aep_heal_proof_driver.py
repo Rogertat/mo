@@ -24,6 +24,7 @@ deploy.
 from __future__ import annotations
 
 import asyncio
+import inspect
 import logging
 from typing import Any, Awaitable, Callable, Dict, List, Optional
 from urllib.parse import urlsplit
@@ -125,9 +126,16 @@ async def _default_capture(page: Any, action: Callable[[], Awaitable[None]], *, 
     not merely that it was sent. Reading the body mirrors ``internal_search_probe`` and is fully
     defensive — a page/response that doesn't support it just yields no receipts (UNKNOWN, which
     never fails a proof). Production uses this directly (``verify_aep_heal``); the sendBeacon
-    /collect Blob bodies it can't read are fire-and-forget (no readable response anyway)."""
+    /collect Blob bodies it can't read are fire-and-forget (no readable response anyway).
+
+    IMPORTANT (2026-07-05 fix): the ``response`` handler is SYNCHRONOUS and only *stashes* the
+    response object; bodies are read AFTER settle, back in this coroutine. An earlier version
+    registered an ``async`` response handler — Playwright scheduled it as a separate task whose
+    ``await resp.body()`` round-trip often hadn't finished before capture returned, so receipts
+    were silently lost (the first live run showed ``edge_receipt_seen=false`` on matched beacons).
+    Reading here guarantees the loop is present and the reads complete before we return."""
     captured: List[Dict[str, Any]] = []
-    responses: List[Dict[str, Any]] = []
+    collected: List[Any] = []  # raw response objects, read after settle
 
     def on_request(req: Any) -> None:
         try:
@@ -139,20 +147,10 @@ async def _default_capture(page: Any, action: Callable[[], Awaitable[None]], *, 
         except Exception:
             pass  # a single bad request must never break capture
 
-    async def on_response(resp: Any) -> None:
+    def on_response(resp: Any) -> None:
         try:
-            url = getattr(resp, "url", "") or ""
-            if not is_aep_tracking_url(url):
-                return
-            status = getattr(resp, "status", None)
-            body: Any = None
-            try:
-                raw = await resp.body()
-                if raw:
-                    body = raw.decode("utf-8", errors="ignore") if isinstance(raw, (bytes, bytearray)) else raw
-            except Exception:
-                body = None  # unreadable body -> UNKNOWN downstream, never a failure
-            responses.append({"url": url, "status": status, "body": body})
+            if is_aep_tracking_url(getattr(resp, "url", "") or ""):
+                collected.append(resp)
         except Exception:
             pass  # a single bad response must never break capture
 
@@ -177,6 +175,27 @@ async def _default_capture(page: Any, action: Callable[[], Awaitable[None]], *, 
                 page.remove_listener("response", on_response)
             except Exception:
                 pass
+
+    # Read receipt bodies now (responses stay readable until the page navigates; the next
+    # attempt navigates only after this returns). ``body`` may be sync or async depending on the
+    # page impl (real Playwright: async); either way an unreadable body -> UNKNOWN, never a fail.
+    responses: List[Dict[str, Any]] = []
+    for resp in collected:
+        body: Any = None
+        try:
+            body_fn = getattr(resp, "body", None)
+            raw = body_fn() if callable(body_fn) else None
+            if inspect.isawaitable(raw):
+                raw = await raw
+            if raw:
+                body = raw.decode("utf-8", errors="ignore") if isinstance(raw, (bytes, bytearray)) else raw
+        except Exception:
+            body = None  # unreadable body -> UNKNOWN downstream, never a failure
+        responses.append({
+            "url": getattr(resp, "url", "") or "",
+            "status": getattr(resp, "status", None),
+            "body": body,
+        })
     return {"beacons": captured, "responses": responses}
 
 

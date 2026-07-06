@@ -44,8 +44,9 @@ def test_build_rule_event_component_payload_shape():
 
 
 def test_event_delegate_for_submit_and_scroll():
+    # Hyphenated ids (live-verified against the Core package 2026-07-05); camelCase 400s.
     assert event_delegate_for_trigger("submit") == "core::events::submit"
-    assert event_delegate_for_trigger("scroll") == "core::events::entersViewport"
+    assert event_delegate_for_trigger("scroll") == "core::events::enters-viewport"
 
 
 def test_submit_event_settings_target_form():
@@ -56,9 +57,10 @@ def test_event_delegate_for_mouseover_is_hover():
     assert event_delegate_for_trigger("mouseover") == "core::events::hover"
 
 
-def test_focus_trigger_maps_to_click_on_form_fields():
-    # Core has no focus event; form-start approximates via a click scoped to form fields.
-    assert event_delegate_for_trigger("focus") == "core::events::click"
+def test_focus_trigger_maps_to_real_core_focus_event():
+    # Core DOES have a native focus event (core::events::focus — live-verified 2026-07-05
+    # against the demo-org package; the old click approximation is retired).
+    assert event_delegate_for_trigger("focus") == "core::events::focus"
     settings = default_event_settings("focus")
     assert "form" in settings["elementSelector"]
     assert "input" in settings["elementSelector"]
@@ -97,7 +99,7 @@ def test_change_trigger_maps_to_core_change_on_form_fields():
 
 def test_formview_trigger_is_enters_viewport_scoped_to_form():
     # Form-load / form-view fires once when a form scrolls into view.
-    assert event_delegate_for_trigger("formview") == "core::events::entersViewport"
+    assert event_delegate_for_trigger("formview") == "core::events::enters-viewport"
     settings = default_event_settings("formview")
     assert settings["elementSelector"] == "form"
     assert settings.get("frequency") == "firstEntry"

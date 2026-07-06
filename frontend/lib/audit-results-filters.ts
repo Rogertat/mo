@@ -450,6 +450,7 @@ export type HealableIssueEntry = {
     scenario_title?: string
     details?: string
     status?: string
+    element_metadata?: Record<string, unknown>
   }
 }
 
@@ -538,6 +539,9 @@ export function collectHealableIssueEntries(
           scenario_title: row.scenario_title,
           details: row.details,
           status: row.status,
+          // Phase 3: the element's address must ride into the heal request — dropping it
+          // here silently degraded every Select-All heal to one grouped rule.
+          element_metadata: row.element_metadata ?? undefined,
         },
       })
     })

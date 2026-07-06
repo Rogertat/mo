@@ -31,10 +31,25 @@ class FakeRequest:
         self.method = method
 
 
+class FakeResponse:
+    """Fake Playwright Response with an ASYNC ``body()`` (matches the real API)."""
+
+    def __init__(self, url, status=200, body=""):
+        self.url = url
+        self.status = status
+        self._body = body
+
+    async def body(self):
+        if self._body is None:
+            raise RuntimeError("no body")  # e.g. a 204 sendBeacon reply -> UNKNOWN
+        return self._body.encode("utf-8") if isinstance(self._body, str) else self._body
+
+
 class FakePage:
     def __init__(self, url="", click_emit=None):
         self.url = url
         self._handlers = []
+        self._response_handlers = []
         self.goto_calls = []
         self.reloaded = 0
         self.click_emit = click_emit
@@ -52,10 +67,14 @@ class FakePage:
     def on(self, event, cb):
         if event == "request":
             self._handlers.append(cb)
+        elif event == "response":
+            self._response_handlers.append(cb)
 
     def remove_listener(self, event, cb):
         if cb in self._handlers:
             self._handlers.remove(cb)
+        if cb in self._response_handlers:
+            self._response_handlers.remove(cb)
 
     async def evaluate(self, *_a, **_kw):
         return None
@@ -70,6 +89,10 @@ class FakePage:
     def emit(self, req):
         for cb in list(self._handlers):
             cb(req)
+
+    def emit_response(self, resp):
+        for cb in list(self._response_handlers):
+            cb(resp)
 
 
 def _payload(**kw):
@@ -90,6 +113,41 @@ async def test_driver_captures_aep_beacon():
     out = await driver(_payload())
     assert len(out["beacons"]) == 1
     assert out["beacons"][0]["url"] == EDGE
+
+
+async def test_default_capture_reads_edge_receipt_after_settle():
+    # Regression for the 2026-07-05 fix: a SYNC response handler stashes the response and the
+    # body is read after settle — an async handler lost the receipt (edge_receipt_seen=false live).
+    from services.aep_heal_proof_driver import _default_capture
+
+    page = FakePage(url="https://site.com")
+    accepted_body = json.dumps({"handle": [{"type": "identity:result"}]})
+
+    async def action():
+        page.emit(FakeRequest(EDGE, _edge_post(correlation="heal-1")))
+        page.emit_response(FakeResponse(EDGE, status=200, body=accepted_body))
+        page.emit_response(FakeResponse("https://google.com/collect", status=204, body=None))  # non-AEP, ignored
+
+    captured = await _default_capture(page, action, settle_seconds=0)
+    assert len(captured["beacons"]) == 1
+    assert len(captured["responses"]) == 1  # only the AEP response
+    receipt = captured["responses"][0]
+    assert receipt["url"] == EDGE
+    assert receipt["status"] == 200
+    assert "identity:result" in receipt["body"]
+
+
+async def test_default_capture_unreadable_body_is_unknown_not_crash():
+    # A 204 sendBeacon reply with no body -> recorded with body=None (UNKNOWN), never raises.
+    from services.aep_heal_proof_driver import _default_capture
+
+    page = FakePage(url="https://site.com")
+
+    async def action():
+        page.emit_response(FakeResponse(EDGE, status=204, body=None))
+
+    captured = await _default_capture(page, action, settle_seconds=0)
+    assert captured["responses"] == [{"url": EDGE, "status": 204, "body": None}]
 
 
 async def test_driver_filters_non_aep_requests():

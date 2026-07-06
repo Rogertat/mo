@@ -102,6 +102,43 @@ def find_installed_extension_id(
     return ""
 
 
+DEFAULT_ALLOY_INSTANCE_NAME = "alloy"
+
+
+def find_alloy_instance_name(body: Any, extension_id: str = "") -> str:
+    """Pull the alloy SDK instance name from a property's extensions listing.
+
+    The send-event action's ``instanceName`` must match the instance configured in the alloy
+    extension settings (live sample: ``"instanceName":"alloy"``). Matches the row by
+    ``extension_id`` when given, else by the alloy delegate/name; falls back to ``"alloy"``
+    (the name our own installer writes in ``build_websdk_extension_settings``).
+    """
+    rows = body.get("data") if isinstance(body, dict) else None
+    if not isinstance(rows, list):
+        return DEFAULT_ALLOY_INSTANCE_NAME
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        attrs = row.get("attributes") or {}
+        is_target = (
+            (extension_id and str(row.get("id") or "") == str(extension_id))
+            or str(attrs.get("delegate_descriptor_id") or "") == ALLOY_DELEGATE_DESCRIPTOR
+            or str(attrs.get("name") or "").strip().lower() == ALLOY_PACKAGE_NAME
+        )
+        if not is_target:
+            continue
+        try:
+            settings = json.loads(attrs.get("settings") or "{}")
+        except (TypeError, ValueError):
+            continue
+        instances = settings.get("instances") if isinstance(settings, dict) else None
+        if isinstance(instances, list) and instances and isinstance(instances[0], dict):
+            name = str(instances[0].get("name") or "").strip()
+            if name:
+                return name
+    return DEFAULT_ALLOY_INSTANCE_NAME
+
+
 CORE_EXTENSION_NAME = "core"
 
 

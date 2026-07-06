@@ -7,9 +7,12 @@ helpers here are unit-tested; the HTTP calls live in
 mocked Reactor transport. ``RealTagsClient`` delegates to them (using the alloy
 extension id captured from the install step).
 
-NOTE: the alloy data-element/send-event field shapes are built to the documented
-spec but **not yet validated live** (no test property). Pure helpers fix the
-structure; field mappings are best-effort and flagged for live validation.
+NOTE: the alloy data-element/send-event field shapes were originally built to the
+documented spec; on 2026-07-04 they were aligned with REAL working rule payloads from
+the demo org (``docs/aep-live-rule-samples/`` — Reactor GET responses for 7 form rules):
+send-event settings carry ``instanceName`` and reference the data element **by NAME**
+(``%Name%`` token), and XDM ``data`` maps are NESTED objects, not dotted flat keys.
+Event delegate ids/selectors remain best-effort pending live validation.
 """
 
 from __future__ import annotations
@@ -25,6 +28,27 @@ SEND_EVENT_DELEGATE = "adobe-alloy::actions::send-event"
 HEAL_CORRELATION_FIELD = "healCorrelationId"
 
 
+def _assign_xdm_path(target: Dict[str, Any], path: str, value: Any) -> None:
+    """Set ``value`` at dotted ``path`` inside ``target`` as NESTED objects.
+
+    Live rule payloads (docs/aep-live-rule-samples/) show XDM ``data`` maps as nested objects
+    (``{"web": {"fillOutForm": {...}}, "_aeppsemea": {...}}``). A flat dotted key would be sent
+    by alloy as a literal field named e.g. ``"web.webInteraction.type"`` — invalid XDM, and the
+    runtime proof's tenant-namespace scan would never find the correlation id.
+    """
+    parts = [p for p in str(path or "").split(".") if p]
+    if not parts:
+        return
+    node = target
+    for part in parts[:-1]:
+        nxt = node.get(part)
+        if not isinstance(nxt, dict):
+            nxt = {}
+            node[part] = nxt
+        node = nxt
+    node[parts[-1]] = value
+
+
 def build_xdm_data_element_payload(
     name: str,
     extension_id: str,
@@ -34,13 +58,15 @@ def build_xdm_data_element_payload(
     tenant: str = "",
     web_interaction_type: str = "",
     web_interaction_name: str = "",
+    schema_id: str = "",
+    schema_version: str = "1.0",
+    sandbox_name: str = "",
 ) -> Dict[str, Any]:
     """POST body for an alloy XDM-object data element on ``/properties/{id}/data_elements``.
 
-    The ``data`` map sets the captured value at ``xdm_path`` and — when ``event_type`` is given —
-    stamps the XDM root ``eventType`` field, so AEP can *classify* the event (not just receive the
-    interaction value). ``eventType`` is a standard XDM root field; the shape is best-effort to
-    Adobe's spec and confirmed at live validation, like the rest of this module.
+    The ``data`` map sets the captured value at ``xdm_path`` (nested, per the live samples) and —
+    when ``event_type`` is given — stamps the XDM root ``eventType`` field, so AEP can *classify*
+    the event (not just receive the interaction value).
 
     ``web_interaction_type`` / ``web_interaction_name`` (optional) stamp the standard
     ``web.webInteraction.type`` (enum ``other``/``download``/``exit``) and ``web.webInteraction.name``
@@ -49,21 +75,33 @@ def build_xdm_data_element_payload(
     (no schema change needed). Default ``""`` adds nothing (payload unchanged).
 
     When ``correlation_id`` is supplied (with a ``tenant``), a heal-correlation leaf is added at
-    ``_{tenant}.healCorrelationId`` (the XDM tenant namespace) so a runtime proof can confirm THIS
-    healed rule fired — not a legacy one. Default ``""`` adds nothing (payload unchanged).
+    ``_{tenant}.healCorrelationId`` (the XDM tenant namespace, nested — matching what
+    ``aep_heal_runtime_proof`` scans for) so a runtime proof can confirm THIS healed rule fired.
+
+    ``schema_id``/``schema_version`` (optional) bind the data element to a real XDM schema —
+    the live samples reference ``{"id": "https://ns.adobe.com/<tenant>/schemas/…", "version": "1.0"}``.
+    ``sandbox_name`` (optional) adds the ``sandbox`` block the alloy UI writes. Defaults keep the
+    prior empty-schema shape; Phase 6 threads the real ids once live access exists.
     """
-    data: Dict[str, Any] = {str(xdm_path or ""): "%event%"}
+    data: Dict[str, Any] = {}
+    _assign_xdm_path(data, xdm_path, "%event%")
     if event_type:
         data["eventType"] = str(event_type)
     if web_interaction_type:
-        data["web.webInteraction.type"] = str(web_interaction_type)
+        _assign_xdm_path(data, "web.webInteraction.type", str(web_interaction_type))
     if web_interaction_name:
-        data["web.webInteraction.name"] = str(web_interaction_name)
+        _assign_xdm_path(data, "web.webInteraction.name", str(web_interaction_name))
     if correlation_id:
         ns = "_" + str(tenant or "").lstrip("_")
         if ns != "_":  # need a real tenant namespace to be schema-valid
-            data[f"{ns}.{HEAL_CORRELATION_FIELD}"] = str(correlation_id)
-    settings = json.dumps({"schema": {}, "data": data})
+            _assign_xdm_path(data, f"{ns}.{HEAL_CORRELATION_FIELD}", str(correlation_id))
+    schema: Dict[str, Any] = (
+        {"id": str(schema_id), "version": str(schema_version or "1.0")} if schema_id else {}
+    )
+    settings_map: Dict[str, Any] = {"schema": schema, "data": data}
+    if sandbox_name:
+        settings_map["sandbox"] = {"name": str(sandbox_name)}
+    settings = json.dumps(settings_map)
     return {
         "data": {
             "type": "data_elements",
@@ -85,10 +123,20 @@ def build_websdk_rule_payload(name: str) -> Dict[str, Any]:
 
 
 def build_send_event_component_payload(
-    rule_id: str, extension_id: str, name: str, data_element_ref: str = ""
+    rule_id: str, extension_id: str, name: str, data_element_ref: str = "",
+    instance_name: str = "alloy",
 ) -> Dict[str, Any]:
-    """POST body for the alloy send-event action component, bound to the rule + XDM data element."""
-    settings = json.dumps({"xdm": f"%{data_element_ref}%"} if data_element_ref else {})
+    """POST body for the alloy send-event action component, bound to the rule + XDM data element.
+
+    ``data_element_ref`` must be the data element **NAME** — Launch's ``%…%`` token resolves by
+    name, not id (live sample: ``{"xdm":"%XDM Variable%","instanceName":"alloy"}``).
+    ``instance_name`` is the alloy SDK instance the action uses; callers should pass the name
+    parsed from the property's alloy extension settings (default ``"alloy"``).
+    """
+    settings_map: Dict[str, Any] = {"instanceName": str(instance_name or "alloy")}
+    if data_element_ref:
+        settings_map["xdm"] = f"%{data_element_ref}%"
+    settings = json.dumps(settings_map)
     return {
         "data": {
             "type": "rule_components",
@@ -138,43 +186,111 @@ def extract_rule_component_id(body: Any) -> str:
 # Web SDK rules trigger off the **Core** extension's events (click / page load). Delegate
 # ids + selectors are built to Adobe's documented spec but are **not yet live-validated**
 # (no test property), like the rest of this module.
+# Core event delegate ids are HYPHENATED, live-verified 2026-07-05 against the demo-org Core
+# package (GET /extension_packages/{core}.events[].id): e.g. core::events::window-loaded,
+# core::events::enters-viewport. An earlier camelCase form (windowLoaded/entersViewport) 400s
+# "does not provide delegate" — it only ever worked for single-word events (click/submit/hover).
 CORE_CLICK_EVENT_DELEGATE = "core::events::click"
-CORE_PAGE_LOAD_EVENT_DELEGATE = "core::events::windowLoaded"
+# Page view fires on LIBRARY-LOADED, not window-loaded. Live evidence 2026-07-06: a
+# correctly-built window-loaded page-view rule produced ZERO /ee on load (while interaction
+# rules fired fine); the demo property's OWN working Web SDK page-view rule uses
+# core::events::library-loaded (Adobe's recommended pattern — fires once the Launch library
+# is ready so the alloy send-event runs). Switched to match. window-loaded kept as a constant
+# for reference but no longer the page-load default.
+CORE_LIBRARY_LOADED_EVENT_DELEGATE = "core::events::library-loaded"
+CORE_WINDOW_LOADED_EVENT_DELEGATE = "core::events::window-loaded"
+CORE_PAGE_LOAD_EVENT_DELEGATE = CORE_LIBRARY_LOADED_EVENT_DELEGATE
 CORE_SUBMIT_EVENT_DELEGATE = "core::events::submit"
-CORE_ENTERS_VIEWPORT_EVENT_DELEGATE = "core::events::entersViewport"
+CORE_ENTERS_VIEWPORT_EVENT_DELEGATE = "core::events::enters-viewport"
 CORE_HOVER_EVENT_DELEGATE = "core::events::hover"
 CORE_CHANGE_EVENT_DELEGATE = "core::events::change"
+CORE_FOCUS_EVENT_DELEGATE = "core::events::focus"
+CORE_CUSTOM_CODE_EVENT_DELEGATE = "core::events::custom-code"
 
 # Trigger -> Core extension event delegate. click / submit / window-loaded / enters-viewport /
 # hover are confirmed Core events. Scroll depth has no native Core event, so it maps to
-# enters-viewport (fire when a near-bottom element scrolls into view). Core also has NO native
-# "focus" event, so "focus" (form-start) maps to a Core CLICK scoped to form fields — the closest
-# native approximation of "user started the form". Likewise "dropdown" and "location" have no
-# distinct Core event — they are clicks on specific controls, so they map to a Core CLICK scoped to
-# the exact controls dropdown_probe / location_probe detect (so the deployed rule actually fires on
-# them, not just resolves to a recipe). Delegate ids are best-effort to Adobe's spec, NOT yet
-# live-validated.
+# enters-viewport (fire when a near-bottom element scrolls into view). "focus" (form-start) uses
+# the REAL Core focus event — live-verified 2026-07-05 against the demo-org Core package v3.3.0:
+# core::events::focus (and ::blur) EXIST with the same settings schema as click (elementSelector,
+# elementProperties, bubble flags); the earlier "Core has no focus event" belief was wrong.
+# "dropdown" and "location" have no distinct Core event — they are clicks on specific controls,
+# so they map to a Core CLICK scoped to the exact controls dropdown_probe / location_probe detect
+# (so the deployed rule actually fires on them, not just resolves to a recipe).
 TRIGGER_EVENT_DELEGATES = {
     "click": CORE_CLICK_EVENT_DELEGATE,
     "pageload": CORE_PAGE_LOAD_EVENT_DELEGATE,
     "submit": CORE_SUBMIT_EVENT_DELEGATE,
     "scroll": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
     "mouseover": CORE_HOVER_EVENT_DELEGATE,
-    "focus": CORE_CLICK_EVENT_DELEGATE,
+    "focus": CORE_FOCUS_EVENT_DELEGATE,
     "dropdown": CORE_CLICK_EVENT_DELEGATE,
     "location": CORE_CLICK_EVENT_DELEGATE,
     # Form phases 3-5 (parity with Adobe): native `change` for field-error; `entersViewport` (scoped
-    # to a form) for form-load/view; `blur` has NO native Core event, so form-abandon approximates via
-    # a scoped click (best-effort, live-validate).
+    # to a form) for form-load/view. Core DOES have a native blur event (core::events::blur,
+    # live-verified 2026-07-05) — switch "blur" to it when form-abandon gets its live-validation
+    # round (checklist item 6); mapped to click until then.
     "change": CORE_CHANGE_EVENT_DELEGATE,
     "formview": CORE_ENTERS_VIEWPORT_EVENT_DELEGATE,
     "blur": CORE_CLICK_EVENT_DELEGATE,
+    # Form-abandon (item 6, 2026-07-05): a custom-code EVENT (live-verified: schema requires
+    # "source", wrapped into a function at build time). The source registers per-form
+    # listeners — input marks "started", submit marks "submitted", pagehide/beforeunload
+    # fires trigger() only when started && !submitted. This replaces the old blur/click
+    # approximation, which over-fired on every field exit.
+    "formabandon": CORE_CUSTOM_CODE_EVENT_DELEGATE,
 }
+
+
+def form_abandon_event_source(form_selector: str = "form") -> str:
+    """Custom-code EVENT source for honest form-abandon (typed something, never submitted,
+    left the page). ``trigger`` is provided by Launch's function wrapper. pagehide AND
+    beforeunload both registered (fired once) — pagehide is the reliable modern signal.
+    Limits (documented): delivery during unload depends on the browser flushing the beacon;
+    a visitor who focused but never typed does not count as "started"."""
+    sel = json.dumps(str(form_selector or "form"))
+    return (
+        "var forms = document.querySelectorAll(" + sel + ");\n"
+        "for (var i = 0; i < forms.length; i++) (function (form) {\n"
+        "  var started = false, submitted = false, fired = false;\n"
+        "  form.addEventListener('input', function () { started = true; }, true);\n"
+        "  form.addEventListener('submit', function () { submitted = true; }, true);\n"
+        "  var fire = function () {\n"
+        "    if (started && !submitted && !fired) { fired = true; trigger(); }\n"
+        "  };\n"
+        "  // pagehide is the reliable modern signal; beforeunload is a fallback for older\n"
+        "  // browsers. The `fired` guard makes them mutually exclusive (one abandon = one\n"
+        "  // event) so a browser firing BOTH does not double-count.\n"
+        "  window.addEventListener('pagehide', fire, { once: true });\n"
+        "  window.addEventListener('beforeunload', fire, { once: true });\n"
+        "})(forms[i]);"
+    )
 
 
 def event_delegate_for_trigger(trigger: str) -> str:
     """Map a recipe trigger to a Core event delegate id (default: click)."""
     return TRIGGER_EVENT_DELEGATES.get(str(trigger or "").strip().lower(), CORE_CLICK_EVENT_DELEGATE)
+
+
+def event_settings_for(trigger: str, element_selector: str = "") -> Dict[str, Any]:
+    """Trigger settings honoring a per-element selector override.
+
+    A bare ``{"elementSelector": …}`` override loses trigger-specific settings that MUST
+    survive — enters-viewport (formview) would re-fire on every scroll pass without
+    ``frequency: firstEntry``. Click/submit/focus/change deliberately stay selector-only:
+    those exact shapes are live-proven.
+    """
+    t = str(trigger or "").strip().lower()
+    sel = str(element_selector or "").strip()
+    if t == "formabandon":
+        # custom-code event: the "scoping" lives INSIDE the source (schema allows ONLY
+        # {source}; elementSelector would be rejected — additionalProperties: false).
+        return {"source": form_abandon_event_source(sel or "form")}
+    if not sel:
+        return default_event_settings(trigger)
+    settings: Dict[str, Any] = {"elementSelector": sel}
+    if t == "formview":
+        settings["frequency"] = "firstEntry"
+    return settings
 
 
 def default_event_settings(trigger: str) -> Dict[str, Any]:
@@ -195,13 +311,11 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
     if t == "mouseover":
         return {"elementSelector": 'a, button, [role="button"]', "delay": 0}
     if t == "focus":
-        # Form-start: Core has no focus event, so fire a click scoped to form fields (first
-        # interaction with the form). bubbleFireIfChildFired keeps it to the first field touched.
-        return {
-            "elementSelector": "form input, form textarea, form select",
-            "bubbleFireIfParent": True,
-            "bubbleFireIfChildFired": False,
-        }
+        # Form-start: the REAL Core focus event scoped to form fields (live-verified 2026-07-05;
+        # settings schema = elementSelector + bubble flags, same as click). Selector-only, like
+        # submit. NOTE: fires on EVERY field focus, not once per form — Core has no frequency
+        # setting on focus; multi-fire per form is a documented caveat, refine later if needed.
+        return {"elementSelector": "form input, form textarea, form select"}
     if t == "dropdown":
         # Dropdown / menu: click-to-open scoped to the SAME controls dropdown_probe detects
         # (services.interaction_probes.dropdown_probe.DROPDOWN_SELECTOR). A native <select> is
@@ -230,7 +344,9 @@ def default_event_settings(trigger: str) -> Dict[str, Any]:
             "bubbleFireIfChildFired": True,
         }
     if t == "formview":
-        # Form-load / form-view: fire once when a form scrolls into view (entersViewport scoped to form).
+        # Form-load / form-view: fire once when a form scrolls into view. enters-viewport
+        # schema live-verified 2026-07-05: elementSelector REQUIRED, frequency enum
+        # firstEntry|everyEntry.
         return {"elementSelector": "form", "frequency": "firstEntry"}
     if t == "blur":
         # Form-abandon: Core has NO blur/beforeunload event, so this is a best-effort placeholder that
@@ -263,6 +379,44 @@ def build_rule_event_component_payload(
                 "name": name,
                 "delegate_descriptor_id": delegate_descriptor_id,
                 "settings": json.dumps(settings or {}),
+                "order": 0,
+            },
+            "relationships": {
+                "extension": {"data": {"id": extension_id, "type": "extensions"}},
+                "rules": {"data": [{"id": rule_id, "type": "rules"}]},
+            },
+        }
+    }
+
+
+# Custom-code CONDITION delegate — the rule's "doorman" (first used by the form field-error
+# recipe: fire the change trigger, send the event ONLY when the field is actually invalid).
+# Verified 2026-07-05 against BOTH the live demo-org Core package (conditions[].id +
+# settings schema: required "source" string, transformed to function(event, target)) AND
+# Adobe's rule-components endpoint doc (conditions are rule_components with a
+# delegate_descriptor_id + settings JSON string, related to the rule).
+CORE_CUSTOM_CODE_CONDITION_DELEGATE = "core::conditions::custom-code"
+
+
+def build_rule_condition_component_payload(
+    rule_id: str,
+    extension_id: str,
+    name: str,
+    source: str,
+) -> Dict[str, Any]:
+    """POST body for a custom-code CONDITION rule component (the doorman).
+
+    ``source`` is a JavaScript FUNCTION BODY returning truthy to let the rule proceed —
+    Reactor wraps it into ``function(event, target) { ... }`` at build time (the package's
+    declared transform). Bound to the Core extension like the event component.
+    """
+    return {
+        "data": {
+            "type": "rule_components",
+            "attributes": {
+                "name": name,
+                "delegate_descriptor_id": CORE_CUSTOM_CODE_CONDITION_DELEGATE,
+                "settings": json.dumps({"source": source}),
                 "order": 0,
             },
             "relationships": {

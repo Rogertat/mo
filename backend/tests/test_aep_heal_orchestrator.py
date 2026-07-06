@@ -144,7 +144,8 @@ async def test_tier2_only_is_deployed_unverified():
     assert res.rolled_back is False
 
 
-async def test_deploy_failure_is_isolated(monkeypatch):
+async def test_deploy_failure_before_any_create_is_isolated(monkeypatch):
+    # Failure BEFORE any resource is created -> nothing to clean up, rolled_back stays False.
     async def boom(*_a, **_k):
         raise RuntimeError("reactor down")
 
@@ -158,6 +159,46 @@ async def test_deploy_failure_is_isolated(monkeypatch):
     )
     assert res.status == "DEPLOY_FAILED"
     assert res.rolled_back is False
+
+
+async def test_partial_deploy_failure_cleans_up_created_resources(monkeypatch):
+    # 2026-07-05 fix: run_aep_heal_fix mutates the manifest IN PLACE as it creates resources,
+    # then throws (e.g. publish 4xx). The orchestrator must roll back what was already created
+    # instead of leaving orphans on the property (this bit the live campaign, runs 2 & 4).
+    from services.adobe_deploy_manifest import record_created
+
+    async def fail_after_create(_client, *, manifest, **_k):
+        record_created(manifest, "data_elements", "DEpartial", "AEP Heal - Link Clicks XDM",
+                       scenario_id="aep_button_click_tracking")
+        record_created(manifest, "rules", "RLpartial", "AEP Heal - Button Click sendEvent",
+                       scenario_id="aep_button_click_tracking")
+        manifest["library_id"] = "LBpartial"
+        raise RuntimeError("build failed: environment-in-use")
+
+    rollback_calls = {}
+
+    async def spy_rollback(_client, *, manifest, property_id, environment="staging", environment_id="", **_k):
+        rollback_calls["manifest"] = manifest
+        rollback_calls["environment_id"] = environment_id
+        return {"rolled_back": True, "deleted": {"rules": ["RLpartial"], "data_elements": ["DEpartial"]}}
+
+    monkeypatch.setattr("services.aep_heal_orchestrator.run_aep_heal_fix", fail_after_create)
+    monkeypatch.setattr("services.aep_heal_orchestrator.run_aep_heal_rollback", spy_rollback)
+
+    res = await _orch().execute(
+        heal_plan=_plan(["aep_button_click_tracking"]),
+        url=URL,
+        property_id="PR_T",
+        environment="development",
+        environment_id="ENdev1",
+        proof_driver=_driver(),
+        correlation_id="heal-1",
+    )
+    assert res.status == "DEPLOY_FAILED"
+    assert res.rolled_back is True  # partial deploy was cleaned up
+    assert "partial deploy cleaned up" in res.note
+    assert rollback_calls["environment_id"] == "ENdev1"  # cleanup pinned the same env
+    assert rollback_calls["manifest"]["created"]["rules"][0]["id"] == "RLpartial"
 
 
 async def test_correlation_id_auto_generated_when_absent():

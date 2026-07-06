@@ -18,6 +18,7 @@ from services.websdk_extension import (
     build_websdk_extension_payload,
     build_websdk_extension_settings,
     extract_extension_id,
+    find_alloy_instance_name,
     find_extension_package_id,
     find_installed_extension_id,
 )
@@ -55,6 +56,31 @@ def test_find_extension_package_id():
     assert find_extension_package_id(body) == "EP_alloy"
     assert find_extension_package_id({"data": []}) == ""
     assert find_extension_package_id("nope") == ""
+
+
+def test_find_alloy_instance_name_reads_configured_instance():
+    # The send-event action's instanceName must match the alloy extension's configured instance
+    # (live sample: "alloy"). Parsed from the property's extensions listing settings JSON.
+    body = {"data": [
+        {"id": "EXcore", "attributes": {"name": "core", "settings": "{}"}},
+        {"id": "EXalloy", "attributes": {
+            "name": "adobe-alloy",
+            "delegate_descriptor_id": ALLOY_DELEGATE_DESCRIPTOR,
+            "settings": json.dumps({"instances": [{"name": "myAlloy", "edgeConfigId": "ds-1"}]}),
+        }},
+    ]}
+    assert find_alloy_instance_name(body, "EXalloy") == "myAlloy"
+    assert find_alloy_instance_name(body) == "myAlloy"  # falls back to delegate/name match
+
+
+def test_find_alloy_instance_name_defaults_to_alloy():
+    # Unreadable/missing settings, or no alloy row at all -> safe default "alloy".
+    assert find_alloy_instance_name({"data": []}) == "alloy"
+    assert find_alloy_instance_name("nope") == "alloy"
+    broken = {"data": [{"id": "EXalloy", "attributes": {
+        "name": "adobe-alloy", "settings": "not-json",
+    }}]}
+    assert find_alloy_instance_name(broken, "EXalloy") == "alloy"
 
 
 @pytest.mark.parametrize("body,expected", [

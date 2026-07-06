@@ -242,6 +242,11 @@ export async function runAuditAutoHealDeploy(
   }
 
   const project = await ProjectsApi.getProjectById(projectId)
+  // Goal auto-selection is ADOBE ANALYTICS-only. The AEP Web SDK heal builds purely from the
+  // selected scenario_ids / heal_rows and the backend explicitly SKIPS goal-based deploy for it
+  // (autotag_main.execute_implementation gates the goals path on `not use_aep_websdk_flow`), so
+  // requiring matching industry goals here wrongly blocks the AEP heal. Skip it for aep_websdk.
+  if (deployPlatform !== "aep_websdk") {
   const industryId = project.project_industry_id
   if (!industryId) {
     throw new Error("Project industry is required to auto-select goals for Auto Heal.")
@@ -340,6 +345,7 @@ export async function runAuditAutoHealDeploy(
   if (!saveResult.success) {
     throw new Error(saveResult.message || "Failed to save goals for Auto Heal.")
   }
+  } // end goal auto-selection (Adobe Analytics only; skipped for aep_websdk)
 
   const autotagRes = await getAutotagByProject(projectId)
   const gtmConfig =
@@ -426,6 +432,13 @@ export async function runAuditAutoHealDeploy(
             scenario_id: row.scenario_id,
             category: row.category,
             scenario_title: row.scenario_title,
+            // Phase 3 (per-element heal): the audited element's address rides with the row
+            // so the backend can deploy one scoped rule per element (parity with the
+            // adobe_launch branch, which always sent element_metadata).
+            row_key: row.row_key,
+            source_url: row.source_url,
+            interaction_filter_key: row.interaction_filter_key,
+            element_metadata: row.element_metadata,
           })),
           publish_environment: options?.publishEnvironment || "staging",
           original_audit_id: options?.originalAuditId,
@@ -580,13 +593,15 @@ export type AepRollbackResult = {
   publish_status?: string
   warning?: string
   message?: string
+  partial?: boolean
+  remaining_active_rules?: number
 }
 
 export async function rollbackAepAutoHealDeploy(
   projectId: number,
   configId: number,
   implementationId: string,
-  options?: { includeBase?: boolean }
+  options?: { includeBase?: boolean; scenarioIds?: string[] }
 ): Promise<AepRollbackResult> {
   const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/aep/rollback`, {
     method: "POST",
@@ -596,6 +611,9 @@ export async function rollbackAepAutoHealDeploy(
       config_id: configId,
       implementation_id: implementationId,
       include_base: options?.includeBase === true,
+      // Phase 4: per-row rollback — only these scenarios' rules are removed
+      // (empty = the whole deploy, as before).
+      scenario_ids: options?.scenarioIds || [],
     }),
   })
 
