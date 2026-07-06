@@ -6107,7 +6107,7 @@ def persist_implementation_failure(
         db.add(config)
 
         try:
-            from services.adobe_heal_history import (
+            from services.launch_auto_heal.core.history import (
                 load_adobe_manifest_from_config,
                 mark_adobe_heal_deploy_failed,
             )
@@ -6200,7 +6200,7 @@ async def execute_implementation(
         )
 
         if is_heal_deploy and not use_aep_websdk_flow:
-            from services.adobe_heal_plan import (
+            from services.launch_auto_heal.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -6232,7 +6232,7 @@ async def execute_implementation(
             and not use_aep_websdk_flow
             and not skip_adobe_analytics
         ):
-            from services.adobe_heal_plan import (
+            from services.launch_auto_heal.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -6558,7 +6558,7 @@ async def execute_implementation(
         rules_to_create = autotag_service.extract_rules(deploy_xdr_config)
         logger.info(f"Extracted {len(rules_to_create)} rules for implementation {implementation_id}")
         if is_heal_deploy and not use_aep_websdk_flow:
-            from services.adobe_heal_plan import (
+            from services.launch_auto_heal.core.deploy_plan import (
                 heal_selection_requires_tracking_rules,
                 infrastructure_heal_requires_pageload_metric,
             )
@@ -6799,7 +6799,7 @@ async def execute_implementation(
                 )
                 config.implementation_results = json.dumps(implementation_results)
                 if is_heal_deploy:
-                    from services.adobe_heal_history import (
+                    from services.launch_auto_heal.core.history import (
                         append_adobe_heal_history,
                         build_heal_manifest_from_completion,
                     )

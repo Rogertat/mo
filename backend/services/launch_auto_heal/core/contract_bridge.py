@@ -469,6 +469,24 @@ def contract_runtime_proof_row(
                 }
             )
 
+    profile_row = {
+        "scenario_id": str(row.get("scenario_id") or contract.scenario_id or "").strip(),
+        "category": str(row.get("category") or "").strip(),
+        "interaction_filter_key": contract.interaction_filter_key,
+    }
+    proof_driver_key = ""
+    proof_wait_ms = 500
+    requires_data_layer = False
+    try:
+        from services.launch_auto_heal.interactions.registry import get_profile_for_row
+
+        profile = get_profile_for_row(profile_row)
+        proof_driver_key = profile.proof_driver_key
+        proof_wait_ms = profile.proof_wait_ms
+        requires_data_layer = profile.requires_data_layer
+    except (KeyError, ValueError):
+        pass
+
     return {
         "storage_key": str(row.get("storage_key") or row.get("row_key") or "").strip(),
         "source_url": str(row.get("source_url") or row.get("url") or "").strip(),
@@ -480,8 +498,11 @@ def contract_runtime_proof_row(
         "launch_link_type": intent.get("link_type"),
         "required_field_paths": list(contract.required_field_paths or []),
         "associated_evars": associated_evars,
+        "element_context": element,
         "interaction_type": contract.coarse_interaction or "",
-        "requires_data_layer_runtime": False,
+        "proof_driver_key": proof_driver_key,
+        "proof_wait_ms": proof_wait_ms,
+        "requires_data_layer_runtime": requires_data_layer,
         "contract_source": SOURCE_BLUEPRINT_GENERATED,
     }
 

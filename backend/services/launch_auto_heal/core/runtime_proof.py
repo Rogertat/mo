@@ -9,10 +9,12 @@ from urllib.parse import parse_qs, urlparse
 
 from services.adobe_analytics_beacon import parse_ss_beacon as _parse_ss_beacon_full
 from services.launch_auto_heal.core.metrics_matcher import find_matching_metric_for_row, list_metric_specs_from_goals
-from services.launch_auto_heal.core.scenario_registry import (
-    derive_interaction_type,
-    parse_form_tracking_scenario,
+from services.launch_auto_heal.core.proof_drivers.registry import (
+    get_proof_driver_key_for_row,
+    perform_proof_interaction,
 )
+from services.launch_auto_heal.core.scenario_registry import derive_interaction_type
+from services.launch_auto_heal.interactions.registry import get_profile_for_row
 
 logger = logging.getLogger(__name__)
 
@@ -384,6 +386,7 @@ def build_runtime_proof_contracts(
                 event.get("datalayer_event_name") or event.get("event_datalayer_event_name") or ""
             ).strip()
 
+        profile = get_profile_for_row(row)
         contracts.append(
             {
                 "storage_key": str(row.get("storage_key") or row.get("row_key") or "").strip(),
@@ -398,8 +401,10 @@ def build_runtime_proof_contracts(
                 "event_id": event.get("event_id"),
                 "associated_evars": _associated_evars_from_goals(goal_list, matched),
                 "interaction_type": derive_interaction_type(row),
+                "proof_driver_key": profile.proof_driver_key,
+                "proof_wait_ms": profile.proof_wait_ms,
                 # Adobe Launch fixes do not require the site to push data layer events.
-                "requires_data_layer_runtime": False,
+                "requires_data_layer_runtime": profile.requires_data_layer,
             }
         )
     return contracts
@@ -417,82 +422,28 @@ def _data_layer_paths_from_contract(contract: Dict[str, Any]) -> List[List[str]]
 
 
 async def _perform_interaction(page, contract: Dict[str, Any]) -> None:
-    interaction = str(contract.get("interaction_type") or "").strip().lower()
-    scenario_id = str(contract.get("scenario_id") or "")
-
-    if interaction == "form" or scenario_id.lower().startswith("form_tracking_"):
-        phase = (parse_form_tracking_scenario(scenario_id) or {}).get("phaseKey", "formstart")
-        if phase in {"formsubmit", "submit"}:
-            await page.evaluate(
-                """
-                () => {
-                  const form = document.querySelector('form');
-                  if (!form) return;
-                  const submit = form.querySelector('[type="submit"], button:not([type="button"])');
-                  if (submit) submit.click();
-                }
-                """
-            )
-        else:
-            await page.evaluate(
-                """
-                () => {
-                  const form = document.querySelector('form');
-                  if (!form) return;
-                  const el = form.querySelector(
-                    'input:not([type="hidden"]):not([type="submit"]),textarea,select'
-                  );
-                  if (!el) return;
-                  el.focus();
-                  el.dispatchEvent(new Event('focus', { bubbles: true }));
-                  el.dispatchEvent(new Event('input', { bubbles: true }));
-                }
-                """
-            )
-        return
-
-    if interaction == "scroll":
-        await page.evaluate(
-            """
-            async () => {
-              const maxScroll = Math.max(
-                document.body.scrollHeight,
-                document.documentElement.scrollHeight
-              ) - window.innerHeight;
-              for (const pct of [0.25, 0.5, 0.75, 1.0]) {
-                window.scrollTo({ top: Math.max(0, maxScroll * pct), behavior: 'auto' });
-                await new Promise((r) => setTimeout(r, 400));
-              }
-            }
-            """
-        )
-        return
-
-    if interaction == "click":
-        await page.evaluate(
-            """
-            () => {
-              const candidates = Array.from(
-                document.querySelectorAll('button, a[href], [role="button"], input[type="submit"]')
-              );
-              const target = candidates.find((el) => {
-                const rect = el.getBoundingClientRect();
-                return rect.width > 0 && rect.height > 0;
-              });
-              if (target) target.click();
-            }
-            """
-        )
-        return
-
-    await page.evaluate("() => window.scrollTo(0, document.body.scrollHeight * 0.25)")
+    """Delegate to per-bucket proof driver registry."""
+    driver_key = str(contract.get("proof_driver_key") or "").strip()
+    if not driver_key:
+        driver_key = get_proof_driver_key_for_row(contract)
+    await perform_proof_interaction(
+        page,
+        driver_key,
+        {
+            "source_url": contract.get("source_url"),
+            "scenario_id": contract.get("scenario_id"),
+            "element_context": contract.get("element_context") or {},
+            "interaction_filter_key": contract.get("interaction_filter_key"),
+            "datalayer_event_name": contract.get("datalayer_event_name"),
+        },
+    )
 
 
 async def run_runtime_proof_for_contract(
     page,
     contract: Dict[str, Any],
     *,
-    interaction_wait_ms: int = 5000,
+    interaction_wait_ms: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Execute one heal row proof session on an open Playwright page."""
     url = normalize_heal_proof_url(contract.get("source_url"))
@@ -524,11 +475,15 @@ async def run_runtime_proof_for_contract(
     page.on("request", on_request)
     await page.add_init_script(DATA_LAYER_HOOK_SCRIPT)
 
+    wait_ms = interaction_wait_ms
+    if wait_ms is None:
+        wait_ms = int(contract.get("proof_wait_ms") or 5000)
+
     try:
         await page.goto(url, wait_until="domcontentloaded", timeout=45000)
         await page.wait_for_timeout(1500)
         await _perform_interaction(page, contract)
-        await page.wait_for_timeout(interaction_wait_ms)
+        await page.wait_for_timeout(wait_ms)
     except Exception as exc:
         return {
             "storage_key": contract.get("storage_key"),

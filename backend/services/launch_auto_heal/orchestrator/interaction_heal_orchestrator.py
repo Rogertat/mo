@@ -43,6 +43,9 @@ from services.launch_auto_heal.core.gap_resolver import (
     resolve_heal_actions,
     rollback as rollback_action,
 )
+from services.launch_auto_heal.core.proof_runner_bridge import (
+    create_profile_proof_driver,
+)
 from services.launch_auto_heal.interactions.registry import get_profile_for_row, heal_row_dict
 from services.heal_score_delta import ScoreDelta, compute_score_delta
 from services.runtime_proof_runner import (
@@ -89,6 +92,9 @@ class RowOutcome:
     status: str  # HEALED | BLOCKED | UNSUPPORTED_PLATFORM | DEPLOY_FAILED | PROOF_INCONCLUSIVE
     coarse_bucket: str = ""
     proof_driver_key: str = ""
+    datalayer_event_name: str = ""
+    proof_wait_ms: int = 500
+    element_context: Dict[str, Any] = field(default_factory=dict)
     actions: List[HealFixAction] = field(default_factory=list)
     deploy_id: Optional[str] = None
     proof_status: Optional[str] = None
@@ -131,10 +137,13 @@ class InteractionHealOrchestrator:
         audit_logger: Any = None,
         deploy_fn: Optional[DeployFn] = None,
         proof_runner: Optional[RuntimeProofRunner] = None,
+        proof_driver: Optional[ProofDriverFn] = None,
+        proof_page: Any = None,
     ) -> None:
         self._audit_logger = audit_logger
         self._deploy_fn = deploy_fn
         self._proof_runner = proof_runner or RuntimeProofRunner(audit_logger=audit_logger)
+        self._default_proof_driver = proof_driver or create_profile_proof_driver(page=proof_page)
 
     # ---------------------------------------------------------------- entry
 
@@ -184,13 +193,17 @@ class InteractionHealOrchestrator:
 
         # Proof + negative control only when at least one row actually deployed.
         if any(r.deploy_id for r in result.rows):
+            effective_driver = proof_driver if proof_driver is not None else self._default_proof_driver
             proof_row_dicts = [
                 {
                     "row_key": o.row_key,
                     "scenario_id": o.scenario_id,
                     "interaction_filter_key": o.interaction_filter_key,
-                    "element_context": {},
+                    "source_url": url,
+                    "element_context": o.element_context,
+                    "datalayer_event_name": o.datalayer_event_name,
                     "proof_driver_key": o.proof_driver_key,
+                    "proof_wait_ms": o.proof_wait_ms,
                     "coarse_bucket": o.coarse_bucket,
                     "_correlation_id": correlation_id,
                 }
@@ -201,13 +214,13 @@ class InteractionHealOrchestrator:
                 proof_row_dicts,
                 url=url,
                 correlation_id=correlation_id,
-                driver=proof_driver,
+                driver=effective_driver,
             )
             result.negative_control = await self._proof_runner.run_negative_control(
                 proof_row_dicts,
                 url=url,
                 correlation_id=correlation_id,
-                driver=proof_driver,
+                driver=effective_driver,
             )
             self._annotate_regressions(result, regressed_rows_meta)
             result.score_delta = compute_score_delta(
@@ -254,6 +267,9 @@ class InteractionHealOrchestrator:
             status="BLOCKED",
             coarse_bucket=profile.coarse_bucket,
             proof_driver_key=profile.proof_driver_key,
+            datalayer_event_name=str(row_request.expected_contract.datalayer_event_name or ""),
+            proof_wait_ms=profile.proof_wait_ms,
+            element_context=dict(row_request.element_context or {}),
         )
 
         # 1) Block guards (Dynamic Fix Guide §3.1 #1, §3.2.1).

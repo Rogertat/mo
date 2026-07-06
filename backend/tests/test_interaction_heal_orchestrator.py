@@ -1,4 +1,4 @@
-"""Unit tests for ``services.interaction_heal_orchestrator``.
+"""Unit tests for ``services.launch_auto_heal.orchestrator.interaction_heal_orchestrator``.
 
 Uses a mock deploy function and a deterministic proof driver.
 """
@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from services.heal_gap_resolver import (
+from services.launch_auto_heal.core.gap_resolver import (
     AEPNotSupported,
     GapCode,
     HealFixAction,
@@ -18,7 +18,7 @@ from services.heal_gap_resolver import (
     ResolveContext,
     resolve_heal_actions,
 )
-from services.interaction_heal_orchestrator import (
+from services.launch_auto_heal.orchestrator.interaction_heal_orchestrator import (
     HealRowRequest,
     InteractionHealOrchestrator,
 )

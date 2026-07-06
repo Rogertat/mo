@@ -10,8 +10,8 @@ from __future__ import annotations
 import asyncio
 from unittest.mock import AsyncMock, patch
 
-from services.adobe_heal_metrics import heal_row_matches_metric, list_metric_specs_from_goals
-from services.adobe_heal_plan import validate_heal_deploy_project_data
+from services.launch_auto_heal.core.metrics_matcher import heal_row_matches_metric, list_metric_specs_from_goals
+from services.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
 from services.goal_generator import SOURCE_BLUEPRINT_GENERATED, generate_from_contract_dicts
 from services.interaction_probes.beacon_capture import CaptureResult, CapturedBeacon
 from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction

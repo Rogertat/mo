@@ -38,4 +38,19 @@ profile = get_profile_for_row({"scenario_id": "scroll_depth_tracking"})
 # profile.proof_driver_key == "scroll"
 ```
 
-Spec: `docs/spec/launch_auto_heal/interaction_registry.json`
+## Phase 4 — proof drivers
+
+| proof_driver_key | Interaction script |
+|------------------|-------------------|
+| `page_load` | Page reload |
+| `click` | Click CTA / placement selector |
+| `scroll` | Scroll depth thresholds |
+| `search` | Search input + submit |
+| `form` | Form focus or submit (phase-aware) |
+| `hover` | Mouseover target |
+| `video` | Play button / video element |
+
+All 71 filter keys inherit the driver for their coarse bucket. Subtype-specific
+behavior comes from `expected_contract` and `element_context`, not per-key profiles.
+
+Spec: `docs/spec/launch_auto_heal/runtime_proof.json`

@@ -42,6 +42,24 @@ See `interactions/TECHNICAL.md` and `docs/spec/launch_auto_heal/interaction_regi
 
 Spec: `docs/spec/launch_auto_heal/deploy.json`.
 
+## Phase 4 (done)
+
+- `core/proof_drivers/` — per-bucket Playwright interaction scripts (7 keys)
+- `core/proof_evidence.py` — correlation eVar + event matching on `/b/ss/` beacons
+- `core/proof_runner_bridge.py` — `ProfileProofDriver` wired into orchestrator
+- `runtime_proof.py` delegates `_perform_interaction` to driver registry
+
+Orchestrator defaults to `ProfileProofDriver` when no custom driver is injected.
+
+Spec: `docs/spec/launch_auto_heal/runtime_proof.json`.
+
+## Phase 5 (done)
+
+- All imports migrated to `services.launch_auto_heal.*`
+- Removed `adobe_heal_*.py`, `heal_gap_resolver.py`, `interaction_heal_orchestrator.py` shims
+- Updated `docs/tracking-discovery/08-Program-Structure-and-File-Map.md`
+- Per-bucket integration tests: `tests/test_launch_auto_heal_bucket_integration.py`
+
 ## Architecture plan
 
 See `docs/Launch-Auto-Heal-Modular-Architecture-Plan.md`.
