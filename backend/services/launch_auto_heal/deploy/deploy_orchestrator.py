@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -17,7 +17,6 @@ from services.launch_auto_heal.core.deploy_plan import (
     validate_heal_deploy_project_data,
 )
 from services.launch_auto_heal.deploy.constants import LAUNCH_LIBRARY_RESOURCE_TYPES
-from services.launch_auto_heal.deploy.library_publish import publish_launch_library
 from services.launch_auto_heal.deploy.manifest import (
     collect_heal_publish_resource_ids,
     heal_manifest_has_publishable_changes,
@@ -150,8 +149,7 @@ async def run_heal_library_publish(
     publish_environment = normalize_launch_publish_environment(
         heal_context.get("publish_environment")
     )
-    library_build_result = await publish_launch_library(
-        service,
+    library_build_result = await service.publish_launch_library(
         access_token,
         credentials,
         property_id,

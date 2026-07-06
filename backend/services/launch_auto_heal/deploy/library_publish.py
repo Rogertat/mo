@@ -132,8 +132,7 @@ async def publish_launch_library(
         )
         await service.release_launch_environment(access_token, credentials, env_id)
 
-    resources = await resolve_launch_library_resources(
-        service,
+    resources = await service.resolve_launch_library_resources(
         access_token,
         credentials,
         property_id,
@@ -195,8 +194,7 @@ async def publish_launch_library(
             list(resources.get(resource_type) or []),
         )
 
-    dev_build_id, dev_build = await build_launch_library_in_environment(
-        service,
+    dev_build_id, dev_build = await service._build_launch_library_in_environment(
         access_token,
         credentials,
         library_id,
@@ -224,8 +222,7 @@ async def publish_launch_library(
         result["library_url"] = library_url
         return result
 
-    staging_build_id, staging_build = await build_launch_library_in_environment(
-        service,
+    staging_build_id, staging_build = await service._build_launch_library_in_environment(
         access_token,
         credentials,
         library_id,
@@ -245,8 +242,7 @@ async def publish_launch_library(
         result["library_url"] = library_url
         return result
 
-    prod_build_id, prod_build = await build_launch_library_in_environment(
-        service,
+    prod_build_id, prod_build = await service._build_launch_library_in_environment(
         access_token,
         credentials,
         library_id,
