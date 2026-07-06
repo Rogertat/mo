@@ -26,6 +26,78 @@ from services.datalayer_event_matcher import (
 )
 
 
+def normalize_heal_proof_url(raw: Any) -> str:
+    """Return a navigable URL or empty string (never bare ``https://``)."""
+    url = str(raw or "").strip()
+    if not url:
+        return ""
+    if not url.startswith(("http://", "https://")):
+        url = f"https://{url.lstrip('/')}"
+    if not urlparse(url).netloc:
+        return ""
+    return url
+
+
+def parse_source_url_from_heal_storage_key(storage_key: str) -> str:
+    key = str(storage_key or "").strip()
+    if "::" not in key:
+        return ""
+    return normalize_heal_proof_url(key.split("::", 1)[0])
+
+
+def resolve_heal_row_source_url(
+    row: Dict[str, Any],
+    *,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
+) -> str:
+    """Resolve the page URL for runtime proof from row fields, storage keys, or heal URL."""
+    for field in ("source_url", "url"):
+        candidate = normalize_heal_proof_url(row.get(field))
+        if candidate:
+            return candidate
+    for field in ("storage_key", "row_key"):
+        candidate = parse_source_url_from_heal_storage_key(str(row.get(field) or ""))
+        if candidate:
+            return candidate
+
+    scenario_id = str(row.get("scenario_id") or "").strip().lower()
+    keys = [str(key or "").strip() for key in (row_keys or []) if str(key or "").strip()]
+    if scenario_id:
+        for key in keys:
+            if scenario_id in key.lower():
+                candidate = parse_source_url_from_heal_storage_key(key)
+                if candidate:
+                    return candidate
+    for key in keys:
+        candidate = parse_source_url_from_heal_storage_key(key)
+        if candidate:
+            return candidate
+    return normalize_heal_proof_url(heal_url)
+
+
+def enrich_heal_rows_source_urls(
+    heal_rows: List[Dict[str, Any]],
+    *,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    enriched: List[Dict[str, Any]] = []
+    for item in heal_rows:
+        if not isinstance(item, dict):
+            continue
+        row = dict(item)
+        resolved = resolve_heal_row_source_url(
+            row,
+            row_keys=row_keys,
+            heal_url=heal_url,
+        )
+        if resolved:
+            row["source_url"] = resolved
+        enriched.append(row)
+    return enriched
+
+
 def _normalize_event_id(event_id: Any) -> str:
     text = str(event_id or "").strip().lower()
     if not text:
@@ -273,6 +345,9 @@ def _associated_evars_from_goals(
 def build_runtime_proof_contracts(
     project_data: Dict[str, Any],
     heal_rows: List[Dict[str, Any]],
+    *,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Build per-row runtime proof contracts from contracts or Define Goals."""
     from services.adobe_heal_contract import (
@@ -280,12 +355,17 @@ def build_runtime_proof_contracts(
         read_expected_contract,
     )
 
+    rows = enrich_heal_rows_source_urls(
+        heal_rows,
+        row_keys=row_keys,
+        heal_url=heal_url,
+    )
     goals = project_data.get("goals") or []
     goal_list = goals if isinstance(goals, list) else []
     specs = list_metric_specs_from_goals(goal_list)
     contracts: List[Dict[str, Any]] = []
 
-    for row in heal_rows:
+    for row in rows:
         if not isinstance(row, dict):
             continue
         expected = read_expected_contract(row)
@@ -307,7 +387,11 @@ def build_runtime_proof_contracts(
         contracts.append(
             {
                 "storage_key": str(row.get("storage_key") or row.get("row_key") or "").strip(),
-                "source_url": str(row.get("source_url") or row.get("url") or "").strip(),
+                "source_url": resolve_heal_row_source_url(
+                    row,
+                    row_keys=row_keys,
+                    heal_url=heal_url,
+                ),
                 "scenario_id": str(row.get("scenario_id") or "").strip(),
                 "category": str(row.get("category") or "").strip(),
                 "datalayer_event_name": datalayer_event_name,
@@ -411,9 +495,24 @@ async def run_runtime_proof_for_contract(
     interaction_wait_ms: int = 5000,
 ) -> Dict[str, Any]:
     """Execute one heal row proof session on an open Playwright page."""
-    url = str(contract.get("source_url") or "").strip()
-    if not url.startswith(("http://", "https://")):
-        url = f"https://{url.lstrip('/')}"
+    url = normalize_heal_proof_url(contract.get("source_url"))
+    if not url:
+        return {
+            "storage_key": contract.get("storage_key"),
+            "scenario_id": contract.get("scenario_id"),
+            "source_url": "",
+            "layers": {
+                "data_layer_runtime": False,
+                "network_beacon": False,
+                "payload_mapping": False,
+            },
+            "proof_status": "failed",
+            "errors": [
+                "Runtime proof session failed: missing or invalid source_url for heal row"
+            ],
+            "beacon_urls": [],
+            "data_layer_pushes": [],
+        }
 
     beacon_urls: List[str] = []
 
@@ -500,6 +599,8 @@ async def run_heal_runtime_proof(
     heal_rows: List[Dict[str, Any]],
     *,
     library_build_skipped: bool = False,
+    row_keys: Optional[List[str]] = None,
+    heal_url: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Run runtime proof for all heal rows (Modules 4, 5, 7, 13)."""
     if library_build_skipped:
@@ -509,7 +610,12 @@ async def run_heal_runtime_proof(
             "row_results": {},
         }
 
-    contracts = build_runtime_proof_contracts(project_data, heal_rows)
+    contracts = build_runtime_proof_contracts(
+        project_data,
+        heal_rows,
+        row_keys=row_keys,
+        heal_url=heal_url,
+    )
     if not contracts:
         return {
             "skipped": True,
@@ -569,6 +675,8 @@ async def run_post_heal_auto_verify(
         project_data if isinstance(project_data, dict) else {},
         heal_rows,
         library_build_skipped=library_build_skipped,
+        row_keys=list(heal_context.get("row_keys") or []),
+        heal_url=str(heal_context.get("heal_url") or "").strip() or None,
     )
 
     verify_logger = resolve_audit_logger_for_original_audit(

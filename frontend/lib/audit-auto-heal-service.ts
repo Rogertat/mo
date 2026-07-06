@@ -1,6 +1,9 @@
 import { saveProjectCompleteDetailsAction } from "@/app/actions"
 import { getGoalNamesFromAuditCategories, metricMatchesAuditIssueTypes } from "@/lib/constants/audit-to-goal-mapping"
 import {
+  enrichHealRowsWithSourceUrls,
+} from "@/lib/audit-heal-records"
+import {
   collectIssueTypesFromHealContext,
   ensureHealInteractionMappingsLoaded,
   type HealScenarioRow,
@@ -154,13 +157,18 @@ export async function runAuditAutoHealDeploy(
     rows?: HealScenarioRow[]
     publishEnvironment?: AdobeLaunchEmbedEnvironment
     originalAuditId?: number
+    healUrl?: string
   }
 ): Promise<{ implementationId: string; configId: number }> {
   await ensureHealInteractionMappingsLoaded()
   const deployPlatform = normalizeDeployAuditType(auditType)
 
   if (deployPlatform === "adobe_launch") {
-    const healRows = options?.rows || []
+    const healRows = enrichHealRowsWithSourceUrls(
+      options?.rows || [],
+      options?.rowKeys || [],
+      options?.healUrl
+    )
     const scopedProjectData = await ensureProjectGoalsForAdobeHeal({
       projectId,
       auditCategories,
@@ -218,6 +226,7 @@ export async function runAuditAutoHealDeploy(
           auto_verify: true,
           publish_environment: options?.publishEnvironment || "development",
           original_audit_id: options?.originalAuditId,
+          heal_url: options?.healUrl || healRows.find((row) => row.source_url)?.source_url,
         }),
       }
     )

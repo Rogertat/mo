@@ -305,6 +305,53 @@ export function parseHealStorageKey(storageKeyValue: string): { url: string; row
   return parseStorageKey(storageKeyValue, "")
 }
 
+function isNavigableHealUrl(url: string): boolean {
+  const trimmed = String(url || "").trim()
+  return trimmed.startsWith("http://") || trimmed.startsWith("https://")
+}
+
+/** Resolve page URL for a heal row from row fields, storage keys, or heal URL. */
+export function resolveHealRowSourceUrl(
+  row: { source_url?: string; storage_key?: string; row_key?: string; scenario_id?: string },
+  rowKeys: string[] = [],
+  healUrl?: string
+): string {
+  const direct = String(row.source_url || "").trim()
+  if (isNavigableHealUrl(direct)) return direct
+
+  const storageKey = String(row.storage_key || row.row_key || "").trim()
+  if (storageKey.includes("::")) {
+    const { url } = parseHealStorageKey(storageKey)
+    if (isNavigableHealUrl(url)) return url
+  }
+
+  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  for (const key of rowKeys) {
+    if (scenarioId && key.toLowerCase().includes(scenarioId)) {
+      const { url } = parseHealStorageKey(key)
+      if (isNavigableHealUrl(url)) return url
+    }
+  }
+  for (const key of rowKeys) {
+    const { url } = parseHealStorageKey(key)
+    if (isNavigableHealUrl(url)) return url
+  }
+
+  const fallback = String(healUrl || "").trim()
+  return isNavigableHealUrl(fallback) ? fallback : ""
+}
+
+export function enrichHealRowsWithSourceUrls<T extends { source_url?: string }>(
+  rows: T[],
+  rowKeys: string[] = [],
+  healUrl?: string
+): Array<T & { source_url?: string }> {
+  return rows.map((row) => {
+    const source_url = resolveHealRowSourceUrl(row, rowKeys, healUrl) || row.source_url
+    return source_url ? { ...row, source_url } : row
+  })
+}
+
 export function saveHealRecordsForBatch(
   projectId: number,
   batch: {

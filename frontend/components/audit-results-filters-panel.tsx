@@ -5,6 +5,12 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
+  DropdownMenu,
+  DropdownMenuCheckboxItem,
+  DropdownMenuContent,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu"
+import {
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -23,12 +29,14 @@ import {
   normalizeHealDateRange,
   type AuditResultsRowFilters,
 } from "@/lib/audit-results-filters"
-import { Calendar, Filter, Search, X } from "lucide-react"
+import { Calendar, ChevronDown, Filter, Search, X } from "lucide-react"
 
 type AuditResultsFiltersPanelProps = {
   filters: AuditResultsRowFilters
   onChange: (next: AuditResultsRowFilters) => void
   issueTypes: string[]
+  healChannels: string[]
+  interactionTypes: string[]
   healUsers: string[]
   summary: {
     active: number
@@ -110,10 +118,24 @@ function getDateRangeLabel(healFrom: string, healTo: string): string {
   return "Select date range"
 }
 
+function getHealChannelFilterLabel(selected: string[]): string {
+  if (selected.length === 0) return "All fix types"
+  if (selected.length === 1) return selected[0]
+  return `${selected.length} fix types`
+}
+
+function getInteractionTypeFilterLabel(selected: string[]): string {
+  if (selected.length === 0) return "All interaction types"
+  if (selected.length === 1) return selected[0]
+  return `${selected.length} interaction types`
+}
+
 export function AuditResultsFiltersPanel({
   filters,
   onChange,
   issueTypes,
+  healChannels,
+  interactionTypes,
   healUsers,
   summary,
   collapseAllLabel,
@@ -337,7 +359,7 @@ export function AuditResultsFiltersPanel({
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-6">
         <div className="space-y-1">
           <label className="text-xs font-medium text-gray-900">Heal status</label>
           <Select
@@ -395,6 +417,108 @@ export function AuditResultsFiltersPanel({
               ))}
             </SelectContent>
           </Select>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-900">Fix type</label>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 w-full justify-between bg-white px-3 text-sm font-normal text-gray-700"
+                title={
+                  filters.healChannels.length > 0
+                    ? filters.healChannels.join(", ")
+                    : "All fix types"
+                }
+              >
+                <span
+                  className={`min-w-0 flex-1 truncate text-left ${
+                    filters.healChannels.length > 0 ? "text-gray-900" : "text-gray-500"
+                  }`}
+                >
+                  {getHealChannelFilterLabel(filters.healChannels)}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="w-[var(--radix-dropdown-menu-trigger-width)]"
+            >
+              {healChannels.length === 0 ? (
+                <div className="px-2 py-1.5 text-xs text-gray-500">No fix types in results</div>
+              ) : (
+                healChannels.map((channel) => (
+                  <DropdownMenuCheckboxItem
+                    key={channel}
+                    checked={filters.healChannels.includes(channel)}
+                    onCheckedChange={(checked) => {
+                      const next = checked
+                        ? [...filters.healChannels, channel]
+                        : filters.healChannels.filter((value) => value !== channel)
+                      update({ healChannels: next })
+                    }}
+                    onSelect={(event) => event.preventDefault()}
+                  >
+                    {channel}
+                  </DropdownMenuCheckboxItem>
+                ))
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+
+        <div className="space-y-1">
+          <label className="text-xs font-medium text-gray-900">Interaction type</label>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                variant="outline"
+                className="h-9 w-full justify-between bg-white px-3 text-sm font-normal text-gray-700"
+                title={
+                  filters.interactionTypes.length > 0
+                    ? filters.interactionTypes.join(", ")
+                    : "All interaction types"
+                }
+              >
+                <span
+                  className={`min-w-0 flex-1 truncate text-left ${
+                    filters.interactionTypes.length > 0 ? "text-gray-900" : "text-gray-500"
+                  }`}
+                >
+                  {getInteractionTypeFilterLabel(filters.interactionTypes)}
+                </span>
+                <ChevronDown className="h-4 w-4 shrink-0 opacity-50" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              className="max-h-64 w-[var(--radix-dropdown-menu-trigger-width)] overflow-y-auto"
+            >
+              {interactionTypes.length === 0 ? (
+                <div className="px-2 py-1.5 text-xs text-gray-500">No interaction types in results</div>
+              ) : (
+                interactionTypes.map((type) => (
+                  <DropdownMenuCheckboxItem
+                    key={type}
+                    checked={filters.interactionTypes.includes(type)}
+                    onCheckedChange={(checked) => {
+                      const next = checked
+                        ? [...filters.interactionTypes, type]
+                        : filters.interactionTypes.filter((value) => value !== type)
+                      update({ interactionTypes: next })
+                    }}
+                    onSelect={(event) => event.preventDefault()}
+                  >
+                    {type}
+                  </DropdownMenuCheckboxItem>
+                ))
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
 
         <div className="min-w-0 space-y-1">

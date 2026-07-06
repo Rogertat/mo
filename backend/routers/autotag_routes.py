@@ -36,6 +36,7 @@ from services.adobe_heal_plan import (
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
+from services.adobe_heal_runtime_proof import enrich_heal_rows_source_urls
 from services.adobe_launch_rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
@@ -239,6 +240,7 @@ class AdobeTriggerImplementationRequest(BaseModel):
     auto_verify: bool = True
     publish_environment: str = "staging"
     original_audit_id: Optional[int] = None
+    heal_url: Optional[str] = None
 
 
 class AdobeHealImpactRequest(BaseModel):
@@ -286,6 +288,8 @@ class AdobeHealRuntimeProofRequest(BaseModel):
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     library_build_skipped: bool = False
     original_audit_id: Optional[int] = None
+    row_keys: List[str] = Field(default_factory=list)
+    heal_url: Optional[str] = None
 
 
 class AdobeSendBeaconPreviewRequest(BaseModel):
@@ -5618,7 +5622,12 @@ async def trigger_adobe_implementation(
             "scenario_ids": list(request.scenario_ids or []),
             "deploy_all_goals": bool(request.deploy_all_goals),
             "row_keys": list(request.row_keys or []),
-            "heal_rows": list(request.heal_rows or []),
+            "heal_rows": enrich_heal_rows_source_urls(
+                list(request.heal_rows or []),
+                row_keys=list(request.row_keys or []),
+                heal_url=request.heal_url,
+            ),
+            "heal_url": request.heal_url,
         }
 
         complete_details = db.exec(
@@ -5891,6 +5900,8 @@ async def run_adobe_heal_runtime_proof(
             request.project_data,
             list(request.heal_rows or []),
             library_build_skipped=bool(request.library_build_skipped),
+            row_keys=list(request.row_keys or []),
+            heal_url=request.heal_url,
         )
         verify_logger = resolve_audit_logger_for_original_audit(
             request.original_audit_id,

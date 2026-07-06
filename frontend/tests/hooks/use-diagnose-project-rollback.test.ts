@@ -14,7 +14,7 @@ describe("useDiagnoseProjectRollback", () => {
     ;(ProjectsApi.deleteProject as jest.Mock).mockResolvedValue({ success: true, id: 42 })
   })
 
-  it("deletes the diagnose project when the wizard is closed before completion", async () => {
+  it("keeps the diagnose project when the wizard is closed before completion", async () => {
     const onRolledBack = jest.fn()
     const { result } = renderHook(() =>
       useDiagnoseProjectRollback({ onRolledBack })
@@ -29,8 +29,8 @@ describe("useDiagnoseProjectRollback", () => {
       result.current.handleDepthDialogClose()
     })
 
-    expect(ProjectsApi.deleteProject).toHaveBeenCalledWith(42)
-    expect(onRolledBack).toHaveBeenCalledWith(42)
+    expect(ProjectsApi.deleteProject).not.toHaveBeenCalled()
+    expect(onRolledBack).not.toHaveBeenCalled()
   })
 
   it("does not delete after the flow is committed", async () => {
