@@ -15,6 +15,7 @@ import {
   deriveInteractionType,
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
+import { healRowsHaveObservedDataLayerPushes } from "@/lib/tracking-contract"
 export type AdobeHealBlockerId =
   | "launch_script_missing"
   | "data_layer_values_missing"
@@ -65,6 +66,56 @@ const CLICK_INTERACTION_TYPES = new Set(["Click"])
 
 function normalizeStatus(status: string | undefined): string {
   return String(status || "").trim().toUpperCase()
+}
+
+function rowHasAdobeDataLayerPushes(row: AdobeHealValidationRow): boolean {
+  const record = row as Record<string, unknown>
+  const sources = [record, record.element_metadata as Record<string, unknown> | undefined].filter(
+    (value): value is Record<string, unknown> => Boolean(value && typeof value === "object")
+  )
+  for (const source of sources) {
+    const observed = source.observed_contract
+    if (!observed || typeof observed !== "object" || Array.isArray(observed)) continue
+    const pushes = (observed as Record<string, unknown>).datalayer_pushes
+    if (Array.isArray(pushes) && pushes.length > 0) {
+      return true
+    }
+  }
+  return false
+}
+
+function rowsHaveGa4OnlyBeacons(rows: AdobeHealValidationRow[]): boolean {
+  let sawGa4 = false
+  let sawAdobeBeacon = false
+  for (const row of rows) {
+    const record = row as Record<string, unknown>
+    const sources = [record, record.element_metadata as Record<string, unknown> | undefined].filter(
+      (value): value is Record<string, unknown> => Boolean(value && typeof value === "object")
+    )
+    for (const source of sources) {
+      const observed = source.observed_contract
+      if (!observed || typeof observed !== "object" || Array.isArray(observed)) continue
+      const beacons = (observed as Record<string, unknown>).beacons
+      if (!Array.isArray(beacons)) continue
+      for (const beacon of beacons) {
+        const url = String(
+          (beacon as Record<string, unknown>)?.url ||
+            (typeof beacon === "string" ? beacon : "")
+        ).toLowerCase()
+        if (url.includes("google-analytics.com/g/collect")) {
+          sawGa4 = true
+        }
+        if (url.includes("/b/ss/")) {
+          sawAdobeBeacon = true
+        }
+      }
+    }
+  }
+  return sawGa4 && !sawAdobeBeacon
+}
+
+function healRowsHaveAdobeDataLayerEvidence(rows: AdobeHealValidationRow[]): boolean {
+  return healRowsHaveObservedDataLayerPushes(rows) || rows.some(rowHasAdobeDataLayerPushes)
 }
 
 function interactionTypeForRow(row: AdobeHealValidationRow): string {
@@ -199,7 +250,16 @@ function checkDataLayerValuesDefined(
 ): AdobeHealValidationCheck {
   const requiresDataLayer = healSelectionRequiresDataLayerContract(rows, scenarioIds)
   const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
-  const goalsAvailable = goalsConfigured || goalsAutoSelectable
+  const deployReadyMetrics = listDeployReadyMetricsForHeal(goalMetrics, rows, scenarioIds)
+  const healRows: AdobeHealValidationRow[] =
+    rows.length > 0 ? rows : scenarioIds.map((scenario_id) => ({ scenario_id }))
+  const mergedMetricsCoverSelection =
+    healRows.length > 0 &&
+    healRows.every(
+      (row) => findMatchingGoalMetricForHeal(deployReadyMetrics, row) !== null
+    )
+  const goalsAvailable =
+    goalsConfigured || goalsAutoSelectable || mergedMetricsCoverSelection
 
   if (!goalsLoaded) {
     return {
@@ -215,6 +275,15 @@ function checkDataLayerValuesDefined(
     const hasErrorPageHeal = rows.some(
       (row) => String(row.scenario_id || "").trim().toLowerCase() === "page404_error_tagging"
     )
+    if (healRowsHaveAdobeDataLayerEvidence(rows)) {
+      return {
+        id: "data_layer_values_missing",
+        label: "Required data layer values (Define Goals)",
+        passed: true,
+        message:
+          "Observed adobeDataLayer pushes were captured during audit. Auto Heal will generate goals from the site payload when you proceed.",
+      }
+    }
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
@@ -222,6 +291,16 @@ function checkDataLayerValuesDefined(
       message: hasErrorPageHeal
         ? "No industry Page Load metric is available for Error page heals. Add a 404 Page View KPI with page.* paths and pageload trigger in Define Goals, or configure it on the project industry template."
         : "No Define Goals are available for this project. Link the audit to a project with an industry, then open Define Goals or retry Auto Heal to auto-select KPIs for the selected scenarios.",
+    }
+  }
+
+  if (!goalsConfigured && mergedMetricsCoverSelection) {
+    return {
+      id: "data_layer_values_missing",
+      label: "Required data layer values (Define Goals)",
+      passed: true,
+      message:
+        "Define Goals are not saved yet. Auto Heal will auto-select industry or blueprint KPI metrics for the selected scenarios when you proceed.",
     }
   }
 
@@ -236,6 +315,19 @@ function checkDataLayerValuesDefined(
   }
 
   if (!goalsConfigured && goalsAutoSelectable && requiresSiteDataLayerPush) {
+    const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
+    if (
+      metricsToCheck.length > 0 &&
+      metricsToCheck.every((metric) => metricMeetsHealContract(metric, rows, scenarioIds))
+    ) {
+      return {
+        id: "data_layer_values_missing",
+        label: "Required data layer values (Define Goals)",
+        passed: true,
+        message:
+          "Define Goals are not saved yet. Auto Heal will auto-select industry or blueprint KPI metrics for the selected scenarios when you proceed.",
+      }
+    }
     return {
       id: "data_layer_values_missing",
       label: "Required data layer values (Define Goals)",
@@ -256,7 +348,6 @@ function checkDataLayerValuesDefined(
   }
 
   if (!requiresDataLayer) {
-    const deployReadyMetrics = listDeployReadyMetricsForHeal(goalMetrics, rows, scenarioIds)
     const metricsToCheck = scopeMetricsForHealSelection(deployReadyMetrics, rows, scenarioIds)
     if (metricsToCheck.length === 0 && !goalsAutoSelectable) {
       return {
@@ -285,7 +376,6 @@ function checkDataLayerValuesDefined(
     }
   }
 
-  const deployReadyMetrics = listDeployReadyMetricsForHeal(goalMetrics, rows, scenarioIds)
   if (deployReadyMetrics.length === 0) {
     return {
       id: "data_layer_values_missing",
@@ -448,11 +538,13 @@ function checkCmsCodeChangesRequired(
 ): AdobeHealValidationCheck {
   const siteSideReasons: string[] = []
   const requiresSiteDataLayerPush = healSelectionRequiresSiteDataLayerPush(rows, scenarioIds)
+  const hasAdobeDlEvidence = healRowsHaveAdobeDataLayerEvidence(rows)
+  const ga4OnlyBeacons = rowsHaveGa4OnlyBeacons(rows)
 
   if (!launchCheck.passed) {
     siteSideReasons.push("install the Adobe Launch embed snippet")
   }
-  if (!dataLayerCheck.passed && requiresSiteDataLayerPush) {
+  if (!dataLayerCheck.passed && requiresSiteDataLayerPush && !hasAdobeDlEvidence) {
     siteSideReasons.push("define and push required data layer values from site code")
   }
   if (!formButtonCheck.passed) {
@@ -464,7 +556,9 @@ function checkCmsCodeChangesRequired(
       id: "cms_code_changes_required",
       label: "CMS / application code changes",
       passed: true,
-      message: "No site-side CMS or application code changes are required before Adobe Launch deploy.",
+      message: hasAdobeDlEvidence && ga4OnlyBeacons
+        ? "adobeDataLayer pushes were observed during audit. GA4 beacons alone do not satisfy Adobe heal — Auto Heal will deploy Launch rules for the observed payload."
+        : "No site-side CMS or application code changes are required before Adobe Launch deploy.",
     }
   }
 

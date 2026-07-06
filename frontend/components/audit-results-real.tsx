@@ -75,7 +75,7 @@ import {
   launchPublishEnvironmentLabel,
   type AdobeLaunchEmbedEnvironment,
 } from "@/lib/adobe-launch-setup"
-import { canAutoSelectGoalsForHeal, resolveGoalMetricsForHealValidation } from "@/lib/audit-heal-goals-resolver"
+import { canAutoSelectGoalsForHeal, goalsAutoSelectableFromMergedMetrics, resolveGoalMetricsForHealValidation } from "@/lib/audit-heal-goals-resolver"
 import {
   collectIssueTypesFromHealContext,
   ensureHealInteractionMappingsLoaded,
@@ -2690,14 +2690,19 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               fromBlueprint: resolvedGoals.supplementedFromBlueprint,
               fromIndustry: resolvedGoals.supplementedFromIndustry,
             })
-            if (resolvedGoals.industryAutoSelectable || resolvedGoals.blueprintAutoSelectable) {
-              goalsAutoSelectable = true
-            }
+            goalsAutoSelectable =
+              resolvedGoals.mergedAutoSelectable ||
+              goalsAutoSelectableFromMergedMetrics(
+                validationGoalMetrics,
+                validationRows,
+                scenarioIds
+              )
           }
           if (
             definedSignals.loaded &&
             !goalsConfigured &&
-            effectiveProjectId
+            effectiveProjectId &&
+            !goalsAutoSelectable
           ) {
             goalsAutoSelectable = await canAutoSelectGoalsForHeal({
               projectId: effectiveProjectId,

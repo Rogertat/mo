@@ -1,4 +1,5 @@
 from services.adobe_deploy_manifest import (
+    compact_adobe_manifest_for_storage,
     filter_manifest_for_rollback,
     manifest_rollback_resource_ids,
     new_adobe_deploy_manifest,
@@ -74,3 +75,17 @@ def test_manifest_rollback_resource_ids():
     scoped = filter_manifest_for_rollback(manifest)
     ids = manifest_rollback_resource_ids(scoped["created"])
     assert ids == {"rules": ["RL1"], "data_elements": ["DE1"], "extensions": []}
+
+
+def test_compact_adobe_manifest_drops_rule_components():
+    manifest = new_adobe_deploy_manifest()
+    record_rule_components(
+        manifest,
+        "RL123",
+        "CTA Click Rule",
+        [{"delegate_descriptor_id": "adobe-analytics::actions::send-beacon", "order": 1}],
+    )
+    compact = compact_adobe_manifest_for_storage(manifest)
+    entry = compact["created"]["rules"][0]
+    assert entry["id"] == "RL123"
+    assert "components" not in entry

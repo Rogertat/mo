@@ -3292,6 +3292,65 @@ class AutotagService:
                 return item
         return None
 
+    async def property_has_global_pageload_rule(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+    ) -> bool:
+        """Return True when the property already has a pageload baseline rule."""
+        from services.adobe_launch_pageload_baseline import (
+            components_include_page_send_beacon,
+            rule_name_indicates_global_pageload,
+        )
+
+        headers = self._reactor_request_headers(access_token, credentials)
+        rules: List[Dict[str, Any]] = []
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            page_number = 1
+            while True:
+                response = await self._reactor_request(
+                    client,
+                    "GET",
+                    f"{self.base_url}/properties/{property_id}/rules",
+                    headers=headers,
+                    params={"page[number]": page_number, "page[size]": 100},
+                )
+                if response.status_code != 200:
+                    return False
+                payload = response.json()
+                batch = payload.get("data") or []
+                rules.extend(item for item in batch if isinstance(item, dict))
+                pagination = (payload.get("meta") or {}).get("pagination") or {}
+                next_page = pagination.get("next_page")
+                if next_page in (None, ""):
+                    break
+                if isinstance(next_page, int):
+                    page_number = next_page
+                elif isinstance(next_page, str) and next_page.isdigit():
+                    page_number = int(next_page)
+                else:
+                    break
+
+        for rule in rules:
+            attrs = rule.get("attributes") if isinstance(rule.get("attributes"), dict) else {}
+            if rule_name_indicates_global_pageload(str(attrs.get("name") or "")):
+                return True
+
+        for rule in rules:
+            rule_id = str(rule.get("id") or "").strip()
+            if not rule_id:
+                continue
+            components = await self.list_launch_rule_components(
+                access_token,
+                credentials,
+                rule_id,
+            )
+            if components_include_page_send_beacon(components):
+                return True
+
+        return False
+
     async def _process_single_data_element(
         self,
         client: httpx.AsyncClient,
@@ -3696,13 +3755,14 @@ class AutotagService:
                 )
 
             def _record_rule(rule_data: Dict[str, Any], *, updated: bool) -> None:
+                from services.adobe_launch_pageload_baseline import rule_manifest_is_global_pageload
+
                 attrs = (rule_data or {}).get("attributes") or {}
                 rule_name = str(attrs.get("name") or "")
                 rule_id = str((rule_data or {}).get("id") or "")
                 if not rule_id or not rule_name:
                     return
-                global_rule_names = {"global page load", "global page view"}
-                is_global = rule_name.strip().lower() in global_rule_names
+                is_global = rule_manifest_is_global_pageload(rule_name)
                 if updated:
                     record_adobe_updated(
                         deploy_manifest,
@@ -8208,6 +8268,13 @@ async def execute_implementation(
             raise HTTPException(status_code=500, detail="Client data layer extension not found for data element creation.")
 
         reuse_launch_entities = bool(is_heal_deploy and existing_property_id)
+        heal_skip_global_rule = False
+        if is_heal_deploy and existing_property_id:
+            heal_skip_global_rule = await autotag_service.property_has_global_pageload_rule(
+                access_token,
+                request.credentials,
+                property_id,
+            )
         data_element_results = await autotag_service.create_data_elements(
             access_token,
             request.credentials,
@@ -8245,7 +8312,7 @@ async def execute_implementation(
                 )
             send_beacon_readiness_error = validate_rules_send_beacon_readiness(
                 rules_to_create,
-                skip_global_rule=reuse_launch_entities,
+                skip_global_rule=heal_skip_global_rule,
             )
             if send_beacon_readiness_error:
                 raise HTTPException(status_code=400, detail=send_beacon_readiness_error)
@@ -8264,7 +8331,7 @@ async def execute_implementation(
             mapping_error = validate_analytics_mapping_completeness(
                 rules_to_create,
                 data_elements_map,
-                skip_global_rule=reuse_launch_entities,
+                skip_global_rule=heal_skip_global_rule,
             )
             if mapping_error:
                 raise HTTPException(status_code=400, detail=mapping_error)
@@ -8287,7 +8354,7 @@ async def execute_implementation(
                 rules_to_create,
                 domain,
                 data_elements_map,
-                skip_global_rule=bool(is_heal_deploy and existing_property_id),
+                skip_global_rule=heal_skip_global_rule,
                 reuse_existing=reuse_launch_entities,
                 deploy_manifest=deploy_manifest,
                 fail_on_rule_error=bool(is_heal_deploy and existing_property_id),
@@ -8300,7 +8367,7 @@ async def execute_implementation(
                 request.credentials,
                 rules_to_create,
                 rules_results,
-                skip_global_rule=reuse_launch_entities,
+                skip_global_rule=heal_skip_global_rule,
             )
         await update_step_status(
             config_id,
@@ -8462,7 +8529,9 @@ async def execute_implementation(
                         else {}
                     ),
                 }
-                config.completion_details = completion_details
+                from services.adobe_deploy_manifest import compact_completion_details_for_storage
+
+                config.completion_details = compact_completion_details_for_storage(completion_details)
                 try:
                     implementation_results = (
                         json.loads(config.implementation_results)
