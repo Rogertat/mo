@@ -4872,33 +4872,16 @@ def get_analytics_presence_audits_by_group(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Return all platform audit rows that share an audit_group_id."""
-    from sqlmodel import select
+    from services.analytics_presence_audit_queries import (
+        fetch_analytics_presence_audits_by_group,
+    )
 
     _ = current_user
     group_key = str(audit_group_id or "").strip()
     if not group_key:
         raise HTTPException(status_code=422, detail="audit_group_id is required")
 
-    audits = list(
-        db.exec(
-            select(AnalyticsPresenceAuditDB)
-            .where(AnalyticsPresenceAuditDB.audit_group_id == group_key)
-            .order_by(AnalyticsPresenceAuditDB.created_date.asc())
-        ).all()
-    )
-
-    if not audits:
-        fallback_rows = db.exec(
-            select(AnalyticsPresenceAuditDB).order_by(
-                desc(AnalyticsPresenceAuditDB.created_date)
-            ).limit(500)
-        ).all()
-        audits = [
-            audit
-            for audit in fallback_rows
-            if isinstance(audit.technical_details, dict)
-            and str(audit.technical_details.get("audit_group_id") or "").strip() == group_key
-        ]
+    audits = fetch_analytics_presence_audits_by_group(db, group_key)
 
     if not audits:
         raise HTTPException(

@@ -19,6 +19,11 @@ logger = logging.getLogger(__name__)
 SS_BEACON_PATH_RE = re.compile(r"/b/ss/", re.I)
 
 from services.audit_data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT as DATA_LAYER_HOOK_SCRIPT
+from services.datalayer_event_matcher import (
+    filter_pushes_matching_event_key,
+    infer_datalayer_root,
+    push_matches_event_key,
+)
 
 
 def _normalize_event_id(event_id: Any) -> str:
@@ -77,26 +82,13 @@ def resolve_data_layer_path(payload: Dict[str, Any], path: List[str]) -> Any:
     return current
 
 
-def push_matches_event_key(push: Dict[str, Any], event_key: str) -> bool:
-    expected = str(event_key or "").strip()
-    if not expected or not isinstance(push, dict):
-        return False
-    candidates = [
-        push.get("event"),
-        push.get("eventKey"),
-        push.get("eventName"),
-    ]
-    for candidate in candidates:
-        if str(candidate or "").strip() == expected:
-            return True
-    return False
-
-
 def validate_data_layer_runtime(
     pushes: List[Dict[str, Any]],
     *,
     datalayer_event_name: str,
     data_layer_paths: List[List[str]],
+    datalayer_root: Optional[str] = None,
+    interaction_filter_key: Optional[str] = None,
 ) -> Tuple[bool, List[str]]:
     """Module 5 + 7 — prove configured datalayer event and paths at interaction time."""
     errors: List[str] = []
@@ -104,7 +96,24 @@ def validate_data_layer_runtime(
     if not event_key:
         return False, ["datalayer_event_name is required for runtime validation"]
 
-    matching_pushes = [push for push in pushes if push_matches_event_key(push, event_key)]
+    path_labels = [
+        ".".join(str(segment).strip() for segment in path if str(segment).strip())
+        for path in data_layer_paths
+        if path
+    ]
+    resolved_root = infer_datalayer_root(
+        datalayer_root=datalayer_root,
+        interaction_filter_key=interaction_filter_key,
+        event_paths=path_labels,
+        event_key=event_key,
+    )
+    matching_pushes = filter_pushes_matching_event_key(
+        pushes,
+        event_key,
+        datalayer_root=resolved_root,
+        interaction_filter_key=interaction_filter_key,
+        event_paths=path_labels,
+    )
     if not matching_pushes:
         return False, [f"Event '{event_key}' did not fire on the page during interaction"]
 
@@ -448,6 +457,8 @@ async def run_runtime_proof_for_contract(
             pushes,
             datalayer_event_name=str(contract.get("datalayer_event_name") or ""),
             data_layer_paths=data_layer_paths,
+            datalayer_root=str(contract.get("datalayer_root") or "") or None,
+            interaction_filter_key=str(contract.get("interaction_filter_key") or "") or None,
         )
     else:
         data_layer_pass = True

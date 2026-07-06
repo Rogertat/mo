@@ -1,11 +1,31 @@
 """Tests for audit Data Layer capture hook script."""
 
-from services.audit_data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT
+from services.audit_data_layer_hook import (
+    AUDIT_DATA_LAYER_HOOK_SCRIPT,
+    as_self_invoking_init_script,
+)
 from services.adobe_heal_runtime_proof import DATA_LAYER_HOOK_SCRIPT
 
 
 def test_audit_and_heal_share_canonical_hook_script():
     assert DATA_LAYER_HOOK_SCRIPT == AUDIT_DATA_LAYER_HOOK_SCRIPT
+
+
+def test_hook_script_is_self_invoking_for_playwright():
+    script = AUDIT_DATA_LAYER_HOOK_SCRIPT.strip()
+    assert script.startswith("(() =>")
+    assert script.endswith("})();")
+    assert "window.__healProofHookInstalled = true" in script
+
+
+def test_as_self_invoking_init_script_wraps_bare_arrow_function():
+    wrapped = as_self_invoking_init_script("() => { window.foo = 1; }")
+    assert wrapped.strip() == "(() => { window.foo = 1; })();"
+
+
+def test_as_self_invoking_init_script_idempotent_on_iife():
+    iife = "(() => { window.foo = 1; })();"
+    assert as_self_invoking_init_script(iife) == iife
 
 
 def test_hook_script_bootstraps_and_watches_standard_globals():
