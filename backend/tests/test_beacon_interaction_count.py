@@ -181,7 +181,7 @@ def test_aep_event_type_is_interaction_spellings():
     # page views (any punctuation/plurality) and decisioning offers -> NOT interactions
     for et in ("web.webpagedetails.pageview", "web.webpagedetails.pageviews", "page-view",
                "page_view", "pageviews", "decisioning.propositiondisplay",
-               "decisioning.propositionfetch"):
+               "decisioning.propositionfetch", ""):
         assert aep_event_type_is_interaction(et) is False, et
     # real interactions -> interactions (must NOT be over-excluded by the normaliser)
     for et in ("web.webinteraction.linkclicks", "commerce.productviews", "session_10s_elapsed",

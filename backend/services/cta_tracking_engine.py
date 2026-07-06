@@ -17,7 +17,11 @@ from services.aep_xdm_utils import is_aep_tracking_url
 from services.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
 
 logger = logging.getLogger(__name__)
-CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn, a[href]"
+CTA_LOCATOR_SELECTOR = (
+    "button, input[type='button'], input[type='submit'], [role='button'], "
+    "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
+    "a[role='link'], a[href]"
+)
 
 # ============================================================================
 # CONFIGURATION
@@ -31,7 +35,7 @@ QUEUE_JOIN_TIMEOUT_SECONDS = 900
 # run for minutes or stall the audit — unlike the Launch path, which is bounded. Main-content CTAs are
 # ordered first, so the cap keeps the important ones. Configurable via AUDIT_MAX_AEP_CTA_CLICKS (0 = no
 # cap). The stage is ALSO time-bounded in the audit preset (CTA_ANALYSIS_TIMEOUT_SECONDS).
-DEFAULT_MAX_AEP_CTA_CLICKS = 15
+DEFAULT_MAX_AEP_CTA_CLICKS = 100
 
 
 def _env_max_aep_cta_clicks() -> int:
@@ -2219,6 +2223,54 @@ def _extract_event_type_from_payload(post_data: str) -> Optional[str]:
     return None
 
 
+def _normalize_cta_attribution_text(value: Any) -> str:
+    return re.sub(r"\s+", " ", str(value or "").strip().lower())
+
+
+def _href_path_for_attribution(href: str) -> str:
+    raw = str(href or "").strip()
+    if not raw or raw.startswith("#") or raw.lower().startswith("javascript:"):
+        return ""
+    try:
+        parsed = urlparse(raw if "://" in raw else f"https://placeholder{raw if raw.startswith('/') else f'/{raw}'}")
+        path = (parsed.path or "").rstrip("/").lower()
+        return path or ""
+    except Exception:
+        return raw.rstrip("/").lower()
+
+
+def _aep_link_click_hit_matches_cta(
+    hit: Dict[str, Any],
+    *,
+    label: str,
+    href: str = "",
+) -> bool:
+    """True when link-click XDM plausibly belongs to the CTA that was clicked.
+
+  Rejects unrelated linkClicks that land in the click window (e.g. alloy firing linkClicks on
+  Ctrl+new-tab while the real same-tab navigation only produces a destination page-view — seen on
+  Luma enablementadobe.com)."""
+    link_name = _normalize_cta_attribution_text(hit.get("link_name") or "")
+    link_url = str(hit.get("link_url") or "").strip().lower()
+    label_n = _normalize_cta_attribution_text(label)
+    href_path = _href_path_for_attribution(href)
+
+    if label_n and label_n not in ("<cta>", "n/a"):
+        if link_name and (label_n in link_name or link_name in label_n):
+            return True
+        label_tokens = set(re.findall(r"[a-z0-9]+", label_n))
+        name_tokens = set(re.findall(r"[a-z0-9]+", link_name))
+        if label_tokens and name_tokens:
+            overlap = label_tokens & name_tokens
+            if len(overlap) >= max(1, (len(label_tokens) + 1) // 2):
+                return True
+
+    if href_path and link_url and href_path in link_url:
+        return True
+
+    return False
+
+
 async def _read_sendbeacon_aep_hits(target_page, t0: float, t1: float) -> List[Dict]:
     """AEP /collect link-click payloads sent via navigator.sendBeacon (Blob bodies the network layer
     hides from Playwright), recovered from the in-page hook (services.audit_sendbeacon_hook) and shaped
@@ -2449,45 +2501,44 @@ async def run_cta_tracking_analysis_with_page(
         target = str(meta.get("target") or "")
 
         if SAME_PAGE_MODE and tag == "a" and _anchor_navigates_document(href) and context_obj is not None:
-            try:
-                if target == "_blank":
-                    async with context_obj.expect_page(timeout=10000) as new_page_event:
-                        await btn.click(timeout=CTA_CLICK_TIMEOUT_MS)
-                else:
-                    async with context_obj.expect_page(timeout=10000) as new_page_event:
-                        await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, modifiers=["Control"])
-                popup_page = await new_page_event.value
-                return True, errors, popup_page
-            except Exception as e:
-                errors.append(f"same_page_new_tab_failed: {e}")
-                # JS-handled links (preventDefault + location.href in the site's own click handler)
-                # never open a tab, so Ctrl+click times out and the link previously counted as a
-                # FAILED click with NO scenario row (vasopotweb nav links, 2026-07-02: 8/9 clicks
-                # lost 10s each and vanished from the results). Fall back to a plain click and
-                # RESTORE the page if it navigated (Launch-style): the click's beacons are still
-                # captured by the CONTEXT-level network listener, which survives navigation.
+            aep_real_nav_click = str(platform or "").strip().lower() == "aep_websdk"
+            if not aep_real_nav_click:
                 try:
+                    if target == "_blank":
+                        async with context_obj.expect_page(timeout=10000) as new_page_event:
+                            await btn.click(timeout=CTA_CLICK_TIMEOUT_MS)
+                    else:
+                        async with context_obj.expect_page(timeout=10000) as new_page_event:
+                            await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, modifiers=["Control"])
+                    popup_page = await new_page_event.value
+                    return True, errors, popup_page
+                except Exception as e:
+                    errors.append(f"same_page_new_tab_failed: {e}")
+            # AEP: mirror a real same-tab navigation click. Ctrl+new-tab let Luma-style demos
+            # false-PASS when alloy fires linkClicks only for the synthetic tab open while manual
+            # clicks only produce the destination page-view (web.webPageDetails.pageView).
+            try:
+                before_url = ""
+                try:
+                    before_url = page.url or ""
+                except Exception:
                     before_url = ""
-                    try:
-                        before_url = page.url or ""
-                    except Exception:
-                        before_url = ""
-                    await btn.click(timeout=3000)
-                    await asyncio.sleep(1.0)
+                await btn.click(timeout=CTA_CLICK_TIMEOUT_MS if aep_real_nav_click else 3000)
+                await asyncio.sleep(1.0)
+                after_url = ""
+                try:
+                    after_url = page.url or ""
+                except Exception:
                     after_url = ""
-                    try:
-                        after_url = page.url or ""
-                    except Exception:
-                        after_url = ""
-                    if before_url and after_url and after_url != before_url:
-                        await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
-                        # Absorb the restore's page-view beacon here so it can't fall into the
-                        # NEXT candidate's click window and read as that CTA's tracking.
-                        await asyncio.sleep(2.5)
-                    return True, errors, None
-                except Exception as e2:
-                    errors.append(f"fallback_click_failed: {e2}")
-                    return False, errors, None
+                if before_url and after_url and after_url != before_url:
+                    await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
+                    # Absorb the restore's page-view beacon here so it can't fall into the
+                    # NEXT candidate's click window and read as that CTA's tracking.
+                    await asyncio.sleep(2.5)
+                return True, errors, None
+            except Exception as e2:
+                errors.append(f"fallback_click_failed: {e2}")
+                return False, errors, None
 
         for force in (False, True):
             try:
@@ -2767,6 +2818,16 @@ async def run_cta_tracking_analysis_with_page(
                 await asyncio.sleep(0.4)
                 btn_label = await _get_clean_cta_label(btn)
                 cta_ctx = await read_cta_context_fields(btn)
+                cta_href = ""
+                try:
+                    cta_href = str(
+                        await btn.evaluate(
+                            "(el) => String(el.getAttribute('href') || el.href || '').trim()"
+                        )
+                        or ""
+                    )
+                except Exception:
+                    cta_href = ""
                 element_metadata = merge_cta_element_metadata(
                     element_metadata,
                     label=btn_label,
@@ -2831,6 +2892,7 @@ async def run_cta_tracking_analysis_with_page(
                 last_failed_label = ""
                 consecutive_same_label_failures = 0
                 await asyncio.sleep(BUTTON_CLICK_WINDOW_SECS)
+                t1 = time.time()
                 if popup_page:
                     try:
                         await popup_page.close()
@@ -2838,20 +2900,24 @@ async def run_cta_tracking_analysis_with_page(
                         if audit_logger:
                             audit_logger.info(f"AEP CTA button {i+1} popup close warning: {e}")
                 await _restore_page_after_cta_click(landed_url or requested_url)
-                t1 = time.time()
                 # Recover sendBeacon /collect link-clicks (Blob bodies the network listener can't read)
                 # so a CTA tracked only via sendBeacon isn't a false negative. Shaped like network hits
                 # and time-windowed, so the filter below treats them identically.
                 captured.extend(await _read_sendbeacon_aep_hits(page, t0, t1))
-                hits = [c for c in captured if t0 <= c["ts"] <= t1]
-                # Exclude page-view / decisioning events from click evidence (same positive-ID rule
-                # as the probes' interaction_count): a page-view flushed by a navigating click — or
-                # by the restore-after-fallback-click above — must not read as CTA tracking.
-                from services.interaction_probes.beacon_capture import aep_event_type_is_interaction
+                raw_window_hits = [c for c in captured if t0 <= c["ts"] <= t1]
+                hits = list(raw_window_hits)
+                # Keep only beacons that positively carry link-click XDM. Page-view-only payloads
+                # (web.webPageDetails.pageView — common when a CTA navigates and alloy flushes a
+                # destination page-view into the click window, e.g. Luma demo) must not count.
+                from services.aep_xdm_utils import aep_post_data_is_link_click_evidence
 
                 hits = [
                     h for h in hits
-                    if aep_event_type_is_interaction(str(h.get("event_type") or "").strip().lower())
+                    if aep_post_data_is_link_click_evidence(str(h.get("post_data") or ""))
+                ]
+                hits = [
+                    h for h in hits
+                    if _aep_link_click_hit_matches_cta(h, label=btn_label, href=cta_href)
                 ]
                 hits = _drop_positively_rejected_aep_hits(hits, edge_status_by_url, audit_logger)
                 has_call = len(hits) > 0
@@ -2917,8 +2983,26 @@ async def run_cta_tracking_analysis_with_page(
                 # - web.webInteraction context should exist (name/URL)
                 if not has_call:
                     status = "FAIL"
-                    details = "No /interact or /ee request in click window"
-                    recommendation = "Implement CTA click tracking with AEP sendEvent (/interact or /ee)."
+                    details = (
+                        "No link-click XDM in click window "
+                        "(web.webinteraction.linkClicks with linkClicks.value). "
+                        "A page-view-only /ee call does not count as button-click tracking."
+                    )
+                    observed_types = sorted(
+                        {
+                            str(h.get("event_type") or "").strip()
+                            for h in raw_window_hits
+                            if str(h.get("event_type") or "").strip()
+                        }
+                    )
+                    if observed_types:
+                        details += f" Observed eventType(s): {', '.join(observed_types[:5])}."
+                    if raw_window_hits and not hits:
+                        details += (
+                            " Only destination page-view /ee traffic was observed for this click;"
+                            " that does not prove per-CTA link-click tracking."
+                        )
+                    recommendation = "Implement AEP sendEvent with eventType=web.webinteraction.linkClicks and web.webInteraction.linkClicks.value=1 on CTA clicks."
                 elif matched_event_type and matched_link_clicks_value_1 and has_wi:
                     status = "PASS" if not is_duplicate else "WARN"
                     details = "Captured expected CTA click eventType with web.webInteraction and linkClicks.value=1"

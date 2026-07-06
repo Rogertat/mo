@@ -641,9 +641,12 @@ def _compare_aep(
     pushes = list(observed.datalayer_pushes or [])
     synthetic = _synthetic_pushes_from_beacons(beacons, platform=PLATFORM_AEP_WEBSDK)
     merged_pushes = pushes + synthetic
+    link_click_pushes = [
+        push for push in merged_pushes if has_web_interaction_link_click([push])
+    ]
     event_name = str(expected.datalayer_event_name or "").strip()
     matching_pushes = _matching_dl_pushes(merged_pushes, event_name, platform=PLATFORM_AEP_WEBSDK)
-    has_xdm_activity = bool(synthetic) or bool(pushes)
+    has_xdm_activity = bool(link_click_pushes)
     observed_contract = observed.to_api_dict()
     if synthetic:
         observed_contract = dict(observed_contract)
@@ -661,14 +664,9 @@ def _compare_aep(
     if event_name and not matching_pushes:
         if (
             event_name.lower() == "web.webinteraction.linkclicks"
-            and has_web_interaction_link_click(merged_pushes)
+            and link_click_pushes
         ):
-            matching_pushes = [
-                push
-                for push in merged_pushes
-                if isinstance(push.get("web"), dict)
-                and isinstance(push["web"].get("webInteraction"), dict)
-            ]
+            matching_pushes = list(link_click_pushes)
         else:
             observed_events = _observed_event_names(merged_pushes)
             gap_details.append(

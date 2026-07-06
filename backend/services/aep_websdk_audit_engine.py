@@ -19,7 +19,11 @@ from services.aep_xdm_utils import is_aep_tracking_url
 from services.interaction_probes.internal_search_probe import try_internal_search as _try_internal_search
 
 logger = logging.getLogger(__name__)
-CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn, a[href]"
+CTA_LOCATOR_SELECTOR = (
+    "button, input[type='button'], input[type='submit'], [role='button'], "
+    "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
+    "a[role='link'], a[href]"
+)
 
 # AEP Web SDK Edge calls are matched by the strict, host-agnostic path predicate
 # services.aep_xdm_utils.is_aep_tracking_url (/ee/…/v{N}/(interact|collect)). Fix 3 removed the
@@ -220,6 +224,14 @@ def _classify_ee_event(
 ) -> Optional[str]:
     et_norm = _normalize_event_type(et)
     et_low = et_norm.lower()
+    et_compact = re.sub(r"[^a-z0-9]", "", et_low)
+    if et_compact in (
+        "webwebpagedetailspageview",
+        "webwebpagedetailspageviews",
+        "pageview",
+        "pageviews",
+    ):
+        return "page_view"
 
     if et_low == "web.webpagedetails.pageviews":
         return "page_view"

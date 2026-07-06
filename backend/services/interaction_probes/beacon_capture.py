@@ -74,11 +74,15 @@ def aep_event_type_is_interaction(event_type: str) -> bool:
 
     Page views are matched on a separator-stripped form so the plural ``pageViews`` (Adobe's canonical
     spelling) and custom ``page-view`` / ``page_view`` variants are all excluded, not just the literal
-    lowercase singular.
+    lowercase singular. Missing/empty eventType is NOT an interaction — alloy identity/consent calls
+    and page-view-only payloads without eventType must not false-pass click probes.
     """
-    if event_type in AEP_NON_INTERACTION_EVENT_TYPES:
+    et = str(event_type or "").strip().lower()
+    if not et:
         return False
-    return _normalize_event_type(event_type) not in _AEP_PAGE_VIEW_EVENT_TYPES
+    if et in AEP_NON_INTERACTION_EVENT_TYPES:
+        return False
+    return _normalize_event_type(et) not in _AEP_PAGE_VIEW_EVENT_TYPES
 
 
 def _is_aep_beacon(url: str) -> bool:

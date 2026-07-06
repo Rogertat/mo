@@ -81,6 +81,36 @@ def test_enrich_gtm_cta_scenario_missing_tracking():
     assert enriched["interaction_filter_key"] == "cta"
 
 
+def test_enrich_aep_cta_pageview_only_legacy_pass_downgrades():
+    from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+    from services.tracking_contract_comparator import GAP_MISSING_TRACKING
+
+    pageview_body = (
+        '{"events":[{"xdm":{"eventType":"web.webPageDetails.pageView",'
+        '"web":{"webPageDetails":{"pageViews":{"value":1},"name":"New"}}}}]}'
+    )
+    scenario = {
+        "scenario_id": "aep_cta_luma",
+        "scenario_title": "AEP Button Click - WHAT'S NEW",
+        "interaction_filter_key": "button_click",
+        "status": "PASS",
+        "evidence": [],
+    }
+    enriched = enrich_aep_cta_scenario_prescriptive(
+        scenario,
+        label="WHAT'S NEW",
+        aep_hits=[
+            {
+                "url": "https://edge.adobedc.net/ee/va6/v1/interact",
+                "post_data": pageview_body,
+            }
+        ],
+        platform="aep_websdk",
+    )
+    assert enriched["status"] == "FAIL"
+    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+
+
 def test_enrich_aep_cta_scenario_pass():
     from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
 

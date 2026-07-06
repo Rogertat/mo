@@ -142,7 +142,16 @@ def test_enrich_keeps_classified_subtype_and_legacy_status(monkeypatch):
         "status": "WARN",
         "evidence": [],
     }
-    out = pp.enrich_aep_cta_scenario_prescriptive(scenario, label="W", platform="aep_websdk")
+    linkclick_body = (
+        '{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks",'
+        '"web":{"webInteraction":{"name":"W","linkClicks":{"value":1}}}}}]}'
+    )
+    out = pp.enrich_aep_cta_scenario_prescriptive(
+        scenario,
+        label="W",
+        aep_hits=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": linkclick_body}],
+        platform="aep_websdk",
+    )
     assert out["interaction_filter_key"] == "card_click"  # NOT re-keyed to "cta"
     assert out["status"] == "WARN"  # legacy verdict preserved, not forced FAIL
 
@@ -158,7 +167,20 @@ def test_enrich_no_contract_fail_row_gets_gap_annotation(monkeypatch):
         "status": "FAIL",
         "evidence": [],
     }
-    out = pp.enrich_aep_cta_scenario_prescriptive(scenario, label="X", platform="aep_websdk")
+    out = pp.enrich_aep_cta_scenario_prescriptive(
+        scenario,
+        label="X",
+        aep_hits=[
+            {
+                "url": "https://edge.adobedc.net/ee/va6/v1/interact",
+                "post_data": (
+                    '{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks",'
+                    '"web":{"webInteraction":{"name":"X","linkClicks":{"value":1}}}}}]}'
+                ),
+            }
+        ],
+        platform="aep_websdk",
+    )
     assert out["gap_code"] == "no_blueprint"
     assert out["status"] == "FAIL"
 
@@ -180,7 +202,16 @@ def test_enrich_falls_back_to_generic_cta_contract(monkeypatch):
         "status": "PASS",
         "evidence": [],
     }
-    pp.enrich_aep_cta_scenario_prescriptive(scenario, label="Y", platform="aep_websdk")
+    linkclick_body = (
+        '{"events":[{"xdm":{"eventType":"web.webinteraction.linkClicks",'
+        '"web":{"webInteraction":{"name":"Y","linkClicks":{"value":1}}}}}]}'
+    )
+    pp.enrich_aep_cta_scenario_prescriptive(
+        scenario,
+        label="Y",
+        aep_hits=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": linkclick_body}],
+        platform="aep_websdk",
+    )
     assert calls == ["card_click", "cta"]  # tried the subtype, then the generic click contract
 
 

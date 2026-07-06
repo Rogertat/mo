@@ -34,6 +34,17 @@ def _normalize_event_type(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
+def _is_page_view_event_type(event_type: str) -> bool:
+    """True for Adobe/custom page-view XDM eventType spellings (not link-click)."""
+    et = re.sub(r"[^a-z0-9]", "", str(event_type or "").lower())
+    return et in {
+        "webwebpagedetailspageview",
+        "webwebpagedetailspageviews",
+        "pageview",
+        "pageviews",
+    }
+
+
 def _xdm_to_push(xdm: Dict[str, Any]) -> Dict[str, Any]:
     push: Dict[str, Any] = {"event": _normalize_event_type(xdm.get("eventType"))}
     web = xdm.get("web")
@@ -71,12 +82,6 @@ def parse_aep_post_data(post_data: str) -> List[Dict[str, Any]]:
     return pushes
 
 
-def aep_events_from_beacon(url: str, post_data: str = "") -> List[Dict[str, Any]]:
-    if not is_aep_tracking_url(url):
-        return []
-    return parse_aep_post_data(post_data or "")
-
-
 def has_web_interaction_link_click(pushes: List[Dict[str, Any]]) -> bool:
     """True when a push positively represents a LINK CLICK.
 
@@ -89,6 +94,8 @@ def has_web_interaction_link_click(pushes: List[Dict[str, Any]]) -> bool:
     """
     for push in pushes or []:
         event = _normalize_event_type(push.get("event"))
+        if _is_page_view_event_type(event):
+            continue  # page-view XDM never counts as a button/link click
         if event == "web.webinteraction.linkclicks":
             return True
         if event.startswith("web.webinteraction.") and event != "web.webinteraction.linkclicks":
@@ -101,3 +108,29 @@ def has_web_interaction_link_click(pushes: List[Dict[str, Any]]) -> bool:
             ):
                 return True
     return False
+
+
+def aep_events_from_beacon(url: str, post_data: str = "") -> List[Dict[str, Any]]:
+    if not is_aep_tracking_url(url):
+        return []
+    return parse_aep_post_data(post_data or "")
+
+
+def aep_hits_have_link_click_evidence(hits: List[Dict[str, Any]]) -> bool:
+    """True when at least one captured AEP hit carries positive link-click XDM."""
+    return any(
+        aep_post_data_is_link_click_evidence(str(hit.get("post_data") or ""))
+        for hit in (hits or [])
+        if isinstance(hit, dict)
+    )
+
+
+def aep_post_data_is_link_click_evidence(post_data: str) -> bool:
+    """True when an AEP POST body positively carries link-click XDM (not page-view-only).
+
+    Used by the CTA probe so a navigation page-view flushed into the click window — the common
+    Luma / alloy pattern when only ``web.webPageDetails.pageView`` fires — never reads as a
+    tracked button click."""
+    if not str(post_data or "").strip():
+        return False
+    return has_web_interaction_link_click(parse_aep_post_data(post_data))

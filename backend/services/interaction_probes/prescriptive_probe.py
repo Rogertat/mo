@@ -7,12 +7,14 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from services.interaction_probes.beacon_capture import capture_tracking_during
 from services.interaction_probes.probe_common import build_probe_scenario
 from services.tracking_contract_comparator import (
+    GAP_MISSING_TRACKING,
     GAP_NO_BLUEPRINT,
     apply_comparison_to_scenario,
     build_cta_prescriptive_ui_details,
     build_observed_tracking,
     compare,
 )
+from services.aep_xdm_utils import aep_hits_have_link_click_evidence
 from services.tracking_contract_generator import generate_contract
 
 ProbeAction = Callable[[], Awaitable[None]]
@@ -449,6 +451,32 @@ def enrich_scroll_scenario_prescriptive(
     return scenario
 
 
+def _downgrade_aep_cta_without_link_click_evidence(
+    scenario: Dict[str, Any],
+    *,
+    label: str,
+    section: str = "",
+) -> Dict[str, Any]:
+    """Never leave a CTA row as PASS/WARN when no link-click XDM was captured."""
+    scenario["status"] = "FAIL"
+    scenario["gap_code"] = GAP_MISSING_TRACKING
+    scenario["details"] = (
+        "No link-click XDM observed (web.webinteraction.linkClicks with linkClicks.value). "
+        "A destination page-view /ee call alone does not prove CTA click tracking."
+    )
+    scenario["recommendation"] = (
+        "Implement AEP sendEvent with eventType=web.webinteraction.linkClicks "
+        "and web.webInteraction.linkClicks.value=1 on CTA clicks."
+    )
+    scenario["ui_details"] = build_cta_prescriptive_ui_details(
+        status="FAIL",
+        gap_code=GAP_MISSING_TRACKING,
+        label=label,
+        section=section,
+    )
+    return scenario
+
+
 def enrich_aep_cta_scenario_prescriptive(
     scenario: Dict[str, Any],
     *,
@@ -489,9 +517,13 @@ def enrich_aep_cta_scenario_prescriptive(
         # card_click/button_click row is still judged against the linkClicks contract.
         expected = generate_contract("cta", platform, element, session=session)
     if expected is None:
-        # No contract at all: keep the row's LEGACY verdict (real captured evidence) instead of
-        # forcing FAIL with a fabricated gap — annotate the missing blueprint only.
+        # No contract at all: keep the row's LEGACY verdict only when link-click evidence exists.
         scenario["prescriptive_mode"] = True
+        scenario["interaction_filter_key"] = filter_key
+        if not aep_hits_have_link_click_evidence(aep_hits):
+            return _downgrade_aep_cta_without_link_click_evidence(
+                scenario, label=label, section=section
+            )
         if str(scenario.get("status") or "").upper() in ("", "FAIL"):
             scenario["gap_code"] = GAP_NO_BLUEPRINT
             scenario["ui_details"] = build_cta_prescriptive_ui_details(
@@ -500,7 +532,6 @@ def enrich_aep_cta_scenario_prescriptive(
                 label=label,
                 section=section,
             )
-        scenario["interaction_filter_key"] = filter_key
         return scenario
 
     beacons = [
@@ -529,6 +560,10 @@ def enrich_aep_cta_scenario_prescriptive(
     merged_meta["section_heading"] = section
     merged_meta["href"] = href
     scenario["element_metadata"] = merged_meta
+    if not aep_hits_have_link_click_evidence(aep_hits):
+        scenario = _downgrade_aep_cta_without_link_click_evidence(
+            scenario, label=label, section=section
+        )
     return scenario
 
 

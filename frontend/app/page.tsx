@@ -51,6 +51,7 @@ import {
 import { saveActiveAuditSession, sessionsToStoredPayload } from "@/lib/active-audit-session";
 import {
   getDetectedTools,
+  isAepWebSdkDetectedFromScan,
   persistDetectedAuditTypesForProject,
 } from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
