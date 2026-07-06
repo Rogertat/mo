@@ -1,10 +1,9 @@
-import { describe, expect, it } from "vitest"
-import { computeHealScopeCoverage } from "@/lib/audit-heal-scope"
+import { computeHealScopeCoverage } from "../../lib/audit-heal-scope"
 import {
   classifyRowHealChannel,
   healChannelLabel,
-} from "@/lib/audit-heal-channel"
-import { validateAdobeHealPrerequisites } from "@/lib/audit-adobe-heal-validation"
+} from "../../lib/audit-heal-channel"
+import { validateAdobeHealPrerequisites } from "../../lib/audit-adobe-heal-validation"
 
 describe("computeHealScopeCoverage", () => {
   it("warns when fewer than half of healable issues are selected", () => {
