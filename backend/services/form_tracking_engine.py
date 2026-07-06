@@ -564,6 +564,15 @@ async def run_form_tracking_analysis(
                 platform=platform,
                 session=session,
             )
+        elif hits:
+            from services.interaction_tracking_evidence import attach_observed_tracking_evidence
+
+            beacon_rows = [
+                {"url": str(hit.get("url") or ""), "post_data": str(hit.get("post_data") or "")}
+                for hit in hits
+                if str(hit.get("url") or "").strip()
+            ]
+            scenario = attach_observed_tracking_evidence(scenario, beacons=beacon_rows)
         form_tracking_scenarios.append(scenario)
     
     for i, f in enumerate(forms, 1):

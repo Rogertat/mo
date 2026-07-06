@@ -338,17 +338,26 @@ def log_beacon_capture_step(
     url: str,
     *,
     beacon_urls: Optional[List[str]] = None,
+    parsed_beacons: Optional[List[Dict[str, Any]]] = None,
     ga4_hits: Optional[List[Any]] = None,
     success: Optional[bool] = None,
     reason: Optional[str] = None,
 ) -> None:
-    samples = sample_beacon_urls(beacon_urls)
+    from services.audit_beacon_store import build_beacon_step_payload
+
+    payload = build_beacon_step_payload(
+        beacon_urls=beacon_urls,
+        parsed_beacons=parsed_beacons,
+    )
     if ga4_hits:
         for hit in ga4_hits[:3]:
             if isinstance(hit, dict):
-                samples.append(str(hit.get("url") or hit.get("request_url") or hit)[:400])
+                payload.setdefault("beacon_samples", []).append(
+                    str(hit.get("url") or hit.get("request_url") or hit)[:400]
+                )
             else:
-                samples.append(str(hit)[:400])
+                payload.setdefault("beacon_samples", []).append(str(hit)[:400])
+    samples = payload.get("beacon_samples") or []
     resolved_success = success if success is not None else bool(samples)
     audit_logger.begin_audit_step(STEP_BEACON_CAPTURE, url=url)
     audit_logger.log_audit_step(
@@ -356,8 +365,11 @@ def log_beacon_capture_step(
         status=STATUS_SUCCESS if resolved_success else STATUS_FAILURE,
         url=url,
         reason=reason or (None if resolved_success else "No tracking beacons captured during audit window"),
-        payload_samples={"beacon_samples": samples, "beacon_count": len(beacon_urls or [])},
-        evidence={"beacon_samples": samples},
+        payload_samples=payload,
+        evidence={
+            "beacon_samples": samples,
+            "parsed_beacons": payload.get("parsed_beacons") or [],
+        },
     )
 
 

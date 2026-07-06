@@ -50,6 +50,7 @@ Read in this order for onboarding:
 | [Adobe-Heal-Industry-KPI-Matching-Guide.md](../Adobe-Heal-Industry-KPI-Matching-Guide.md) | Heal matching — gains a third tier (blueprint-generated goals) |
 | [Adobe-Launch-Send-Beacon-Auto-Heal.md](../Adobe-Launch-Send-Beacon-Auto-Heal.md) | Deploy unchanged; consumes generated contracts |
 | [research1.md](../research1.md) | Original gap analysis |
+| [Audit-Beacon-Parsing-Heal-Architecture-Gap-Analysis.md](../Audit-Beacon-Parsing-Heal-Architecture-Gap-Analysis.md) | **Incident + gap analysis** — Xerabank log (2026-07-06), 7-phase target vs current code, P0–P2 roadmap |
 
 ---
 

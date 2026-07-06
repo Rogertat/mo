@@ -208,6 +208,7 @@ export async function runAuditAutoHealDeploy(
             interaction_filter_key: row.interaction_filter_key,
             gap_code: row.gap_code,
             expected_contract: row.expected_contract,
+            observed_contract: row.observed_contract,
             element_context: row.element_context,
             element_metadata: row.element_metadata,
             prescriptive_mode: row.prescriptive_mode,
@@ -674,6 +675,13 @@ export async function logAdobeHealValidationToBackend(input: {
         goals_configured: input.goalsConfigured,
         goals_auto_selectable: input.goalsAutoSelectable,
         checks: input.validation.checks,
+        heal_scope: input.validation.healScope,
+        site_blocker_ids: input.validation.siteBlockers
+          .filter((check) => !check.passed)
+          .map((check) => check.id),
+        launch_blocker_ids: input.validation.launchBlockers
+          .filter((check) => !check.passed)
+          .map((check) => check.id),
       }),
     })
     if (!response.ok) {

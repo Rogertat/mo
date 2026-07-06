@@ -16,6 +16,7 @@ import {
   type GoalMetricSpec,
 } from "@/lib/audit-interaction-utils"
 import { healRowsHaveObservedDataLayerPushes } from "@/lib/tracking-contract"
+import { computeHealScopeCoverage } from "@/lib/audit-heal-scope"
 export type AdobeHealBlockerId =
   | "launch_script_missing"
   | "data_layer_values_missing"
@@ -34,6 +35,42 @@ export type AdobeHealValidationResult = {
   checks: AdobeHealValidationCheck[]
   blockers: AdobeHealValidationCheck[]
   hasBlockers: boolean
+  /** Blockers that require website / CMS / markup changes */
+  siteBlockers: AdobeHealValidationCheck[]
+  /** Blockers addressable via Define Goals + Adobe Launch deploy */
+  launchBlockers: AdobeHealValidationCheck[]
+  /** Selected vs total healable failures (when counts are provided) */
+  healScope?: {
+    selectedCount: number
+    eligibleTotal: number
+    coveragePercent: number
+    shouldWarnScope: boolean
+    warningMessage: string | null
+  }
+}
+
+const SITE_BLOCKER_IDS = new Set<AdobeHealBlockerId>([
+  "launch_script_missing",
+  "form_button_data_missing",
+  "cms_code_changes_required",
+])
+
+const LAUNCH_BLOCKER_IDS = new Set<AdobeHealBlockerId>(["data_layer_values_missing"])
+
+function partitionHealBlockers(blockers: AdobeHealValidationCheck[]): {
+  siteBlockers: AdobeHealValidationCheck[]
+  launchBlockers: AdobeHealValidationCheck[]
+} {
+  const siteBlockers: AdobeHealValidationCheck[] = []
+  const launchBlockers: AdobeHealValidationCheck[] = []
+  for (const blocker of blockers) {
+    if (LAUNCH_BLOCKER_IDS.has(blocker.id)) {
+      launchBlockers.push(blocker)
+    } else if (SITE_BLOCKER_IDS.has(blocker.id)) {
+      siteBlockers.push(blocker)
+    }
+  }
+  return { siteBlockers, launchBlockers }
 }
 
 export type AdobeHealValidationRow = HealScenarioRow & {
@@ -583,6 +620,8 @@ export function validateAdobeHealPrerequisites(input: {
   goalsLoaded: boolean
   goalsConfigured?: boolean
   goalsAutoSelectable?: boolean
+  healScopeSelectedCount?: number
+  healScopeEligibleTotal?: number
 }): AdobeHealValidationResult {
   const urls = collectUrlsForHeal(input.healUrl, input.rows, input.urlGroups)
   const scenarioIds = input.scenarioIds || []
@@ -609,10 +648,31 @@ export function validateAdobeHealPrerequisites(input: {
 
   const checks = [launchCheck, dataLayerCheck, formButtonCheck, cmsCheck]
   const blockers = checks.filter((check) => !check.passed)
+  const { siteBlockers, launchBlockers } = partitionHealBlockers(blockers)
+
+  const selectedCount = input.healScopeSelectedCount
+  const eligibleTotal = input.healScopeEligibleTotal
+  const healScope =
+    typeof selectedCount === "number" &&
+    typeof eligibleTotal === "number" &&
+    eligibleTotal > 0
+      ? computeHealScopeCoverage(selectedCount, eligibleTotal)
+      : undefined
 
   return {
     checks,
     blockers,
     hasBlockers: blockers.length > 0,
+    siteBlockers,
+    launchBlockers,
+    healScope: healScope
+      ? {
+          selectedCount: healScope.selectedCount,
+          eligibleTotal: healScope.eligibleTotal,
+          coveragePercent: healScope.coveragePercent,
+          shouldWarnScope: healScope.shouldWarnScope,
+          warningMessage: healScope.warningMessage,
+        }
+      : undefined,
   }
 }

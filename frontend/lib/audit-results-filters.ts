@@ -9,6 +9,10 @@ import {
   resolveHealPossibilityLabel,
   type HealConfidence,
 } from "@/lib/audit-heal-possibility"
+import {
+  classifyRowHealChannel,
+  healChannelLabel,
+} from "@/lib/audit-heal-channel"
 import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
 import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
@@ -78,6 +82,7 @@ export type AuditTableRow = {
   interactionFilterKey: string | null
   issueTypeLabel: string
   healPossibilityLabel: string | null
+  healChannelLabel: string | null
   healConfidence: HealConfidence
   interaction: string
   metadata: string
@@ -230,6 +235,21 @@ export function buildUrlGroupTableRows(
           observed_contract: observedContract,
           siteSignals,
         })
+        const healChannel =
+          status === "FAIL" || status === "WARN" || status === "ORPHAN"
+            ? healChannelLabel(
+                classifyRowHealChannel(
+                  {
+                    scenario_id: scenarioId,
+                    gap_code: gapCode,
+                    observed_contract: observedContract,
+                    element_metadata: elementMetadata,
+                    status,
+                  },
+                  siteSignals
+                )
+              )
+            : null
         const enriched = enrichAuditRow(
           {
             scenario_id: scenarioId,
@@ -278,6 +298,7 @@ export function buildUrlGroupTableRows(
           interactionFilterKey: resolvedFilterKey,
           issueTypeLabel: enriched.issueType,
           healPossibilityLabel: healPossibility.label,
+          healChannelLabel: healChannel,
           healConfidence: healPossibility.confidence,
           interaction: enriched.interaction,
           metadata: enriched.metadata,

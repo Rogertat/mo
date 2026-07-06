@@ -76,6 +76,7 @@ import {
   type AdobeLaunchEmbedEnvironment,
 } from "@/lib/adobe-launch-setup"
 import { canAutoSelectGoalsForHeal, goalsAutoSelectableFromMergedMetrics, resolveGoalMetricsForHealValidation } from "@/lib/audit-heal-goals-resolver"
+import { computeHealScopeCoverage } from "@/lib/audit-heal-scope"
 import {
   collectIssueTypesFromHealContext,
   ensureHealInteractionMappingsLoaded,
@@ -486,6 +487,13 @@ function healPossibilityTextClass(label: string): string {
   if (/mistracked/i.test(normalized)) return JOHARI_MISTRACKED_TEXT_CLASS
   if (/dark/i.test(normalized)) return JOHARI_DARK_DATA_TEXT_CLASS
   return "text-gray-700"
+}
+
+function healChannelTextClass(label: string): string {
+  const normalized = String(label || "").trim().toLowerCase()
+  if (normalized.includes("cms")) return "text-orange-700"
+  if (normalized.includes("launch")) return "text-indigo-700"
+  return "text-amber-800"
 }
 
 const AUTO_HEAL_BUTTON_CLASS =
@@ -2406,6 +2414,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   const showRunActionsButton =
     selectedHealCount >= 1 && !allHealableRowsSelected
 
+  const toolbarHealScope = React.useMemo(
+    () =>
+      computeHealScopeCoverage(
+        selectedHealCount,
+        selectableForAutoHealEntries.length
+      ),
+    [selectedHealCount, selectableForAutoHealEntries.length]
+  )
+
   const showRollBackActionsButton =
     selectedRollbackCount > 1 && !allRollbackRowsSelected
 
@@ -2701,6 +2718,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             goalsLoaded: definedSignals.loaded,
             goalsConfigured,
             goalsAutoSelectable,
+            healScopeSelectedCount: rowsForTypes.length,
+            healScopeEligibleTotal: selectableForAutoHealEntries.length,
           })
           setAdobeHealValidation(validation)
           void logAdobeHealValidationToBackend({
@@ -2787,6 +2806,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       effectiveProjectId,
       goalMetrics,
       openHealConfirmInternal,
+      selectableForAutoHealEntries.length,
       urlGroups,
     ]
   )
@@ -3991,6 +4011,17 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                             ? "We will auto-select industry KPI metrics for the selected issues, then deploy Adobe Launch configuration."
                             : "We will auto-select related goals and deploy Adobe Launch configuration for the selected issue."}
                   </div>
+                  {adobeHealValidation?.healScope?.warningMessage ? (
+                    <div
+                      className={`mt-3 rounded-md border px-3 py-2 text-sm ${
+                        adobeHealValidation.healScope.shouldWarnScope
+                          ? "border-amber-300 bg-amber-50 text-amber-950"
+                          : "border-slate-200 bg-slate-50 text-slate-800"
+                      }`}
+                    >
+                      {adobeHealValidation.healScope.warningMessage}
+                    </div>
+                  ) : null}
                   {deployPlatform === "adobe_launch" && adobeHealValidation?.checks?.length ? (
                     <div className="mt-4 rounded-md border bg-background px-4 py-3">
                       <div className="mb-2 text-xs font-semibold uppercase tracking-wide text-foreground">
@@ -4520,6 +4551,18 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           </div>
         ) : null}
 
+        {toolbarHealScope.isPartialSelection && toolbarHealScope.warningMessage ? (
+          <div
+            className={`rounded-lg border px-4 py-2 text-sm ${
+              toolbarHealScope.shouldWarnScope
+                ? "border-amber-300 bg-amber-50 text-amber-950"
+                : "border-slate-200 bg-slate-50 text-slate-800"
+            }`}
+          >
+            {toolbarHealScope.warningMessage}
+          </div>
+        ) : null}
+
           {urlGroups.length > 0 ? (
             <AuditResultsFiltersPanel
               filters={rowFilters}
@@ -4926,6 +4969,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           {row.healPossibilityLabel}
                                         </span>
                                       ) : null}
+                                      {row.healChannelLabel ? (
+                                        <span
+                                          className={`text-[0.65rem] font-medium whitespace-nowrap ${healChannelTextClass(
+                                            row.healChannelLabel
+                                          )}`}
+                                          title="Whether this row is fixed via Adobe Launch deploy or website/CMS changes"
+                                        >
+                                          {row.healChannelLabel}
+                                        </span>
+                                      ) : null}
                                     </div>
                                   </td>
                                   <td className={AUDIT_TABLE_CELL_CLASS}>
@@ -5195,6 +5248,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 interaction_filter_key: row.interactionFilterKey,
                                                 element_metadata: row.element_metadata,
                                                 expected_contract: row.expected_contract,
+                                                observed_contract: row.observed_contract,
                                                 prescriptive_mode: row.prescriptive_mode,
                                                 gap_code: row.gap_code,
                                               }

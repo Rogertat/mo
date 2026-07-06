@@ -106,21 +106,29 @@ def _matching_dl_pushes(
 
 
 def _classify_beacon(url: str, post_data: str = "") -> Dict[str, Any]:
-    row: Dict[str, Any] = {"url": url, "post_data": post_data or ""}
+    from services.adobe_analytics_beacon import build_structured_beacon_record
+
     if "/b/ss/" not in str(url or ""):
-        row["kind"] = "UNKNOWN"
-        return row
-    classification = classify_ss_beacon(url, post_data or None)
-    row.update(
-        {
-            "kind": classification.get("kind"),
-            "method": classification.get("method"),
-            "pe": classification.get("pe"),
-            "link_type": classification.get("link_type"),
-            "events": classification.get("events"),
-            "interaction": classification.get("interaction"),
-        }
-    )
+        return {"url": url, "post_data": post_data or "", "kind": "UNKNOWN"}
+    record = build_structured_beacon_record(url, post_data or None)
+    row: Dict[str, Any] = {
+        "url": url,
+        "post_data": post_data or "",
+        "raw_url": record.get("raw_url") or url,
+        "kind": record.get("kind"),
+        "method": record.get("method"),
+        "pe": record.get("pe"),
+        "link_type": record.get("link_type"),
+        "events": record.get("events"),
+        "interaction": record.get("interaction"),
+        "pageName": record.get("pageName"),
+        "reportSuite": record.get("reportSuite"),
+        "g": record.get("g"),
+        "eVars": record.get("eVars") or {},
+        "props": record.get("props") or {},
+        "products": record.get("products"),
+        "campaign": record.get("campaign"),
+    }
     return row
 
 

@@ -551,3 +551,59 @@ async def run_heal_runtime_proof(
         "skipped": False,
         "row_results": row_results,
     }
+
+
+async def run_post_heal_auto_verify(
+    project_data: Dict[str, Any],
+    heal_context: Dict[str, Any],
+    *,
+    library_build_skipped: bool = False,
+) -> Dict[str, Any]:
+    """Run runtime proof after heal deploy when auto_verify is enabled."""
+    from services.audit_step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
+
+    heal_rows = [
+        row for row in (heal_context.get("heal_rows") or []) if isinstance(row, dict)
+    ]
+    result = await run_heal_runtime_proof(
+        project_data if isinstance(project_data, dict) else {},
+        heal_rows,
+        library_build_skipped=library_build_skipped,
+    )
+
+    verify_logger = resolve_audit_logger_for_original_audit(
+        heal_context.get("original_audit_id"),
+        project_id=heal_context.get("project_id"),
+    )
+    if verify_logger:
+        row_results = result.get("row_results") or {}
+        verified = sum(
+            1
+            for row in row_results.values()
+            if isinstance(row, dict)
+            and str(row.get("proof_status") or row.get("verification_status") or "").lower()
+            in {"verified", "pass", "passed"}
+        )
+        failed = sum(
+            1
+            for row in row_results.values()
+            if isinstance(row, dict)
+            and str(row.get("proof_status") or row.get("verification_status") or "").lower()
+            in {"failed", "fail"}
+        )
+        log_verification_step(
+            verify_logger,
+            success=not result.get("skipped") and failed == 0 and bool(row_results),
+            reason=str(result.get("reason") or "") or None,
+            payload_samples={
+                "skipped": bool(result.get("skipped")),
+                "row_count": len(row_results),
+                "verified_count": verified,
+                "failed_count": failed,
+                "auto_verify": True,
+            },
+            evidence={"sample_rows": list(row_results.values())[:3]},
+        )
+
+    return result
+
