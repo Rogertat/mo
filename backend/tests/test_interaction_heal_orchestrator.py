@@ -106,6 +106,8 @@ async def test_happy_path_heals_and_runs_proof():
     assert result.proof_report is not None
     assert result.all_pass is True
     assert result.rows[0].status == "HEALED"
+    assert result.rows[0].coarse_bucket == "Click"
+    assert result.rows[0].proof_driver_key == "click"
     assert result.proof_report.rows[0].status == "PASS"
     assert result.score_delta is not None
     assert result.score_delta.total == 5  # weight of missing_tracking
@@ -119,6 +121,7 @@ async def test_blocked_when_filter_key_null():
     row.interaction_filter_key = None
     result = await orch.execute(rows=[row], platform=Platform.LAUNCH)
     assert result.rows[0].status == "BLOCKED"
+    assert result.rows[0].coarse_bucket == "Click"
     assert result.proof_report is None
 
 

@@ -33,10 +33,12 @@ from services.adobe_launch_rule_components import (
     build_global_page_send_beacon_settings,
     build_rule_component_payloads,
     components_for_deploy_manifest,
+    DELEGATE_DATALAYER_PUSH,
     inspect_rule_send_beacon_structure,
     interaction_rule_requires_send_beacon,
     is_pageload_trigger as _is_pageload_trigger,
     match_rules_by_name,
+    resolve_global_page_event_name,
     rule_component_manifests_match,
     rule_requires_send_beacon,
     summarize_heal_send_beacon_plan,
@@ -64,6 +66,23 @@ from services.adobe_launch_integrity import (
     validate_launch_extension_inventory_consistency,
     validate_launch_host_health,
     validate_report_suites_required_for_analytics_heal,
+)
+from services.launch_auto_heal.deploy.constants import (
+    LAUNCH_LIBRARY_ADD_ORDER,
+    LAUNCH_LIBRARY_BUILD_MAX_WAIT_SEC,
+    LAUNCH_LIBRARY_BUILD_POLL_INTERVAL_SEC,
+    LAUNCH_LIBRARY_RESOURCE_TYPES,
+)
+from services.launch_auto_heal.deploy.manifest import (
+    collect_deploy_run_resource_ids,
+    collect_heal_publish_resource_ids,
+    heal_manifest_has_publishable_changes,
+    launch_data_element_config_matches,
+    launch_working_copy_is_dirty,
+    manifest_created_resource_ids,
+    manifest_deploy_resource_ids,
+    merge_launch_library_resource_ids,
+    normalize_launch_settings_value,
 )
 
 logger = logging.getLogger(__name__)
@@ -380,11 +399,6 @@ def _reactor_error_detail(prefix: str, response: httpx.Response) -> str:
     return format_reactor_api_error(prefix, response.text or "")
 
 
-LAUNCH_LIBRARY_BUILD_POLL_INTERVAL_SEC = 3.0
-LAUNCH_LIBRARY_BUILD_MAX_WAIT_SEC = 300.0
-LAUNCH_LIBRARY_RESOURCE_TYPES = ("rules", "data_elements", "extensions")
-# Extensions must be attached before rules/data elements that depend on them.
-LAUNCH_LIBRARY_ADD_ORDER = ("extensions", "data_elements", "rules")
 LAUNCH_REVISABLE_ATTRIBUTES: Dict[str, tuple[str, ...]] = {
     "rules": ("name", "enabled"),
     "data_elements": (
@@ -539,118 +553,6 @@ LAUNCH_LIBRARY_UNWIND_TRANSITIONS: Dict[str, str] = {
 }
 
 LAUNCH_LIBRARY_UNWIND_MAX_ATTEMPTS = 8
-
-
-def collect_heal_publish_resource_ids(
-    deploy_manifest: Optional[Dict[str, Any]],
-) -> Dict[str, List[str]]:
-    """Return Launch resource ids recorded as created or updated on the heal manifest."""
-    return manifest_deploy_resource_ids(deploy_manifest)
-
-
-def heal_manifest_has_publishable_changes(
-    deploy_manifest: Optional[Dict[str, Any]],
-) -> bool:
-    """True when the heal deploy manifest recorded created or updated Launch resources."""
-    resource_ids = collect_heal_publish_resource_ids(deploy_manifest)
-    return any(resource_ids.get(resource_type) for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES)
-
-
-def collect_deploy_run_resource_ids(
-    rules_results: List[Dict[str, Any]],
-    data_element_results: List[Dict[str, Any]],
-) -> Dict[str, List[str]]:
-    """Collect Launch resource ids returned by the current deploy run."""
-    rule_ids: List[str] = []
-    for rule in rules_results:
-        if not isinstance(rule, dict):
-            continue
-        rule_id = str(rule.get("id") or "").strip()
-        if rule_id:
-            rule_ids.append(rule_id)
-
-    data_element_ids: List[str] = []
-    for element in data_element_results:
-        if not isinstance(element, dict):
-            continue
-        element_data = element.get("data") if isinstance(element.get("data"), dict) else element
-        element_id = str((element_data or {}).get("id") or "").strip()
-        if element_id:
-            data_element_ids.append(element_id)
-
-    return {
-        "rules": rule_ids,
-        "data_elements": data_element_ids,
-        "extensions": [],
-    }
-
-
-def manifest_created_resource_ids(
-    deploy_manifest: Optional[Dict[str, Any]],
-) -> Dict[str, List[str]]:
-    """Collect Launch resource ids recorded on the heal deploy manifest."""
-    return manifest_deploy_resource_ids(deploy_manifest, buckets=("created",))
-
-
-def manifest_deploy_resource_ids(
-    deploy_manifest: Optional[Dict[str, Any]],
-    *,
-    buckets: tuple[str, ...] = ("created", "updated"),
-) -> Dict[str, List[str]]:
-    """Collect Launch resource ids from heal deploy manifest buckets."""
-    resources: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
-    if not isinstance(deploy_manifest, dict):
-        return resources
-    for bucket_name in buckets:
-        bucket = deploy_manifest.get(bucket_name) or {}
-        for resource_type in ("rules", "data_elements"):
-            for item in bucket.get(resource_type) or []:
-                if not isinstance(item, dict):
-                    continue
-                resource_id = str(item.get("id") or "").strip()
-                if resource_id:
-                    resources[resource_type].append(resource_id)
-    return resources
-
-
-def normalize_launch_settings_value(value: Any) -> str:
-    """Return a canonical JSON string for comparing Launch resource settings."""
-    if value is None:
-        return ""
-    if isinstance(value, str):
-        text = value.strip()
-        if not text:
-            return ""
-        try:
-            parsed = json.loads(text)
-            return json.dumps(parsed, sort_keys=True, separators=(",", ":"))
-        except json.JSONDecodeError:
-            return text
-    try:
-        return json.dumps(value, sort_keys=True, separators=(",", ":"))
-    except (TypeError, ValueError):
-        return str(value).strip()
-
-
-def launch_data_element_config_matches(
-    existing_attrs: Dict[str, Any],
-    desired_settings: Any,
-    *,
-    delegate_descriptor_id: str,
-) -> bool:
-    """True when an existing data element already matches the heal deploy configuration."""
-    existing_delegate = str(existing_attrs.get("delegate_descriptor_id") or "").strip()
-    if existing_delegate != str(delegate_descriptor_id or "").strip():
-        return False
-    existing_settings = normalize_launch_settings_value(existing_attrs.get("settings"))
-    desired_settings_normalized = normalize_launch_settings_value(desired_settings)
-    return existing_settings == desired_settings_normalized
-
-
-def launch_working_copy_is_dirty(resource_data: Dict[str, Any]) -> bool:
-    """True when a Launch working copy has unpublished local edits."""
-    attrs = resource_data.get("attributes") or {}
-    return attrs.get("dirty") is True
 
 
 def revision_attributes_for_launch_resource(
@@ -871,25 +773,6 @@ def extract_launch_build_failure_details(build_payload: Dict[str, Any]) -> List[
         if detail:
             details.append(detail)
     return details
-
-
-def merge_launch_library_resource_ids(
-    *sources: Optional[Dict[str, List[str]]],
-) -> Dict[str, List[str]]:
-    """Merge Launch resource id lists from deploy results and heal deploy manifest."""
-    merged: Dict[str, List[str]] = {key: [] for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
-    seen: Dict[str, set[str]] = {key: set() for key in LAUNCH_LIBRARY_RESOURCE_TYPES}
-    for source in sources:
-        if not isinstance(source, dict):
-            continue
-        for resource_type in LAUNCH_LIBRARY_RESOURCE_TYPES:
-            for resource_id in source.get(resource_type) or []:
-                normalized_id = str(resource_id or "").strip()
-                if not normalized_id or normalized_id in seen[resource_type]:
-                    continue
-                seen[resource_type].add(normalized_id)
-                merged[resource_type].append(normalized_id)
-    return merged
 
 
 def extract_launch_build_artifact_url(build_payload: Dict[str, Any]) -> str:
@@ -2726,43 +2609,18 @@ class AutotagService:
         deploy_manifest: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """Create or update data elements on a Launch property."""
-        url = f"{self.base_url}/properties/{property_id}/data_elements"
-        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
-        if deploy_manifest is not None:
-            from services.adobe_deploy_manifest import record_created as record_adobe_created
-            from services.adobe_deploy_manifest import record_updated as record_adobe_updated
-        else:
-            record_adobe_created = None
-            record_adobe_updated = None
+        from services.launch_auto_heal.deploy.data_elements import create_data_elements as heal_create_data_elements
 
-        if not data_elements:
-            return []
-
-        data_element_delegate = (
-            "gcoe-adobe-client-data-layer::dataElements::datalayer-computed-state"
+        return await heal_create_data_elements(
+            self,
+            access_token,
+            credentials,
+            property_id,
+            client_data_id,
+            data_elements,
+            reuse_existing=reuse_existing,
+            deploy_manifest=deploy_manifest,
         )
-
-        async with httpx.AsyncClient(timeout=60.0) as client:
-
-            async def _run(element: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-                return await self._process_single_data_element(
-                    client,
-                    url=url,
-                    headers=headers,
-                    property_id=property_id,
-                    client_data_id=client_data_id,
-                    element=element,
-                    data_element_delegate=data_element_delegate,
-                    reuse_existing=reuse_existing,
-                    record_adobe_created=record_adobe_created,
-                    record_adobe_updated=record_adobe_updated,
-                    deploy_manifest=deploy_manifest,
-                )
-
-            results = await gather_with_concurrency_limit(
-                [_run(element) for element in data_elements]
-            )
-        return [item for item in results if item is not None]
     
     async def refresh_rule_components(
         self,
@@ -3017,23 +2875,7 @@ class AutotagService:
             _record_manifest_components = None
         
         async with httpx.AsyncClient(timeout=60.0) as client:
-            if not skip_global_rule:
-                global_rule = await self.create_global_page_view_rule(
-                    client,
-                    rule_url,
-                    component_url,
-                    headers,
-                    extension_ids,
-                    property_id,
-                    client_data_layer_key,
-                    "Global Page Load",
-                )
-                if global_rule:
-                    created_rules.append(global_rule)
-                    if _record_rule is not None:
-                        _record_rule(global_rule, updated=False)
-
-            # Then create XDR-based rules
+            # Create metric rules first so pageload Set Variables run before global Send Beacon.
             for rule in rules:
                 rule_name = str(rule.get("name") or "").strip()
                 existing_rule = None
@@ -3131,6 +2973,23 @@ class AutotagService:
                     _record_rule(rule_data, updated=False)
                 if _record_manifest_components is not None:
                     await _record_manifest_components(rule_data, updated=False)
+
+            if not skip_global_rule:
+                global_event_name = resolve_global_page_event_name(rules)
+                global_rule = await self.create_global_page_view_rule(
+                    client,
+                    rule_url,
+                    component_url,
+                    headers,
+                    extension_ids,
+                    property_id,
+                    client_data_layer_key,
+                    global_event_name,
+                )
+                if global_rule:
+                    created_rules.append(global_rule)
+                    if _record_rule is not None:
+                        _record_rule(global_rule, updated=False)
         
         return created_rules
     
@@ -6494,11 +6353,127 @@ class AutotagService:
         
         return environment_details
 
+    async def sync_global_page_view_rule_event(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        global_page_event_name: str,
+    ) -> bool:
+        """Update an existing global page-view rule to use the pageload event contract."""
+        from services.adobe_launch_pageload_baseline import rule_name_indicates_global_pageload
+
+        event_name = str(global_page_event_name or "").strip()
+        if not event_name:
+            return False
+
+        headers = self._reactor_request_headers(access_token, credentials)
+        global_rule: Optional[Dict[str, Any]] = None
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            page_number = 1
+            while True:
+                response = await self._reactor_request(
+                    client,
+                    "GET",
+                    f"{self.base_url}/properties/{property_id}/rules",
+                    headers=headers,
+                    params={"page[number]": page_number, "page[size]": 100},
+                )
+                if response.status_code != 200:
+                    return False
+                payload = response.json()
+                for item in payload.get("data") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    attrs = item.get("attributes") if isinstance(item.get("attributes"), dict) else {}
+                    rule_name = str(attrs.get("name") or "").strip()
+                    if rule_name == "Page View Rule Using API" or rule_name_indicates_global_pageload(
+                        rule_name
+                    ):
+                        global_rule = item
+                        break
+                if global_rule is not None:
+                    break
+                pagination = (payload.get("meta") or {}).get("pagination") or {}
+                next_page = pagination.get("next_page")
+                if next_page in (None, ""):
+                    break
+                page_number = int(next_page) if str(next_page).isdigit() else page_number + 1
+
+            if global_rule is None:
+                return False
+
+            rule_id = str(global_rule.get("id") or "").strip()
+            if not rule_id:
+                return False
+
+            components = await self.list_launch_rule_components(
+                access_token,
+                credentials,
+                rule_id,
+            )
+            for component in components:
+                if not isinstance(component, dict):
+                    continue
+                attrs = component.get("attributes") if isinstance(component.get("attributes"), dict) else {}
+                if attrs.get("delegate_descriptor_id") != DELEGATE_DATALAYER_PUSH:
+                    continue
+                settings_raw = attrs.get("settings") or "{}"
+                try:
+                    settings = (
+                        json.loads(settings_raw)
+                        if isinstance(settings_raw, str)
+                        else dict(settings_raw)
+                    )
+                except (TypeError, ValueError, json.JSONDecodeError):
+                    settings = {}
+                current_key = str(settings.get("eventKey") or "").strip()
+                if current_key == event_name:
+                    logger.info(
+                        "Global page-view rule already uses eventKey '%s' — no sync needed.",
+                        event_name,
+                    )
+                    return False
+                settings["eventKey"] = event_name
+                settings.setdefault("method", "specificEvent")
+                settings.setdefault("scope", "all")
+                component_id = str(component.get("id") or "").strip()
+                if not component_id:
+                    continue
+                patch_payload = {
+                    "data": {
+                        "attributes": {"settings": json.dumps(settings)},
+                        "type": "rule_components",
+                        "id": component_id,
+                    }
+                }
+                patch_response = await self._reactor_request(
+                    client,
+                    "PATCH",
+                    f"{self.base_url}/rule_components/{component_id}",
+                    headers=headers,
+                    json=patch_payload,
+                )
+                if patch_response.status_code not in (200, 201):
+                    logger.error(
+                        "Failed to sync global page-view eventKey to '%s': %s",
+                        event_name,
+                        patch_response.text,
+                    )
+                    return False
+                logger.info(
+                    "Synced global page-view rule eventKey from '%s' to '%s'.",
+                    current_key or "(empty)",
+                    event_name,
+                )
+                return True
+        return False
+
     async def create_global_page_view_rule(self, client: httpx.AsyncClient, rule_url: str,
                                          component_url: str, headers: Dict[str, str],
                                          extension_ids: Dict[str, str], property_id: str,
                                          client_data_layer_key: str,
-                                         global_page_event_name: str = "Global Page Load") -> Dict[str, Any]:
+                                         global_page_event_name: str = "pageLoad") -> Dict[str, Any]:
         """Create global Page View Rule Using API based on Postman collection"""
         logger.info("Creating global Page View Rule Using API")
         
@@ -7455,6 +7430,19 @@ async def execute_implementation(
                 deploy_manifest=deploy_manifest,
                 fail_on_rule_error=bool(is_heal_deploy and existing_property_id),
             )
+            if heal_skip_global_rule and rules_to_create:
+                global_event_name = resolve_global_page_event_name(rules_to_create)
+                synced = await autotag_service.sync_global_page_view_rule_event(
+                    access_token,
+                    request.credentials,
+                    property_id,
+                    global_event_name,
+                )
+                if synced:
+                    logger.info(
+                        "Aligned existing global page-view rule to eventKey '%s'.",
+                        global_event_name,
+                    )
         logger.info(f"Finished Rule Creation for implementation {implementation_id}. Created {len(rules_results)} rules.")
         send_beacon_verification: Dict[str, Any] = {}
         if is_heal_deploy and not skip_adobe_analytics and rules_to_create and rules_results:
