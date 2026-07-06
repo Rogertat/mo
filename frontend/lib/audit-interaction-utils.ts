@@ -336,16 +336,29 @@ export function getAuditDetailDisplay(
   scenarioId?: string,
   uiDetails?: string,
   details?: string,
-  elementMetadata?: Record<string, unknown> | null,
-  scenarioTitle?: string,
-  gapDetails?: unknown[],
+  gapDetailsOrMetadata?: unknown[] | Record<string, unknown> | null,
+  observedOrTitle?: Record<string, unknown> | string | null,
   observedContract?: Record<string, unknown> | null
 ): string {
+  const gapDetails = Array.isArray(gapDetailsOrMetadata) ? gapDetailsOrMetadata : undefined
+  const elementMetadata = Array.isArray(gapDetailsOrMetadata)
+    ? null
+    : (gapDetailsOrMetadata as Record<string, unknown> | null | undefined)
+  const scenarioTitle =
+    typeof observedOrTitle === "string" ? observedOrTitle : undefined
+  const observed =
+    observedContract ??
+    (observedOrTitle &&
+    typeof observedOrTitle === "object" &&
+    !Array.isArray(observedOrTitle)
+      ? (observedOrTitle as Record<string, unknown>)
+      : null)
+
   const id = String(scenarioId || "").trim().toLowerCase()
   const ui = String(uiDetails || "").trim()
   const det = String(details || "").trim()
 
-  const live = renderLiveDetailForScenario(id, ui, det, gapDetails, observedContract)
+  const live = renderLiveDetailForScenario(id, ui, det, gapDetails, observed)
   if (live) return live
 
   const gapJoined = (gapDetails || [])
@@ -359,22 +372,21 @@ export function getAuditDetailDisplay(
   if (gapJoined) return gapJoined
 
   if (ui) return ui
-  if (mapped) return mapped
 
-  const det = String(details || "").trim()
-  if (!det) return "—"
+  const simplified = simplifyPrescriptiveCtaDetail(
+    scenarioId,
+    details,
+    uiDetails,
+    elementMetadata,
+    scenarioTitle
+  )
+  if (simplified) return simplified
 
-  if (id === "ga4_events_without_parameters" && /custom event parameters|ep\.\*/i.test(det)) {
-    return AUDIT_DETAIL_UI_BY_SCENARIO.ga4_events_without_parameters
-  }
-  if (id === "ga4_multiple_properties" && /measurement ID/i.test(det)) {
-    return AUDIT_DETAIL_UI_BY_SCENARIO.ga4_multiple_properties
-  }
-  if (id === "ga4_duplicate_events" && /more than once|duplicate/i.test(det)) {
-    return AUDIT_DETAIL_UI_BY_SCENARIO.ga4_duplicate_events
-  }
+  const fallback = AUDIT_DETAIL_FALLBACK_BY_SCENARIO[id]
+  if (fallback) return fallback
 
-  return det
+  if (det) return det
+  return "—"
 }
 
 /** Expected-state copy for Mistracked (WARN) Current vs Expected detail comparisons. */
@@ -407,9 +419,20 @@ export function getMistrackedDetailDisplay(
   uiDetails?: string,
   details?: string,
   recommendation?: string,
-  status?: string
+  status?: string,
+  gapDetails?: unknown[],
+  observedContract?: Record<string, unknown> | null,
+  elementMetadata?: Record<string, unknown> | null,
+  scenarioTitle?: string
 ): string {
-  const current = getAuditDetailDisplay(scenarioId, uiDetails, details)
+  const current = getAuditDetailDisplay(
+    scenarioId,
+    uiDetails,
+    details,
+    gapDetails ?? elementMetadata ?? undefined,
+    gapDetails ? observedContract : scenarioTitle ?? observedContract,
+    gapDetails ? undefined : observedContract
+  )
   if (String(status || "").toUpperCase() !== "WARN") {
     return current
   }
@@ -533,16 +556,20 @@ function parseSectionHeading(...parts: string[]): string | undefined {
   return undefined
 }
 
+function formatPlacementId(raw: string): string {
+  const id = String(raw || "").trim()
+  if (!id) return ""
+  if (id.includes("_")) return id
+  return id.charAt(0).toUpperCase() + id.slice(1).toLowerCase()
+}
+
 function readClickMetadataFromElementMeta(
   meta: Record<string, unknown> | null | undefined
 ): { section?: string; cta?: string; placement?: string } {
   if (!meta || typeof meta !== "object") return {}
   const section = String(meta.section_heading || meta.nearest_heading || "").trim()
   const cta = String(meta.control_label || "").trim()
-  const placementRaw = String(meta.placement_id || "").trim()
-  const placement = placementRaw
-    ? placementRaw.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase())
-    : ""
+  const placement = formatPlacementId(String(meta.placement_id || ""))
   return {
     section: section || undefined,
     cta: cta || undefined,
@@ -589,10 +616,10 @@ export function buildClickMetadataSummary(row: AuditRowContext): string {
       : null
   if (meta) {
     const parts: string[] = []
-    const placementId = String(meta.placement_id || "").trim()
+    const placement = formatPlacementId(String(meta.placement_id || ""))
     const section = String(meta.section_heading || "").trim()
     const label = String(meta.control_label || meta.text || "").trim()
-    if (placementId) parts.push(`Placement: ${placementId}`)
+    if (placement) parts.push(`Placement: ${placement}`)
     if (section) parts.push(`Section: "${section}"`)
     if (label) parts.push(`CTA: "${label}"`)
     if (parts.length) return parts.join(" | ")
