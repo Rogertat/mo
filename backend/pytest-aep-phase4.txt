@@ -1,0 +1,123 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.0.3, pluggy-1.6.0 -- C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend\venv\Scripts\python.exe
+rootdir: C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend
+configfile: pytest.ini
+plugins: anyio-4.13.0, asyncio-1.4.0, cov-7.1.0, timeout-2.4.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 30.0s
+timeout method: thread
+timeout func_only: False
+collecting ... collected 72 items
+
+tests/test_aep_correlation_stamping.py::test_payload_without_correlation_is_unchanged PASSED [  1%]
+tests/test_aep_correlation_stamping.py::test_payload_stamps_correlation_under_tenant_namespace PASSED [  2%]
+tests/test_aep_correlation_stamping.py::test_tenant_normalization_idempotent_leading_underscore PASSED [  4%]
+tests/test_aep_correlation_stamping.py::test_correlation_without_tenant_adds_nothing PASSED [  5%]
+tests/test_aep_correlation_stamping.py::test_mock_client_accepts_and_echoes_correlation PASSED [  6%]
+tests/test_aep_correlation_stamping.py::test_run_aep_heal_fix_accepts_correlation_kwargs PASSED [  8%]
+tests/test_aep_correlation_stamping.py::test_orchestrator_threads_same_correlation_and_tenant_to_deploy PASSED [  9%]
+tests/test_aep_heal_proof_driver.py::test_driver_captures_aep_beacon PASSED [ 11%]
+tests/test_aep_heal_proof_driver.py::test_driver_filters_non_aep_requests PASSED [ 12%]
+tests/test_aep_heal_proof_driver.py::test_driver_action_error_is_isolated PASSED [ 13%]
+tests/test_aep_heal_proof_driver.py::test_driver_navigates_only_when_url_differs PASSED [ 15%]
+tests/test_aep_heal_proof_driver.py::test_negative_control_flags_uncorrelated_interaction PASSED [ 16%]
+tests/test_aep_heal_proof_driver.py::test_negative_control_clean_for_correlated_and_pageview PASSED [ 18%]
+tests/test_aep_heal_proof_driver.py::test_verify_aep_heal_passes_when_correlated_beacon_fires PASSED [ 19%]
+tests/test_websdk_rules.py::test_xdm_data_element_payload PASSED         [ 20%]
+tests/test_websdk_rules.py::test_xdm_data_element_payload_stamps_event_type PASSED [ 22%]
+tests/test_websdk_rules.py::test_xdm_data_element_payload_omits_empty_event_type PASSED [ 23%]
+tests/test_websdk_rules.py::test_websdk_rule_payload PASSED              [ 25%]
+tests/test_websdk_rules.py::test_send_event_component_payload_binds_rule_extension_and_xdm PASSED [ 26%]
+tests/test_websdk_rules.py::test_extractors[extract_data_element_id] PASSED [ 27%]
+tests/test_websdk_rules.py::test_extractors[extract_rule_id] PASSED      [ 29%]
+tests/test_websdk_rules.py::test_extractors[extract_rule_component_id] PASSED [ 30%]
+tests/test_websdk_rules.py::test_create_xdm_data_element_success PASSED  [ 31%]
+tests/test_websdk_rules.py::test_create_xdm_data_element_posts_event_type_to_wire PASSED [ 33%]
+tests/test_websdk_rules.py::test_create_xdm_data_element_error_raises PASSED [ 34%]
+tests/test_websdk_rules.py::test_create_websdk_rule_success PASSED       [ 36%]
+tests/test_websdk_rules.py::test_create_websdk_rule_rule_error_raises PASSED [ 37%]
+tests/test_websdk_rules.py::test_create_websdk_rule_component_error_raises PASSED [ 38%]
+tests/test_aep_heal_setup.py::test_run_aep_heal_fix_button_click_end_to_end PASSED [ 40%]
+tests/test_aep_heal_setup.py::test_run_aep_heal_fix_deterministic_ids PASSED [ 41%]
+tests/test_aep_heal_setup.py::test_run_aep_heal_fix_no_healable_scenarios_skips_publish PASSED [ 43%]
+tests/test_aep_heal_setup.py::test_run_aep_heal_rollback_deletes_and_republishes PASSED [ 44%]
+tests/test_aep_heal_setup.py::test_run_aep_heal_rollback_nothing_to_delete_skips_publish PASSED [ 45%]
+tests/test_aep_heal_setup.py::test_run_aep_heal_fix_multiple_recipes PASSED [ 47%]
+tests/test_aep_heal_setup.py::test_run_aep_heal_fix_tier2_records_updated_not_created PASSED [ 48%]
+tests/test_aep_heal_setup.py::test_run_aep_heal_rollback_restores_tier2_corrections PASSED [ 50%]
+tests/test_aep_heal_orchestrator.py::test_happy_path_healed_and_scored PASSED [ 51%]
+tests/test_aep_heal_orchestrator.py::test_proof_fail_triggers_rollback PASSED [ 52%]
+tests/test_aep_heal_orchestrator.py::test_low_confidence_no_correlation_triggers_rollback PASSED [ 54%]
+tests/test_aep_heal_orchestrator.py::test_negative_control_bleed_triggers_rollback PASSED [ 55%]
+tests/test_aep_heal_orchestrator.py::test_proof_fail_without_rollback PASSED [ 56%]
+tests/test_aep_heal_orchestrator.py::test_nothing_to_heal_empty_plan PASSED [ 58%]
+tests/test_aep_heal_orchestrator.py::test_tier2_only_is_deployed_unverified PASSED [ 59%]
+tests/test_aep_heal_orchestrator.py::test_deploy_failure_is_isolated PASSED [ 61%]
+tests/test_aep_heal_orchestrator.py::test_correlation_id_auto_generated_when_absent PASSED [ 62%]
+tests/test_aep_heal_orchestrator.py::test_job_result_to_dict_smoke PASSED [ 63%]
+tests/test_tags_client.py::test_tags_mode_defaults_to_mock PASSED        [ 65%]
+tests/test_tags_client.py::test_tags_mode_normalisation[mock-mock] PASSED [ 66%]
+tests/test_tags_client.py::test_tags_mode_normalisation[live-live] PASSED [ 68%]
+tests/test_tags_client.py::test_tags_mode_normalisation[Live-live] PASSED [ 69%]
+tests/test_tags_client.py::test_tags_mode_normalisation[  mock -mock] PASSED [ 70%]
+tests/test_tags_client.py::test_tags_mode_normalisation[auto-mock] PASSED [ 72%]
+tests/test_tags_client.py::test_tags_mode_normalisation[banana-mock] PASSED [ 73%]
+tests/test_tags_client.py::test_tags_mode_normalisation[-mock] PASSED    [ 75%]
+tests/test_tags_client.py::test_mock_is_mock PASSED                      [ 76%]
+tests/test_tags_client.py::test_mock_property_and_extension_carry_datastream PASSED [ 77%]
+tests/test_tags_client.py::test_mock_data_element_and_rule_and_publish PASSED [ 79%]
+tests/test_tags_client.py::test_mock_ids_are_deterministic PASSED        [ 80%]
+tests/test_tags_client.py::test_mock_property_id_override PASSED         [ 81%]
+tests/test_tags_client.py::test_real_is_not_mock PASSED                  [ 83%]
+tests/test_tags_client.py::test_real_ensure_property_delegates_to_create_property PASSED [ 84%]
+tests/test_tags_client.py::test_real_install_websdk_extension_delegates PASSED [ 86%]
+tests/test_tags_client.py::test_real_install_captures_extension_id_for_later_steps PASSED [ 87%]
+tests/test_tags_client.py::test_real_xdm_data_element_delegates_with_extension_id FAILED [ 88%]
+tests/test_tags_client.py::test_real_websdk_rule_delegates_with_extension_id PASSED [ 90%]
+tests/test_tags_client.py::test_real_delete_resources_delegates_per_id PASSED [ 91%]
+tests/test_tags_client.py::test_real_build_and_publish_delegates PASSED  [ 93%]
+tests/test_tags_client.py::test_both_implementations_are_complete PASSED [ 94%]
+tests/test_tags_client.py::test_factory_defaults_to_mock PASSED          [ 95%]
+tests/test_tags_client.py::test_factory_live_is_explicit PASSED          [ 97%]
+tests/test_tags_client.py::test_factory_unknown_mode_is_mock PASSED      [ 98%]
+tests/test_tags_client.py::test_factory_reads_env PASSED                 [100%]
+
+================================== FAILURES ===================================
+___________ test_real_xdm_data_element_delegates_with_extension_id ____________
+tests\test_tags_client.py:131: in test_real_xdm_data_element_delegates_with_extension_id
+    service.create_xdm_data_element.assert_awaited_once_with(
+..\..\..\AppData\Local\Python\pythoncore-3.12-64\Lib\unittest\mock.py:2363: in assert_awaited_once_with
+    return self.assert_awaited_with(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+..\..\..\AppData\Local\Python\pythoncore-3.12-64\Lib\unittest\mock.py:2352: in assert_awaited_with
+    raise AssertionError(_error_message()) from cause
+E   AssertionError: expected await not found.
+E   Expected: create_xdm_data_element('tok', <object object at 0x0000012F095F6930>, 'PR1', 'EXalloy', 'Form XDM', 'xdm.form', '')
+E     Actual: create_xdm_data_element('tok', <object object at 0x0000012F095F6930>, 'PR1', 'EXalloy', 'Form XDM', 'xdm.form', '', '', '')
+============================== warnings summary ===============================
+venv\Lib\site-packages\sqlmodel\main.py:583: 12 warnings
+  C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlmodel\main.py:583: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.13/migration/
+    "SQLModel", super().__new__(cls, name, bases, dict_used, **config_kwargs)
+
+tests/test_websdk_rules.py::test_create_xdm_data_element_success
+  C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend\autotag_main.py:8149: DeprecationWarning: 
+          on_event is deprecated, use lifespan event handlers instead.
+  
+          Read more about it in the
+          [FastAPI docs for Lifespan Events](https://fastapi.tiangolo.com/advanced/events/).
+          
+    @app.on_event("startup")
+
+tests/test_websdk_rules.py::test_create_xdm_data_element_success
+  C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\fastapi\applications.py:4598: DeprecationWarning: 
+          on_event is deprecated, use lifespan event handlers instead.
+  
+          Read more about it in the
+          [FastAPI docs for Lifespan Events](https://fastapi.tiangolo.com/advanced/events/).
+          
+    return self.router.on_event(event_type)  # ty: ignore[deprecated]
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_tags_client.py::test_real_xdm_data_element_delegates_with_extension_id
+================== 1 failed, 71 passed, 14 warnings in 2.55s ==================

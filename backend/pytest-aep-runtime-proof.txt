@@ -1,0 +1,35 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.0.3, pluggy-1.6.0 -- C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend\venv\Scripts\python.exe
+rootdir: C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend
+configfile: pytest.ini
+plugins: anyio-4.13.0, asyncio-1.4.0, cov-7.1.0, timeout-2.4.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 30.0s
+timeout method: thread
+timeout func_only: False
+collecting ... collected 16 items
+
+tests/test_aep_heal_runtime_proof.py::test_extract_correlation_id_from_tenant_namespace PASSED [  6%]
+tests/test_aep_heal_runtime_proof.py::test_extract_correlation_id_absent PASSED [ 12%]
+tests/test_aep_heal_runtime_proof.py::test_event_type_of_normalizes PASSED [ 18%]
+tests/test_aep_heal_runtime_proof.py::test_iter_xdm_events_filters_non_aep_and_parses_events_array PASSED [ 25%]
+tests/test_aep_heal_runtime_proof.py::test_iter_xdm_events_handles_top_level_xdm_and_location_hint_url PASSED [ 31%]
+tests/test_aep_heal_runtime_proof.py::test_xdm_matches_event_exact_and_webinteraction_fallback PASSED [ 37%]
+tests/test_aep_heal_runtime_proof.py::test_run_pass_with_correlation_two_attempts PASSED [ 43%]
+tests/test_aep_heal_runtime_proof.py::test_run_low_confidence_event_without_correlation PASSED [ 50%]
+tests/test_aep_heal_runtime_proof.py::test_run_low_confidence_single_match_below_threshold PASSED [ 56%]
+tests/test_aep_heal_runtime_proof.py::test_run_fail_no_event PASSED      [ 62%]
+tests/test_aep_heal_runtime_proof.py::test_run_requires_correlation_id PASSED [ 68%]
+tests/test_aep_heal_runtime_proof.py::test_run_driver_error_is_isolated PASSED [ 75%]
+tests/test_aep_heal_runtime_proof.py::test_negative_control_detects_bleed PASSED [ 81%]
+tests/test_aep_heal_runtime_proof.py::test_negative_control_clean PASSED [ 87%]
+tests/test_aep_heal_runtime_proof.py::test_proof_rows_from_heal_plan_tier1_only PASSED [ 93%]
+tests/test_aep_heal_runtime_proof.py::test_proof_rows_from_heal_plan_empty PASSED [100%]
+
+============================== warnings summary ===============================
+tests/test_aep_heal_runtime_proof.py: 12 warnings
+  C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlmodel\main.py:583: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.13/migration/
+    "SQLModel", super().__new__(cls, name, bases, dict_used, **config_kwargs)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 16 passed, 12 warnings in 1.31s =======================

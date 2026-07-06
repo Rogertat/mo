@@ -1,0 +1,288 @@
+API Endpoint : https://reactor.adobe.io/rules/RLe558b51c932c45c0a554b9b4ad22aebd/rule_components
+
+{
+    "data": [
+        {
+            "id": "RC5a734245b67f406bb63e2c7706328094",
+            "type": "rule_components",
+            "attributes": {
+                "created_at": "2026-04-02T13:31:33.707Z",
+                "delegate_descriptor_id": "adobe-alloy::actions::update-variable",
+                "deleted_at": null,
+                "dirty": true,
+                "name": "Adobe Experience Platform Web SDK - Update variable",
+                "negate": false,
+                "order": 0,
+                "rule_order": 50.0,
+                "timeout": 2000,
+                "delay_next": true,
+                "published": false,
+                "published_at": null,
+                "revision_number": 0,
+                "updated_at": "2026-05-27T05:42:09.187Z",
+                "created_by_email": "elanchezhiyan.e@xerago.com",
+                "created_by_display_name": "Elanchezhiyan E",
+                "updated_by_email": "elanchezhiyan.e@xerago.com",
+                "updated_by_display_name": "Elanchezhiyan E",
+                "settings": "{\"data\":{\"web\":{\"fillOutForm\":{\"webFormName\":\"%Form Name%\"}},\"_aeppsemea\":{\"fillOutForm\":{\"status\":\"%Form Application Status%\",\"formType\":\"%Form Category%\",\"errorMessage\":\"%Form Validation Error%\",\"formCompletionTime\":{\"value\":1},\"adandonmentFieldName\":\"%Form Field Abandonment%\"}}},\"schema\":{\"id\":\"https://ns.adobe.com/aeppsemea/schemas/d1ecd7a931b4d40e4f741e8aef091de363e925bbd75646b\",\"version\":\"1.0\"},\"dataElementId\":\"DE8bc072663f644a2586105f8625f4dcb9\",\"dataElementName\":\"XDM Variable\"}"
+            },
+            "relationships": {
+                "updated_with_extension_package": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RC5a734245b67f406bb63e2c7706328094/updated_with_extension_package"
+                    },
+                    "data": {
+                        "id": "EPfd38906b039d483aa87b02feaed763e4",
+                        "type": "extension_packages"
+                    }
+                },
+                "updated_with_extension": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RC5a734245b67f406bb63e2c7706328094/updated_with_extension"
+                    },
+                    "data": {
+                        "id": "EX617f6528e2184b96b100ca119ed8d179",
+                        "type": "extensions"
+                    }
+                },
+                "extension": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RC5a734245b67f406bb63e2c7706328094/extension"
+                    },
+                    "data": {
+                        "id": "EXb7990c0f855b4c27b65256454cafd654",
+                        "type": "extensions"
+                    }
+                },
+                "notes": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RC5a734245b67f406bb63e2c7706328094/notes"
+                    }
+                },
+                "origin": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RC5a734245b67f406bb63e2c7706328094/origin"
+                    },
+                    "data": {
+                        "id": "RC5a734245b67f406bb63e2c7706328094",
+                        "type": "rule_components"
+                    }
+                },
+                "property": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/properties/PRe53bf76dbc984ecdb39bfabe06be58fb"
+                    },
+                    "data": {
+                        "id": "PRe53bf76dbc984ecdb39bfabe06be58fb",
+                        "type": "properties"
+                    }
+                },
+                "rules": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RC5a734245b67f406bb63e2c7706328094/rules"
+                    }
+                }
+            },
+            "links": {
+                "extension": "https://reactor.adobe.io/extensions/EXb7990c0f855b4c27b65256454cafd654",
+                "origin": "https://reactor.adobe.io/rule_components/RC5a734245b67f406bb63e2c7706328094",
+                "rules": "https://reactor.adobe.io/rule_components/RC5a734245b67f406bb63e2c7706328094/rules",
+                "self": "https://reactor.adobe.io/rule_components/RC5a734245b67f406bb63e2c7706328094"
+            },
+            "meta": {
+                "latest_revision_number": 0
+            }
+        },
+        {
+            "id": "RCd906b53b4424403ab8602cf109306cd6",
+            "type": "rule_components",
+            "attributes": {
+                "created_at": "2026-04-02T13:31:33.719Z",
+                "delegate_descriptor_id": "gcoe-adobe-client-data-layer::events::datalayer-push",
+                "deleted_at": null,
+                "dirty": true,
+                "name": "Adobe Client Data Layer - Data Pushed",
+                "negate": false,
+                "order": 0,
+                "rule_order": 50.0,
+                "timeout": 2000,
+                "delay_next": true,
+                "published": false,
+                "published_at": null,
+                "revision_number": 0,
+                "updated_at": "2026-04-02T13:31:33.719Z",
+                "created_by_email": "elanchezhiyan.e@xerago.com",
+                "created_by_display_name": "Elanchezhiyan E",
+                "updated_by_email": "elanchezhiyan.e@xerago.com",
+                "updated_by_display_name": "Elanchezhiyan E",
+                "settings": "{\"scope\":\"all\",\"method\":\"specificEvent\",\"eventKey\":\"formLoad\"}"
+            },
+            "relationships": {
+                "updated_with_extension_package": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCd906b53b4424403ab8602cf109306cd6/updated_with_extension_package"
+                    },
+                    "data": {
+                        "id": "EP6e4c031a8b7640d7ac3fab013fa28b17",
+                        "type": "extension_packages"
+                    }
+                },
+                "updated_with_extension": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCd906b53b4424403ab8602cf109306cd6/updated_with_extension"
+                    },
+                    "data": {
+                        "id": "EX0807b9802a35408c881abf382b2721ee",
+                        "type": "extensions"
+                    }
+                },
+                "extension": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCd906b53b4424403ab8602cf109306cd6/extension"
+                    },
+                    "data": {
+                        "id": "EXe5498797e42548a9a21ca145f8cad208",
+                        "type": "extensions"
+                    }
+                },
+                "notes": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCd906b53b4424403ab8602cf109306cd6/notes"
+                    }
+                },
+                "origin": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCd906b53b4424403ab8602cf109306cd6/origin"
+                    },
+                    "data": {
+                        "id": "RCd906b53b4424403ab8602cf109306cd6",
+                        "type": "rule_components"
+                    }
+                },
+                "property": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/properties/PRe53bf76dbc984ecdb39bfabe06be58fb"
+                    },
+                    "data": {
+                        "id": "PRe53bf76dbc984ecdb39bfabe06be58fb",
+                        "type": "properties"
+                    }
+                },
+                "rules": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCd906b53b4424403ab8602cf109306cd6/rules"
+                    }
+                }
+            },
+            "links": {
+                "extension": "https://reactor.adobe.io/extensions/EXe5498797e42548a9a21ca145f8cad208",
+                "origin": "https://reactor.adobe.io/rule_components/RCd906b53b4424403ab8602cf109306cd6",
+                "rules": "https://reactor.adobe.io/rule_components/RCd906b53b4424403ab8602cf109306cd6/rules",
+                "self": "https://reactor.adobe.io/rule_components/RCd906b53b4424403ab8602cf109306cd6"
+            },
+            "meta": {
+                "latest_revision_number": 0
+            }
+        },
+        {
+            "id": "RCbf0b73988df9421988a51ab1f6d39737",
+            "type": "rule_components",
+            "attributes": {
+                "created_at": "2026-04-02T13:31:33.711Z",
+                "delegate_descriptor_id": "adobe-alloy::actions::send-event",
+                "deleted_at": null,
+                "dirty": true,
+                "name": "Adobe Experience Platform Web SDK - Send event",
+                "negate": false,
+                "order": 1,
+                "rule_order": 50.0,
+                "timeout": 2000,
+                "delay_next": true,
+                "published": false,
+                "published_at": null,
+                "revision_number": 0,
+                "updated_at": "2026-05-27T05:58:02.039Z",
+                "created_by_email": "elanchezhiyan.e@xerago.com",
+                "created_by_display_name": "Elanchezhiyan E",
+                "updated_by_email": "elanchezhiyan.e@xerago.com",
+                "updated_by_display_name": "Elanchezhiyan E",
+                "settings": "{\"xdm\":\"%XDM Variable%\",\"type\":\"_aeppsemea.form.formCompletionTime\",\"instanceName\":\"alloy\"}"
+            },
+            "relationships": {
+                "updated_with_extension_package": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCbf0b73988df9421988a51ab1f6d39737/updated_with_extension_package"
+                    },
+                    "data": {
+                        "id": "EPfd38906b039d483aa87b02feaed763e4",
+                        "type": "extension_packages"
+                    }
+                },
+                "updated_with_extension": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCbf0b73988df9421988a51ab1f6d39737/updated_with_extension"
+                    },
+                    "data": {
+                        "id": "EX617f6528e2184b96b100ca119ed8d179",
+                        "type": "extensions"
+                    }
+                },
+                "extension": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCbf0b73988df9421988a51ab1f6d39737/extension"
+                    },
+                    "data": {
+                        "id": "EXb7990c0f855b4c27b65256454cafd654",
+                        "type": "extensions"
+                    }
+                },
+                "notes": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCbf0b73988df9421988a51ab1f6d39737/notes"
+                    }
+                },
+                "origin": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCbf0b73988df9421988a51ab1f6d39737/origin"
+                    },
+                    "data": {
+                        "id": "RCbf0b73988df9421988a51ab1f6d39737",
+                        "type": "rule_components"
+                    }
+                },
+                "property": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/properties/PRe53bf76dbc984ecdb39bfabe06be58fb"
+                    },
+                    "data": {
+                        "id": "PRe53bf76dbc984ecdb39bfabe06be58fb",
+                        "type": "properties"
+                    }
+                },
+                "rules": {
+                    "links": {
+                        "related": "https://reactor.adobe.io/rule_components/RCbf0b73988df9421988a51ab1f6d39737/rules"
+                    }
+                }
+            },
+            "links": {
+                "extension": "https://reactor.adobe.io/extensions/EXb7990c0f855b4c27b65256454cafd654",
+                "origin": "https://reactor.adobe.io/rule_components/RCbf0b73988df9421988a51ab1f6d39737",
+                "rules": "https://reactor.adobe.io/rule_components/RCbf0b73988df9421988a51ab1f6d39737/rules",
+                "self": "https://reactor.adobe.io/rule_components/RCbf0b73988df9421988a51ab1f6d39737"
+            },
+            "meta": {
+                "latest_revision_number": 0
+            }
+        }
+    ],
+    "meta": {
+        "pagination": {
+            "current_page": 1,
+            "next_page": null,
+            "prev_page": null,
+            "total_pages": 1,
+            "total_count": 3
+        }
+    }
+}

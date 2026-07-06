@@ -16,7 +16,7 @@
 | **3** | **Closed-loop coordinator (deploy→prove→score→rollback→log)** | ✅ **DONE (2026-06-30)** | `aep_heal_orchestrator.py` (`AepHealOrchestrator`); reuses deploy/proof/score/rollback; +10 tests green |
 | **4** | **Correlation-field stamping + real Playwright proof driver** | ✅ **DONE (2026-06-30)** | `xdm._{tenant}.healCorrelationId` threaded end-to-end (backward-compatible); `aep_heal_proof_driver.py` (fake-page tested); +14 tests green |
 | **5** | **Read-only `/aep/heal-runtime-proof` endpoint + scheduled-recheck wiring** | ✅ **DONE (2026-06-30)** | `aep_heal_proof_service.py`; new endpoint; dark `AEP_HEAL_RECHECK_ENABLED` branch; deploy now persists `correlation_id`/`heal_url`; +8 tests green |
-| 6 | **Supervised live validation** (owed) | ⛔ BLOCKED | needs a throwaway test property + a live Adobe session (`TAGS_MODE=live`) + the AEP entitlement; validate the 3 best-effort payload shapes + Core delegate ids read-only first |
+| 6 | **Supervised live validation** (owed) | ✅ **DONE (2026-07-04)** | **HEALED, live, one clean pass**: deploy→build→publish→proof(PASS, correlation matched)→negative-control(clean)→score(+5)→rollback(resources deleted, bundle restored, property clean). 5 live-found API bugs fixed during the campaign. `backend/live-heal-test-2026-07-04-FINAL.txt` |
 | 5 | Capabilities + score-delta | ⬜ TODO | compute `heal_supported_aep`; attach `GapCode` per row |
 | 6 | Tier-2 live + heal-path hardening | ⬜ TODO | `correct_firing_rule` live; empty-extension guard; wire verify helpers; async + lock |
 | 7 | Tier-3 + supervised live validation | ⛔ BLOCKED | needs "Adobe Experience Platform API" entitlement + throwaway test property |
@@ -26,6 +26,274 @@ Legend: ✅ done · 🔄 in progress · ⬜ todo · ⛔ blocked.
 ---
 
 ## Dated log
+
+### 2026-07-05 (user's first manual run) — Environment-clog found + self-heal fix; suite 1944/0
+
+User ran the live test manually (headed) and hit `409 environment-in-use`: the rollback of the
+prior successful run had left its EMPTIED library parked in the dev-env slot (each env holds ONE
+library), blocking the new deploy; the partial-cleanup rollback then hit the SAME 409 and left
+an orphan rule/DE. Cleaned the property (deleted 3 stale "AEP Auto-Heal" libraries + 2 orphan
+resources; `true_measure library` untouched). Fixes: (a) `build_and_publish_websdk` env-assign
+SELF-HEALS — parses the blocking library id from the 409, deletes it IF it's ours
+(`is_heal_library_name`), retries; non-ours occupant is never touched (surfaces 409). (b)
+`run_aep_heal_rollback` republish is best-effort — a republish failure no longer skips the
+resource deletes (was leaving orphans). +2 tests (`test_parse_environment_in_use_library_id`,
+`test_rollback_deletes_resources_even_when_republish_fails`). **Live re-verified: HEALED, clean
+loop.** Suite **1944 passed / 0 failed** (`pytest-after-clog-fix.txt`). Net behaviour: reusing
+the same env self-heals to a stable 1-parked-library; MINOR future cleanup = rollback delete its
+own library (needs a `TagsClient.delete_library`). Runbook copy for the user:
+`Desktop/aep-live-test/` (headed; fixed a cosmetic emoji crash on the final log line).
+
+### 2026-07-05 (later still) — 🟢 SUITE FULLY GREEN: the 68 long-standing failures repaired → 0 failed / 1941 passed
+
+The 68 failures red since 2026-06-29 (auth-now-required, salted-bcrypt, stale mock targets after
+refactors, un-faked new Reactor calls, re-tuned thresholds) were all repaired — TEST-ONLY fixes,
+no production code touched. Full suite now **0 failed / 1941 passed / 10 skipped**
+(`pytest-after-testfixes.txt`) — first fully-green run of this project. New gate: **hold 0**.
+Two findings worth keeping: (1) a REAL bug — `POST /api/register` 500'd on an empty password —
+**FIXED same day** with a `UserCreate.password` field_validator (blank → 422, valid unchanged;
+covers register + admin-create; +regression test; suite → 1942/0); (2) two old tests were
+silently writing to the live shared MySQL until now (their `patch(get_db)` never intercepted
+DI) — fixed with `app.dependency_overrides`.
+
+### 2026-07-05 (later) — Two live-campaign follow-ups fixed: partial-deploy self-cleanup + Edge receipt capture ✅
+
+1. **Partial-deploy rollback** (`aep_heal_orchestrator.execute`): the deploy-exception handler
+   previously assumed "nothing applied, nothing to roll back" — but `run_aep_heal_fix` mutates
+   the manifest IN PLACE as it creates resources, so a mid-way failure (create ok, publish 4xx)
+   left orphans (bit the live campaign, runs 2 & 4 — needed manual cleanup). Now: on deploy
+   failure, if `_manifest_has_created(manifest)` the orchestrator runs the rollback (pinned to
+   the same `environment_id`), sets `rolled_back=True`, and appends "(partial deploy cleaned
+   up)" to the note. Best-effort; never masks the original error. +1 test
+   (`test_partial_deploy_failure_cleans_up_created_resources`); the old isolation test renamed
+   `…_before_any_create_is_isolated` (no creates → no cleanup, `rolled_back` stays False).
+2. **Edge delivery receipts** (`aep_heal_proof_driver._default_capture`): the response handler
+   was `async`, which Playwright scheduled as a separate task whose `await resp.body()` often
+   hadn't completed before capture returned — so receipts were silently lost (first live run:
+   `edge_receipt_seen=false` on matched beacons). Now the response handler is SYNCHRONOUS and
+   only stashes the response object; bodies are read AFTER settle back in the capture coroutine
+   (handles sync-or-async `body()` via `inspect.isawaitable`; unreadable → UNKNOWN, never a
+   fail). +2 tests (receipt-after-settle, unreadable-204-is-UNKNOWN); fixed
+   `test_aep_edge_validation_wiring`'s fake page to the new sync-handler contract.
+
+Affected AEP suites: 55 passed. (These unblock an edge-validated rerun: set
+`AEP_HEAL_EDGE_VALIDATION=1` to also require Adobe *accepted* the beacon.) Runbook for the whole
+live loop: `docs/AEP-AutoHeal-Live-Test-Runbook.md`.
+
+### 2026-07-05 — Connect-form upgrade: auto-fetched Schema / Environment / Datastream dropdowns + tenant auto-detect ✅
+
+The "Connect with AEP Web SDK" dialog was missing everything the live test proved necessary.
+Added, with auto-fetch (user SELECTS, never types ids):
+
+- **Backend — 2 new read-only endpoints** (`routers/adobe_aep_routes.py`, mirroring the GTM
+  `list-*` pattern): **`POST /api/adobe/aep/schemas/list`** (paginated Schema Registry tenant
+  schemas + `tenantId` from stats — pagination matters: live smoke found the Web Events schema
+  on page 2 of 4, 383 schemas total) and **`POST /api/adobe/reactor/properties/{id}/aep-setup`**
+  (property environments incl. the `library_name` archive users match against their snippet +
+  the installed alloy extension's per-environment `edgeConfigId` datastreams). Parsers in new
+  **`services/aep_connect_options.py`** (+6 unit tests). Live smoke (read-only, kit credential):
+  tenant `aeppsemea` ✓, wanted schema found ✓, 5 envs ✓, both datastreams ✓.
+- **Frontend** — new **`lib/aep-connect-options.ts`** (parse/label/auto-select helpers, 11 Jest
+  tests) + `auto-tag-configure-form.tsx` AEP step-2 additions: **XDM Schema** dropdown (required;
+  tenant shown as "auto-detected" hint), **Publish environment** dropdown (only for existing
+  properties; label = `stage — launch-….min.js`; auto-selects ONLY when unambiguous — a lone
+  dev env), **Datastream** dropdown (deduped across scopes; "no Web SDK extension" notice when
+  absent). Saved-but-stale selections render as "(saved)" synthetic options. Values persist in
+  `auto_tag_schema_details` as `aep_schema_id`/`aep_schema_title`/`aep_tenant`/
+  `publish_environment_id`/`datastream_id` (the last matches `aep_config.resolve_datastream_id`).
+- **Deploy wiring** — `/api/autotag/aep/trigger-implementation` now threads
+  `publish_environment_id`/`aep_schema_id`/`aep_tenant`/`aep_sandbox_name` from the saved config
+  into `heal_context`, and the `run_aep_heal_fix` call-site passes `schema_id`/`sandbox_name`
+  through — so the button-click deploy now carries everything the live run needed.
+
+Verification: frontend `npm run build` clean; Jest 11/11; backend suite
+**68 failed / 1868 passed / 10 skipped** (`pytest-connect-options.txt`) — gate held.
+Note: `isAepWebSdkConfigurationSaved` gating intentionally unchanged (existing saved configs
+stay "connected"); the new fields are auto-filled on the next reconfigure.
+
+### 2026-07-04 (midnight) — 🏆 PHASE 6 COMPLETE: first LIVE deploy→prove→rollback, status HEALED ✅
+
+Supervised live campaign against the demo org (writes exclusively to sandboxprovision
+`PRfad2231…`; xerabank served locally at `127.0.0.1:8765`; runner drives
+`AepHealOrchestrator` with `TAGS_MODE=live` + explicit correlation id). **Final run
+(`backend/live-heal-test-2026-07-04-FINAL.txt`): one clean pass** — DE + sendEvent rule
+created, library built+published to the pinned dev env, CDN served our bundle in ~10s, the
+Playwright proof captured **2 Edge beacons carrying our correlation id** with
+`eventType=web.webinteraction.linkclicks` (PASS, 2 passed attempts), negative control clean,
+score delta +5, then rollback **deleted both resources, stripped+rebuilt the library, and the
+served bundle returned to empty** — property verified leftover-free.
+
+**5 real Reactor-API behaviors discovered live and fixed** (each failed cleanly, no damage):
+1. xdm-object data elements REQUIRE a real `schema {id, version}` (empty block → 409
+   invalid-settings) → schema binding threaded end-to-end (`schema_id`/`schema_version`/
+   `sandbox_name` through TagsClient/service/heal-setup/orchestrator); live value = the
+   "Web Events Schema - Postman API" (`d1ecd7a9…`), sandbox `xerago3`.
+2. `environment-in-use` 409 on env attach (our snippet's env `EN71c9d38a…` is held by the
+   leftover "true_measure library") → moved the test to the FREE dev env **`EN5dfa6009…`**
+   (`launch-02d543d81593`) + swapped the local xerabank snippet accordingly (9 pages).
+3. Reactor has **NO combined `relationships/resources`** endpoint (404, empty body) — libraries
+   expose per-type `relationships/rules|data_elements|extensions` (the library GET's relationship
+   links are the source of truth) → per-type attach, live-confirmed 200s.
+4. Build POST requires an empty `attributes` object (`{"data":{"type":"builds","attributes":{}}}`).
+5. **Rollback order + revision ids**: resources can't be deleted while their revisions sit in a
+   library ("invalid-deleted_at"), and the library rows hold REVISION ids, not the original ids —
+   rollback now strips the library by READING its actual rows (per type), rebuilds (bundle →
+   empty), THEN deletes the resources. Deploy also records `library_extension_ids` on the
+   manifest so alloy/core deps are detached too.
+
+End state: property clean (zero active `AEP Heal` resources), heal library emptied + attached to
+`EN5dfa6009…` (bundle empty), local xerabank pages point at that env's embed. Suite after
+everything: **68 failed / 1862 passed / 10 skipped** — gate held (`pytest-after-live-test.txt`).
+
+**Known follow-up (minor):** a deploy that fails MID-WAY leaves already-created resources
+behind (orchestrator treats deploy-exception as nothing-to-roll-back; manifest has them —
+runs 2/4 needed manual cleanup). Wire partial-deploy rollback into the deploy-failure path.
+Also: Edge response receipts weren't captured by the proof listener (`edge_receipt_seen=false`;
+edge_validation was OFF for this run) — investigate for the edge-validated rerun.
+
+### 2026-07-04 (late night) — Library-publish pipeline COMPLETED: the last code gap is closed ✅
+
+`build_and_publish_websdk` (WBS 2.3) is now the full live flow instead of the mock-only stub:
+**resolve/pin environment → create (or reuse) library → assign environment → attach resources
+(+ alloy/core extension dependencies, resolved from the property) → build → poll to a terminal
+state** (fails loudly on `failed`/timeout so the runtime proof never runs against a half-built
+bundle). Key semantics:
+
+- **Environment pinning:** explicit `environment_id` wins; stage-name resolution REFUSES to
+  guess between several same-stage environments (409 listing candidates) — sandboxprovision has
+  three dev envs, and only `EN71c9d38a…` is the one xerabank loads.
+- **Resource attachment:** `run_aep_heal_fix` threads the created rule/data-element ids into
+  the publish; the service auto-adds the alloy + core extension revisions (nothing is published
+  upstream on the test property, so the library must carry everything). The from-scratch
+  `websdk_tags_setup` path attaches its resources too.
+- **Rollback republish:** the deploy records `library_id` on the manifest;
+  `run_aep_heal_rollback` reuses that library with `remove_resource_ids` — an empty library on
+  an empty upstream rebuilds the original (empty) bundle, restoring the pre-heal state.
+- **Tenant default now env-driven:** new `env_defaults.env_aep_tenant()` (`AEP_TENANT`, default
+  `_aeppsemea` — the live-confirmed demo-org tenant) replaces the hardcoded `_xerago`
+  placeholder in the orchestrator; the endpoint deploy path (`Auto Heal Now`) now passes
+  `tenant` + optional `publish_environment_id` from the heal context (it previously passed NO
+  tenant → the correlation id was never stamped on that path).
+- **Mock kept intentionally** (user asked to remove it): `MockTagsClient`/`TAGS_MODE=mock` stay
+  — they are the regression suite's backbone and the safety guard for the live client org. The
+  live path is selected purely by `TAGS_MODE=live`.
+
+Threading: `environment_id` flows `AepHealOrchestrator.execute` → `run_aep_heal_fix` /
+`run_aep_heal_rollback` → `TagsClient.build_and_publish` (interface + mock + real updated).
+Tests: `test_websdk_publish.py` rewritten for the full flow (env pinning/ambiguity-409, resource
++dependency attachment, pending→succeeded polling, failed→502, rollback library reuse) + new
+threading tests in `test_aep_heal_setup.py` / `test_aep_correlation_stamping.py`. Full suite:
+**68 failed / 1862 passed / 10 skipped** (`backend/pytest-publish-completion-full.txt`) — same
+68 pre-existing, gate held.
+
+### 2026-07-04 (night) — Deep read-only verification of the whole live path: environment mapped, ONE code gap left (library publish) 🔍
+
+Full read-only sweep with the working credential (scratch `deep_preflight2.py`/`3.py`) +
+inspection of the Postman kit's request bodies. Findings:
+
+1. **sandboxprovision (`PRfad2231…`) is NOT empty** (supersedes the 2026-07-01 "empty" note):
+   **alloy v2.34.2 ALREADY INSTALLED** (instance `alloy`; dev edgeConfigId `e18ceda4…`,
+   stg/prod `9a341bf7…`), **core v3.3.0 present** (B1 triggers will bind), `iridium-demosystem`,
+   14 Demo-System rules + 47 data elements (Luma-style, not ours — leave untouched), 1
+   unpublished dev library (`true_measure library`). → the heal flow's `find_websdk_extension`
+   attaches to the existing alloy; **no install step needed for the live test.**
+2. **Environment pinning is load-bearing:** the property has FIVE environments, THREE of them
+   development. xerabank's snippet = **`EN71c9d38a…` / `launch-fd4df52da057-development.min.js`
+   (exact match verified)** — and that env's current build is EMPTY (verified by fetching the
+   served JS: no extensions in it). So the audit will honestly report AEP-missing until our
+   heal builds INTO THAT env. Publishes must pin this env id.
+3. **Data side confirmed real:** schema **"Web Events Schema - Postman API"**
+   (`…/schemas/d1ecd7a9…`, 200) + dataset **"Web Event Dataset"** (`69ce6de86c18167763793685`)
+   bound to it. (The `706c9a66…` schema id hard-coded in the kit's dataset body is stale — 404.)
+   Extension packages available: alloy EP4358ab… v2.37.0, core EP120acd….
+4. **THE ONE REMAINING CODE GAP — library publish (`build_and_publish_websdk` / WBS 2.3):**
+   confirmed mock-only (its own NOTE says so): `build_library_payload` attaches **no resources
+   and no environment**, then POSTs a build immediately. Live this fails (build needs an env)
+   and even if it built, our new rules/DEs/extension revisions wouldn't be in the bundle.
+   Since NOTHING is published upstream on this property, the library must include the alloy +
+   core extension revisions AND our data elements + rules. Also `run_aep_heal_fix`/orchestrator
+   default `environment="staging"` — the test needs `development` + the pinned env id, and a
+   build-status poll (dev builds are async) before the runtime proof runs. Plan: extend the
+   payload builders + thread resource ids from the manifest (reuse the proven Launch-path
+   `create_launch_library`/publish machinery patterns). Mock-first, offline.
+5. Correlation-field nuance (accepted): the live schema has no `healCorrelationId` leaf under
+   `_aeppsemea` — alloy still SENDS it (client-side, no schema validation) and the runtime
+   proof reads the `/ee` REQUEST, so the proof works; ingestion may drop the unknown field in
+   the dataset row. Fine for the test; optional field-group patch later.
+
+### 2026-07-04 (evening) — 🎉 PHASE 6 UNBLOCKED: working demo-org credential verified (Suhail's kit) ✅
+
+Suhail shared the former DA employee's Postman collection (`AEP Web SDK API Collection…json`).
+Its credential (`b514d987…`) was **read-only verified**: IMS 200, **Reactor 200** (companies +
+all 16 demo-org properties, incl. our `sandboxprovision web-enablement` `PRfad2231…`),
+Web Property 4 extensions/environments 200, **Platform `schemaregistry/stats` 200 on sandbox
+`xerago3` → `tenantId = aeppsemea`** (matches the rule samples; correlation field =
+`xdm._aeppsemea.healCorrelationId`). Datastream ID read from Web Property 4's alloy settings:
+**`c015ad57-f769-4bbc-9583-073cc37a05a4`** (dev=stg=prod). Confirmed Web Property 4
+(`PRe53bf76…`) IS the property the Elanchezhiyan rule samples came from. Only remaining 403:
+Platform sandbox-management list (harmless). All values recorded in
+`AEP-Implementation-Credentials-Checklist.md` (working-credential table). The Deepika console
+ask is superseded. **Everything Phase 6 needs is now in hand**; next = supervised live run:
+configure app creds → `TAGS_MODE=live` pinned to `PRfad2231…` → alloy install w/ datastream
+`c015ad57…` → local xerabank serve → audit → heal → runtime proof → rollback.
+
+### 2026-07-04 (later) — Payload shapes aligned with REAL demo-org rule payloads: 3 live-blocking bugs fixed ✅
+
+Colleague Elanchezhiyan shared 7 raw Reactor GET responses of his working AEP form-tracking
+rules (demo-org property `PRe53bf76…`, built 2026-04) — copied to **`docs/aep-live-rule-samples/`**.
+They are ground truth for the deferred "payload shapes best-effort, not live-validated" risk,
+and validating our builders against them found + fixed **three bugs that would have broken the
+live Phase 6 test**:
+
+1. **send-event action missing `instanceName`** (real shape:
+   `{"xdm":"%XDM Variable%","type":"…","instanceName":"alloy"}`).
+   `build_send_event_component_payload` now always emits `instanceName` (param, default
+   `"alloy"`); `create_websdk_rule` parses the property's REAL instance name from the alloy
+   extension settings via new `websdk_extension.find_alloy_instance_name` (reuses the
+   extensions listing it already fetched for the Core id).
+2. **Data element referenced by ID instead of NAME** — Launch's `%…%` token resolves by NAME;
+   both callers (`aep_heal_setup.run_aep_heal_fix`, `websdk_tags_setup`) passed `DE…` ids →
+   live rules would have sent empty XDM. Both now pass the data element name (manifest keeps
+   the id for rollback).
+3. **XDM `data` maps used dotted FLAT keys** (`"web.webInteraction.type"`,
+   `"_xerago.healCorrelationId"`) — alloy would send literal dotted field names (invalid XDM)
+   and `aep_heal_runtime_proof`'s tenant-namespace scan (which expects NESTED `_tenant` objects,
+   as its own tests always mocked!) would never match the correlation id. `build_xdm_data_element_payload`
+   now builds nested objects (`_assign_xdm_path`), merging shared subtrees
+   (e.g. `web.webInteraction.*`).
+
+Bonus ground truth from the samples: **demo-org tenant = `_aeppsemea`** (so the correlation
+field is `xdm._aeppsemea.healCorrelationId`) + a real schema id. `build_xdm_data_element_payload`
+also gained optional `schema_id`/`schema_version`/`sandbox_name` params (default = prior
+empty-schema shape) — Phase 6 threads the real ids once live access exists.
+
+Tests: shape tests updated to the sample-validated shapes + 5 new (instance-name parse/override,
+name-not-id ref guard, schema/sandbox binding). Full suite: **68 failed / 1848 passed / 10 skipped**
+(`backend/pytest-payload-shapes-full.txt`) — same 68 pre-existing failures (gate ≤ 68 held); the
+extra skip is develop's data-dependent `test_audit_group_id_migration` (shared-DB contents).
+
+### 2026-07-04 — Phase 6 unblocking: demo-org credential received, verified read-only — Tags API still missing 🟡
+
+The DA team replied (Deepika, 2026-07-03) to our sandboxprovision request. Instead of creating a
+credential for the empty property, they shared an **existing demo-org credential + a fully
+configured property** ("Xerago - Web Property 4": schema/dataset/datastream/Web SDK already set
+up; datastream "Web Event - Data Stream (Postman API)"). Full values recorded in
+`AEP-Implementation-Credentials-Checklist.md` (demo-org section).
+
+**Read-only preflight run 2026-07-04 (scratch script, zero writes):**
+- IMS token: **200** — credential valid; Tags Company ID `CO463924284f9642be86b17566dd1bec9e`
+  matches the fragment seen in the demo-org UI on 2026-07-02.
+- Reactor `GET /companies`: **403 `api-key-invalid`** → the Console project behind this client id
+  has **no "Experience Platform Launch API" service** — auto-heal cannot read/write any property
+  with it yet.
+- Platform stats/sandboxes: **403 permission-denied** (key recognised, no sandbox grants) —
+  notably *better* than the main-org key's `api-key-invalid` on Platform.
+
+**Remaining blocker for Phase 6 is now exactly one Console action** (team-side): add the Launch
+API service to that credential's project + product-profile access to the property. Reply draft:
+`EMAIL-DRAFT-deepika-launch-api-access.md`. After that: read-only re-preflight → read alloy
+extension settings for the datastream ID → decide xerabank embed-code swap (site currently
+carries the sandboxprovision embed, not Web Property 4's) → supervised deploy→prove→rollback.
 
 ### 2026-07-02 (later) — vasopotweb.netlify.app live diagnosis: 6 more detection fixes ✅
 

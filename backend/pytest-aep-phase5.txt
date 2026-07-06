@@ -1,0 +1,42 @@
+============================= test session starts =============================
+platform win32 -- Python 3.12.10, pytest-9.0.3, pluggy-1.6.0 -- C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend\venv\Scripts\python.exe
+rootdir: C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend
+configfile: pytest.ini
+plugins: anyio-4.13.0, asyncio-1.4.0, cov-7.1.0, timeout-2.4.0
+asyncio: mode=Mode.AUTO, debug=False, asyncio_default_fixture_loop_scope=None, asyncio_default_test_loop_scope=function
+timeout: 30.0s
+timeout method: thread
+timeout func_only: False
+collecting ... collected 23 items
+
+tests/test_aep_heal_proof_service.py::test_skipped_when_no_fixes PASSED  [  4%]
+tests/test_aep_heal_proof_service.py::test_skipped_when_completion_none PASSED [  8%]
+tests/test_aep_heal_proof_service.py::test_unverifiable_without_correlation_id PASSED [ 13%]
+tests/test_aep_heal_proof_service.py::test_unverifiable_without_url PASSED [ 17%]
+tests/test_aep_heal_proof_service.py::test_ok_threads_stored_inputs_into_verify PASSED [ 21%]
+tests/test_aep_heal_recheck_dispatch.py::test_noop_when_flag_off PASSED  [ 26%]
+tests/test_aep_heal_recheck_dispatch.py::test_noop_when_not_an_aep_heal PASSED [ 30%]
+tests/test_aep_heal_recheck_dispatch.py::test_runs_and_persists_when_enabled PASSED [ 34%]
+tests/test_deploy_scheduler.py::test_approved_never_rechecked_is_due PASSED [ 39%]
+tests/test_deploy_scheduler.py::test_approved_recent_recheck_not_due PASSED [ 43%]
+tests/test_deploy_scheduler.py::test_approved_old_recheck_is_due PASSED  [ 47%]
+tests/test_deploy_scheduler.py::test_non_approved_never_due[pending] PASSED [ 52%]
+tests/test_deploy_scheduler.py::test_non_approved_never_due[rejected] PASSED [ 56%]
+tests/test_deploy_scheduler.py::test_non_approved_never_due[cancelled] PASSED [ 60%]
+tests/test_deploy_scheduler.py::test_non_approved_never_due[] PASSED     [ 65%]
+tests/test_deploy_scheduler.py::test_non_approved_never_due[None] PASSED [ 69%]
+tests/test_deploy_scheduler.py::test_naive_last_recheck_is_handled PASSED [ 73%]
+tests/test_deploy_scheduler.py::test_find_due_only_returns_approved PASSED [ 78%]
+tests/test_deploy_scheduler.py::test_run_scheduled_rechecks_creates_rows_then_not_due PASSED [ 82%]
+tests/test_deploy_scheduler.py::test_request_without_url_is_skipped PASSED [ 86%]
+tests/test_deploy_scheduler.py::test_execute_disabled_by_default PASSED  [ 91%]
+tests/test_deploy_scheduler.py::test_execute_runs_when_enabled PASSED    [ 95%]
+tests/test_deploy_scheduler.py::test_celery_task_registered_and_noops_when_disabled PASSED [100%]
+
+============================== warnings summary ===============================
+venv\Lib\site-packages\sqlmodel\main.py:583: 12 warnings
+  C:\Users\roger.a\Desktop\Acclerator-XDR-Web-App\backend\venv\Lib\site-packages\sqlmodel\main.py:583: PydanticDeprecatedSince20: Support for class-based `config` is deprecated, use ConfigDict instead. Deprecated in Pydantic V2.0 to be removed in V3.0. See Pydantic V2 Migration Guide at https://errors.pydantic.dev/2.13/migration/
+    "SQLModel", super().__new__(cls, name, bases, dict_used, **config_kwargs)
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+======================= 23 passed, 12 warnings in 1.72s =======================
