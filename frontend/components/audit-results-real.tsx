@@ -4973,7 +4973,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   )
                               )
                               const severity = getDarkSeverityForCategory(row.category, row.status)
-                              const showHealNow = status === "FAIL" || status === "WARN"
+                              // heal_supported === false is stamped by the AEP audit engine on
+                              // rows with no fix recipe (infrastructure findings like 404 page
+                              // tagging) — offering the button there only produced an error.
+                              const showHealNow =
+                                (status === "FAIL" || status === "WARN") &&
+                                row.heal_supported !== false
                               const showSelectCheckbox = showHealNow
                               const issueTypeLabel = scenarioStatusDisplayLabel(row.status)
                               const enriched = enrichAuditRow(

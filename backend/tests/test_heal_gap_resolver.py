@@ -199,7 +199,10 @@ def test_resolve_blocked_when_unclassified():
         resolve_heal_actions(_context(gap_code=GapCode.UNCLASSIFIED_ELEMENT))
 
 
-def test_resolve_blocked_for_aep():
+def test_resolve_blocked_for_aep(monkeypatch):
+    # Asserts the flag-OFF default — pin it, or a dev .env left with
+    # AEP_HEAL_ENABLED=1 after live testing flips the expectation.
+    monkeypatch.setenv("AEP_HEAL_ENABLED", "false")
     with pytest.raises(AEPNotSupported):
         resolve_heal_actions(_context(gap_code=GapCode.MISSING_TRACKING, platform=Platform.AEP))
 

@@ -27,6 +27,65 @@ Legend: ✅ done · 🔄 in progress · ⬜ todo · ⛔ blocked.
 
 ## Dated log
 
+### 2026-07-07 (later, ~01:00–02:30) — 🏁 ALL 5 INTERACTION TYPES HAND-TESTED THROUGH THE UI + no-recipe rows lose the Auto Heal button; suite 2066/0
+
+**User hand-tested through True Measure, full loop each (audit → Connect → Auto Heal Now →
+DevTools proof → Roll Back → silence): DROPDOWN (00:59/01:08, config 27), SCROLL (01:22/01:34,
+config 28), PAGE VIEW (02:02/02:12, via the new "Page Lifecycle → Page Load" wizard scope +
+"Show infrastructure" toggle — closes the overnight "wizard can't surface page view" caveat).**
+With click + form (2026-07-05/06) that completes the campaign: **click, form, dropdown, scroll,
+page view = 5/5**. All deploy/rollback logs RESULT: SUCCESS errors=[]; property clean. Family
+caveat agreed with the user: one member proves the shared RECIPE (all 6 scroll keys →
+`aep_scroll_depth`), sibling DETECTORS (horizontal/infinite/sticky/reveal/parallax…) remain
+unproven — xerabank has no such patterns to test on. New explainer doc:
+`PageLoad-Infrastructure-Toggle-Explainer.md`.
+
+**Fix in the same session — "Auto Heal Now" no longer offered on unhealable rows:** the Page
+Load audit showed the button on "404 Error Page Tagging" (no recipe exists — infrastructure
+finding; clicking could only error). Now `aep_websdk_audit_engine` stamps every scenario row
+with `heal_supported` via new `aep_heal_plan.stamp_heal_supported` (resolve exact→alias→keyword;
+infra rows → False), and the results table hides the button when the flag is explicitly False
+(`audit-results-filters.ts` passthrough + `showHealNow` gate in `audit-results-real.tsx`).
+Old persisted audits (no flag) keep the old behavior; other platforms untouched (flag absent).
++2 tests in `test_aep_heal_plan.py`. Suite **2066/0**; `npm run build` clean. NOTE: needs
+backend restart + a NEW audit to see the button disappear on the 404 row.
+
+### 2026-07-07 — Heal manifest is now a NOTEBOOK, not a sticky note (orphaned-heal fix); suite 2064/0
+
+> Full feature record incl. step-by-step REMOVAL instructions:
+> [`AEP-Heal-Manifest-Notebook-Fix.md`](./AEP-Heal-Manifest-Notebook-Fix.md)
+
+**Bug (found live 2026-07-06 evening):** `completion_details['aep_heal_manifest']` was
+single-slot — a second "Auto Heal Now" replaced the whole dict, erasing the previous deploy's
+record. Its rule kept firing but the app forgot it ever created it: the UI showed
+"Active heal: 0" while **5 orphaned "AEP Heal - Click" rules + the shared "Link Clicks" DE**
+sat live in the published library on the test property (incl. a DUPLICATE "Open search" rule =
+double-fired events; Reactor rule names are NOT unique, so the create never collides). The
+orphans were cleaned the same night by feeding a synthetic manifest into
+`run_aep_heal_rollback` (log: `logs/aep_heal_rollback/2026-07-06_23-5*…cleanup-orphaned….txt`);
+verified read-only after: 0 heal rules on the property, library = alloy+core rows only.
+
+**Fix (this entry):**
+- `services/aep_heal_setup.py` — new **`merge_aep_heal_manifest(previous, fresh)`**: seeds each
+  new deploy's manifest with every previous entry (per-item `rolled_back` flags intact), unions
+  `library_revision_rows` / `library_extension_ids` / `heal_context` lists; merges only when the
+  property matches. `run_aep_heal_fix` now (a) **skips a fix whose rule name is still ACTIVE**
+  from a previous deploy (`already_healed` reason `active_from_previous_heal` — the real
+  duplicate guard; the old name-collision guard can't fire for rules), (b) **unions** its
+  publish's library bookkeeping instead of replacing it, (c) re-activates a rolled-back entry
+  whose id gets re-created (`_reactivate_manifest_entry`; mock ids are name-stable).
+- `autotag_main.py` heal branch — loads the previous manifest from the config and merges before
+  `run_aep_heal_fix`; run log notes "carried forward N active rule(s)"; `rules_count`/
+  `data_elements_count` now count ACTIVE entries only.
+- Rollback needed NO changes: Phase-4 per-row rollback already handles multi-entry manifests —
+  full rollback now removes every deploy's resources, per-row strips just the selected one.
+- Tests: **+8** `tests/test_aep_heal_manifest_merge.py` (merge semantics, duplicate skip,
+  re-heal after rollback, full + per-row rollback across merged deploys). Also pinned
+  `AEP_HEAL_ENABLED=false` inside the two flag-OFF tests (`test_resolve_blocked_for_aep`,
+  `test_aep_unsupported`) — they asserted the default and flipped whenever a dev `.env` still
+  had the flag ON from live testing.
+- Suite: **0 failed / 2064 passed / 10 skipped** (`backend/pytest-manifest-merge.txt`).
+
 ### 2026-07-05 (user's first manual run) — Environment-clog found + self-heal fix; suite 1944/0
 
 User ran the live test manually (headed) and hit `409 environment-in-use`: the rollback of the

@@ -132,7 +132,10 @@ async def test_blocked_when_no_blueprint():
 
 
 @pytest.mark.asyncio
-async def test_aep_unsupported():
+async def test_aep_unsupported(monkeypatch):
+    # Asserts the flag-OFF default — pin it, or a dev .env left with
+    # AEP_HEAL_ENABLED=1 after live testing flips the expectation.
+    monkeypatch.setenv("AEP_HEAL_ENABLED", "false")
     deploy = _make_deploy()
     orch = InteractionHealOrchestrator(audit_logger=FakeAuditLogger(), deploy_fn=deploy)
     result = await orch.execute(rows=[_row()], platform=Platform.AEP)

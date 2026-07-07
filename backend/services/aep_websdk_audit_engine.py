@@ -803,6 +803,11 @@ class AepWebSdkAuditEngine:
                 scope_runner,
             )
             scenario_results = self._add_scoped_no_target_rows(scenario_results, scope_runner)
+            # Every row carries heal_supported so the UI never offers "Auto Heal Now" on a
+            # scenario with no fix recipe (e.g. 404 page tagging — infrastructure finding).
+            from services.aep_heal_plan import stamp_heal_supported
+
+            scenario_results = stamp_heal_supported(scenario_results)
 
             total_scenarios = len(scenario_results)
             passed_scenarios = len([s for s in scenario_results if s.get("status") == "PASS"])

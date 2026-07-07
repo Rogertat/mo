@@ -7879,7 +7879,7 @@ async def execute_implementation(
                 # designated test property — the same switch the from-scratch flow uses.
                 from services.adobe_deploy_manifest import new_adobe_deploy_manifest
                 from services.aep_heal_plan import build_aep_heal_plan
-                from services.aep_heal_setup import run_aep_heal_fix
+                from services.aep_heal_setup import merge_aep_heal_manifest, run_aep_heal_fix
                 from services.tags_client import get_tags_client
                 from services.heal_gap_resolver import new_correlation_id
 
@@ -7903,6 +7903,18 @@ async def execute_implementation(
                     row_keys=list(heal_context.get("row_keys") or []),
                     property_id=str(request.existing_property_id or "").strip() or None,
                 )
+                # Notebook, not sticky note: seed the fresh manifest with the previous
+                # heal's entries, otherwise a second Auto Heal Now erases the record of
+                # the first — its rule keeps firing but can never be rolled back
+                # (5 orphaned click rules observed live 2026-07-06).
+                previous_heal_manifest = None
+                with DatabaseSessionManager() as db:
+                    prior_config = db.get(AutotagConfigureDB, config_id)
+                    if prior_config and isinstance(prior_config.completion_details, dict):
+                        previous_heal_manifest = prior_config.completion_details.get(
+                            "aep_heal_manifest"
+                        )
+                aep_manifest = merge_aep_heal_manifest(previous_heal_manifest, aep_manifest)
                 from services.aep_heal_run_logger import AepHealRunLogger, LoggingTagsClient
 
                 heal_run_logger = AepHealRunLogger(
@@ -7917,6 +7929,18 @@ async def execute_implementation(
                     implementation_id=implementation_id,
                 )
                 heal_run_logger.log_plan(aep_heal_plan)
+                carried_active_rules = [
+                    r for r in aep_manifest.get("created", {}).get("rules") or []
+                    if not r.get("rolled_back")
+                ]
+                if carried_active_rules:
+                    heal_run_logger.note(
+                        f"carried forward {len(carried_active_rules)} active rule(s) "
+                        "from previous heals: "
+                        + ", ".join(
+                            str(r.get("name") or r.get("id")) for r in carried_active_rules
+                        )
+                    )
                 # Selector coverage diagnostic (Phase 3): a low "with selector" count means
                 # the frontend sent address-less rows -> the plan degrades to grouped rules.
                 _heal_rows_ctx = [
@@ -7995,10 +8019,17 @@ async def execute_implementation(
                     config = db.get(AutotagConfigureDB, config_id)
                     if config:
                         config.auto_tag_status = StepStatus.COMPLETED.value
-                        config.rules_count = len(aep_manifest.get("created", {}).get("rules") or [])
-                        config.data_elements_count = len(
-                            aep_manifest.get("created", {}).get("data_elements") or []
-                        )
+                        # Count only ACTIVE entries — the merged manifest also carries
+                        # rolled-back history rows.
+                        _created_bucket = aep_manifest.get("created", {})
+                        config.rules_count = len([
+                            r for r in _created_bucket.get("rules") or []
+                            if not r.get("rolled_back")
+                        ])
+                        config.data_elements_count = len([
+                            d for d in _created_bucket.get("data_elements") or []
+                            if not d.get("rolled_back")
+                        ])
                         config.completion_details = {
                             "flow": "aep_websdk_heal",
                             "heal_plan": aep_heal_plan,
