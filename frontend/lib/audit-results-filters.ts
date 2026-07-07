@@ -9,6 +9,10 @@ import {
   resolveHealPossibilityLabel,
   type HealConfidence,
 } from "@/lib/audit-heal-possibility"
+import {
+  classifyRowHealChannel,
+  healChannelLabel,
+} from "@/lib/audit-heal-channel"
 import { resolveInteractionFilterKeySync } from "@/lib/audit-interaction-filter-taxonomy"
 import { applyInfrastructureVisibility } from "@/lib/audit-infrastructure-rows"
 import {
@@ -58,6 +62,8 @@ export type AuditResultsRowFilters = {
   healStatus: string
   healUser: string
   issueType: string
+  healChannels: string[]
+  interactionTypes: string[]
   healFrom: string
   healTo: string
   searchText: string
@@ -78,6 +84,7 @@ export type AuditTableRow = {
   interactionFilterKey: string | null
   issueTypeLabel: string
   healPossibilityLabel: string | null
+  healChannelLabel: string | null
   healConfidence: HealConfidence
   interaction: string
   metadata: string
@@ -87,6 +94,8 @@ export type AuditTableRow = {
   element_metadata?: Record<string, unknown> | null
   gap_details?: unknown[]
   observed_contract?: Record<string, unknown> | null
+  /** Backend-stamped (AEP engine): false = no heal recipe exists, hide Auto Heal Now. */
+  heal_supported?: boolean
 }
 
 export type RowHealState = "none" | "active" | "rolled_back"
@@ -96,6 +105,8 @@ export function defaultAuditResultsRowFilters(): AuditResultsRowFilters {
     healStatus: "all",
     healUser: "all",
     issueType: "all",
+    healChannels: [],
+    interactionTypes: [],
     healFrom: "",
     healTo: "",
     searchText: "",
@@ -107,6 +118,8 @@ export function isRowFiltersActive(filters: AuditResultsRowFilters): boolean {
     filters.healStatus !== "all" ||
     filters.healUser !== "all" ||
     filters.issueType !== "all" ||
+    filters.healChannels.length > 0 ||
+    filters.interactionTypes.length > 0 ||
     Boolean(filters.healFrom) ||
     Boolean(filters.healTo) ||
     Boolean(filters.searchText.trim())
@@ -146,7 +159,11 @@ export function applyHealDateRangeChange(
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
   const status = String(rawStatus || "").toUpperCase()
-  if (johariFilter === "all") return status !== "INFO"
+  // "all" includes INFO rows: a scoped audit emits an INFO row per selected interaction that had
+  // no matching control on the page ("checked - nothing to test"). Hiding them made a scoped
+  // audit look like the selection was silently ignored. INFO stays out of the four Johari
+  // quadrant views and their counts (it is neither an issue nor a pass).
+  if (johariFilter === "all") return true
   if (johariFilter === "open") return status === "PASS"
   if (johariFilter === "blind") return status === "WARN"
   if (johariFilter === "hiddenUnknown") return status === "FAIL"
@@ -230,6 +247,21 @@ export function buildUrlGroupTableRows(
           observed_contract: observedContract,
           siteSignals,
         })
+        const healChannel =
+          status === "FAIL" || status === "WARN" || status === "ORPHAN"
+            ? healChannelLabel(
+                classifyRowHealChannel(
+                  {
+                    scenario_id: scenarioId,
+                    gap_code: gapCode,
+                    observed_contract: observedContract,
+                    element_metadata: elementMetadata,
+                    status,
+                  },
+                  siteSignals
+                )
+              )
+            : null
         const enriched = enrichAuditRow(
           {
             scenario_id: scenarioId,
@@ -278,6 +310,7 @@ export function buildUrlGroupTableRows(
           interactionFilterKey: resolvedFilterKey,
           issueTypeLabel: enriched.issueType,
           healPossibilityLabel: healPossibility.label,
+          healChannelLabel: healChannel,
           healConfidence: healPossibility.confidence,
           interaction: enriched.interaction,
           metadata: enriched.metadata,
@@ -287,6 +320,8 @@ export function buildUrlGroupTableRows(
           element_metadata: elementMetadata ?? null,
           gap_details: gapDetails.length ? gapDetails : undefined,
           observed_contract: observedContract,
+          heal_supported:
+            typeof it.heal_supported === "boolean" ? it.heal_supported : undefined,
         })
       })
     }
@@ -359,6 +394,19 @@ export function rowMatchesAuditResultsFilters(
     return false
   }
 
+  if (filters.healChannels.length > 0) {
+    const channelLabel = row.healChannelLabel
+    if (!channelLabel || !filters.healChannels.includes(channelLabel)) {
+      return false
+    }
+  }
+
+  if (filters.interactionTypes.length > 0) {
+    if (!filters.interactionTypes.includes(row.interactionType)) {
+      return false
+    }
+  }
+
   const record = getRowHealRecord(healRecords, url, row.key)
   const healState = getRowHealState(record)
   const history = record?.history || []
@@ -393,6 +441,7 @@ export function rowMatchesAuditResultsFilters(
       row.interaction,
       row.metadata,
       row.issueTypeLabel,
+      row.healChannelLabel,
     ]
       .map((value) => String(value || "").toLowerCase())
       .join(" ")
@@ -413,11 +462,24 @@ export function filterAuditTableRows(
 }
 
 export function collectInteractionTypes(rows: AuditTableRow[]): string[] {
-  return [...new Set(rows.map((row) => row.interactionFilterKey || row.interactionType).filter(Boolean))].sort()
+  return [...new Set(rows.map((row) => row.interactionType).filter(Boolean))].sort()
 }
 
 export function collectIssueTypes(rows: AuditTableRow[]): string[] {
   return [...new Set(rows.map((row) => row.issueTypeLabel).filter(Boolean))].sort()
+}
+
+const HEAL_CHANNEL_LABEL_ORDER = ["Launch heal", "CMS fix", "CMS + Launch"]
+
+export function orderHealChannelLabels(labels: Iterable<string>): string[] {
+  const present = new Set(labels)
+  return HEAL_CHANNEL_LABEL_ORDER.filter((label) => present.has(label))
+}
+
+export function collectHealChannels(rows: AuditTableRow[]): string[] {
+  return orderHealChannelLabels(
+    rows.map((row) => row.healChannelLabel).filter(Boolean) as string[]
+  )
 }
 
 export function collectHealUsers(healRecords: Record<string, AuditHealRecord>): string[] {
@@ -444,8 +506,10 @@ export type HealableIssueEntry = {
     category: string
     scenario_id?: string
     scenario_title?: string
+    source_url?: string
     details?: string
     status?: string
+    element_metadata?: Record<string, unknown>
   }
 }
 
@@ -532,8 +596,12 @@ export function collectHealableIssueEntries(
           category: row.category,
           scenario_id: row.scenario_id,
           scenario_title: row.scenario_title,
+          source_url: url,
           details: row.details,
           status: row.status,
+          // Phase 3: the element's address must ride into the heal request — dropping it
+          // here silently degraded every Select-All heal to one grouped rule.
+          element_metadata: row.element_metadata ?? undefined,
         },
       })
     })
@@ -562,4 +630,55 @@ export function summarizeHealStates(
   })
 
   return { none, active, rolledBack, healed }
+}
+
+export type JohariCountBucket = {
+  total: number
+  open: number
+  blind: number
+  hiddenUnknown: number
+  orphan: number
+}
+
+/** Johari quadrant counts using the same scope/infrastructure visibility as the results table. */
+export function computeJohariCountsFromUrlGroups(
+  urlGroups: ReadonlyArray<{ url?: string; allCategories?: unknown[] }>,
+  options: {
+    goalMetrics: GoalMetricSpec[]
+    auditType: string
+    showInfrastructureIssues?: boolean
+    interactionScope?: readonly string[]
+  }
+): JohariCountBucket {
+  const {
+    goalMetrics,
+    auditType,
+    showInfrastructureIssues = true,
+    interactionScope,
+  } = options
+
+  const counts: JohariCountBucket = {
+    total: 0,
+    open: 0,
+    blind: 0,
+    hiddenUnknown: 0,
+    orphan: 0,
+  }
+
+  urlGroups.forEach((ug) => {
+    const rows = applyAuditRowVisibility(
+      buildUrlGroupTableRows(ug, "all", goalMetrics, auditType),
+      { showInfrastructureIssues, interactionScope }
+    )
+    rows.forEach((row) => {
+      const status = String(row.status || "").toUpperCase()
+      if (status === "PASS") counts.open += 1
+      else if (status === "WARN") counts.blind += 1
+      else if (status === "FAIL") counts.hiddenUnknown += 1
+      else if (status === "ORPHAN") counts.orphan += 1
+    })
+  })
+
+  counts.total = counts.open + counts.blind + counts.hiddenUnknown + counts.orphan
+  return counts
 }

@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
+import pytest
+
 from services import audit_interaction_filter_service as svc
 from services.audit_interaction_filter_mappings import AuditInteractionFilterKey, AuditInteractionFilters
+
+
+@pytest.fixture(autouse=True)
+def _reset_filter_cache():
+    # The module-level cache is shared process-wide; without teardown the fake
+    # cta-only filters planted below leak into every later test in the suite.
+    svc.invalidate_audit_interaction_filters_cache()
+    yield
+    svc.invalidate_audit_interaction_filters_cache()
 
 
 def _filters_with_key() -> AuditInteractionFilters:

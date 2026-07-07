@@ -17,6 +17,16 @@ from services.interaction_probes.probe_common import ProbeTimer, log_probe_failu
 logger = logging.getLogger(__name__)
 
 MAX_PER_SUBTYPE = 2
+# Cap the number of hover *attempts* (each is the expensive part: scroll-into-view + hover, up to ~8s
+# on an overlay-stalled element), NOT just successes. Without this, the DOM path below iterates EVERY
+# element the broad selector matches (a/button/img/[class*=animate]…) and only stops when it collects
+# MAX_PER_SUBTYPE *successful* hovers — so on a page where hovers are intercepted by an overlay and all
+# time out, `tested` never advances and the loop runs the full match set. Seen live: lenovo.com had 166
+# such elements behind a bluecoreOverlay (5s timeout each) → the AEP audit hung ~12–15 min in this stage
+# and never reached the cta/form/search probes that follow. Bounding attempts keeps the hover phase to a
+# few seconds even when nothing hovers cleanly, so it can no longer starve the later goal-interaction
+# stages. (The inventory path is already bounded to MAX_PER_SUBTYPE*2 candidates.)
+MAX_ATTEMPTS_PER_SUBTYPE = MAX_PER_SUBTYPE * 2
 
 _HOVER_SUBTYPE_SELECTORS = {
     "hover_tooltip": (
@@ -89,15 +99,17 @@ async def _run_from_inventory(
     scenarios: List[Dict[str, Any]] = []
     candidates = filter_inventory_for_filter_key(inventory, subtype_key, limit=MAX_PER_SUBTYPE * 2)
     tested = 0
+    attempts = 0
 
     for index, item in enumerate(candidates):
-        if tested >= MAX_PER_SUBTYPE:
+        if tested >= MAX_PER_SUBTYPE or attempts >= MAX_ATTEMPTS_PER_SUBTYPE:
             break
         timer = ProbeTimer()
         try:
             control = await resolve_locator_from_discovery(page, item)
             if control is None or not await control.is_visible():
                 continue
+            attempts += 1  # bound expensive hovers even if they all fail
             label = discovery_label(item, fallback=f"{subtype_key} #{index + 1}")
             post_check = _post_hover_check_for_subtype(subtype_key, item)
             scenarios.append(
@@ -155,15 +167,19 @@ async def _run_from_dom(
     locator = page.locator(selector)
     total = await locator.count()
     tested = 0
+    attempts = 0
 
     for index in range(total):
-        if tested >= MAX_PER_SUBTYPE:
+        # Stop once we have enough successes OR we've spent our attempt budget — the latter is what
+        # bounds the run when hovers keep timing out (overlay-stalled pages) and `tested` never advances.
+        if tested >= MAX_PER_SUBTYPE or attempts >= MAX_ATTEMPTS_PER_SUBTYPE:
             break
         control = locator.nth(index)
         timer = ProbeTimer()
         try:
             if not await control.is_visible():
                 continue
+            attempts += 1  # a real hover (the ~8s cost) is about to run; this is what we bound
             label = (await control.inner_text() or "").strip() or f"{subtype_key} #{index + 1}"
             post_check = _post_hover_check_for_subtype(subtype_key, None)
             scenarios.append(

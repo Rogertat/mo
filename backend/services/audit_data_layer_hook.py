@@ -1,7 +1,29 @@
 """Playwright init script for Data Layer and Adobe Launch event capture."""
 
+from __future__ import annotations
+
+
+def as_self_invoking_init_script(script: str) -> str:
+    """Wrap a script so Playwright ``add_init_script`` executes it immediately.
+
+    ``add_init_script`` evaluates the string as an expression. A bare ``() => {}``
+    defines a function and discards it; an IIFE ``(() => {})()`` runs the hook body.
+    """
+    body = script.strip()
+    if body.endswith("();") and (
+        body.startswith("(() =>") or body.startswith("(function") or body.startswith("(async () =>")
+    ):
+        return script
+    inner = body
+    if inner.startswith("async () =>"):
+        inner = inner[len("async () =>") :].strip()
+    elif inner.startswith("() =>"):
+        inner = inner[len("() =>") :].strip()
+    return f"(() => {inner})();"
+
+
 # flake8: noqa: E501
-AUDIT_DATA_LAYER_HOOK_SCRIPT = """
+_AUDIT_DATA_LAYER_HOOK_BODY = """
 () => {
   if (window.__healProofHookInstalled) {
     if (typeof window.__healProofResyncLayers === "function") {
@@ -127,3 +149,5 @@ AUDIT_DATA_LAYER_HOOK_SCRIPT = """
   };
 }
 """
+
+AUDIT_DATA_LAYER_HOOK_SCRIPT = as_self_invoking_init_script(_AUDIT_DATA_LAYER_HOOK_BODY)

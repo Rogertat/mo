@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.heal_gap_resolver import (
+from services.launch_auto_heal.core.gap_resolver import (
     GAP_DUPLICATE_TRACKING,
     GAP_MISSING_DATALAYER,
     GAP_MISSING_FIELD,

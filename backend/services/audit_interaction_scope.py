@@ -565,6 +565,8 @@ def filter_out_of_scope_interaction_scenarios(
     scenarios: Sequence[Dict[str, Any]],
     runner: Optional[InteractionScopeRunner],
     session=None,
+    *,
+    always_keep_scenario_ids: frozenset[str] | None = None,
 ) -> List[Dict[str, Any]]:
     """Drop scenario rows whose interaction_filter_key is not in the current scope."""
     if not runner or not runner.is_scoped:
@@ -573,9 +575,14 @@ def filter_out_of_scope_interaction_scenarios(
     from services.audit_interaction_filter_service import get_audit_interaction_filters
 
     allowed = set(runner.interaction_scope or [])
+    keep_ids = always_keep_scenario_ids or frozenset()
     filters = get_audit_interaction_filters(session)
     filtered: List[Dict[str, Any]] = []
     for scenario in scenarios:
+        sid = str(scenario.get("scenario_id") or "").strip().lower()
+        if sid and sid in keep_ids:
+            filtered.append(scenario)
+            continue
         key = str(scenario.get("interaction_filter_key") or "").strip()
         if not key:
             element_metadata = scenario.get("element_metadata")

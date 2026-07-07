@@ -1,12 +1,14 @@
 """Tests for contract-driven Adobe Launch Auto Heal."""
 
-from services.adobe_heal_contract import (
+from services.launch_auto_heal.core.contract_bridge import (
+    enrich_scoped_project_data_with_contracts,
     extract_contracts_from_heal_rows,
     merge_contract_goals_into_scoped_data,
+    merge_observed_goals_into_scoped_data,
     normalize_heal_row,
     resolve_launch_beacon_intent,
 )
-from services.adobe_heal_plan import (
+from services.launch_auto_heal.core.deploy_plan import (
     scope_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
@@ -144,3 +146,46 @@ def test_scope_project_data_enriches_from_heal_rows():
     metric = scoped["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
     assert metric["events"][0]["datalayer_event_name"] == "scrollDepth"
     assert metric["events"][0]["launch_link_type"] == "o"
+
+
+def test_merge_observed_goals_from_heal_rows_without_saved_goals():
+    heal_rows = [
+        {
+            "scenario_id": "form_tracking_1_formStart",
+            "category": "Form",
+            "interaction_filter_key": "form",
+            "gap_code": GAP_MISSING_TRACKING,
+            "observed_contract": {
+                "datalayer_pushes": [
+                    {
+                        "event": "formStart",
+                        "form": {"name": "Newsletter", "category": "Footer"},
+                    }
+                ],
+                "beacons": [],
+            },
+        }
+    ]
+    scoped = merge_observed_goals_into_scoped_data({"goals": []}, heal_rows)
+    goals = scoped.get("goals") or []
+    assert goals
+    metric = goals[0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
+    assert metric["events"][0]["datalayer_event_name"] == "formStart"
+
+
+def test_enrich_scoped_project_data_uses_observed_when_no_expected_contract():
+    heal_rows = [
+        {
+            "scenario_id": "internal_search_tracking",
+            "category": "Search",
+            "interaction_filter_key": "search",
+            "observed_contract": {
+                "datalayer_pushes": [{"event": "search", "search": {"keyword": "loans"}}],
+            },
+        }
+    ]
+    scoped = enrich_scoped_project_data_with_contracts({"goals": []}, {"heal_rows": heal_rows})
+    goals = scoped.get("goals") or []
+    assert goals
+    metric = goals[0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
+    assert metric["events"][0]["datalayer_event_name"] == "search"

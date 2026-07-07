@@ -8,7 +8,8 @@ import re
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Set
 
-from services.quick_scan.config import AEP_WEBSDK_PATHS
+from services.aep_presence import aep_websdk_present
+from services.aep_xdm_utils import is_aep_tracking_url
 
 logger = logging.getLogger(__name__)
 
@@ -18,6 +19,7 @@ JS_OBJECTS_EVAL = """
     hasSatellite: typeof window._satellite !== 'undefined',
     hasAppMeasurement: typeof window.AppMeasurement !== 'undefined',
     hasAlloy: typeof window.alloy !== 'undefined',
+    hasAlloyNS: Array.isArray(window.__alloyNS) && window.__alloyNS.length > 0,
     hasUtag: typeof window.utag !== 'undefined',
     hasDataLayer: typeof window.dataLayer !== 'undefined',
     hasGoogleTagManager: typeof window.google_tag_manager !== 'undefined',
@@ -61,6 +63,15 @@ DOM_SCRIPT_SOURCES_EVAL = """
     .map((s) => s.getAttribute('src') || '')
     .filter(Boolean)
 """
+
+# Reliable, early AEP Web SDK presence: alloy's base snippet sets window.__alloyNS (the instance-name
+# registry) and window[instanceName] synchronously, so this is true even when the instance uses a
+# custom name (i.e. window.alloy is absent). Used to wait briefly for the Web SDK to attach before the
+# final JS snapshot, independent of the late /ee Edge call.
+WEBSDK_PRESENT_JS = (
+    "() => (typeof window.alloy !== 'undefined') || "
+    "(Array.isArray(window.__alloyNS) && window.__alloyNS.length > 0)"
+)
 
 
 class AnalyticsDetectionState:
@@ -134,7 +145,7 @@ class AnalyticsDetectionState:
         if re.search(r"satelliteLib-[a-zA-Z0-9]+(?:\.min)?\.js", url_str):
             self.dtm_scripts.append(url_str)
 
-        if any(p in url_str for p in AEP_WEBSDK_PATHS):
+        if is_aep_tracking_url(url_str):
             if url_str not in self.websdk_edge_requests:
                 self.websdk_edge_requests.append(url_str)
 
@@ -196,7 +207,7 @@ class AnalyticsDetectionState:
             if "/b/ss/" in req_url and req_url not in self.beacon_urls:
                 self.beacon_urls.append(req_url)
                 self._extract_rsid(req_url)
-            if any(p in req_url for p in AEP_WEBSDK_PATHS):
+            if is_aep_tracking_url(req_url):
                 if req_url not in self.websdk_edge_requests:
                     self.websdk_edge_requests.append(req_url)
             if (
@@ -252,13 +263,20 @@ def compile_results(
 ) -> Dict[str, Any]:
     """Build the scan result dict from detection state and JS globals."""
     _merge_js_rsids(state, js_check)
-    has_launch_or_alloy = (
-        len(state.launch_scripts) > 0
-        or js_check.get("hasSatellite")
-        or js_check.get("hasAlloy", False)
-    )
+    # window.alloy is the default instance; window.__alloyNS is alloy's instance-name registry (set by
+    # the base snippet even for custom instance names) — either reliably proves the Web SDK is on the
+    # page, independent of the late /ee Edge call.
+    has_alloy = bool(js_check.get("hasAlloy", False)) or bool(js_check.get("hasAlloyNS", False))
+    has_launch = len(state.launch_scripts) > 0 or bool(js_check.get("hasSatellite"))
+    has_launch_or_alloy = has_launch or has_alloy  # retained for the log line below
     has_interact_ee = len(state.websdk_edge_requests) > 0
-    websdk_detected = has_launch_or_alloy and has_interact_ee
+    # AEP Web SDK presence uses the single authoritative definition shared with the deep audit engine
+    # (services.aep_presence.aep_websdk_present — Fix 3): the alloy global / __alloyNS registry alone
+    # is enough (specific, reliable, attaches early), else a Launch context + a strict /ee Edge call.
+    # Launch/_satellite alone is NOT enough (Launch commonly deploys classic Analytics).
+    websdk_detected = aep_websdk_present(
+        has_alloy=has_alloy, has_launch=has_launch, has_interact_ee=has_interact_ee
+    )
 
     tealium_detected = bool(state.tealium_seen) or bool(js_check.get("hasUtag", False))
     gtm_detected = (
@@ -365,6 +383,10 @@ def empty_failure_result(url: str) -> Dict[str, Any]:
         "tealium_requests": [],
         "gtm_detected": False,
         "ga_detected": False,
+        "page_blocked": False,
+        "block_reason": None,
+        "block_vendor": None,
+        "block_status": None,
         "js_objects": {
             "hasS": False,
             "hasSatellite": False,

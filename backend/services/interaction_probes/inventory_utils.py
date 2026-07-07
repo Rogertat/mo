@@ -245,7 +245,32 @@ async def collect_cta_locators_from_inventory(
         allowed = {str(k).strip().lower() for k in filter_keys if str(k).strip()}
         for key in allowed:
             scoped.extend(filter_inventory_for_filter_key(inventory, key, limit=limit))
-        source_items = scoped
+        # The classifier deliberately leaves generic clicks unclassified (no default key), so a
+        # scope containing the GENERIC click keys must also pick up unclassified CTA-shaped items
+        # by tag — otherwise a button_click/text_link/cta-scoped audit probes nothing on pages
+        # whose buttons/links carry no placement/link-kind signal (vasopotweb, 2026-07-02).
+        generic = allowed & {"cta", "button_click", "text_link"}
+        if generic:
+            for item in filter_inventory_for_cta(inventory, limit=limit):
+                key = str(item.get("interaction_filter_key") or "").strip().lower()
+                if key:
+                    continue  # classified items were already handled per-key above
+                tag = str((item.get("element") or {}).get("tag") or "").strip().lower()
+                tag_key = (
+                    "button_click"
+                    if tag in ("button", "input")
+                    else ("text_link" if tag == "a" else "")
+                )
+                if "cta" in generic or (tag_key and tag_key in generic):
+                    scoped.append(item)
+        seen_markers: set = set()
+        source_items = []
+        for item in scoped:
+            marker = item.get("discovery_id") or discovery_selector(item) or str(id(item))
+            if marker in seen_markers:
+                continue
+            seen_markers.add(marker)
+            source_items.append(item)
     else:
         source_items = filter_inventory_for_cta(inventory, limit=limit)
 
@@ -264,7 +289,12 @@ async def collect_cta_locators_from_inventory(
 
 
 async def resolve_locator_from_discovery(page, item: Dict[str, Any]):
-    """Resolve a Playwright locator for a discovered interaction (best effort)."""
+    """Resolve a Playwright locator for a discovered interaction (best effort).
+
+    When the stored selector is AMBIGUOUS (class-based selectors like ``a.category-card`` match
+    every sibling card), disambiguate with the item's href — otherwise every sibling resolves to
+    the FIRST match and the audit clicks the same element repeatedly (vasopotweb: all four
+    category cards probed as 'Vases', 2026-07-02)."""
     if page is None:
         return None
 
@@ -275,7 +305,17 @@ async def resolve_locator_from_discovery(page, item: Dict[str, Any]):
     if selector:
         try:
             locator = page.locator(selector)
-            if await locator.count() > 0:
+            count = await locator.count()
+            if count == 1:
+                return locator.first
+            if count > 1:
+                if href:
+                    try:
+                        scoped = page.locator(f'{selector}[href="{href}"]')
+                        if await scoped.count() > 0:
+                            return scoped.first
+                    except Exception:
+                        pass
                 return locator.first
         except Exception:
             pass

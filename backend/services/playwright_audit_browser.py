@@ -143,4 +143,15 @@ async def new_audit_browser_context(browser: Any, audit_logger: Any = None) -> A
             audit_logger.info("Installed Data Layer capture hook for audit browser context")
     except Exception as exc:
         logger.debug("Data Layer audit hook init failed: %s", exc)
+    try:
+        from services.audit_sendbeacon_hook import SENDBEACON_CAPTURE_HOOK_SCRIPT
+
+        # Must be installed before page scripts load: alloy binds navigator.sendBeacon at load time,
+        # so a post-load patch is too late. Recovers AEP /ee/.../collect link-click payloads that
+        # Chromium hides from Playwright (Blob sendBeacon body).
+        await context.add_init_script(SENDBEACON_CAPTURE_HOOK_SCRIPT)
+        if audit_logger:
+            audit_logger.info("Installed sendBeacon capture hook for audit browser context")
+    except Exception as exc:
+        logger.debug("sendBeacon audit hook init failed: %s", exc)
     return context

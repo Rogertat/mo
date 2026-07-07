@@ -67,7 +67,7 @@ export type AuditHealRecord = {
   issueTypes: string[]
   categories: string[]
   scenarioIds?: string[]
-  platform?: "gtm" | "adobe_launch"
+  platform?: "gtm" | "adobe_launch" | "aep_websdk"
   rolledBack?: boolean
   rolledBackAt?: string
   verificationStatus?: HealVerificationStatus
@@ -80,6 +80,19 @@ export type AuditHealRecord = {
   categoryScoreDelta?: number
   verificationAuditId?: number
   history?: HealStatusEvent[]
+}
+
+/** The row's OWN scenario id (Phase 4 per-row rollback): from its healed history event,
+ * else parsed from the rowKey (`category::scenario::index`). */
+export function getRecordScenarioId(record: AuditHealRecord | undefined): string | undefined {
+  if (!record) return undefined
+  const healedEvent = [...(record.history || [])]
+    .reverse()
+    .find((event) => event.action === "healed" && event.scenarioId)
+  if (healedEvent?.scenarioId) return healedEvent.scenarioId
+  const parts = String(record.rowKey || "").split("::")
+  const fromKey = parts.length >= 3 ? String(parts[1] || "").trim() : ""
+  return fromKey || undefined
 }
 
 const storageKey = (projectId: number) => `audit_heal_records_${projectId}`
@@ -305,6 +318,53 @@ export function parseHealStorageKey(storageKeyValue: string): { url: string; row
   return parseStorageKey(storageKeyValue, "")
 }
 
+function isNavigableHealUrl(url: string): boolean {
+  const trimmed = String(url || "").trim()
+  return trimmed.startsWith("http://") || trimmed.startsWith("https://")
+}
+
+/** Resolve page URL for a heal row from row fields, storage keys, or heal URL. */
+export function resolveHealRowSourceUrl(
+  row: { source_url?: string; storage_key?: string; row_key?: string; scenario_id?: string },
+  rowKeys: string[] = [],
+  healUrl?: string
+): string {
+  const direct = String(row.source_url || "").trim()
+  if (isNavigableHealUrl(direct)) return direct
+
+  const storageKey = String(row.storage_key || row.row_key || "").trim()
+  if (storageKey.includes("::")) {
+    const { url } = parseHealStorageKey(storageKey)
+    if (isNavigableHealUrl(url)) return url
+  }
+
+  const scenarioId = String(row.scenario_id || "").trim().toLowerCase()
+  for (const key of rowKeys) {
+    if (scenarioId && key.toLowerCase().includes(scenarioId)) {
+      const { url } = parseHealStorageKey(key)
+      if (isNavigableHealUrl(url)) return url
+    }
+  }
+  for (const key of rowKeys) {
+    const { url } = parseHealStorageKey(key)
+    if (isNavigableHealUrl(url)) return url
+  }
+
+  const fallback = String(healUrl || "").trim()
+  return isNavigableHealUrl(fallback) ? fallback : ""
+}
+
+export function enrichHealRowsWithSourceUrls<T extends { source_url?: string }>(
+  rows: T[],
+  rowKeys: string[] = [],
+  healUrl?: string
+): Array<T & { source_url?: string }> {
+  return rows.map((row) => {
+    const source_url = resolveHealRowSourceUrl(row, rowKeys, healUrl) || row.source_url
+    return source_url ? { ...row, source_url } : row
+  })
+}
+
 export function saveHealRecordsForBatch(
   projectId: number,
   batch: {
@@ -315,7 +375,7 @@ export function saveHealRecordsForBatch(
     issueTypes: string[]
     categories: string[]
     scenarioIds?: string[]
-    platform?: "gtm" | "adobe_launch"
+    platform?: "gtm" | "adobe_launch" | "aep_websdk"
     beforeSnapshots?: Record<
       string,
       { scenarioId: string; status: string; url: string; category?: string }
@@ -526,7 +586,7 @@ function pruneOrphanLocalHealRecords(
 export function mergeHealRecordsFromBackend(
   projectId: number,
   autotagRes: unknown,
-  options?: { historyKey?: "gtm_heal_history" | "adobe_heal_history"; platform?: "gtm" | "adobe_launch" }
+  options?: { historyKey?: "gtm_heal_history" | "adobe_heal_history"; platform?: "gtm" | "adobe_launch" | "aep_websdk" }
 ): Record<string, AuditHealRecord> {
   const historyKey = options?.historyKey || "gtm_heal_history"
   const platform = options?.platform || (historyKey === "adobe_heal_history" ? "adobe_launch" : "gtm")

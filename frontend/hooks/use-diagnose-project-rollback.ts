@@ -9,8 +9,10 @@ type UseDiagnoseProjectRollbackOptions = {
 }
 
 /**
- * Tracks projects created during the diagnose / smart-scan flow. If the user
- * closes or skips the audit wizard without completing it, the orphan project is removed.
+ * Tracks projects created during the diagnose / smart-scan flow.
+ *
+ * Closing the audit wizard keeps the project — use the dashboard delete action to remove it.
+ * Rollback (delete) runs only when a duplicate domain+tool conflict is acknowledged.
  */
 export function useDiagnoseProjectRollback(options: UseDiagnoseProjectRollbackOptions = {}) {
   const flowProjectIdRef = useRef<number | null>(null)
@@ -64,8 +66,8 @@ export function useDiagnoseProjectRollback(options: UseDiagnoseProjectRollbackOp
 
   const handleDepthDialogClose = useCallback(() => {
     depthDialogOpenRef.current = false
-    void rollbackIfNeeded()
-  }, [rollbackIfNeeded])
+    clearFlow()
+  }, [clearFlow])
 
   return {
     beginFlow,

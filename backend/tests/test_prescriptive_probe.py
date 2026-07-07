@@ -55,6 +55,7 @@ def test_enrich_cta_scenario_hero_banner_missing_tracking():
     assert enriched["status"] == "FAIL"
     assert enriched["gap_code"] == GAP_MISSING_TRACKING
     assert enriched.get("expected_contract") is not None
+    assert enriched.get("ui_details") == 'No tracking fired when "Shop Now" in "Hero banner" was clicked.'
 
 
 def test_enrich_gtm_cta_scenario_missing_tracking():
@@ -80,6 +81,36 @@ def test_enrich_gtm_cta_scenario_missing_tracking():
     assert enriched["interaction_filter_key"] == "cta"
 
 
+def test_enrich_aep_cta_pageview_only_legacy_pass_downgrades():
+    from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+    from services.tracking_contract_comparator import GAP_MISSING_TRACKING
+
+    pageview_body = (
+        '{"events":[{"xdm":{"eventType":"web.webPageDetails.pageView",'
+        '"web":{"webPageDetails":{"pageViews":{"value":1},"name":"New"}}}}]}'
+    )
+    scenario = {
+        "scenario_id": "aep_cta_luma",
+        "scenario_title": "AEP Button Click - WHAT'S NEW",
+        "interaction_filter_key": "button_click",
+        "status": "PASS",
+        "evidence": [],
+    }
+    enriched = enrich_aep_cta_scenario_prescriptive(
+        scenario,
+        label="WHAT'S NEW",
+        aep_hits=[
+            {
+                "url": "https://edge.adobedc.net/ee/va6/v1/interact",
+                "post_data": pageview_body,
+            }
+        ],
+        platform="aep_websdk",
+    )
+    assert enriched["status"] == "FAIL"
+    assert enriched["gap_code"] == GAP_MISSING_TRACKING
+
+
 def test_enrich_aep_cta_scenario_pass():
     from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
 
@@ -102,6 +133,41 @@ def test_enrich_aep_cta_scenario_pass():
     assert enriched["prescriptive_mode"] is True
     assert enriched["status"] == "PASS"
     assert enriched["interaction_filter_key"] == "cta"
+
+
+def test_enrich_aep_cta_scenario_preserves_element_selector():
+    # Phase 1 regression (2026-07-05, audit 116): the enrich used to REPLACE element_metadata
+    # wholesale, silently destroying the live-captured per-element selector the heal needs
+    # for per-issue rules/rollback. It must MERGE.
+    from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+
+    scenario = {
+        "scenario_id": "aep_cta_1",
+        "scenario_title": "AEP Button Click - Shop Now",
+        "status": "FAIL",
+        "evidence": [],
+        "element_metadata": {
+            "control_label": "Shop Now",
+            "selector": 'a[href="/shop.html"]',
+            "selector_source": "href",
+            "selector_unique": True,
+            "discovery_id": "abc123",
+        },
+    }
+    enriched = enrich_aep_cta_scenario_prescriptive(
+        scenario,
+        label="Shop Now",
+        aep_hits=[],
+        href="https://example.com/shop",
+        platform="aep_websdk",
+    )
+    meta = enriched["element_metadata"]
+    assert meta["selector"] == 'a[href="/shop.html"]'
+    assert meta["selector_source"] == "href"
+    assert meta["selector_unique"] is True
+    assert meta["discovery_id"] == "abc123"
+    assert meta["control_label"] == "Shop Now"
+    assert meta["href"] == "https://example.com/shop"
 
 
 def test_enrich_cta_scenario_defaults_to_cta_filter_key():

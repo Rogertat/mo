@@ -295,9 +295,7 @@ export function GtmDeployProgressDialog({
             <Progress
               value={progress}
               className="h-2"
-              indicatorClassName={
-                failed ? "bg-red-500" : showSuccess ? "bg-success" : undefined
-              }
+              indicatorClassName={failed ? "bg-red-500" : "bg-success"}
             />
           </div>
 

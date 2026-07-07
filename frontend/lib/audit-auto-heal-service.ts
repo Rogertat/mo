@@ -1,6 +1,9 @@
 import { saveProjectCompleteDetailsAction } from "@/app/actions"
 import { getGoalNamesFromAuditCategories, metricMatchesAuditIssueTypes } from "@/lib/constants/audit-to-goal-mapping"
 import {
+  enrichHealRowsWithSourceUrls,
+} from "@/lib/audit-heal-records"
+import {
   collectIssueTypesFromHealContext,
   ensureHealInteractionMappingsLoaded,
   type HealScenarioRow,
@@ -154,13 +157,18 @@ export async function runAuditAutoHealDeploy(
     rows?: HealScenarioRow[]
     publishEnvironment?: AdobeLaunchEmbedEnvironment
     originalAuditId?: number
+    healUrl?: string
   }
 ): Promise<{ implementationId: string; configId: number }> {
   await ensureHealInteractionMappingsLoaded()
   const deployPlatform = normalizeDeployAuditType(auditType)
 
   if (deployPlatform === "adobe_launch") {
-    const healRows = options?.rows || []
+    const healRows = enrichHealRowsWithSourceUrls(
+      options?.rows || [],
+      options?.rowKeys || [],
+      options?.healUrl
+    )
     const scopedProjectData = await ensureProjectGoalsForAdobeHeal({
       projectId,
       auditCategories,
@@ -208,6 +216,7 @@ export async function runAuditAutoHealDeploy(
             interaction_filter_key: row.interaction_filter_key,
             gap_code: row.gap_code,
             expected_contract: row.expected_contract,
+            observed_contract: row.observed_contract,
             element_context: row.element_context,
             element_metadata: row.element_metadata,
             prescriptive_mode: row.prescriptive_mode,
@@ -217,6 +226,7 @@ export async function runAuditAutoHealDeploy(
           auto_verify: true,
           publish_environment: options?.publishEnvironment || "development",
           original_audit_id: options?.originalAuditId,
+          heal_url: options?.healUrl || healRows.find((row) => row.source_url)?.source_url,
         }),
       }
     )
@@ -242,6 +252,11 @@ export async function runAuditAutoHealDeploy(
   }
 
   const project = await ProjectsApi.getProjectById(projectId)
+  // Goal auto-selection is ADOBE ANALYTICS-only. The AEP Web SDK heal builds purely from the
+  // selected scenario_ids / heal_rows and the backend explicitly SKIPS goal-based deploy for it
+  // (autotag_main.execute_implementation gates the goals path on `not use_aep_websdk_flow`), so
+  // requiring matching industry goals here wrongly blocks the AEP heal. Skip it for aep_websdk.
+  if (deployPlatform !== "aep_websdk") {
   const industryId = project.project_industry_id
   if (!industryId) {
     throw new Error("Project industry is required to auto-select goals for Auto Heal.")
@@ -340,6 +355,7 @@ export async function runAuditAutoHealDeploy(
   if (!saveResult.success) {
     throw new Error(saveResult.message || "Failed to save goals for Auto Heal.")
   }
+  } // end goal auto-selection (Adobe Analytics only; skipped for aep_websdk)
 
   const autotagRes = await getAutotagByProject(projectId)
   const gtmConfig =
@@ -391,6 +407,67 @@ export async function runAuditAutoHealDeploy(
     const implementationId = String(triggerData.implementation_id || "")
     if (!implementationId) {
       throw new Error("GTM deploy started but no implementation id was returned.")
+    }
+
+    return {
+      implementationId,
+      configId,
+    }
+  }
+
+  if (deployPlatform === "aep_websdk") {
+    // AEP Web SDK Auto-Heal: send the heal scenarios to the dedicated heal endpoint (with
+    // heal_context) so the backend routes through the AEP Web SDK heal branch. Mirrors the
+    // Adobe/GTM triggers; mock by default, live via TAGS_MODE.
+    const configId = Number(latestConfig.id)
+    const healRows = options?.rows || []
+    const mergedIssueTypes = collectIssueTypesFromHealContext(
+      issueTypes,
+      options?.scenarioIds || []
+    )
+
+    const triggerResp = await fetch(
+      `${API_CONFIG.AUTOTAG_API_BASE}/aep/trigger-implementation`,
+      {
+        method: "POST",
+        headers: getAuthRequestHeaders(),
+        body: JSON.stringify({
+          config_id: configId,
+          project_id: projectId,
+          issue_types: mergedIssueTypes,
+          categories: auditCategories,
+          scenario_ids: options?.scenarioIds || [],
+          row_keys: options?.rowKeys || [],
+          heal_rows: healRows.map((row) => ({
+            scenario_id: row.scenario_id,
+            category: row.category,
+            scenario_title: row.scenario_title,
+            // Phase 3 (per-element heal): the audited element's address rides with the row
+            // so the backend can deploy one scoped rule per element (parity with the
+            // adobe_launch branch, which always sent element_metadata).
+            row_key: row.row_key,
+            source_url: row.source_url,
+            interaction_filter_key: row.interaction_filter_key,
+            element_metadata: row.element_metadata,
+          })),
+          publish_environment: options?.publishEnvironment || "staging",
+          original_audit_id: options?.originalAuditId,
+        }),
+      }
+    )
+
+    if (!triggerResp.ok) {
+      const errorData = await triggerResp.json().catch(() => ({}))
+      throw new Error(
+        (errorData as { detail?: string }).detail ||
+          `Failed to start AEP Web SDK Auto-Heal: ${triggerResp.status}`
+      )
+    }
+
+    const triggerData = await triggerResp.json()
+    const implementationId = String(triggerData.implementation_id || "")
+    if (!implementationId) {
+      throw new Error("AEP Web SDK Auto-Heal started but no implementation id was returned.")
     }
 
     return {
@@ -514,6 +591,49 @@ export async function rollbackAdobeAutoHealDeploy(
   if (!response.ok) {
     throw new Error(
       data.detail || data.message || `Failed to roll back Adobe Launch deploy: ${response.status}`
+    )
+  }
+
+  return data
+}
+
+export type AepRollbackResult = {
+  status?: string
+  aep_rollback_status?: string
+  publish_status?: string
+  warning?: string
+  message?: string
+  partial?: boolean
+  remaining_active_rules?: number
+}
+
+export async function rollbackAepAutoHealDeploy(
+  projectId: number,
+  configId: number,
+  implementationId: string,
+  options?: { includeBase?: boolean; scenarioIds?: string[] }
+): Promise<AepRollbackResult> {
+  const response = await fetch(`${API_CONFIG.AUTOTAG_API_BASE}/aep/rollback`, {
+    method: "POST",
+    headers: getAuthRequestHeaders(),
+    body: JSON.stringify({
+      project_id: projectId,
+      config_id: configId,
+      implementation_id: implementationId,
+      include_base: options?.includeBase === true,
+      // Phase 4: per-row rollback — only these scenarios' rules are removed
+      // (empty = the whole deploy, as before).
+      scenario_ids: options?.scenarioIds || [],
+    }),
+  })
+
+  const data = (await response.json().catch(() => ({}))) as AepRollbackResult & {
+    detail?: string
+  }
+
+  if (!response.ok) {
+    throw new Error(
+      data.detail || data.message || `Failed to roll back AEP Web SDK deploy: ${response.status}`
     )
   }
 
@@ -674,6 +794,13 @@ export async function logAdobeHealValidationToBackend(input: {
         goals_configured: input.goalsConfigured,
         goals_auto_selectable: input.goalsAutoSelectable,
         checks: input.validation.checks,
+        heal_scope: input.validation.healScope,
+        site_blocker_ids: input.validation.siteBlockers
+          .filter((check) => !check.passed)
+          .map((check) => check.id),
+        launch_blocker_ids: input.validation.launchBlockers
+          .filter((check) => !check.passed)
+          .map((check) => check.id),
       }),
     })
     if (!response.ok) {

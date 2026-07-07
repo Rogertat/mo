@@ -232,7 +232,7 @@ def default_tracking_blueprint_rows() -> List[Dict[str, Any]]:
                 "pageType": "literal:<Page Type>",
             },
             "dimension_mappings": [
-                {"name": "Page Name", "data_layer_path": "page.pageName"},
+                {"name": "Page Name", "data_layer_path": "pageInfo.name"},
             ],
             "scenario_id": "pagename_detection",
             "issue_types": ["Tag presence"],

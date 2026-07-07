@@ -22,6 +22,162 @@ import { cn } from "@/lib/utils"
 import { TrueMeasureBrandLockup } from "@/components/true-measure-brand-lockup"
 import { STATIC_AUDIT_LOGS } from "@/lib/static-audit-logs"
 
+/** Latest URL counters from audit log rows (engine writes these in `data`). */
+function extractLatestUrlStatsFromRawLogs(serverLogs: unknown[]): {
+  totalUrls?: number
+  completedUrls?: number
+  currentUrlIndex?: number
+} {
+  let totalUrls: number | undefined
+  let completedUrls: number | undefined
+  let currentUrlIndex: number | undefined
+  for (let i = serverLogs.length - 1; i >= 0; i--) {
+    const row = serverLogs[i] as { data?: unknown }
+    const d = row?.data
+    if (!d || typeof d !== "object") continue
+    const data = d as Record<string, unknown>
+    if (completedUrls === undefined && data.completed_urls != null) {
+      const v = Number(data.completed_urls)
+      if (Number.isFinite(v) && v >= 0) completedUrls = Math.floor(v)
+    }
+    if (totalUrls === undefined && data.total_urls != null) {
+      const v = Number(data.total_urls)
+      if (Number.isFinite(v) && v > 0) totalUrls = Math.floor(v)
+    }
+    if (currentUrlIndex === undefined && data.current_url_index != null) {
+      const v = Number(data.current_url_index)
+      if (Number.isFinite(v) && v >= 1) currentUrlIndex = Math.floor(v)
+    }
+    if (
+      totalUrls !== undefined &&
+      completedUrls !== undefined &&
+      currentUrlIndex !== undefined
+    ) {
+      break
+    }
+  }
+  return { totalUrls, completedUrls, currentUrlIndex }
+}
+
+function extractUrlStatsFromFormattedLogs(logs: string[]): {
+  totalUrls?: number
+  completedUrls?: number
+  currentUrlIndex?: number
+} {
+  let totalUrls: number | undefined
+  let completedUrls = 0
+
+  for (const line of logs) {
+    const a = /completed\s+(\d+)\s*\/\s*(\d+)\s+urls/i.exec(line)
+    if (a) {
+      const c = Number(a[1])
+      const t = Number(a[2])
+      if (Number.isFinite(t) && t > 0) totalUrls = t
+      if (Number.isFinite(c) && c >= 0) completedUrls = Math.max(completedUrls, c)
+      continue
+    }
+
+    const b = /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (b) {
+      const idx = Number(b[1])
+      const t = Number(b[2])
+      if (Number.isFinite(t) && t > 0) totalUrls = t
+      if (Number.isFinite(idx) && idx >= 0) completedUrls = Math.max(completedUrls, idx)
+    }
+  }
+
+  let currentUrlIndex: number | undefined
+  for (let i = logs.length - 1; i >= 0; i--) {
+    const line = logs[i]
+    const m = /\burl\s+(\d+)\s*\/\s*(\d+)\b/i.exec(line)
+    if (!m) continue
+    const idx = Number(m[1])
+    if (Number.isFinite(idx) && idx >= 1) {
+      currentUrlIndex = Math.floor(idx)
+      break
+    }
+  }
+
+  return {
+    totalUrls: totalUrls !== undefined ? Math.floor(totalUrls) : undefined,
+    completedUrls: Math.max(0, Math.floor(completedUrls)),
+    currentUrlIndex,
+  }
+}
+
+function extractParallelUrlProgressFromFormattedLogs(logs: string[]): {
+  totalUrls?: number
+  completedCount: number
+  inProgressCount: number
+} {
+  let totalUrls: number | undefined
+  const started = new Set<number>()
+  const completed = new Set<number>()
+
+  const seenTotal = (t: number) => {
+    if (Number.isFinite(t) && t > 0) totalUrls = Math.floor(t)
+  }
+
+  for (const line of logs) {
+    const s1 = /starting analysis for url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (s1) {
+      const idx = Number(s1[1])
+      const t = Number(s1[2])
+      if (Number.isFinite(idx) && idx >= 1) started.add(Math.floor(idx))
+      seenTotal(t)
+      continue
+    }
+
+    const s2 = /processing url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (s2) {
+      const idx = Number(s2[1])
+      const t = Number(s2[2])
+      if (Number.isFinite(idx) && idx >= 1) started.add(Math.floor(idx))
+      seenTotal(t)
+      continue
+    }
+
+    const c1 = /successfully completed url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (c1) {
+      const idx = Number(c1[1])
+      const t = Number(c1[2])
+      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
+      seenTotal(t)
+      continue
+    }
+
+    const c2 = /\bcompleted url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (c2) {
+      const idx = Number(c2[1])
+      const t = Number(c2[2])
+      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
+      seenTotal(t)
+      continue
+    }
+
+    const c3 = /successfully completed analysis for url\s+(\d+)\s*\/\s*(\d+)/i.exec(line)
+    if (c3) {
+      const idx = Number(c3[1])
+      const t = Number(c3[2])
+      if (Number.isFinite(idx) && idx >= 1) completed.add(Math.floor(idx))
+      seenTotal(t)
+    }
+  }
+
+  const completedCount = completed.size
+  const totalSafe = totalUrls ?? Math.max(1, completedCount)
+  const inProgressCount = Math.min(
+    Math.max(0, started.size - completedCount),
+    Math.max(0, totalSafe - completedCount)
+  )
+
+  return {
+    totalUrls,
+    completedCount,
+    inProgressCount,
+  }
+}
+
 function AuditPageProgressGrid({
   totalPlannedPages,
   plannedTotalResolved,
@@ -140,11 +296,19 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   const [showCancelDialog, setShowCancelDialog] = useState<boolean>(false)
   const pollingRef = useRef<NodeJS.Timeout | null>(null)
   const staticLogIndexRef = useRef(0)
+  const lastLogIndexRef = useRef(0)
   const currentProgressRef = useRef(0)
+  const backendProgressStateRef = useRef<{ valid: boolean; ts: number }>({
+    valid: false,
+    ts: 0,
+  })
   const totalUrlsRef = useRef(1)
   const completedUrlsRef = useRef(0)
   const logsRef = useRef<string[]>([])
   const scrollAreaRef = useRef<HTMLDivElement | null>(null)
+  const delayedLogTimersRef = useRef<ReturnType<typeof setTimeout>[]>([])
+  const completionHandledRef = useRef(false)
+  const analysisCompleteRef = useRef(false)
   const progressStorageKey = auditSessionId
     ? `xelera:audit-loading-progress:${auditSessionId}`
     : null
@@ -370,22 +534,139 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
     logsRef.current = logs
   }, [logs])
 
-  // Cycle through 50 static audit log lines every 2 seconds.
-  useEffect(() => {
-    const formatStaticLog = (message: string) => `[${fmtUtc()}] ${message}`
+  // Helper function to create delayed log update
+    const createDelayedLogUpdate = (logLine: string, delay: number) => {
+      const timerId = setTimeout(() => {
+      setLogs(prevLogs => [...prevLogs, logLine])
+      }, delay)
+      delayedLogTimersRef.current.push(timerId)
+    }
 
-    staticLogIndexRef.current = 0
-    setLogs([formatStaticLog(STATIC_AUDIT_LOGS[0])])
+  // Helper function to add logs with streaming effect
+    const addLogsWithDelay = (newLogs: string[]) => {
+      if (newLogs.length === 0) return
+    
+      newLogs.forEach((logLine, index) => {
+        createDelayedLogUpdate(logLine, index * 300)
+      })
+    }
 
-    const intervalId = setInterval(() => {
-      staticLogIndexRef.current =
-        (staticLogIndexRef.current + 1) % STATIC_AUDIT_LOGS.length
-      const message = STATIC_AUDIT_LOGS[staticLogIndexRef.current]
-      setLogs((prev) => [...prev, formatStaticLog(message)])
-    }, 2000)
+  // Helper: Format logs with timestamps (include level/url, keep JSON details for optional display)
+    const formatLogs = (logs: any[]): string[] => {
+      return logs.map((log: any) => {
+        const timestamp = log.timestamp ? fmtUtc(log.timestamp) : fmtUtc()
+        const level = (log.level || '').toString().toUpperCase()
+        const lvl = level ? `${level} ` : ''
+        const url = log.url ? ` (${log.url})` : ''
+        const data = log.data ? ` | data=${safeStringify(log.data)}` : ''
+        return `[${timestamp}] ${lvl}${log.message}${url}${data}`
+      })
+    }
 
-    return () => clearInterval(intervalId)
-  }, [auditSessionId, depth])
+    // Helper: stringify without crashing on circular values
+    const safeStringify = (val: any) => {
+      try {
+        return JSON.stringify(val)
+      } catch {
+        return String(val)
+      }
+    }
+
+    // Helper: Update progress from formatted logs
+    const updateProgressFromLogs = (allFormattedLogs: string[]): number => {
+      const newProgress = calculateProgressFromLogs(allFormattedLogs)
+      
+      if (newProgress > currentProgressRef.current) {
+        const smoothedProgress = getSmoothedProgress(newProgress)
+        currentProgressRef.current = smoothedProgress
+        setProgress(smoothedProgress)
+        return smoothedProgress
+      }
+      
+      return currentProgressRef.current
+    }
+
+    // Helper: Update activity based on progress
+    const updateActivityFromProgress = (progress: number) => {
+      if (progress >= 100) {
+        setActivity("Finalizing results...")
+      } else {
+        setActivity("Auditing")
+      }
+    }
+
+    const fetchLogs = async () => {
+      try {
+        const logResponse = await fetch(`${API_CONFIG.BASE_URL}/analytics-presence-audit/${auditSessionId}/logs`)
+        if (!logResponse.ok) return
+        
+        const logData = await logResponse.json()
+        const serverLogs = logData.logs || []
+
+        const allFormattedLogs = formatLogs(serverLogs)
+
+        analysisCompleteRef.current = serverLogs.some((log: { message?: string }) =>
+          String(log?.message || "").toLowerCase().includes("all analysis complete")
+        )
+
+        // Prefer structured counters if present, else fall back to parsing "x/y" log messages.
+        const fromData = extractLatestUrlStatsFromRawLogs(serverLogs)
+        const fromText = extractUrlStatsFromFormattedLogs(allFormattedLogs)
+        const fromParallel = extractParallelUrlProgressFromFormattedLogs(allFormattedLogs)
+
+        const totalNext = fromData.totalUrls ?? fromText.totalUrls ?? fromParallel.totalUrls
+        const completedNext =
+          fromData.completedUrls ??
+          fromParallel.completedCount ??
+          fromText.completedUrls
+        const currentIdxNext = fromData.currentUrlIndex ?? fromText.currentUrlIndex
+
+        if (totalNext !== undefined) {
+          setTotalUrls(shouldClampToSinglePage(totalNext) ? 1 : totalNext)
+          setPlannedTotalResolved(true)
+        }
+        if (completedNext !== undefined) {
+          const clampSingle = shouldClampToSinglePage(totalNext)
+          setCompletedUrls(
+            clampSingle
+              ? Math.min(1, Math.max(0, completedNext))
+              : completedNext
+          )
+        }
+        if (currentIdxNext !== undefined) setCurrentUrlIndex(currentIdxNext)
+        const clampSingle = shouldClampToSinglePage(totalNext)
+        setInProgressUrls(
+          clampSingle
+            ? Math.min(1, Math.max(0, fromParallel.inProgressCount))
+            : fromParallel.inProgressCount
+        )
+
+        // Backend status progress is the source of truth when fresh/available.
+        // Use log-derived progress only as fallback when status is stale/unavailable.
+        const backendFresh =
+          backendProgressStateRef.current.valid &&
+          Date.now() - backendProgressStateRef.current.ts < 7000
+        const hasResolvedPageCounters =
+          (fromData.totalUrls ?? fromText.totalUrls) != null &&
+          Number(fromData.totalUrls ?? fromText.totalUrls) > 1
+        if (!backendFresh && !hasResolvedPageCounters) {
+          const prevProgress = currentProgressRef.current
+          const newProgress = updateProgressFromLogs(allFormattedLogs)
+          if (newProgress > prevProgress) {
+            updateActivityFromProgress(newProgress)
+          }
+        }
+
+        if (serverLogs.length <= lastLogIndexRef.current) return
+        
+        const delta = serverLogs.slice(lastLogIndexRef.current)
+        const formatted = formatLogs(delta)
+        addLogsWithDelay(formatted)
+        lastLogIndexRef.current = serverLogs.length
+      } catch (error) {
+        console.error('Error fetching logs:', error)
+      }
+    }
 
   const clampToWorkRange = (val: number) => {
     // Map 0..100 to 5..99 linearly, and clamp to [5,99]
@@ -731,9 +1012,23 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       if (!statusResponse.ok) return
 
       const statusData = await statusResponse.json()
+      const backendProgress = Number(statusData?.progress_percentage)
+      backendProgressStateRef.current = {
+        valid: Number.isFinite(backendProgress) && backendProgress >= 0,
+        ts: Date.now(),
+      }
 
       // Check for explicit completion status first
       if (statusData.status === 'COMPLETED') {
+        await fetchLogs()
+        handleCompletionStatus()
+        return
+      }
+
+      const analysisCompleteInLogs = analysisCompleteRef.current
+      if (analysisCompleteInLogs && !completionHandledRef.current) {
+        completionHandledRef.current = true
+        await fetchLogs()
         handleCompletionStatus()
         return
       }
@@ -765,6 +1060,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
   useEffect(() => {
     const handlePollingTick = () => {
       if (auditSessionId) {
+        fetchLogs()
         fetchStatus()
       }
     }
@@ -773,6 +1069,7 @@ export function AuditLoading({ depth = "10", auditSessionId, auditId, onViewLive
       pollingRef.current = setInterval(handlePollingTick, 2000)
 
       if (auditSessionId) {
+        fetchLogs()
         fetchStatus()
       }
     }

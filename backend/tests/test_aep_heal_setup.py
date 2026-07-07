@@ -1,0 +1,250 @@
+"""Mock-integration tests for the AEP Web SDK heal applier (services.aep_heal_setup).
+
+Drives the full apply pipeline end-to-end against MockTagsClient — proving the reference
+recipe (aep_button_click_tracking) produces an XDM data element + send-event rule, records
+them on the manifest for rollback, and publishes. No Adobe calls.
+"""
+from services.adobe_deploy_manifest import new_adobe_deploy_manifest
+from services.aep_heal_plan import build_aep_heal_plan
+from services.aep_heal_setup import run_aep_heal_fix, run_aep_heal_rollback
+from services.tags_client import MockTagsClient
+
+
+async def test_run_aep_heal_fix_button_click_end_to_end():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest(scenario_ids=["aep_button_click_tracking"])
+    client = MockTagsClient(property_id="PRtest123")
+
+    result = await run_aep_heal_fix(
+        client, heal_plan=plan, manifest=manifest, property_id="PRtest123"
+    )
+
+    assert result["flow"] == "aep_websdk_heal"
+    assert result["mock"] is True
+    assert result["extension_id"].startswith("EX")
+    assert len(result["applied"]) == 1
+
+    applied = result["applied"][0]
+    assert applied["scenario_id"] == "aep_button_click_tracking"
+    assert applied["data_element_id"].startswith("DE")
+    assert applied["rule_id"].startswith("RL")
+    assert applied["event_component_id"].startswith("EC")  # B1: rule has a click trigger
+    assert applied["xdm_path"] == "web.webInteraction.linkClicks"
+    assert applied["trigger"] == "click"
+
+    # Manifest records the created rule + data element with their scenario id (for rollback).
+    assert len(manifest["created"]["rules"]) == 1
+    assert len(manifest["created"]["data_elements"]) == 1
+    assert manifest["created"]["rules"][0]["scenario_id"] == "aep_button_click_tracking"
+    assert manifest["created"]["data_elements"][0]["scenario_id"] == "aep_button_click_tracking"
+
+    # Published because there was a change.
+    assert result["publish_status"] == "succeeded"
+    assert result["library_id"].startswith("LB")
+
+
+async def test_run_aep_heal_fix_references_data_element_by_name():
+    # Launch's %…% token resolves data elements by NAME, not id (live sample: %XDM Variable% in
+    # docs/aep-live-rule-samples/). The manifest keeps the DE id for rollback; the send-event
+    # rule ref must carry the NAME or the deployed rule would send an empty XDM live.
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+
+    captured = {}
+    orig = client.create_websdk_rule
+
+    async def spy(property_id, name, data_element_refs=None, trigger="click", element_selector="", condition_source=""):
+        captured["refs"] = list(data_element_refs or [])
+        return await orig(property_id, name, data_element_refs, trigger, element_selector, condition_source)
+
+    client.create_websdk_rule = spy
+    await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
+
+    expected_name = plan["fixes"][0]["data_element_name"]
+    assert captured["refs"] == [expected_name]
+    assert not captured["refs"][0].startswith("DE")  # a DE… id here = the old bug
+    # Rollback still keyed by id:
+    assert manifest["created"]["data_elements"][0]["id"].startswith("DE")
+
+
+async def test_publish_attaches_created_resources_and_records_library():
+    # A Reactor build ships only what the library CARRIES — the publish must attach the created
+    # rule + data element ids and pin the exact environment; the library id lands on the
+    # manifest so rollback can republish the same library.
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+
+    captured = {}
+    orig = client.build_and_publish
+
+    async def spy(property_id, environment="staging", **kw):
+        captured.update(kw)
+        return await orig(property_id, environment, **kw)
+
+    client.build_and_publish = spy
+    result = await run_aep_heal_fix(
+        client, heal_plan=plan, manifest=manifest, property_id="PRtest123",
+        environment="development", environment_id="ENdev1",
+        correlation_id="heal-1", tenant="_aeppsemea",
+    )
+
+    applied = result["applied"][0]
+    assert captured["environment_id"] == "ENdev1"
+    assert captured["resource_ids"] == {
+        "rules": [applied["rule_id"]],
+        "data_elements": [applied["data_element_id"]],
+    }
+    assert manifest["library_id"].startswith("LB")
+    assert result["environment_id"] == "ENdev1"
+
+
+async def test_rollback_republish_reuses_deploy_library_and_removes_resources():
+    # Rollback republish = the deploy's library, minus exactly what the deploy added.
+    # Phase 2 (2026-07-05): a fresh deploy records the relationship rows it created
+    # (library_revision_rows), so the rollback strips surgically by ROW — the legacy
+    # remove_resource_ids path is reserved for pre-Phase-2 manifests (covered in
+    # test_aep_library_reuse.py::test_rollback_legacy_manifest_falls_back_to_resource_ids).
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+    await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
+    library_id = manifest["library_id"]
+    recorded_rows = dict(manifest["library_revision_rows"])
+    assert recorded_rows["rules"] and recorded_rows["data_elements"]
+
+    captured = {}
+    orig = client.build_and_publish
+
+    async def spy(property_id, environment="staging", **kw):
+        captured.update(kw)
+        return await orig(property_id, environment, **kw)
+
+    client.build_and_publish = spy
+    await run_aep_heal_rollback(
+        client, manifest=manifest, property_id="PRtest123", environment_id="ENdev1"
+    )
+
+    assert captured["library_id"] == library_id
+    assert captured["environment_id"] == "ENdev1"
+    assert captured["remove_revision_rows"] == recorded_rows
+    assert captured.get("remove_resource_ids") is None
+
+
+async def test_rollback_deletes_resources_even_when_republish_fails():
+    # 2026-07-05 fix: if the republish step throws (e.g. the env is still clogged, or a partial
+    # deploy never built a library to strip), the rollback must STILL delete the created
+    # resources — skipping the delete left orphans on the property (observed in a live run).
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+    deploy = await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
+    rule_id = deploy["applied"][0]["rule_id"]
+    de_id = deploy["applied"][0]["data_element_id"]
+
+    async def boom_publish(*_a, **_k):
+        raise RuntimeError("environment-in-use")
+
+    client.build_and_publish = boom_publish
+    result = await run_aep_heal_rollback(
+        client, manifest=manifest, property_id="PRtest123", environment_id="ENdev1"
+    )
+
+    # Republish failure is recorded, but the resources were still deleted.
+    assert any("republish" in e for e in result["errors"])
+    assert rule_id in (result["deleted"]["rules"] or [])
+    assert de_id in (result["deleted"]["data_elements"] or [])
+    assert result["rolled_back"] is True
+
+
+async def test_run_aep_heal_fix_deterministic_ids():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    m1 = new_adobe_deploy_manifest()
+    m2 = new_adobe_deploy_manifest()
+    r1 = await run_aep_heal_fix(MockTagsClient(property_id="PRx"), heal_plan=plan, manifest=m1, property_id="PRx")
+    r2 = await run_aep_heal_fix(MockTagsClient(property_id="PRx"), heal_plan=plan, manifest=m2, property_id="PRx")
+    assert r1["applied"][0]["rule_id"] == r2["applied"][0]["rule_id"]
+    assert r1["applied"][0]["data_element_id"] == r2["applied"][0]["data_element_id"]
+
+
+async def test_run_aep_heal_fix_no_healable_scenarios_skips_publish():
+    # A scenario with no recipe -> no fixes -> nothing created, no publish.
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_tracking_stability"]})
+    manifest = new_adobe_deploy_manifest()
+    result = await run_aep_heal_fix(
+        MockTagsClient(property_id="PRx"), heal_plan=plan, manifest=manifest, property_id="PRx"
+    )
+    assert result["applied"] == []
+    assert result["publish_status"] is None
+    assert manifest["created"]["rules"] == []
+    assert "aep_tracking_stability" in result["skipped_scenarios"]
+
+
+async def test_run_aep_heal_rollback_deletes_and_republishes():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    manifest = new_adobe_deploy_manifest(scenario_ids=["aep_button_click_tracking"])
+    client = MockTagsClient(property_id="PRtest123")
+
+    apply_result = await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
+    rule_id = apply_result["applied"][0]["rule_id"]
+    de_id = apply_result["applied"][0]["data_element_id"]
+
+    rollback = await run_aep_heal_rollback(client, manifest=manifest, property_id="PRtest123")
+    assert rollback["flow"] == "aep_websdk_heal_rollback"
+    assert rollback["rolled_back"] is True
+    assert rule_id in rollback["deleted"]["rules"]
+    assert de_id in rollback["deleted"]["data_elements"]
+    assert rollback["errors"] == []
+    assert rollback["publish_status"] == "succeeded"  # republished after delete
+    assert manifest["rolled_back"] is True
+
+
+async def test_run_aep_heal_rollback_nothing_to_delete_skips_publish():
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRx")
+    rollback = await run_aep_heal_rollback(client, manifest=manifest, property_id="PRx")
+    assert rollback["deleted"]["rules"] == []
+    assert rollback["deleted"]["data_elements"] == []
+    assert rollback["publish_status"] is None
+    assert rollback["rolled_back"] is True
+
+
+async def test_run_aep_heal_fix_multiple_recipes():
+    plan = build_aep_heal_plan(
+        {}, {"scenario_ids": ["aep_button_click_tracking", "aep_page_view"]}
+    )
+    manifest = new_adobe_deploy_manifest()
+    result = await run_aep_heal_fix(
+        MockTagsClient(property_id="PR1"), heal_plan=plan, manifest=manifest, property_id="PR1"
+    )
+    assert len(result["applied"]) == 2
+    assert len(manifest["created"]["rules"]) == 2
+    assert len(manifest["created"]["data_elements"]) == 2
+    assert {a["trigger"] for a in result["applied"]} == {"click", "pageload"}
+
+
+async def test_run_aep_heal_fix_tier2_records_updated_not_created():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_duplicate_events"]})
+    manifest = new_adobe_deploy_manifest()
+    result = await run_aep_heal_fix(
+        MockTagsClient(property_id="PR1"), heal_plan=plan, manifest=manifest, property_id="PR1"
+    )
+    assert len(result["applied"]) == 1
+    assert result["applied"][0]["fix_type"] == "correct_firing"
+    assert result["applied"][0]["correction"] == "dedupe"
+    assert len(manifest["updated"]["rules"]) == 1   # recorded as UPDATED, not created
+    assert manifest["created"]["rules"] == []        # no new rule created
+    assert result["publish_status"] == "succeeded"
+
+
+async def test_run_aep_heal_rollback_restores_tier2_corrections():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_excessive_firing"]})
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PR1")
+    await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PR1")
+    corrected_id = manifest["updated"]["rules"][0]["id"]
+    rollback = await run_aep_heal_rollback(client, manifest=manifest, property_id="PR1")
+    assert rollback["rolled_back"] is True
+    assert corrected_id in rollback["restored"]
+    assert rollback["publish_status"] == "succeeded"

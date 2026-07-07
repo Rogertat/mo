@@ -65,6 +65,10 @@ def _results_to_response(results: Dict[str, Any]) -> QuickAnalyticsScanResponse:
                 "hasUtag": False,
             },
         ),
+        page_blocked=results.get("page_blocked", False),
+        block_reason=results.get("block_reason"),
+        block_vendor=results.get("block_vendor"),
+        block_status=results.get("block_status"),
         error=results.get("error"),
         scan_start_time=results.get("scan_start_time"),
         scan_end_time=results.get("scan_end_time"),
@@ -209,8 +213,8 @@ async def quick_analytics_scan(
                                 "from_cache": results.get("from_cache", False),
                             },
                         )
-                except Exception:
-                    pass
+                except Exception as log_exc:
+                    logger.debug("Quick scan completion activity log skipped: %s", log_exc)
                 logger.info(
                     "QUICK_SCAN_COMPLETE project_id=%s url=%s session=%s "
                     "gtm=%s ga=%s launch=%s websdk=%s tealium=%s beacons=%s duration_s=%s",
@@ -246,8 +250,8 @@ async def quick_analytics_scan(
                                 "error": str(exc),
                             },
                         )
-                except Exception:
-                    pass
+                except Exception as log_exc:
+                    logger.debug("Quick scan failure activity log skipped: %s", log_exc)
             finally:
                 scan_concurrency.release()
 

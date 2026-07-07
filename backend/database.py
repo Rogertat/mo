@@ -490,6 +490,26 @@ def create_db_and_tables():
                     )
                 connection.commit()
                 logger.info(" Added index ix_analytics_presence_audit_group")
+
+            composite_index = "ix_analytics_presence_audit_group_created"
+            if composite_index not in indexes:
+                dialect = connection.dialect.name
+                if dialect == "sqlite":
+                    connection.execute(
+                        text(
+                            f"CREATE INDEX IF NOT EXISTS {composite_index} "
+                            "ON analytics_presence_audits (audit_group_id, created_date)"
+                        )
+                    )
+                else:
+                    connection.execute(
+                        text(
+                            f"CREATE INDEX {composite_index} "
+                            "ON analytics_presence_audits (audit_group_id, created_date)"
+                        )
+                    )
+                connection.commit()
+                logger.info(f" Added index {composite_index}")
         logger.info(
             f" analytics_presence_audits.audit_group_id schema check completed. "
             f"(Took {time.time() - ensure_group_id_start:.2f}s)"
