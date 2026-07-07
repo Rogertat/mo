@@ -3,7 +3,6 @@
 import json
 
 from services.aep_xdm_utils import (
-    aep_has_duplicate_link_click_tracking,
     dedupe_aep_hits_by_payload,
     describe_aep_cta_miss_reason,
     enrich_aep_cta_hits_link_click_fields,
@@ -77,12 +76,6 @@ def test_describe_miss_pageview_only():
     assert "linkClicks" in msg
 
 
-def test_batched_pageview_linkclick_is_not_duplicate():
-    body = _batched_pageview_then_linkclick()
-    beacons = [{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": body}]
-    assert aep_has_duplicate_link_click_tracking(beacons) is False
-
-
 def test_dedupe_aep_hits_drops_sendbeacon_mirror_only():
     body = _batched_pageview_then_linkclick()
     hits = [
@@ -90,23 +83,3 @@ def test_dedupe_aep_hits_drops_sendbeacon_mirror_only():
         {"url": "https://edge.adobedc.net/ee/va6/v1/collect", "post_data": body, "via_sendbeacon": True},
     ]
     assert len(dedupe_aep_hits_by_payload(hits)) == 1
-
-
-def test_two_network_linkclick_bodies_are_duplicate():
-    single = json.dumps({
-        "events": [{
-            "xdm": {
-                "eventType": "web.webinteraction.linkClicks",
-                "web": {"webInteraction": {"name": "Know More", "linkClicks": {"value": 1}}},
-            }
-        }]
-    })
-    beacons = [
-        {"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": single},
-        {"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": single},
-    ]
-    assert aep_has_duplicate_link_click_tracking(beacons) is True
-    beacons_with_sb = beacons + [
-        {"url": "https://edge.adobedc.net/ee/va6/v1/collect", "post_data": single, "via_sendbeacon": True},
-    ]
-    assert aep_has_duplicate_link_click_tracking(dedupe_aep_hits_by_payload(beacons_with_sb)) is True
