@@ -34,6 +34,7 @@ from services.audit_infrastructure_scenarios import filter_out_infrastructure_sc
 from services.adobe_analytics_beacon import (
     BEACON_KIND_INTERACTION,
     BEACON_KIND_PAGE_VIEW,
+    build_structured_beacon_record,
     classify_ss_beacon,
 )
 from services.playwright_audit_browser import (
@@ -415,6 +416,8 @@ class AdvancedAnalyticsAuditEngine:
         self._data_layer_hook_installed = False
         # Live /b/ss/ capture for the full audit page session (includes interaction probes).
         self._live_ss_beacon_urls: List[str] = []
+        self._live_parsed_ss_beacons: List[Dict[str, Any]] = []
+        self._live_ss_post_data_by_url: Dict[str, str] = {}
         self._live_rsids: set = set()
         self._live_pagenames: List[str] = []
         self._live_ss_call_timestamps: List[Tuple[str, datetime, str]] = []
@@ -464,6 +467,8 @@ class AdvancedAnalyticsAuditEngine:
 
     def _reset_live_beacon_state(self) -> None:
         self._live_ss_beacon_urls = []
+        self._live_parsed_ss_beacons = []
+        self._live_ss_post_data_by_url = {}
         self._live_rsids = set()
         self._live_pagenames = []
         self._live_ss_call_timestamps = []
@@ -475,6 +480,8 @@ class AdvancedAnalyticsAuditEngine:
             return
         if url_str not in self._live_ss_beacon_urls:
             self._live_ss_beacon_urls.append(url_str)
+        if post_data:
+            self._live_ss_post_data_by_url[url_str] = post_data
         self._live_rsids.update(_extract_rsids_from_ss_beacon_url(url_str))
         for pagename in _extract_pagenames_from_ss_beacon_url(url_str):
             self._live_pagenames.append(pagename)
@@ -487,6 +494,14 @@ class AdvancedAnalyticsAuditEngine:
                             self._live_pagenames.append(value.strip())
             except Exception:
                 pass
+        captured_at = datetime.now(timezone.utc).isoformat()
+        self._live_parsed_ss_beacons.append(
+            build_structured_beacon_record(
+                url_str,
+                post_data or None,
+                captured_at=captured_at,
+            )
+        )
         self._live_ss_call_timestamps.append((url_str, datetime.now(), post_data or ""))
 
     def _page_label(self, url: str) -> str:
@@ -1425,6 +1440,7 @@ class AdvancedAnalyticsAuditEngine:
                 audit_logger,
                 url,
                 beacon_urls=detection_results.get("beacon_urls") or [],
+                parsed_beacons=detection_results.get("parsed_beacons") or [],
                 success=bool(detection_results.get("adobe_analytics_beacons")),
                 reason=self._beacon_capture_failure_reason(detection_results),
             )
@@ -1564,9 +1580,18 @@ class AdvancedAnalyticsAuditEngine:
 
                 attach_discovery_metadata(technical_details, discovered_interactions)
             
-            # Add PRD-based category breakdown to technical details
-            technical_details['category_breakdown'] = category_scores
+            technical_details["category_breakdown"] = category_scores
             self._merge_stage_timings(technical_details, url)
+            from services.audit_interaction_timeline import build_page_interaction_timeline
+
+            technical_details["interaction_timeline"] = build_page_interaction_timeline(
+                page_url=url,
+                parsed_beacons=detection_results.get("parsed_beacons") or [],
+                scenario_results=scenario_results,
+                data_layer_pushes=self._audit_data_layer_pushes or [],
+            )
+
+            # Add PRD-based category breakdown to technical details
             technical_details['score_interpretation'] = {
                 'status': 'EXCELLENT' if health_score >= 90 else 
                          'GOOD' if health_score >= 75 else 
@@ -1807,6 +1832,10 @@ class AdvancedAnalyticsAuditEngine:
 
     def _log_interaction_detection_step(self, audit_logger, url, **kwargs):
         from services.audit_step_tracker import log_interaction_detection_step
+        kwargs.setdefault(
+            "scope_runner",
+            getattr(self, "interaction_scope_runner", None),
+        )
         log_interaction_detection_step(audit_logger, url, **kwargs)
 
     def _log_data_layer_capture_step(self, audit_logger, url, **kwargs):
@@ -5723,6 +5752,19 @@ class AdvancedAnalyticsAuditEngine:
                 scroll_events=scroll_results.get("scroll_events") or [],
                 platform=platform,
             )
+        else:
+            from services.interaction_tracking_evidence import attach_observed_tracking_evidence
+
+            scroll_beacons = [
+                {
+                    "url": str(event.get("url") or ""),
+                    "post_data": str(event.get("post_data") or ""),
+                }
+                for event in (scroll_results.get("scroll_events") or [])
+                if isinstance(event, dict) and str(event.get("url") or "").strip()
+            ]
+            if scroll_beacons:
+                scenario = attach_observed_tracking_evidence(scenario, beacons=scroll_beacons)
 
         return scenario
     
@@ -5821,7 +5863,9 @@ class AdvancedAnalyticsAuditEngine:
             "beacon_analysis": {
                 "total_beacons": len(detection_results['beacon_urls']),
                 "rsids": detection_results['rsids_found'],
-                "pagenames": detection_results['pagenames_found']
+                "pagenames": detection_results['pagenames_found'],
+                "parsed_beacons": (detection_results.get("parsed_beacons") or [])[:20],
+                "launch_libraries": detection_results.get("launch_libraries") or [],
             },
             "multiple_server_call_analysis": detection_results['multiple_server_call_analysis'],
             "recommendations": self._generate_recommendations(detection_results, 0)
@@ -6189,7 +6233,22 @@ class AdvancedAnalyticsAuditEngine:
             rsids_found.update(_extract_rsids_from_ss_beacon_url(req_url))
             pagenames_found.extend(_extract_pagenames_from_ss_beacon_url(req_url))
 
+        from services.audit_beacon_store import merge_parsed_beacons_for_urls
+
+        parsed_beacons = merge_parsed_beacons_for_urls(
+            list(self._live_parsed_ss_beacons or []),
+            ss_beacons,
+            post_data_by_url=dict(self._live_ss_post_data_by_url or {}),
+        )
+
+        from services.launch_library_registry import build_launch_libraries_from_urls
+
+        dtm_urls = list(detection_results.get("dtm_scripts") or [])
+        launch_libraries = build_launch_libraries_from_urls(launch_scripts + dtm_urls)
+
         detection_results["ss_beacon_urls"] = ss_beacons
+        detection_results["parsed_beacons"] = parsed_beacons
+        detection_results["launch_libraries"] = launch_libraries
         detection_results["beacon_urls"] = ss_beacons + (detection_results.get("websdk_urls") or [])
         detection_results["launch_scripts"] = launch_scripts
         detection_results["rsids_found"] = list(rsids_found)

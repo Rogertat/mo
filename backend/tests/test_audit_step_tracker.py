@@ -104,6 +104,31 @@ def test_log_data_layer_capture_step_skipped_when_not_required():
     assert logger.step_tracker_for("https://example.com").build_manifest()["url"] == "https://example.com"
 
 
+def test_log_interaction_detection_step_skipped_for_page_load_only_scope():
+    from services.audit_interaction_scope import InteractionScopeRunner
+    from services.audit_step_tracker import (
+        STEP_INTERACTION_DETECTION,
+        log_interaction_detection_step,
+    )
+
+    logger = AuditLogger("test-session-page-load", project_id=1)
+    runner = InteractionScopeRunner(interaction_scope=["page_load"])
+    log_interaction_detection_step(
+        logger,
+        "https://example.com",
+        scope_runner=runner,
+    )
+    step_entries = [
+        entry
+        for entry in logger.logs
+        if entry["data"].get("step") == STEP_INTERACTION_DETECTION
+    ]
+    assert step_entries
+    assert step_entries[-1]["data"]["status"] == STATUS_SKIPPED
+    failure_entries = [entry for entry in logger.logs if entry["data"].get("audit_step_failure")]
+    assert not failure_entries
+
+
 def test_log_validation_step_success_when_no_failures():
     logger = AuditLogger("test-session-4", project_id=1)
     log_validation_step(

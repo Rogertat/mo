@@ -14,17 +14,53 @@ from urllib.parse import urlparse
 from sqlalchemy.orm import Session
 from playwright.async_api import async_playwright, Page, Browser, BrowserContext
 from services.audit_logger import AuditLogger
+from services.aep_presence import aep_websdk_present
+from services.aep_xdm_utils import is_aep_tracking_url
 from services.interaction_probes.internal_search_probe import try_internal_search as _try_internal_search
 
 logger = logging.getLogger(__name__)
-CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn, a[href]"
+CTA_LOCATOR_SELECTOR = (
+    "button, input[type='button'], input[type='submit'], [role='button'], "
+    "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
+    "a[role='link'], a[href]"
+)
 
-# AEP Web SDK: window.alloy + /interact or /ee (no Edge host filter)
-AEP_WEBSDK_PATHS = ["/interact", "/ee/", "/ee"]
+# AEP Web SDK Edge calls are matched by the strict, host-agnostic path predicate
+# services.aep_xdm_utils.is_aep_tracking_url (/ee/…/v{N}/(interact|collect)). Fix 3 removed the
+# former loose substring constants (AEP_WEBSDK_PATHS / EE_HOST_MARKER / EE_PATH_MARKER = "/ee") that
+# false-matched Adobe housekeeping and any URL containing "/ee".
 
-EE_HOST_MARKER = "adobedc.net"
-EE_PATH_MARKER = "/ee"
+
+def _beacon_urls_for_capture(interact_urls: "List[Any]") -> "List[str]":
+    """Normalize captured /interact|/ee requests to URL strings for the beacon-capture log.
+
+    ``interact_ee_requests`` are stored as plain URL strings (occasionally dicts). Guards against
+    ``AttributeError: 'str' object has no attribute 'get'`` — which previously crashed the whole
+    AEP audit the moment any /ee request was captured (e.g. on qualcomm.com).
+    """
+    out: "List[str]" = []
+    for item in interact_urls or []:
+        if not item:
+            continue
+        out.append(str(item.get("url") or item) if isinstance(item, dict) else str(item))
+    return out
 ORG_ID_RE = re.compile(r"([A-Za-z0-9._-]+@AdobeOrg)")
+
+
+def _audit_page_urls_equivalent(current: str, original: str) -> bool:
+    """True when the browser is still on the page the audit was asked to run on.
+
+    Fragments are cosmetic and a trailing slash is not a navigation; anything else — a path change
+    or an added query such as ``?search=test`` from the internal-search nudge — means an
+    interaction nudge navigated the tab away and the page must be restored before the
+    interaction pipeline runs.
+    """
+
+    def _norm(u: str) -> str:
+        u = (u or "").split("#", 1)[0].strip()
+        return u[:-1] if u.endswith("/") else u
+
+    return _norm(current) == _norm(original)
 
 
 def _safe_json_loads(text: Optional[str]) -> Optional[Dict[str, Any]]:
@@ -85,6 +121,35 @@ def _normalize_origin_path(raw_url: str) -> str:
         return f"{host}{path}"
     except Exception:
         return str(raw_url or "").strip().lower()
+
+
+def _interact_request_url(item: Any) -> str:
+    """Normalize interact/ee request entries stored as URL strings or dict rows."""
+    if isinstance(item, dict):
+        return str(item.get("url") or item.get("URL") or "")
+    return str(item or "")
+
+
+def _is_ee_interact_request_url(url: str) -> bool:
+    """True when URL is an AEP /ee interact beacon (any Adobe edge host, including demdex)."""
+    low = str(url or "").lower()
+    if not is_aep_tracking_url(url):
+        return False
+    return "/interact" in low.split("?", 1)[0]
+
+
+def count_ee_interact_requests(urls: List[str]) -> int:
+    """Count distinct /ee interact URLs (e.g. adobedc.demdex.net/ee/v1/interact)."""
+    seen: set[str] = set()
+    count = 0
+    for raw in urls or []:
+        u = str(raw or "").strip()
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        if _is_ee_interact_request_url(u):
+            count += 1
+    return count
 
 
 async def _filter_out_hashtag_style_links(elements: List[Any]) -> List[Any]:
@@ -159,6 +224,14 @@ def _classify_ee_event(
 ) -> Optional[str]:
     et_norm = _normalize_event_type(et)
     et_low = et_norm.lower()
+    et_compact = re.sub(r"[^a-z0-9]", "", et_low)
+    if et_compact in (
+        "webwebpagedetailspageview",
+        "webwebpagedetailspageviews",
+        "pageview",
+        "pageviews",
+    ):
+        return "page_view"
 
     if et_low == "web.webpagedetails.pageviews":
         return "page_view"
@@ -192,6 +265,18 @@ def _classify_ee_event(
         return "internal_search"
 
     if "form" in et_low:
+        # Split by form PHASE (2026-07-05). Everything form-ish used to classify as
+        # form_submit, so a site tracking only form STARTS wrongly PASSed the submit rows —
+        # including our own healed form-start rules on re-audit. Order matters: phase words
+        # first, generic form events keep the historical submit bucket.
+        if "start" in et_low:
+            return "form_start"
+        if "error" in et_low or "invalid" in et_low:
+            return "form_error"
+        if "view" in et_low or "load" in et_low or "impression" in et_low:
+            return "form_view"
+        if "abandon" in et_low:
+            return "form_abandon"
         return "form_submit"
 
     if _looks_like_scroll_event(et_norm, web_interaction):
@@ -251,22 +336,119 @@ def _extract_ee_event_records(payload: Dict[str, Any]) -> Tuple[List[Dict[str, A
     return records, issues
 
 
-async def _try_click_interactions(page: Page) -> None:
+async def _element_navigates_document(el) -> bool:
+    """True when clicking this element would navigate the page (real-href anchor / submit button)."""
+    try:
+        meta = await el.evaluate(
+            """(node) => {
+              const tag = (node.tagName || '').toLowerCase();
+              const href = String(node.getAttribute('href') || '').trim().toLowerCase();
+              const type = String(node.getAttribute('type') || '').trim().toLowerCase();
+              const inForm = !!node.closest('form');
+              return { tag, href, type, inForm };
+            }"""
+        ) or {}
+    except Exception:
+        return True  # can't tell -> treat as navigating (conservative)
+    tag = str(meta.get("tag") or "")
+    href = str(meta.get("href") or "")
+    if tag == "a":
+        if not href or href.startswith("#") or href.startswith("javascript:"):
+            return False
+        return True  # absolute OR relative real href navigates the document
+    if tag in ("button", "input"):
+        el_type = str(meta.get("type") or "")
+        # A button inside a form with no type defaults to submit -> navigates on many sites.
+        if el_type == "submit" or (tag == "button" and not el_type and meta.get("inForm")):
+            return True
+    return False
+
+
+# Nudge-phase guard limits (2026-07-03). Shared with tests via _nudge_stop_reason.
+NUDGE_TIME_BUDGET_S = 25.0
+NUDGE_MAX_ATTEMPTS = 15
+NUDGE_MAX_CONSECUTIVE_FAILS = 5
+
+
+def _nudge_stop_reason(
+    *,
+    clicks_done: int,
+    attempted: int,
+    consecutive_fails: int,
+    elapsed_s: float,
+) -> Optional[str]:
+    """Return why the nudge phase should stop now, or None to keep going.
+
+    Guards a best-effort click phase from grinding through hundreds of failing
+    candidates on hostile pages (seen live: mlb.com, 604 candidates all failing)."""
+    if clicks_done >= 10:
+        return "reached 10 successful clicks"
+    if attempted >= NUDGE_MAX_ATTEMPTS:
+        return f"reached attempt cap ({NUDGE_MAX_ATTEMPTS})"
+    if elapsed_s >= NUDGE_TIME_BUDGET_S:
+        return f"reached time budget ({NUDGE_TIME_BUDGET_S:.0f}s)"
+    if consecutive_fails >= NUDGE_MAX_CONSECUTIVE_FAILS:
+        return (
+            f"{consecutive_fails} clicks failed in a row "
+            "(page likely blocks automated interaction)"
+        )
+    return None
+
+
+async def _try_click_interactions(page: Page, detection_run=None, url: str = "") -> None:
     """
     Best-effort click simulation to trigger webInteraction.linkClicks.
     Keep this conservative to avoid navigation storms.
+
+    NAVIGATION GUARD (2026-07-02): only elements that keep the page put are clicked — real-href
+    anchors and submit buttons are skipped. Previously this plain-clicked up to 10 CTAs including
+    nav LINKS, which navigated the audited page away (seen live: vasopotweb clicked 'SHOP' ->
+    landed on shop.html), making page_load report a false URL mismatch, blanking the /ee capture
+    for the requested page, and pointing discovery at the WRONG page. A URL-change check after
+    each click restores the requested page and stops the loop as a second line of defence.
+
+    ``detection_run`` (interaction-detection run logger) records every attempt — this phase
+    was previously invisible in the logs and burned minutes of click timeouts on
+    bot-protected sites with no trace.
     """
+    import time as _time
+
+    nudge_started = _time.time()
+    attempted = 0
+    failed_attempts = 0
+    consecutive_fails = 0
+    skipped_nav = 0
+    clicks_done = 0
+    candidate_count = 0
+    stop_reason = "all candidates processed"
     try:
+        start_url = ""
+        try:
+            start_url = page.url or ""
+        except Exception:
+            start_url = ""
         candidates = await page.locator(CTA_LOCATOR_SELECTOR).all()
         candidates = await _filter_out_hashtag_style_links(candidates)
-        count = len(candidates)
-        if count <= 0:
+        candidate_count = len(candidates)
+        if candidate_count <= 0:
             return
 
-        max_clicks = min(count, 10)
-        for i in range(max_clicks):
+        if detection_run is not None:
+            detection_run.detail_line(
+                f"Nudge phase started: {candidate_count} click candidate(s) on {url or start_url}"
+            )
+
+        for el in candidates:
+            _stop = _nudge_stop_reason(
+                clicks_done=clicks_done,
+                attempted=attempted,
+                consecutive_fails=consecutive_fails,
+                elapsed_s=_time.time() - nudge_started,
+            )
+            if _stop:
+                stop_reason = _stop
+                break
             try:
-                el = candidates[i]
                 txt = ""
                 try:
                     txt = (await el.inner_text()).strip().lower()
@@ -274,15 +456,64 @@ async def _try_click_interactions(page: Page) -> None:
                     txt = ""
                 if any(x in txt for x in ["logout", "sign out", "delete", "remove", "unsubscribe"]):
                     continue
+                if await _element_navigates_document(el):
+                    skipped_nav += 1
+                    continue
 
+                attempted += 1
+                t_click = _time.time()
                 await el.scroll_into_view_if_needed(timeout=2000)
                 await asyncio.sleep(0.2)
                 await el.click(timeout=2000)
+                clicks_done += 1
+                consecutive_fails = 0
+                if detection_run is not None:
+                    detection_run.interaction_attempt(
+                        url=url or start_url,
+                        stage="nudge",
+                        action="click",
+                        label=txt,
+                        index=attempted,
+                        outcome="ok",
+                        duration_s=_time.time() - t_click,
+                        tracking="(nudge only - beacons evaluated at page level)",
+                    )
                 await asyncio.sleep(1)
-            except Exception:
+
+                # Second line of defence: if a click still navigated (JS handler), go back to the
+                # audited page and stop sampling — detection must observe the REQUESTED page.
+                try:
+                    if start_url and (page.url or "") != start_url:
+                        await page.goto(start_url, wait_until="domcontentloaded", timeout=30000)
+                        break
+                except Exception:
+                    break
+            except Exception as click_exc:
+                failed_attempts += 1
+                consecutive_fails += 1
+                if detection_run is not None:
+                    detection_run.interaction_attempt(
+                        url=url or start_url,
+                        stage="nudge",
+                        action="click",
+                        label=txt,
+                        index=attempted,
+                        outcome="failed",
+                        duration_s=_time.time() - t_click if attempted else None,
+                        tracking=None,
+                        note=str(click_exc),
+                    )
                 continue
     except Exception:
         return
+    finally:
+        if detection_run is not None and candidate_count > 0:
+            detection_run.detail_line(
+                f"Nudge phase done in {_time.time() - nudge_started:.1f}s ({stop_reason}): "
+                f"{clicks_done} clicked OK, {failed_attempts} failed, "
+                f"{skipped_nav} skipped (navigation links); "
+                f"{attempted} of {candidate_count} candidate(s) tried"
+            )
 
 
 def _has_running_event_loop() -> bool:
@@ -297,6 +528,10 @@ def _has_running_event_loop() -> bool:
 class AepWebSdkAuditEngine:
     """AEP Web SDK audit engine for Adobe Experience Platform detection."""
 
+    # Fix 2: hard time bound on the CTA stage, mirroring AdvancedAnalyticsAuditEngine so the AEP
+    # preset can wrap _run_cta_tracking_analysis in asyncio.wait_for (previously it ran unbounded).
+    CTA_ANALYSIS_TIMEOUT_SECONDS = 300  # 5 min; paired with the per-page AUDIT_MAX_AEP_CTA_CLICKS cap
+
     def __init__(self, db: Optional[Session] = None, shared_browser=None, shared_context=None):
         self.db = db
         self.audit_logger = None
@@ -310,6 +545,7 @@ class AepWebSdkAuditEngine:
         self.base_url: Optional[str] = None
         self._stage_timer = None
         self._interaction_inventory: List[Dict[str, Any]] = []
+        self._audit_data_layer_pushes: List[Dict[str, Any]] = []
 
     def _init_stage_timer(self) -> None:
         from services.audit_stage_timing import AuditStageTimer
@@ -323,12 +559,108 @@ class AepWebSdkAuditEngine:
 
     def _apply_interaction_filter_keys(self, scenarios):
         from services.audit_interaction_taxonomy import apply_interaction_filter_keys
+        from services.audit_infrastructure_scenarios import is_aep_baseline_scenario_id
 
-        return apply_interaction_filter_keys(
+        result = apply_interaction_filter_keys(
             scenarios,
             session=getattr(self, "session", None),
             classification_cache=getattr(self, "_classification_cache", None),
         )
+        for scenario in result:
+            sid = str(scenario.get("scenario_id") or "")
+            if is_aep_baseline_scenario_id(sid) and not str(
+                scenario.get("interaction_filter_key") or ""
+            ).strip():
+                scenario["interaction_filter_key"] = "page_load"
+        return result
+
+    @staticmethod
+    def _ensure_aep_scenario_results(
+        scenario_results: List[Dict[str, Any]],
+        detection_results: Dict[str, Any],
+    ) -> List[Dict[str, Any]]:
+        """Guarantee at least one diagnostic row when scoped filtering removes everything."""
+        if scenario_results:
+            return scenario_results
+        return [
+            {
+                "scenario_id": "aep_audit_no_scoped_results",
+                "scenario_title": "AEP Web SDK audit — no checks could be run",
+                "status": "FAIL",
+                "interaction_filter_key": "page_load",
+                "evidence": [
+                    f"alloy_present={bool(detection_results.get('alloy_object_present'))}",
+                    f"interact_ee={bool(detection_results.get('has_interact_ee'))}",
+                ],
+                "details": (
+                    "No AEP scenario rows were produced after interaction scoping. "
+                    "Verify the page loaded in the audit browser and that Web SDK traffic was captured."
+                ),
+                "recommendation": (
+                    "Re-run with Page Load in interaction scope, or confirm window.alloy and "
+                    "/interact or /ee requests fire on the audited URL."
+                ),
+            }
+        ]
+
+    def _add_scoped_no_target_rows(self, scenarios, scope_runner):
+        """Append an INFO row for every in-scope interaction key that produced no scenario.
+
+        A scoped AEP audit previously came back EMPTY for a selected interaction when the page had
+        no matching control (or discovery missed it) — the probes return [] on zero matches and the
+        out-of-scope filter dropped everything else, so the user saw nothing at all and read it as
+        "detection didn't run". INFO is score-neutral, so this changes reporting, not scoring."""
+        if not scope_runner or not getattr(scope_runner, "is_scoped", False):
+            return scenarios
+        scoped_keys = [str(k).strip() for k in (scope_runner.interaction_scope or []) if str(k).strip()]
+        if not scoped_keys:
+            return scenarios
+        covered = {
+            str(s.get("interaction_filter_key") or "").strip()
+            for s in scenarios
+            if isinstance(s, dict)
+        }
+        missing = [k for k in scoped_keys if k not in covered]
+        if not missing:
+            return scenarios
+        labels = {}
+        try:
+            from services.audit_interaction_filter_service import get_audit_interaction_filters
+
+            filters = get_audit_interaction_filters(getattr(self, "session", None))
+            labels = {item.key: item.label for item in filters.filter_keys}
+        except Exception:
+            labels = {}
+        out = list(scenarios)
+        for key in missing:
+            label = labels.get(key) or key.replace("_", " ").title()
+            out.append(
+                {
+                    "scenario_id": f"aep_scoped_no_target_{key}",
+                    "scenario_title": f"{label} — no matching control found",
+                    "interaction_filter_key": key,
+                    "status": "INFO",
+                    "category": "Interaction Probe",
+                    "evidence": [
+                        f"Interaction '{key}' was selected for this audit.",
+                        "The page exposed no control/behaviour the probe could exercise "
+                        "(or discovery did not classify one).",
+                    ],
+                    "details": (
+                        f"The audit looked for a '{label}' interaction on this page but found no "
+                        "matching element to test, so tracking for it could not be verified here."
+                    ),
+                    "recommendation": (
+                        "Verify this page actually contains the interaction, or audit a page that "
+                        "does. This row is informational and does not affect the score."
+                    ),
+                }
+            )
+            if self.audit_logger:
+                self.audit_logger.info(
+                    f"AEP scoped audit: no matching control found for '{key}' — emitted INFO row"
+                )
+        return out
 
     async def _run_timed_stage(self, stage: str, coro):
         if self._stage_timer is None:
@@ -440,7 +772,7 @@ class AepWebSdkAuditEngine:
             log_beacon_capture_step(
                 audit_logger,
                 url,
-                beacon_urls=[str(item.get("url") or item) for item in interact_urls if item],
+                beacon_urls=_beacon_urls_for_capture(interact_urls),
                 success=bool(interact_urls),
                 reason=None if interact_urls else "No AEP /interact or /ee requests captured",
             )
@@ -485,7 +817,10 @@ class AepWebSdkAuditEngine:
                 filter_out_of_scope_interaction_scenarios,
                 infrastructure_enabled,
             )
-            from services.audit_infrastructure_scenarios import filter_out_infrastructure_scenarios
+            from services.audit_infrastructure_scenarios import (
+                AEP_BASELINE_SCENARIO_IDS,
+                filter_out_infrastructure_scenarios,
+            )
 
             run_infrastructure = infrastructure_enabled(scope_runner, audit_logger)
 
@@ -507,7 +842,10 @@ class AepWebSdkAuditEngine:
                 detection_results, cta_results, form_results, scroll_results
             )
             if not run_infrastructure:
-                scenario_results = filter_out_infrastructure_scenarios(scenario_results)
+                scenario_results = filter_out_infrastructure_scenarios(
+                    scenario_results,
+                    preserve_ids=AEP_BASELINE_SCENARIO_IDS,
+                )
 
             if cta_results:
                 ui_cta_scenarios = [
@@ -542,18 +880,32 @@ class AepWebSdkAuditEngine:
                 probe_scenarios=probe_scenarios,
                 scroll_results=scroll_results,
                 search_scenarios=search_scenarios,
+                scope_runner=scope_runner,
             )
 
             scenario_results = self._apply_interaction_filter_keys(scenario_results)
             scenario_results = filter_out_of_scope_interaction_scenarios(
                 scenario_results,
                 scope_runner,
+                always_keep_scenario_ids=AEP_BASELINE_SCENARIO_IDS,
             )
+            scenario_results = self._add_scoped_no_target_rows(scenario_results, scope_runner)
+            # Every row carries heal_supported so the UI never offers "Auto Heal Now" on a
+            # scenario with no fix recipe (e.g. 404 page tagging — infrastructure finding).
+            from services.aep_heal_plan import stamp_heal_supported
+
+            scenario_results = stamp_heal_supported(scenario_results)
 
             total_scenarios = len(scenario_results)
             passed_scenarios = len([s for s in scenario_results if s.get("status") == "PASS"])
             failed_scenarios = len([s for s in scenario_results if s.get("status") == "FAIL"])
             warning_scenarios = len([s for s in scenario_results if s.get("status") == "WARN"])
+            # Surface INFO/ORPHAN too so the buckets reconcile with total_scenarios
+            # (passed+failed+warning+info+orphan == total). INFO rows are neutral "N/A on this
+            # site" findings; previously they were silently dropped from the reported counts,
+            # leaving passed+failed+warning < total (e.g. coca-cola 13+9+4 = 26 vs total 29).
+            info_scenarios = len([s for s in scenario_results if s.get("status") == "INFO"])
+            orphan_scenarios = len([s for s in scenario_results if s.get("status") == "ORPHAN"])
 
             weighted_result = self._calculate_aep_weighted_score(scenario_results)
             health_score = weighted_result["health_score"]
@@ -593,6 +945,11 @@ class AepWebSdkAuditEngine:
                 "interact_ee_requests": detection_results.get("interact_ee_requests", []),
                 "launch_scripts_detected": detection_results.get("launch_scripts", []),
                 "category_scores": weighted_result.get("category_scores", {}),
+                # Parity with the Adobe engine so the dashboard's category breakdown + health label
+                # populate for AEP too (was missing -> AEP showed no numbers). category_breakdown uses
+                # the same per-status shape; score_interpretation gives the Critical/Poor/.../Excellent label.
+                "category_breakdown": weighted_result.get("category_scores", {}),
+                "score_interpretation": self._aep_score_interpretation(health_score),
                 # Per-page evidence to reduce "everything looks the same" in multi-URL exports
                 "event_type_counts": detection_results.get("event_type_counts") or {},
                 "page_names_found": detection_results.get("page_names_found") or [],
@@ -658,6 +1015,8 @@ class AepWebSdkAuditEngine:
                 "passed_scenarios": passed_scenarios,
                 "failed_scenarios": failed_scenarios,
                 "warning_scenarios": warning_scenarios,
+                "info_scenarios": info_scenarios,
+                "orphan_scenarios": orphan_scenarios,
                 "scenario_results": scenario_results,
                 "evidence_summary": evidence_summary,
                 "technical_details": technical_details,
@@ -702,8 +1061,18 @@ class AepWebSdkAuditEngine:
                             return True
             except (AttributeError, TypeError):
                 pass
-            et = (xdm.get("eventType") or "").strip().lower()
-            if et == "web.webpagedetails.pageviews":
+            # Normalise the eventType on a separator-stripped form so the plural pageViews (Adobe's
+            # canonical spelling), the singular pageView, and custom page-view / page_view (e.g. mlb.com)
+            # ALL count as a valid page view — not just the exact lowercase plural. Mirrors
+            # beacon_capture._AEP_PAGE_VIEW_EVENT_TYPES so this page-view scenario agrees with the
+            # interaction-exclusion logic used everywhere else (BUG N1, 2026-07-01).
+            et = xdm.get("eventType") or ""
+            if re.sub(r"[^a-z0-9]", "", et.lower()) in {
+                "webwebpagedetailspageview",
+                "webwebpagedetailspageviews",
+                "pageview",
+                "pageviews",
+            }:
                 return True
             return False
 
@@ -743,6 +1112,31 @@ class AepWebSdkAuditEngine:
             "recommendations": ["Audit was cancelled by user"],
             "cancelled": True,
         }
+
+    async def _resync_data_layer_hooks_on_page(self) -> None:
+        if not self.page:
+            return
+        try:
+            await self.page.evaluate(
+                "() => window.__healProofResyncLayers && window.__healProofResyncLayers()"
+            )
+        except Exception as exc:
+            logger.debug("Data Layer hook resync skipped: %s", exc)
+
+    async def _merge_data_layer_pushes_from_page(self) -> None:
+        if not self.page:
+            return
+        await self._resync_data_layer_hooks_on_page()
+        try:
+            pushes = await self.page.evaluate("() => window.__healProofPushes || []")
+        except Exception as exc:
+            logger.debug("Failed to read Data Layer pushes from page: %s", exc)
+            return
+        if not isinstance(pushes, list):
+            return
+        for push in pushes:
+            if isinstance(push, dict):
+                self._audit_data_layer_pushes.append(push)
 
     async def _initialize_browser(self):
         """Initialize Playwright browser and context."""
@@ -917,14 +1311,18 @@ class AepWebSdkAuditEngine:
             url_lower = url_str.lower()
             request_time = datetime.now(timezone.utc)
 
-            # Strict Web SDK detection per requirement: any adobedc.net/ee request
-            if EE_HOST_MARKER in url_lower and EE_PATH_MARKER in url_lower:
+            # Detect Web SDK Edge Network calls via the strict, host-agnostic Edge PATH predicate
+            # (services.aep_xdm_utils.is_aep_tracking_url — /ee/…/v{N}/(interact|collect)). Fix 3:
+            # this REPLACES a former brittle substring test ("/ee/" in url, OR adobedc.net + "/ee")
+            # that also counted Adobe housekeeping (/ee/v1/identity|privacy) and ANY first-party URL
+            # containing "/ee/" as active Web SDK tracking. First-party CNAME edges still count (the
+            # predicate is host-agnostic); Google's /pagead/interaction/ is correctly excluded. This
+            # aligns the audit engine's /ee event-quality signals with quick_scan (single source of
+            # truth) so the two detection engines no longer disagree on what counts as an Edge call.
+            if is_aep_tracking_url(url_str):
                 websdk_detected_via_ee = True  # type: ignore[misc]
-                if "interact" in url_lower:
+                if "/interact" in url_lower.split("?", 1)[0]:  # interact vs collect; query stripped
                     ee_interact_calls += 1  # type: ignore[misc]
-
-            # Detect /interact or /ee requests (no Edge host filter)
-            if any(p in url_str for p in AEP_WEBSDK_PATHS):
                 if url_str not in interact_ee_requests:
                     interact_ee_requests.append(url_str)
                 
@@ -1017,9 +1415,11 @@ class AepWebSdkAuditEngine:
                     except (json.JSONDecodeError, KeyError, TypeError):
                         pass
 
-                # Per requirement: parse /ee POST JSON and extract XDM fields from payload.events[].xdm
-                # We scope this to /ee requests so we don't accidentally classify non-/ee interact payloads.
-                if EE_PATH_MARKER in url_lower and request.method == "POST":
+                # Parse the /ee POST JSON and extract XDM fields from payload.events[].xdm. Already
+                # inside the strict is_aep_tracking_url(url_str) branch, so the URL is a confirmed
+                # Edge interact/collect call — only the POST-method check remains (Fix 3: dropped a
+                # redundant brittle "/ee" substring gate).
+                if request.method == "POST":
                     parsed = _safe_json_loads(_request_post_body_str(request))
                     if parsed is not None:
                         _bump_implementation_details(parsed)
@@ -1054,7 +1454,7 @@ class AepWebSdkAuditEngine:
                     launch_scripts.append(url_str)
 
             # Capture POST body for XDM (interact/collect) and extract Config ID
-            if request.method == "POST" and any(p in url_str for p in AEP_WEBSDK_PATHS):
+            if request.method == "POST" and is_aep_tracking_url(url_str):
                 try:
                     post_body = _request_post_body_str(request)
                     if post_body:
@@ -1110,7 +1510,7 @@ class AepWebSdkAuditEngine:
         async def handle_response(response):
             """Monitor responses for failed /interact or /ee requests."""
             url_str = response.url
-            if any(p in url_str for p in AEP_WEBSDK_PATHS):
+            if is_aep_tracking_url(url_str):
                 status = response.status
                 if status >= 400:
                     failed_requests.append({
@@ -1118,6 +1518,10 @@ class AepWebSdkAuditEngine:
                         "status": status,
                         "timestamp": datetime.now(timezone.utc)
                     })
+
+        from services.interaction_detection_logger import get_run_for_logger
+
+        detection_run = get_run_for_logger(self.audit_logger)
 
         async def handle_console(msg):
             """Capture console errors related to AEP Web SDK."""
@@ -1141,12 +1545,45 @@ class AepWebSdkAuditEngine:
                         "timestamp": datetime.now(timezone.utc)
                     })
 
+            # Forward ALL error/warning console messages (not just Adobe ones) to the
+            # interaction-detection detail log — blocked scripts / CSP / JS errors are
+            # often the real reason an interaction fired no tracking.
+            try:
+                if detection_run is not None and msg.type in ("error", "warning"):
+                    detection_run.console_event(url, msg.type, txt_full)
+            except Exception:
+                pass
+
+        def handle_pageerror(err):
+            """Uncaught page exceptions -> interaction-detection detail log."""
+            try:
+                if detection_run is not None:
+                    detection_run.console_event(url, "pageerror", str(err))
+            except Exception:
+                pass
+
         self.page.on("request", handle_request)
         self.page.on("response", handle_response)
         self.page.on("console", handle_console)
+        self.page.on("pageerror", handle_pageerror)
 
         try:
-            await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            nav_response = await self.page.goto(url, wait_until="domcontentloaded", timeout=60000)
+            # Detect a bot/security block page (Akamai/Cloudflare/etc.). A block page loads
+            # fine but is not the real site, so detection would silently look empty. Record it
+            # so the audit result can say "site blocked us" rather than "site has no AEP".
+            try:
+                from services.block_detection import detect_block_from_page
+
+                block = await detect_block_from_page(self.page, nav_response)
+                if block.blocked:
+                    self.audit_logger.warning(
+                        f"AEP Web SDK: page appears BLOCKED — {block.reason}"
+                    )
+                    if detection_run is not None:
+                        detection_run.line(f"PAGE BLOCKED: {block.reason}")
+            except Exception as block_err:
+                logger.debug("AEP block detection failed: %s", block_err)
             # Poll early for page-view /interact before cookie/scroll; ~5s post-goto budget when PV is fast
             loop = asyncio.get_running_loop()
             t_after_goto = loop.time()
@@ -1164,6 +1601,8 @@ class AepWebSdkAuditEngine:
             tail = max(0.0, 5.0 - elapsed)
             if tail > 0:
                 await asyncio.sleep(tail)
+
+            landed_url = self.page.url  # the page the audit must keep auditing (post-redirect)
 
             # Handle cookie consent
             try:
@@ -1186,7 +1625,25 @@ class AepWebSdkAuditEngine:
 
             # Trigger interactions to encourage /ee events (best-effort).
             try:
-                await _try_click_interactions(self.page)
+                await _try_click_interactions(self.page, detection_run=detection_run, url=url)
+            except Exception:
+                pass
+            # Fix 2 (2026-07-03): a nudge click can open a modal (seen live: troweprice
+            # country picker) that then poisons DISCOVERY and CTA - their "visible
+            # elements" become the modal's links. Close any overlay before moving on.
+            try:
+                from services.cta_tracking_engine import check_popup_exists, escape_popup
+
+                if await check_popup_exists(self.page):
+                    closed, method = await escape_popup(self.page)
+                    if closed:
+                        self.audit_logger.info(
+                            f"AEP Web SDK: dismissed overlay left by interaction nudges (via {method})"
+                        )
+                        if detection_run is not None:
+                            detection_run.detail_line(
+                                f"Overlay dismissed via {method} (after nudge phase)"
+                            )
             except Exception:
                 pass
             try:
@@ -1199,6 +1656,22 @@ class AepWebSdkAuditEngine:
                     internal_search_attempted = False
             except Exception:
                 internal_search_attempted = False
+
+            # The nudges above (best-effort clicks + typing into site search) can NAVIGATE the tab —
+            # e.g. a GET search form lands on /search?q=test — and every stage after this point
+            # (discovery, CTA, forms, scroll, probes) would then audit the wrong page. Restore the
+            # landed page if we drifted. Duplicate detection is unaffected: its window is 1 second
+            # and this reload happens much later than the original page view.
+            try:
+                await asyncio.sleep(2.0)  # let the last nudge's beacons flush before restoring
+                if not _audit_page_urls_equivalent(self.page.url, landed_url):
+                    self.audit_logger.info(
+                        f"AEP Web SDK: interaction nudges navigated to {self.page.url}; restoring {landed_url}"
+                    )
+                    await self.page.goto(landed_url, wait_until="domcontentloaded", timeout=30000)
+                    await asyncio.sleep(2.0)
+            except Exception:
+                pass
 
             # Wait for network to settle to ensure all POST requests are captured
             try:
@@ -1222,6 +1695,7 @@ class AepWebSdkAuditEngine:
                     raw = await self.page.evaluate("""
                         () => ({
                             hasAlloy: typeof window.alloy !== 'undefined',
+                            hasAlloyNS: Array.isArray(window.__alloyNS) && window.__alloyNS.length > 0,
                             hasSatellite: typeof window._satellite !== 'undefined',
                             hasAdobe: typeof window.adobe !== 'undefined',
                             has_alloy_configured: typeof window.alloy === 'function',
@@ -1232,7 +1706,14 @@ class AepWebSdkAuditEngine:
                 except Exception as exc:
                     logger.debug("AEP Web SDK: js_check poll failed: %s", exc)
                     js_check = {}
-                alloy_object_present = bool(js_check.get("hasAlloy") or js_check.get("has_alloy_configured"))
+                # Include __alloyNS (alloy's instance-name registry, set even when the Web SDK is given a
+                # CUSTOM instance name so window.alloy is absent) — mirrors the quick_scan detector so the
+                # audit engine no longer misses custom-named alloy instances (item 5b, 2026-07-01).
+                alloy_object_present = bool(
+                    js_check.get("hasAlloy")
+                    or js_check.get("has_alloy_configured")
+                    or js_check.get("hasAlloyNS")
+                )
                 launch_present = len(launch_scripts) > 0 or bool(js_check.get("hasSatellite"))
                 aep_org_id = js_check.get("aep_org_id") if isinstance(js_check, dict) else None
                 if alloy_object_present and launch_present:
@@ -1269,6 +1750,23 @@ class AepWebSdkAuditEngine:
             has_interact_ee = len(interact_ee_requests) > 0
             has_alloy_library = has_launch_and_alloy and has_interact_ee
 
+            # Fix 3: also compute the UNIFIED presence verdict shared with quick_scan (single source
+            # of truth, services.aep_presence.aep_websdk_present — the alloy global alone counts).
+            # Recorded as evidence always; only ADOPTED as the presence gate when AEP_UNIFIED_PRESENCE
+            # is on (default OFF -> has_alloy_library unchanged -> audit behaviour byte-identical).
+            aep_present_unified = aep_websdk_present(
+                has_alloy=alloy_object_present,
+                has_launch=launch_present,
+                has_interact_ee=has_interact_ee,
+            )
+            try:
+                from env_defaults import env_aep_unified_presence_enabled
+                _unified_on = env_aep_unified_presence_enabled()
+            except Exception:
+                _unified_on = False
+            if _unified_on:
+                has_alloy_library = aep_present_unified
+
             # Final config_id extraction after all network requests have been processed
             config_id = config_ids[0] if config_ids else None
             unique_impl_names = list(dict.fromkeys([x for x in implementation_detail_names if isinstance(x, str) and x.strip()]))
@@ -1298,7 +1796,50 @@ class AepWebSdkAuditEngine:
             stability_analysis = self._analyze_aep_tracking_stability(
                 failed_requests, console_errors, js_check, alloy_object_present
             )
+
+            # BUG N1 (2026-07-01): the network handler above reads /ee bodies via _request_post_body_str,
+            # but a page view (or any event) delivered by navigator.sendBeacon to /ee/.../v1/collect is a
+            # Blob that Chromium hides from Playwright (post_data AND post_data_buffer both None) — so it
+            # was invisible to the page-view check, and aep_page_view read FAIL on sites whose page view
+            # fires via sendBeacon (e.g. chipotle.com). The interaction probes already recover these via an
+            # in-page hook (services.audit_sendbeacon_hook, installed on THIS context by
+            # new_audit_browser_context); read that same hook here and feed any recovered /ee bodies
+            # through the page-view check. Only runs when the readable path found nothing, and is fully
+            # defensive so it can never break detection.
+            if not page_view_evidence:
+                # NOTE: do NOT re-import is_aep_tracking_url here. A function-local import shadows
+                # the module-level name for the WHOLE enclosing function, which made the
+                # handle_request/handle_response closures raise NameError on every network request
+                # fired before this line ran — killing beacon capture during page load (2026-07-02).
+                try:
+                    sb_entries = await self.page.evaluate(
+                        "() => (window.__aepSendBeaconCapture || []).map(function(e){"
+                        " return {url: (e && e.url) || '', body: (e && e.body) || ''}; })"
+                    )
+                    for entry in sb_entries or []:
+                        if not isinstance(entry, dict):
+                            continue
+                        sb_url = str(entry.get("url") or "")
+                        sb_body = entry.get("body") or ""
+                        if not (sb_url and sb_body and is_aep_tracking_url(sb_url)):
+                            continue
+                        try:
+                            sb_payload = json.loads(sb_body)
+                        except Exception:
+                            continue
+                        found, ev_list = AepWebSdkAuditEngine._has_valid_page_view_in_xdm(sb_payload)
+                        if found:
+                            page_view_evidence.extend(ev_list)
+                            self.audit_logger.info(
+                                "AEP Web SDK: page view evidence recovered from sendBeacon /collect (BUG N1 fix)"
+                            )
+                            break
+                except Exception as exc:
+                    logger.debug("AEP Web SDK: sendBeacon page-view recovery failed: %s", exc)
+
             has_valid_page_view = len(page_view_evidence) > 0
+            # Align interact count with collected URLs (demdex /ee/v1/interact, edge /ee/.../interact).
+            ee_interact_calls = count_ee_interact_requests(interact_ee_requests)
 
             return {
                 "launch_scripts": launch_scripts,
@@ -1314,6 +1855,7 @@ class AepWebSdkAuditEngine:
                 },
                 "xdm_payloads": xdm_payloads,
                 "has_alloy_library": has_alloy_library,
+                "aep_present_unified": aep_present_unified,
                 "has_interact_ee": has_interact_ee,
                 "js_check": js_check,
                 "websdk_detected_via_ee": websdk_detected_via_ee,
@@ -1347,6 +1889,7 @@ class AepWebSdkAuditEngine:
                 "implementation_details": {"names": [], "versions": []},
                 "xdm_payloads": [],
                 "has_alloy_library": False,
+                "aep_present_unified": False,
                 "has_interact_ee": False,
                 "js_check": {},
                 "websdk_detected_via_ee": False,
@@ -1379,6 +1922,7 @@ class AepWebSdkAuditEngine:
     async def _run_cta_tracking_analysis(self, url: str) -> Optional[Dict]:
         """Run AEP Web SDK CTA tracking (web.webInteraction) with page-based analyzer."""
         try:
+            from services.audit_interaction_scope import scoped_cta_filter_keys
             from services.cta_tracking_engine import run_cta_tracking_analysis_with_page
             from services.interaction_discovery.platform_utils import prescriptive_probe_context
 
@@ -1388,6 +1932,7 @@ class AepWebSdkAuditEngine:
                 getattr(self, "discovery_mode", "off") or "off",
                 "aep_websdk",
             )
+            scope_runner = getattr(self, "interaction_scope_runner", None)
             return await run_cta_tracking_analysis_with_page(
                 url,
                 self.page,
@@ -1396,6 +1941,7 @@ class AepWebSdkAuditEngine:
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,
                 interaction_inventory=getattr(self, "_interaction_inventory", None),
+                cta_filter_keys=scoped_cta_filter_keys(scope_runner),
             )
         except Exception as e:
             self.audit_logger.error(f"CTA tracking analysis failed: {e}")
@@ -1411,16 +1957,65 @@ class AepWebSdkAuditEngine:
                 getattr(self, "discovery_mode", "off") or "off",
                 "aep_websdk",
             )
-            return await run_form_tracking_analysis(
+            results = await run_form_tracking_analysis(
                 url,
                 self.page,
                 self.audit_logger,
                 prescriptive_mode=prescriptive_mode,
                 platform=platform,
             )
+            # Per-bulb addresses for forms (2026-07-05): capture each visible form's durable
+            # selector while the page is still live, so _generate_aep_scenario_results can emit
+            # one healable submit row per SPECIFIC form (same Phase-1 ladder the CTA rows use).
+            if isinstance(results, dict) and int(results.get("forms_found", 0) or 0) > 0:
+                try:
+                    results["form_addresses"] = await self._capture_form_addresses()
+                except Exception as exc:
+                    self.audit_logger.warning(
+                        f"Form selector capture failed (form rows will heal grouped): {exc}"
+                    )
+            return results
         except Exception as e:
             self.audit_logger.error(f"Form tracking analysis failed: {e}")
             return None
+
+    async def _capture_form_addresses(self) -> List[Dict]:
+        """Durable selector + label for each visible form — the per-bulb address for form rows.
+
+        Mirrors form_tracking_engine's form enumeration (document order, offsetWidth/offsetHeight
+        visibility, 1-based index) so ``form_index`` lines up with its ``scenario_results`` rows.
+        Selector comes from the services.element_selector ladder (uniqueness-verified in-page).
+        Capture must never break an audit: failures yield [] / selector-less entries, which heal
+        grouped instead of per-element.
+        """
+        from services.element_selector import build_element_selector
+
+        addresses: List[Dict] = []
+        handles = await self.page.query_selector_all("form")
+        index = 0
+        for handle in handles:
+            try:
+                visible = await handle.evaluate("el => !!(el.offsetWidth || el.offsetHeight)")
+            except Exception:
+                visible = False
+            if not visible:
+                continue
+            index += 1
+            info = await build_element_selector(handle)
+            try:
+                label = await handle.evaluate(
+                    "el => el.getAttribute('aria-label') || el.id || el.getAttribute('name') || ''"
+                )
+            except Exception:
+                label = ""
+            addresses.append({
+                "form_index": index,
+                "selector": str(info.get("selector") or ""),
+                "selector_source": str(info.get("source") or ""),
+                "selector_unique": bool(info.get("unique")),
+                "label": str(label or "").strip() or f"Form {index}",
+            })
+        return addresses
 
     async def _run_scroll_depth_analysis(self, url: str) -> Optional[Dict]:
         """Run scroll depth analysis (reuses existing engine with Web SDK support)."""
@@ -1635,6 +2230,7 @@ class AepWebSdkAuditEngine:
         """Analyze AEP Web SDK tag firing behavior for duplicate events, multiple datastreams, and excessive firing."""
         analysis = {
             "duplicate_events": False,
+            "duplicate_page_view_events": False,
             "multiple_datastreams": False,
             "excessive_firing": False,
             "duplicate_count": 0,
@@ -1747,6 +2343,8 @@ class AepWebSdkAuditEngine:
                 if key in seen_in_same_request:
                     duplicate_count += 1
                     analysis["duplicate_events"] = True
+                    if _classify_ee_event(et_norm, {}, None, None, None) == "page_view":
+                        analysis["duplicate_page_view_events"] = True
                     dup_logger.warning(f"⚠️  DUPLICATE DETECTED (same request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}")
                     if audit_log:
                         audit_log.log("WARNING", f"Duplicate detected (same request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}")
@@ -1761,6 +2359,8 @@ class AepWebSdkAuditEngine:
                     if diff < 1.0:
                         duplicate_count += 1
                         analysis["duplicate_events"] = True
+                        if _classify_ee_event(et_norm, {}, None, None, None) == "page_view":
+                            analysis["duplicate_page_view_events"] = True
                         dup_logger.warning(f"⚠️  DUPLICATE DETECTED (cross-request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}, timeDiff={diff:.3f}s")
                         if audit_log:
                             audit_log.log("WARNING", f"Duplicate detected (cross-request): path={normalized_path}, config_id={config_id_key}, eventType={et_norm}, timeDiff={diff:.3f}s")
@@ -1868,8 +2468,12 @@ class AepWebSdkAuditEngine:
                 "scenario_id": "aep_ee_interact_active",
                 "scenario_title": "AEP /ee Interact Calls (active tracking)",
                 "status": "PASS" if ee_interact_calls > 0 else "FAIL",
-                "evidence": [f"/ee calls containing 'interact': {ee_interact_calls}"],
-                "details": "Observed /ee interact calls" if ee_interact_calls > 0 else "No /ee interact calls observed",
+                "evidence": [f"/ee interact request(s): {ee_interact_calls}"],
+                "details": (
+                    f"Observed {ee_interact_calls} /ee interact call(s)"
+                    if ee_interact_calls > 0
+                    else "No /ee interact calls observed"
+                ),
                 "recommendation": "Active tracking detected" if ee_interact_calls > 0 else "Ensure sendEvent calls reach /ee/.../interact on user interactions",
             })
 
@@ -1900,14 +2504,20 @@ class AepWebSdkAuditEngine:
             "recommendation": "Both Alloy and Launch initialized" if has_both_launch_and_alloy else "Load both Launch and window.alloy for proper SDK detection",
         })
 
-        # /interact or /ee requests (no Edge host)
+        # /interact or /ee requests (no Edge host). Derive from the LIVE request list, not the
+        # boolean frozen inside _detect_aep_websdk: the network listener stays attached after the
+        # detection window closes, so a site whose first Edge call fires late (post-consent/idle —
+        # seen on ibm.com) grows interact_ee_requests AFTER has_interact_ee was computed. Using the
+        # list keeps this row consistent with the beacon-capture step and aep_ee_interact_active.
+        interact_ee_requests = detection.get("interact_ee_requests", []) or []
+        has_interact_ee_live = bool(interact_ee_requests) or bool(detection.get("has_interact_ee"))
         scenarios.append({
             "scenario_id": "aep_interact_ee",
             "scenario_title": "AEP /interact or /ee Requests",
-            "status": "PASS" if detection.get("has_interact_ee") else "FAIL",
-            "evidence": [u[:80] + "..." for u in detection.get("interact_ee_requests", [])[:3]],
-            "details": f"Found {len(detection.get('interact_ee_requests', []))} /interact or /ee request(s)" if detection.get("has_interact_ee") else "No /interact or /ee requests detected",
-            "recommendation": "Interact/ee requests firing" if detection.get("has_interact_ee") else "Verify config and sendEvent calls",
+            "status": "PASS" if has_interact_ee_live else "FAIL",
+            "evidence": [u[:80] + "..." for u in interact_ee_requests[:3]],
+            "details": f"Found {len(interact_ee_requests)} /interact or /ee request(s)" if has_interact_ee_live else "No /interact or /ee requests detected",
+            "recommendation": "Interact/ee requests firing" if has_interact_ee_live else "Verify config and sendEvent calls",
         })
 
         # AEP Config ID (from datastreamId)
@@ -1923,24 +2533,39 @@ class AepWebSdkAuditEngine:
 
         # Page view (XDM)
         # Page view: requires web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews
-        page_view_valid = detection.get("has_valid_page_view", False)
-        page_view_evidence = detection.get("page_view_evidence", [])
+        # Derive from the LIVE evidence list (the request handler keeps appending to it after the
+        # detection window closes — same late-Edge-call staleness as aep_interact_ee above).
+        page_view_evidence = detection.get("page_view_evidence", []) or []
+        page_view_valid = bool(page_view_evidence) or detection.get("has_valid_page_view", False)
+        tag_firing_pv = detection.get("tag_firing_analysis", {}) or {}
+        page_view_dup = bool(tag_firing_pv.get("duplicate_page_view_events"))
         xdm_payloads = detection.get("xdm_payloads", [])
+        if page_view_valid and page_view_dup:
+            pv_status = "WARN"
+            pv_details = (
+                "Valid page view detected but duplicate page-view /ee|/interact calls "
+                "observed within 1 second — mistracked."
+            )
+            pv_rec = "Ensure only one page-view sendEvent fires per page load."
+        elif page_view_valid:
+            pv_status = "PASS"
+            pv_details = (
+                "Valid page view detected: web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
+            )
+            pv_rec = "Page view events correctly configured"
+        else:
+            pv_status = "FAIL"
+            pv_details = (
+                "Page view not found. Ensure XDM includes web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
+            )
+            pv_rec = "Add web.webPageDetails.pageViews.value=1 to XDM in sendEvent for page loads"
         scenarios.append({
             "scenario_id": "aep_page_view",
             "scenario_title": "AEP Page View (web.webPageDetails.pageViews.value=1)",
-            "status": "PASS" if page_view_valid else "FAIL",
+            "status": pv_status,
             "evidence": page_view_evidence if page_view_evidence else [str(p) for p in xdm_payloads[:2]],
-            "details": (
-                "Valid page view detected: web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
-                if page_view_valid
-                else "Page view not found. Ensure XDM includes web.webPageDetails.pageViews.value=1 or eventType=web.webpagedetails.pageViews"
-            ),
-            "recommendation": (
-                "Page view events correctly configured"
-                if page_view_valid
-                else "Add web.webPageDetails.pageViews.value=1 to XDM in sendEvent for page loads"
-            ),
+            "details": pv_details,
+            "recommendation": pv_rec,
         })
 
         # ------------------------------------------------------------------
@@ -1954,20 +2579,28 @@ class AepWebSdkAuditEngine:
                     return "PASS"
                 return "FAIL" if required else "INFO"
 
-            # Click tracking is expected (we simulate clicks elsewhere too)
+            # Click tracking aggregate — skip when per-button CTA probes ran (avoids duplicate summary row).
             click_total = int(ee_counts.get("cta_click", 0) or 0) + int(ee_counts.get("button_click", 0) or 0) + int(ee_counts.get("link_click", 0) or 0)
-            scenarios.append({
-                "scenario_id": "aep_click_tracking_classified",
-                "scenario_title": "AEP Click Tracking (web.webInteraction.linkClicks)",
-                "status": "PASS" if click_total > 0 else "FAIL",
-                "evidence": [
-                    f"CTA clicks: {int(ee_counts.get('cta_click', 0) or 0)}",
-                    f"Button clicks: {int(ee_counts.get('button_click', 0) or 0)}",
-                    f"Link clicks: {int(ee_counts.get('link_click', 0) or 0)}",
-                ],
-                "details": "Click interactions were classified from /ee XDM payloads" if click_total > 0 else "No click interactions were classified from /ee payloads",
-                "recommendation": "Click tracking detected in /ee payloads" if click_total > 0 else "Ensure click interactions fire sendEvent with eventType=web.webInteraction.linkClicks and webInteraction context",
-            })
+            per_button_cta = bool(
+                cta_results
+                and any(
+                    str(s.get("scenario_id") or "").lower().startswith("aep_cta_")
+                    for s in (cta_results.get("cta_scenarios") or [])
+                )
+            )
+            if not per_button_cta:
+                scenarios.append({
+                    "scenario_id": "aep_click_tracking_classified",
+                    "scenario_title": "AEP Click Tracking (web.webInteraction.linkClicks)",
+                    "status": "PASS" if click_total > 0 else "FAIL",
+                    "evidence": [
+                        f"CTA clicks: {int(ee_counts.get('cta_click', 0) or 0)}",
+                        f"Button clicks: {int(ee_counts.get('button_click', 0) or 0)}",
+                        f"Link clicks: {int(ee_counts.get('link_click', 0) or 0)}",
+                    ],
+                    "details": "Click interactions were classified from /ee XDM payloads" if click_total > 0 else "No click interactions were classified from /ee payloads",
+                    "recommendation": "Click tracking detected in /ee payloads" if click_total > 0 else "Ensure click interactions fire sendEvent with eventType=web.webInteraction.linkClicks and webInteraction context",
+                })
 
             # Internal search: not every site has search -> INFO if absent
             scenarios.append({
@@ -1988,6 +2621,10 @@ class AepWebSdkAuditEngine:
             })
 
             # Form submit: INFO if absent (site might not submit during audit)
+            # interaction_filter_key "form" (2026-07-05): no AEP form row had a mapping to the
+            # 'form' scope key, so form-scoped audits dropped them ALL and saved only the
+            # "no matching control found" fallback (audit 119). Stamped here; the taxonomy
+            # merge preserves pre-set keys when the DB resolver has no mapping.
             scenarios.append({
                 "scenario_id": "aep_form_submit_classified",
                 "scenario_title": "AEP Form Submit Tracking",
@@ -1995,6 +2632,7 @@ class AepWebSdkAuditEngine:
                 "evidence": [f"Form submit events: {int(ee_counts.get('form_submit', 0) or 0)}"],
                 "details": "Form submit events detected" if int(ee_counts.get("form_submit", 0) or 0) > 0 else "No form submit events detected in /ee payloads",
                 "recommendation": "Form submit tracking detected" if int(ee_counts.get("form_submit", 0) or 0) > 0 else "Ensure form submissions trigger sendEvent with a form-related eventType and relevant XDM context",
+                "interaction_filter_key": "form",
             })
 
             # Commerce: INFO if absent (not every site is e-commerce)
@@ -2200,6 +2838,15 @@ class AepWebSdkAuditEngine:
                         )
                         form_reco = "Form start tracking via AEP Web SDK is implemented correctly."
 
+            form_addresses = form_results.get("form_addresses") or []
+            if form_addresses:
+                # Per-form rows (emitted below) carry the healable verdicts; the aggregate
+                # becomes a neutral summary. Otherwise the UI would offer BOTH the grouped
+                # aggregate heal AND the per-form scoped heals for the same forms — deploying
+                # both would double-fire (the grouped rule's field selector covers every form).
+                form_status = "INFO"
+                form_details += " Per-form rows below carry the verdicts."
+
             scenarios.append({
                 "scenario_id": "aep_form_start_tracking",
                 "scenario_title": "AEP Form Start Tracking",
@@ -2211,7 +2858,241 @@ class AepWebSdkAuditEngine:
                 ],
                 "details": form_details,
                 "recommendation": form_reco,
+                "interaction_filter_key": "form",
             })
+
+            # Per-form START + SUBMIT rows (2026-07-05) — one healable row per visible form
+            # per phase, each carrying the form's durable selector (captured in
+            # _run_form_tracking_analysis), so the heal deploys one scoped Core rule per
+            # SPECIFIC form and rollback flips one form's switch without darkening the others.
+            # Deliberately NOT gated on websdk_ee: forms exist (and are untracked) whether or
+            # not the SDK fired anything. START evidence is genuinely per-form (the form engine
+            # simulates formStart on each form). SUBMIT evidence is page-level (the classifier
+            # cannot attribute an /ee event to one form), so presence of ANY form-submit event
+            # marks the page's forms PASS; absence marks each form FAIL and healable.
+            form_submit_events = int(ee_counts.get("form_submit", 0) or 0)
+            form_error_events = int(ee_counts.get("form_error", 0) or 0)
+            form_view_events = int(ee_counts.get("form_view", 0) or 0)
+            form_abandon_events = int(ee_counts.get("form_abandon", 0) or 0)
+            has_alloy = bool(detection.get("has_alloy_library"))
+            for address in form_addresses:
+                idx = int(address.get("form_index", 0) or 0)
+                form_label = str(address.get("label") or "").strip() or f"Form {idx}"
+                form_selector = str(address.get("selector") or "")
+                form_metadata = {
+                    "selector": form_selector,
+                    "selector_source": str(address.get("selector_source") or ""),
+                    "selector_unique": bool(address.get("selector_unique")),
+                    "control_label": form_label,
+                    "interaction_kind": "form",
+                }
+
+                # Per-form START row — unlike submit, the evidence here IS per-form: the form
+                # engine simulated a formStart on each form and recorded which produced AEP hits.
+                start_hits = int(forms_with_aep.get(idx, 0) or 0)
+                if not has_alloy:
+                    start_status = "FAIL"
+                    start_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so form-start interactions cannot reach AEP."
+                    )
+                    start_reco = "Implement AEP Web SDK, then add form-start tracking (sendEvent on field focus)."
+                elif start_hits == 0:
+                    start_status = "FAIL"
+                    start_details = (
+                        f'Form "{form_label}": the simulated form-start interaction produced no '
+                        "AEP Web SDK event — starting this form is not tracked."
+                    )
+                    start_reco = (
+                        "Deploy a Web SDK rule that fires sendEvent when this form's fields "
+                        "receive focus (Core focus event scoped to the form's fields)."
+                    )
+                elif start_hits > 1:
+                    start_status = "WARN"
+                    start_details = (
+                        f'Form "{form_label}" fired {start_hits} AEP events for a single '
+                        "form-start interaction (duplicate tracking)."
+                    )
+                    start_reco = "Review form-start rules to avoid multiple sendEvent calls per interaction."
+                else:
+                    start_status = "PASS"
+                    start_details = f'Form "{form_label}" tracked its form-start interaction in AEP.'
+                    start_reco = "Form-start tracking works for this form."
+                scenarios.append({
+                    "scenario_id": f"aep_form_start_{idx}",
+                    "scenario_title": f'AEP Form Start - "{form_label}"',
+                    "status": start_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"AEP formStart events during simulation: {start_hits}",
+                    ],
+                    "details": start_details,
+                    "recommendation": start_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
+                if form_submit_events > 0:
+                    row_status = "PASS"
+                    row_details = (
+                        f"Form submit events were detected on this page during the audit "
+                        f"({form_submit_events})."
+                    )
+                    row_reco = "Form submit tracking detected on this page."
+                elif not detection.get("has_alloy_library"):
+                    row_status = "FAIL"
+                    row_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so its submissions cannot reach AEP."
+                    )
+                    row_reco = "Implement AEP Web SDK, then add form submit tracking (sendEvent on submit)."
+                else:
+                    row_status = "FAIL"
+                    row_details = (
+                        f'Form "{form_label}" produced no form-submit event in /ee payloads — '
+                        "submissions of this form are not tracked in AEP."
+                    )
+                    row_reco = (
+                        "Deploy a Web SDK rule that fires sendEvent on this form's submit "
+                        "(Core submit event scoped to the form)."
+                    )
+                scenarios.append({
+                    "scenario_id": f"aep_form_submit_{idx}",
+                    "scenario_title": f'AEP Form Submit - "{form_label}"',
+                    "status": row_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"Form submit events on page: {form_submit_events}",
+                    ],
+                    "details": row_details,
+                    "recommendation": row_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
+
+                # Per-form FIELD-ERROR row (item 4). Page-level evidence like submit: the
+                # classifier's form_error bucket (formError/invalid eventTypes) — the audit
+                # does not deliberately trigger validation errors, so absence means
+                # "no error tracking observed", the honest healable claim.
+                if form_error_events > 0:
+                    err_status = "PASS"
+                    err_details = (
+                        f"Form field-error events were detected on this page during the audit "
+                        f"({form_error_events})."
+                    )
+                    err_reco = "Field-error tracking detected on this page."
+                elif not has_alloy:
+                    err_status = "FAIL"
+                    err_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so its field-validation errors cannot reach AEP."
+                    )
+                    err_reco = "Implement AEP Web SDK, then add field-error tracking."
+                else:
+                    err_status = "FAIL"
+                    err_details = (
+                        f'Form "{form_label}" produced no field-error event in /ee payloads — '
+                        "visitors' validation errors in this form are not tracked in AEP."
+                    )
+                    err_reco = (
+                        "Deploy a Web SDK rule on this form's fields (Core change event + an "
+                        "invalid-field condition) so only REAL validation errors are sent."
+                    )
+                scenarios.append({
+                    "scenario_id": f"aep_form_field_error_{idx}",
+                    "scenario_title": f'AEP Form Field Error - "{form_label}"',
+                    "status": err_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"Form field-error events on page: {form_error_events}",
+                    ],
+                    "details": err_details,
+                    "recommendation": err_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
+
+                # Per-form VIEW row (item 5). Page-level evidence (form_view bucket):
+                # formView events fire when a form scrolls into sight — knowing which forms
+                # get SEEN vs which get USED is the funnel's first step.
+                if form_view_events > 0:
+                    view_status = "PASS"
+                    view_details = (
+                        f"Form-view events were detected on this page during the audit "
+                        f"({form_view_events})."
+                    )
+                    view_reco = "Form-view tracking detected on this page."
+                elif not has_alloy:
+                    view_status = "FAIL"
+                    view_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so form-view impressions cannot reach AEP."
+                    )
+                    view_reco = "Implement AEP Web SDK, then add form-view tracking."
+                else:
+                    view_status = "FAIL"
+                    view_details = (
+                        f'Form "{form_label}" produced no form-view event in /ee payloads — '
+                        "AEP never learns this form was even seen."
+                    )
+                    view_reco = (
+                        "Deploy a Web SDK rule that fires sendEvent once when this form "
+                        "enters the viewport (enters-viewport event, firstEntry)."
+                    )
+                scenarios.append({
+                    "scenario_id": f"aep_form_view_{idx}",
+                    "scenario_title": f'AEP Form View - "{form_label}"',
+                    "status": view_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"Form-view events on page: {form_view_events}",
+                    ],
+                    "details": view_details,
+                    "recommendation": view_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
+
+                # Per-form ABANDON row (item 6). Page-level evidence (form_abandon bucket).
+                # The audit never abandons a form itself, so absence = "no abandon tracking
+                # observed" — the honest healable claim.
+                if form_abandon_events > 0:
+                    ab_status = "PASS"
+                    ab_details = (
+                        f"Form-abandon events were detected on this page during the audit "
+                        f"({form_abandon_events})."
+                    )
+                    ab_reco = "Form-abandon tracking detected on this page."
+                elif not has_alloy:
+                    ab_status = "FAIL"
+                    ab_details = (
+                        f'Form "{form_label}" is present but AEP Web SDK was not detected, '
+                        "so abandoned attempts cannot reach AEP."
+                    )
+                    ab_reco = "Implement AEP Web SDK, then add form-abandon tracking."
+                else:
+                    ab_status = "FAIL"
+                    ab_details = (
+                        f'Form "{form_label}" produced no form-abandon event — visitors who '
+                        "start this form and leave are invisible to AEP."
+                    )
+                    ab_reco = (
+                        "Deploy a Web SDK rule that fires when a visitor typed in this form, "
+                        "never submitted it, and left the page (custom event with "
+                        "started/submitted tracking)."
+                    )
+                scenarios.append({
+                    "scenario_id": f"aep_form_abandon_{idx}",
+                    "scenario_title": f'AEP Form Abandon - "{form_label}"',
+                    "status": ab_status,
+                    "evidence": [
+                        f"Form selector: {form_selector or '(none captured — heals grouped)'}",
+                        f"Form-abandon events on page: {form_abandon_events}",
+                    ],
+                    "details": ab_details,
+                    "recommendation": ab_reco,
+                    "interaction_filter_key": "form",
+                    "element_metadata": dict(form_metadata),
+                })
 
         return scenarios
 
@@ -2235,8 +3116,10 @@ class AepWebSdkAuditEngine:
         if "page_view" in id_lower or "xdm" in id_lower:
             return "Page View"
         
-        # Interaction (1.2×)
-        if "button" in id_lower or "cta" in id_lower:
+        # Interaction (1.2×) — clicks/links/hover/dropdown/location/commerce, not just button/cta
+        # (without these the click family fell through to the "Configuration" default, skewing the
+        # category_breakdown the dashboard now reads).
+        if any(k in id_lower for k in ("button", "cta", "click", "link", "hover", "dropdown", "location", "commerce")):
             return "Interaction"
         
         # Form (1.2×)
@@ -2284,11 +3167,43 @@ class AepWebSdkAuditEngine:
 
         for category, scenarios in category_scenarios.items():
             weight = CATEGORY_WEIGHTS.get(category, 1.0)
-            total_weight += weight
-            pts = sum(STATUS_POINTS.get(s.get("status", "FAIL"), 0) for s in scenarios)
-            cat_score = pts / len(scenarios) if scenarios else 0
-            category_scores[category] = {"score": cat_score, "weight": weight}
-            weighted_sum += cat_score * weight
+            total_scenarios = len(scenarios)
+            # INFO rows are NEUTRAL: an "N/A on this site" finding (e.g. no internal search box,
+            # not an e-commerce site, no form submitted during the audit) emits INFO and must NOT
+            # lower the health score. Exclude INFO from BOTH the numerator and the denominator.
+            # A category that is ENTIRELY INFO is dropped from the weighted average altogether
+            # (it neither adds weight nor sum) so a neutral category can't drag the score to 0.
+            # Bug fix 2026-06-30: previously INFO sat in the denominator (pts/len(scenarios)) and
+            # silently penalised the score (e.g. coca-cola 61 -> 80 once neutralised).
+            scored = [s for s in scenarios if s.get("status") != "INFO"]
+            scored_n = len(scored)
+            pts = sum(STATUS_POINTS.get(s.get("status", "FAIL"), 0) for s in scored)
+            if scored_n:
+                cat_score = pts / scored_n
+                total_weight += weight
+                weighted_sum += cat_score * weight
+                counts_toward_score = True
+            else:
+                # All-INFO (neutral): show full credit for display, exclude from the health score.
+                cat_score = 1.0
+                counts_toward_score = False
+            # Full per-status breakdown — mirrors the Adobe engine's _calculate_weighted_score shape
+            # (score_percentage / total / passed / warned / failed / orphaned / info) so AEP emits the
+            # same category_breakdown fields the UI/exports expect, instead of the thin {score, weight}.
+            # `total` stays the displayed row count (all statuses); `scored` is the scoring denominator.
+            category_scores[category] = {
+                "score": cat_score,
+                "score_percentage": round(cat_score * 100, 2),
+                "total": total_scenarios,
+                "passed": sum(1 for s in scenarios if s.get("status") == "PASS"),
+                "warned": sum(1 for s in scenarios if s.get("status") == "WARN"),
+                "failed": sum(1 for s in scenarios if s.get("status") == "FAIL"),
+                "orphaned": sum(1 for s in scenarios if s.get("status") == "ORPHAN"),
+                "info": sum(1 for s in scenarios if s.get("status") == "INFO"),
+                "scored": scored_n,
+                "counts_toward_score": counts_toward_score,
+                "weight": weight,
+            }
 
         health_score = int(round((weighted_sum / total_weight * 100) if total_weight > 0 else 0))
 
@@ -2296,6 +3211,23 @@ class AepWebSdkAuditEngine:
             "health_score": health_score,
             "category_scores": category_scores,
         }
+
+    @staticmethod
+    def _aep_score_interpretation(health_score: int) -> Dict[str, Any]:
+        """Health-score -> status/label/description, using the SAME bands + labels as the Adobe
+        engine's score_interpretation (advanced_analytics_audit_engine.py), so AEP emits the same
+        'Critical/Poor/Fair/Good/Excellent' health label Adobe does."""
+        if health_score >= 90:
+            status, label, desc = "EXCELLENT", "Excellent", "All core Web SDK components implemented successfully"
+        elif health_score >= 75:
+            status, label, desc = "GOOD", "Good", "Minor gaps or isolated missing elements"
+        elif health_score >= 60:
+            status, label, desc = "FAIR", "Fair", "Key areas incomplete or partially configured"
+        elif health_score >= 40:
+            status, label, desc = "POOR", "Poor", "Several components missing or misfiring"
+        else:
+            status, label, desc = "CRITICAL", "Critical", "Major tracking failure; AEP data unreliable"
+        return {"status": status, "label": label, "description": desc, "score": health_score}
 
     def _generate_evidence_summary(self, detection: Dict, url: str) -> Dict:
         """Generate evidence summary for AEP audit."""

@@ -10,6 +10,13 @@ import os
 # Add parent directory to path to allow imports
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+# jwt_auth.py (from the develop merge) now REQUIRES a JWT signing secret at import time. Provide a
+# test-only default so the suite is self-contained, but ONLY if no real secret is configured — a
+# real JWT_SECRET / SECRET_KEY from the environment or .env always wins. Production is untouched
+# (this runs only under pytest).
+if not (os.getenv("JWT_SECRET") or os.getenv("SECRET_KEY")):
+    os.environ["JWT_SECRET"] = "test-only-jwt-secret-not-for-production"
+
 
 class _HealMappingRow:
     def __init__(self, data: dict):
@@ -260,4 +267,77 @@ def mock_response():
     response.status_code = 200
     response.json.return_value = {"message": "success"}
     return response
+
+
+# --------------------------------------------------------------------------- #
+# AEP test harness fixtures (WBS 0.5) — mocked Reactor/Platform + mock client
+# --------------------------------------------------------------------------- #
+@pytest.fixture
+def aep_credentials():
+    """A valid-looking AdobeCredentials for AEP/Reactor tests."""
+    from autotag_main import AdobeCredentials
+
+    return AdobeCredentials(
+        client_secret="secret",
+        api_key="client-id",
+        ims_org="ORG@AdobeOrg",
+        technical_account_id="account@techacct.adobe.com",
+        company_id="CO123",
+    )
+
+
+@pytest.fixture
+def mock_aep_client():
+    """A ready-to-use MockAEPClient (canned IDs, no network)."""
+    from services.aep_client import MockAEPClient
+
+    return MockAEPClient(tenant_id="_acme")
+
+
+@pytest.fixture
+def adobe_http_mock(monkeypatch):
+    """Install an httpx.MockTransport routing Adobe IMS/Reactor/Platform calls.
+
+    Patches ``autotag_main.httpx.AsyncClient`` for the duration of the test so the
+    real ``AutotagService`` methods run against canned responses (no network).
+
+    Usage::
+
+        adobe_http_mock(routes={
+            "ims/token/v3": (200, {"access_token": "tok"}),
+            "/companies": (200, {"data": [{"id": "CO123"}]}),
+            "schemaregistry/stats": (403, {"message": "Api Key is invalid"}),
+            "*": (404, {"error": "unmatched"}),   # optional default
+        })
+
+    or pass a custom ``handler(request) -> httpx.Response``.
+    """
+    import httpx
+    import autotag_main
+
+    real_async_client = httpx.AsyncClient  # capture before patching (avoid recursion)
+
+    def _install(handler=None, *, routes=None):
+        if handler is None:
+            route_map = dict(routes or {})
+
+            def handler(request: "httpx.Request") -> "httpx.Response":  # type: ignore
+                url = str(request.url)
+                for needle, resp in route_map.items():
+                    if needle != "*" and needle in url:
+                        status, payload = resp
+                        return httpx.Response(status, json=payload)
+                if "*" in route_map:
+                    status, payload = route_map["*"]
+                    return httpx.Response(status, json=payload)
+                return httpx.Response(404, json={"unmatched": url})
+
+        def make_client(*args, **kwargs):
+            kwargs.pop("transport", None)
+            return real_async_client(transport=httpx.MockTransport(handler), **kwargs)
+
+        monkeypatch.setattr(autotag_main.httpx, "AsyncClient", make_client)
+        return handler
+
+    return _install
 

@@ -4080,6 +4080,11 @@ def _run_detect_launchers_sync(url: str):
         return loop.run_until_complete(detect_launchers(url))
     finally:
         try:
+            pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+            for task in pending:
+                task.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
             loop.run_until_complete(loop.shutdown_asyncgens())
         except Exception:
             pass
@@ -4125,42 +4130,9 @@ async def run_analytics_presence_audit(
     if not project:
         raise HTTPException(status_code=404, detail=f"Project with ID {request.project_id} not found")
 
-    # Normalize URL for crawling: ensure https and add www for apex domains
-    from urllib.parse import urlsplit, urlunsplit
+    from services.audit_issue_counting import normalize_audit_url
 
-    def ensure_https_www(input_url: str) -> str:
-        if not input_url:
-            return input_url
-        raw = input_url.strip()
-        # Ensure scheme
-        if not raw.startswith(("http://", "https://")):
-            raw = f"https://{raw}"
-        parts = urlsplit(raw)
-        netloc = parts.netloc
-        # If parser mis-placed host into path, reparse
-        if not netloc and parts.path:
-            reparsed = urlsplit(f"https://{parts.path}")
-            parts = reparsed
-            netloc = reparsed.netloc
-
-        host = netloc.lower()
-        # Add www for apex domains, including multi-part public suffixes
-        if host and not host.startswith("www."):
-            labels = host.split('.')
-            # Common compound public suffixes we support
-            compound_suffixes = {
-                'co.uk', 'com.au', 'co.in', 'com.sg', 'com.hk', 'com.vn', 'com.kh', 'com.my', 'co.nz', 'com.ph', 'com.id'
-            }
-            if len(labels) == 2:
-                # example.com → www.example.com
-                host = f"www.{host}"
-            elif len(labels) == 3 and f"{labels[1]}.{labels[2]}" in compound_suffixes:
-                # hlb.com.my → www.hlb.com.my
-                host = f"www.{host}"
-        # Rebuild with https scheme and normalized host
-        return urlunsplit(("https", host, parts.path or "/", parts.query, ""))
-
-    normalized_url = ensure_https_www(request.url)
+    normalized_url = normalize_audit_url(request.url)
 
     from services.audit_diagnosis_capabilities import (
         normalize_capabilities_audit_type,
@@ -4243,7 +4215,7 @@ async def run_analytics_presence_audit(
             candidate = raw_url.strip()
             if not candidate:
                 continue
-            normalized_candidate = ensure_https_www(candidate)
+            normalized_candidate = normalize_audit_url(candidate)
             if normalized_candidate not in seen_requested:
                 seen_requested.add(normalized_candidate)
                 normalized_requested_urls.append(normalized_candidate)
@@ -4872,33 +4844,16 @@ def get_analytics_presence_audits_by_group(
     current_user: UserDB = Depends(get_current_user),
 ):
     """Return all platform audit rows that share an audit_group_id."""
-    from sqlmodel import select
+    from services.analytics_presence_audit_queries import (
+        fetch_analytics_presence_audits_by_group,
+    )
 
     _ = current_user
     group_key = str(audit_group_id or "").strip()
     if not group_key:
         raise HTTPException(status_code=422, detail="audit_group_id is required")
 
-    audits = list(
-        db.exec(
-            select(AnalyticsPresenceAuditDB)
-            .where(AnalyticsPresenceAuditDB.audit_group_id == group_key)
-            .order_by(AnalyticsPresenceAuditDB.created_date.asc())
-        ).all()
-    )
-
-    if not audits:
-        fallback_rows = db.exec(
-            select(AnalyticsPresenceAuditDB).order_by(
-                desc(AnalyticsPresenceAuditDB.created_date)
-            ).limit(500)
-        ).all()
-        audits = [
-            audit
-            for audit in fallback_rows
-            if isinstance(audit.technical_details, dict)
-            and str(audit.technical_details.get("audit_group_id") or "").strip() == group_key
-        ]
+    audits = fetch_analytics_presence_audits_by_group(db, group_key)
 
     if not audits:
         raise HTTPException(

@@ -22,7 +22,8 @@ export function getDarkSeverityForCategory(
     normalizedCategory === "error detection" ||
     normalizedCategory === "form & engagement tracking audit" ||
     normalizedCategory === "internal search audit" ||
-    normalizedCategory === "tag firing behavior"
+    normalizedCategory === "tag firing behavior" ||
+    normalizedCategory === "tracking stability audit"
   ) {
     return "Medium"
   }

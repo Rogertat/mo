@@ -13,6 +13,17 @@ class UserBase(BaseModel):
 class UserCreate(UserBase):
     password: str
 
+    @field_validator("password")
+    @classmethod
+    def _password_not_blank(cls, value: str) -> str:
+        # A blank password would otherwise reach auth.get_password_hash, which raises
+        # ValueError("Password is required") — unhandled in register_user/create_user_admin_only,
+        # surfacing as an HTTP 500. Reject it at the request boundary so callers get a clean 422.
+        # (Value is returned unchanged; passwords are not stripped/mutated.)
+        if value is None or not str(value).strip():
+            raise ValueError("Password is required")
+        return value
+
 class UserLogin(BaseModel):
     email: EmailStr
     password: str
@@ -1193,6 +1204,10 @@ class QuickAnalyticsScanResponse(BaseModel):
     scan_duration_formatted: str = Field(..., description="Human-readable scan duration")
     timing_breakdown: Optional[QuickScanTimingBreakdown] = Field(None, description="Per-phase timing in milliseconds")
     js_objects: Dict[str, Any] = Field(..., description="JavaScript objects detected")
+    page_blocked: bool = Field(False, description="Whether the site served a bot/security block page instead of real content")
+    block_reason: Optional[str] = Field(None, description="Human-readable reason the page was judged blocked")
+    block_vendor: Optional[str] = Field(None, description="Detected bot-protection vendor (Akamai, Cloudflare, ...)")
+    block_status: Optional[int] = Field(None, description="HTTP status of the main document when blocked")
     error: Optional[str] = Field(None, description="Error message if scan failed")
     scan_start_time: Optional[str] = Field(None, description="Scan start timestamp")
     scan_end_time: Optional[str] = Field(None, description="Scan end timestamp")

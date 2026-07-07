@@ -1,17 +1,29 @@
 """
 Comprehensive tests for service layer
-Includes unit tests, integration tests, edge cases, and negative test cases
+Includes unit tests, integration tests, edge cases, and negative test cases.
+
+Rewritten against the CURRENT service surface (the original tests targeted a
+long-removed API):
+- ComprehensiveAuditService no longer exposes start_audit/get_audit_status/
+  get_audit_results and has no module-level get_db; today's surface is
+  create_comprehensive_audit(...) plus classmethod cancellation flags, URL
+  normalization, audit-depth conversion and a retrying DB helper.
+- AnalyticsPresenceService now takes the db session in its constructor and
+  exposes run_audit(project_id, url); scan_analytics_presence never survived
+  the refactor.
 """
-import pytest
-from unittest.mock import Mock, patch, MagicMock, AsyncMock
+import asyncio
+import uuid
 from datetime import datetime
-from typing import Dict, Any, List
-import json
+from unittest.mock import Mock, patch, MagicMock, AsyncMock
+
+import pytest
+from fastapi import HTTPException
+from sqlalchemy.exc import OperationalError
 
 from services.comprehensive_audit_service import ComprehensiveAuditService
 from services.analytics_presence_service import AnalyticsPresenceService
-from services.quick_analytics_scan_service import QuickAnalyticsScanService
-from models import ProjectDB, AuditDB, AuditLogDB
+from models import ProjectDB
 
 
 @pytest.fixture
@@ -42,205 +54,257 @@ def sample_project():
     return project
 
 
-@pytest.fixture
-def sample_audit_data():
-    """Sample audit data"""
+def _sample_engine_result():
+    """A canned AdvancedAnalyticsAuditEngine result in the shape run_audit consumes."""
     return {
-        "project_id": 1,
-        "url": "https://example.com",
-        "audit_type": "comprehensive",
-        "status": "pending"
+        "overall_status": "PASS",
+        "health_score": 92,
+        "total_scenarios": 10,
+        "passed_scenarios": 9,
+        "failed_scenarios": 0,
+        "warning_scenarios": 1,
+        "scenario_results": [
+            {
+                "scenario_id": "adobe_launch_presence",
+                "scenario_title": "Adobe Launch presence",
+                "status": "PASS",
+                "evidence": [],
+                "details": "",
+                "recommendation": "",
+            }
+        ],
+        "recommendations": [],
+        "technical_details": {},
+        "all_issues": [],
+        "category_validation": {},
+        "validation_summary": {},
     }
 
 
 class TestComprehensiveAuditService:
-    """Tests for ComprehensiveAuditService"""
-    
+    """Tests for ComprehensiveAuditService (current API)."""
+
     @pytest.mark.unit
     @pytest.mark.asyncio
-    async def test_start_audit_success(self, mock_db_session, sample_project, sample_audit_data):
-        """Test successful audit start"""
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            # Mock audit creation
-            mock_audit = Mock(spec=AuditDB)
-            mock_audit.id = 1
-            mock_audit.project_id = sample_project.id
-            mock_audit.status = "running"
-            mock_audit.created_date = datetime.now()
-            
-            with patch('services.comprehensive_audit_service.AuditDB', return_value=mock_audit):
+    async def test_create_audit_cancelled_before_start_returns_cancelled_result(self):
+        """create_comprehensive_audit honors a pre-set cancellation flag and
+        returns the CANCELLED result without launching any audit machinery."""
+        session_id = f"test-cancel-{uuid.uuid4()}"
+        ComprehensiveAuditService.cancel_audit(session_id)
+        try:
+            with patch(
+                "services.comprehensive_audit_service.AuditLogger",
+                return_value=Mock(),
+            ):
                 service = ComprehensiveAuditService()
-                result = await service.start_audit(
-                    project_id=sample_project.id,
-                    url=sample_audit_data["url"],
-                    audit_type=sample_audit_data["audit_type"]
+                result = await service.create_comprehensive_audit(
+                    project_id=1,
+                    url="https://example.com",
+                    audit_session_id=session_id,
                 )
-                assert result is not None
-                assert "audit_id" in result or "id" in result
-    
+            assert result["overall_status"] == "CANCELLED"
+            assert result["cancelled"] is True
+            assert result["url"] == "https://example.com"
+            assert result["total_scenarios"] == 0
+        finally:
+            ComprehensiveAuditService.clear_cancellation_flag(session_id)
+
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_start_audit_project_not_found(self, mock_db_session, sample_audit_data):
-        """Test audit start with non-existent project"""
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = None
-            
-            service = ComprehensiveAuditService()
-            with pytest.raises(Exception):  # Should raise exception
-                await service.start_audit(
-                    project_id=999,
-                    url=sample_audit_data["url"],
-                    audit_type=sample_audit_data["audit_type"]
-                )
-    
+    def test_cancel_audit_sets_and_clears_flag(self):
+        session_id = f"test-flag-{uuid.uuid4()}"
+        assert ComprehensiveAuditService.is_audit_cancelled(session_id) is False
+        ComprehensiveAuditService.cancel_audit(session_id)
+        assert ComprehensiveAuditService.is_audit_cancelled(session_id) is True
+        ComprehensiveAuditService.clear_cancellation_flag(session_id)
+        assert ComprehensiveAuditService.is_audit_cancelled(session_id) is False
+
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_start_audit_invalid_url(self, mock_db_session, sample_project):
-        """Test audit start with invalid URL"""
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            service = ComprehensiveAuditService()
-            # Should handle invalid URL gracefully
-            try:
-                result = await service.start_audit(
-                    project_id=sample_project.id,
-                    url="not-a-valid-url",
-                    audit_type="comprehensive"
-                )
-                # If it doesn't raise, result should indicate error
-                if result:
-                    assert "error" in str(result).lower() or "invalid" in str(result).lower()
-            except Exception as e:
-                assert "url" in str(e).lower() or "invalid" in str(e).lower()
-    
+    def test_create_cancelled_result_shape(self):
+        service = ComprehensiveAuditService()
+        result = service._create_cancelled_result("https://example.com/page")
+        assert result["overall_status"] == "CANCELLED"
+        assert result["cancelled"] is True
+        assert result["health_score"] == 0
+        assert result["scenario_results"] == []
+        assert result["url"] == "https://example.com/page"
+
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_get_audit_status_success(self, mock_db_session):
-        """Test getting audit status"""
-        mock_audit = Mock(spec=AuditDB)
-        mock_audit.id = 1
-        mock_audit.status = "running"
-        mock_audit.progress_percentage = 50
-        mock_audit.created_date = datetime.now()
-        
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = mock_audit
-            
-            service = ComprehensiveAuditService()
-            status = await service.get_audit_status(audit_id=1)
-            assert status is not None
-            assert status.get("status") == "running" or status.get("id") == 1
-    
+    def test_normalize_url_adds_scheme_and_strips_www(self):
+        service = ComprehensiveAuditService()
+        assert service._normalize_url("example.com") == "https://example.com/"
+        assert service._normalize_url("www.example.com") == "https://example.com/"
+        assert service._normalize_url("http://Example.COM") == "https://example.com/"
+
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_get_audit_status_not_found(self, mock_db_session):
-        """Test getting status for non-existent audit"""
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = None
-            
-            service = ComprehensiveAuditService()
-            with pytest.raises(Exception):
-                await service.get_audit_status(audit_id=999)
-    
+    def test_normalize_url_canonicalizes_path_and_drops_query(self):
+        service = ComprehensiveAuditService()
+        assert (
+            service._normalize_url("https://example.com/path/")
+            == "https://example.com/path"
+        )
+        assert (
+            service._normalize_url("https://example.com/path?q=1#frag")
+            == "https://example.com/path"
+        )
+        assert (
+            service._normalize_url("https://example.com:443/")
+            == "https://example.com/"
+        )
+
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_get_audit_results_success(self, mock_db_session):
-        """Test getting audit results"""
-        mock_audit = Mock(spec=AuditDB)
-        mock_audit.id = 1
-        mock_audit.status = "completed"
-        mock_audit.results = {"total_issues": 5, "critical": 2}
-        
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = mock_audit
-            
-            service = ComprehensiveAuditService()
-            results = await service.get_audit_results(audit_id=1)
-            assert results is not None
-    
+    def test_convert_audit_depth_to_limit_mapping(self):
+        service = ComprehensiveAuditService()
+        assert service._convert_audit_depth_to_limit("single") == 1
+        assert service._convert_audit_depth_to_limit("10") == 10
+        assert service._convert_audit_depth_to_limit("25") == 25
+        assert service._convert_audit_depth_to_limit("50") == 50
+        assert service._convert_audit_depth_to_limit("100") == 100
+        assert service._convert_audit_depth_to_limit("all") == 100000
+        # Unknown values fall back to single-page.
+        assert service._convert_audit_depth_to_limit("bogus") == 1
+        assert service._convert_audit_depth_to_limit(None) == 1
+
     @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_cancel_audit_success(self, mock_db_session):
-        """Test canceling an audit"""
-        mock_audit = Mock(spec=AuditDB)
-        mock_audit.id = 1
-        mock_audit.status = "running"
-        
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = mock_audit
-            
-            service = ComprehensiveAuditService()
-            result = await service.cancel_audit(audit_id=1)
-            assert result is not None
+    def test_execute_with_retry_retries_on_operational_error(self):
+        """MySQL connection drops are retried with a fresh session."""
+        service = ComprehensiveAuditService()
+        calls = {"count": 0}
+
+        def operation(db):
+            calls["count"] += 1
+            if calls["count"] == 1:
+                raise OperationalError("SELECT 1", {}, Exception("server has gone away"))
+            return "ok"
+
+        fake_ctx = MagicMock()
+        fake_ctx.__enter__.return_value = Mock()
+        fake_ctx.__exit__.return_value = False
+        with patch(
+            "services.comprehensive_audit_service.DatabaseSessionManager",
+            return_value=fake_ctx,
+        ), patch("services.comprehensive_audit_service.time.sleep"):
+            result = service._execute_with_retry(operation, max_retries=2, retry_delay=0.01)
+
+        assert result == "ok"
+        assert calls["count"] == 2
+
+    @pytest.mark.unit
+    def test_execute_with_retry_raises_non_retryable_immediately(self):
+        service = ComprehensiveAuditService()
+        calls = {"count": 0}
+
+        def operation(db):
+            calls["count"] += 1
+            raise ValueError("not a connection problem")
+
+        fake_ctx = MagicMock()
+        fake_ctx.__enter__.return_value = Mock()
+        fake_ctx.__exit__.return_value = False
+        with patch(
+            "services.comprehensive_audit_service.DatabaseSessionManager",
+            return_value=fake_ctx,
+        ):
+            with pytest.raises(ValueError):
+                service._execute_with_retry(operation, max_retries=3, retry_delay=0.01)
+
+        assert calls["count"] == 1  # no retries for non-connection errors
 
 
 class TestAnalyticsPresenceService:
-    """Tests for AnalyticsPresenceService"""
-    
+    """Tests for AnalyticsPresenceService (current API: run_audit)."""
+
     @pytest.mark.unit
     @pytest.mark.asyncio
-    async def test_scan_analytics_presence_success(self, mock_db_session, sample_project):
-        """Test successful analytics presence scan"""
-        with patch('services.analytics_presence_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            # Mock HTTP response
-            mock_response = Mock()
-            mock_response.status_code = 200
-            mock_response.text = "<html><script>adobeAnalytics</script></html>"
-            
-            with patch('httpx.AsyncClient') as mock_client:
-                mock_client_instance = AsyncMock()
-                mock_client_instance.get.return_value = mock_response
-                mock_client.return_value.__aenter__.return_value = mock_client_instance
-                
-                service = AnalyticsPresenceService()
-                result = await service.scan_analytics_presence(
+    async def test_run_audit_success(self, mock_db_session, sample_project, monkeypatch):
+        """A successful engine run is transformed, persisted, and summarized."""
+        monkeypatch.setenv("ENABLE_MOCK_AUDIT", "false")
+        mock_db_session.get.return_value = sample_project
+
+        engine = Mock()
+        engine.run_comprehensive_audit = AsyncMock(return_value=_sample_engine_result())
+
+        with patch("services.analytics_presence_service.AuditLogger", return_value=Mock()), patch(
+            "services.advanced_analytics_audit_engine.AdvancedAnalyticsAuditEngine",
+            return_value=engine,
+        ), patch.object(
+            AnalyticsPresenceService,
+            "_save_audit_results",
+            new=AsyncMock(return_value=42),
+        ) as save_mock:
+            service = AnalyticsPresenceService(mock_db_session)
+            result = await service.run_audit(
+                project_id=sample_project.id,
+                url=sample_project.project_domain_url,
+            )
+
+        assert result is not None
+        assert result["status"] == "completed"
+        assert result["audit_id"] == 42
+        assert result["health_score"] == 92
+        assert result["overall_status"] == "PASS"
+        engine.run_comprehensive_audit.assert_awaited_once()
+        save_mock.assert_awaited_once()
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_run_audit_project_not_found(self, mock_db_session):
+        mock_db_session.get.return_value = None
+
+        with patch("services.analytics_presence_service.AuditLogger", return_value=Mock()):
+            service = AnalyticsPresenceService(mock_db_session)
+            with pytest.raises(ValueError, match="not found"):
+                await service.run_audit(project_id=999, url="https://example.com")
+
+    @pytest.mark.unit
+    @pytest.mark.asyncio
+    async def test_run_audit_engine_network_error_surfaces_http_500(
+        self, mock_db_session, sample_project, monkeypatch
+    ):
+        """Engine failures are surfaced as HTTP 500 (mock fallback disabled)."""
+        monkeypatch.setenv("ENABLE_MOCK_AUDIT", "false")
+        mock_db_session.get.return_value = sample_project
+
+        engine = Mock()
+        engine.run_comprehensive_audit = AsyncMock(side_effect=Exception("Network error"))
+
+        with patch("services.analytics_presence_service.AuditLogger", return_value=Mock()), patch(
+            "services.advanced_analytics_audit_engine.AdvancedAnalyticsAuditEngine",
+            return_value=engine,
+        ):
+            service = AnalyticsPresenceService(mock_db_session)
+            with pytest.raises(HTTPException) as exc_info:
+                await service.run_audit(
                     project_id=sample_project.id,
-                    url=sample_project.project_domain_url
+                    url=sample_project.project_domain_url,
                 )
-                assert result is not None
-    
+
+        assert exc_info.value.status_code == 500
+        assert "Network error" in str(exc_info.value.detail)
+
     @pytest.mark.unit
     @pytest.mark.asyncio
-    async def test_scan_analytics_presence_network_error(self, mock_db_session, sample_project):
-        """Test analytics scan with network error"""
-        with patch('services.analytics_presence_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            with patch('httpx.AsyncClient') as mock_client:
-                mock_client_instance = AsyncMock()
-                mock_client_instance.get.side_effect = Exception("Network error")
-                mock_client.return_value.__aenter__.return_value = mock_client_instance
-                
-                service = AnalyticsPresenceService()
-                with pytest.raises(Exception):
-                    await service.scan_analytics_presence(
-                        project_id=sample_project.id,
-                        url=sample_project.project_domain_url
-                    )
-    
-    @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_scan_analytics_presence_timeout(self, mock_db_session, sample_project):
-        """Test analytics scan with timeout"""
-        with patch('services.analytics_presence_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            with patch('httpx.AsyncClient') as mock_client:
-                mock_client_instance = AsyncMock()
-                mock_client_instance.get.side_effect = TimeoutError("Request timeout")
-                mock_client.return_value.__aenter__.return_value = mock_client_instance
-                
-                service = AnalyticsPresenceService()
-                with pytest.raises(TimeoutError):
-                    await service.scan_analytics_presence(
-                        project_id=sample_project.id,
-                        url=sample_project.project_domain_url
-                    )
+    async def test_run_audit_engine_timeout_surfaces_http_500(
+        self, mock_db_session, sample_project, monkeypatch
+    ):
+        monkeypatch.setenv("ENABLE_MOCK_AUDIT", "false")
+        mock_db_session.get.return_value = sample_project
+
+        engine = Mock()
+        engine.run_comprehensive_audit = AsyncMock(side_effect=TimeoutError("Request timeout"))
+
+        with patch("services.analytics_presence_service.AuditLogger", return_value=Mock()), patch(
+            "services.advanced_analytics_audit_engine.AdvancedAnalyticsAuditEngine",
+            return_value=engine,
+        ):
+            service = AnalyticsPresenceService(mock_db_session)
+            with pytest.raises(HTTPException) as exc_info:
+                await service.run_audit(
+                    project_id=sample_project.id,
+                    url=sample_project.project_domain_url,
+                )
+
+        assert exc_info.value.status_code == 500
+        assert "Request timeout" in str(exc_info.value.detail)
 
 
 class TestQuickAnalyticsScanService:
@@ -265,91 +329,67 @@ class TestQuickAnalyticsScanService:
 
 class TestServiceEdgeCases:
     """Edge cases for services"""
-    
+
+    @pytest.mark.unit
+    def test_service_with_empty_url(self):
+        """Empty URLs are normalized without raising (scheme-only placeholder)."""
+        service = ComprehensiveAuditService()
+        normalized = service._normalize_url("")
+        assert isinstance(normalized, str)
+        assert normalized.startswith("https://")
+
+    @pytest.mark.unit
+    def test_service_with_none_url(self):
+        """None URLs are rejected loudly rather than silently coerced."""
+        service = ComprehensiveAuditService()
+        with pytest.raises(AttributeError):
+            service._normalize_url(None)
+
+    @pytest.mark.unit
+    def test_service_with_very_long_url(self):
+        """Very long URLs survive normalization without truncation or error."""
+        service = ComprehensiveAuditService()
+        long_path = "a" * 10000
+        normalized = service._normalize_url(f"https://example.com/{long_path}")
+        assert normalized == f"https://example.com/{long_path}"
+
     @pytest.mark.unit
     @pytest.mark.asyncio
-    async def test_service_with_empty_url(self, mock_db_session, sample_project):
-        """Test service with empty URL"""
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            service = ComprehensiveAuditService()
-            with pytest.raises(Exception):
-                await service.start_audit(
-                    project_id=sample_project.id,
-                    url="",
-                    audit_type="comprehensive"
-                )
-    
-    @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_service_with_none_url(self, mock_db_session, sample_project):
-        """Test service with None URL"""
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            service = ComprehensiveAuditService()
-            with pytest.raises(Exception):
-                await service.start_audit(
-                    project_id=sample_project.id,
-                    url=None,
-                    audit_type="comprehensive"
-                )
-    
-    @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_service_with_very_long_url(self, mock_db_session, sample_project):
-        """Test service with very long URL"""
-        long_url = "https://example.com/" + "a" * 10000
-        
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            service = ComprehensiveAuditService()
-            # Should handle gracefully
-            try:
-                result = await service.start_audit(
-                    project_id=sample_project.id,
-                    url=long_url,
-                    audit_type="comprehensive"
-                )
-                # If succeeds, result should be valid
-                if result:
-                    assert result is not None
-            except Exception as e:
-                # If fails, should be a validation error
-                assert "url" in str(e).lower() or "length" in str(e).lower() or "invalid" in str(e).lower()
-    
-    @pytest.mark.unit
-    @pytest.mark.asyncio
-    async def test_service_concurrent_requests(self, mock_db_session, sample_project):
-        """Test service handling concurrent requests"""
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            service = ComprehensiveAuditService()
-            
-            # Simulate concurrent requests
-            import asyncio
-            tasks = [
-                service.start_audit(
-                    project_id=sample_project.id,
-                    url=f"https://example.com/page{i}",
-                    audit_type="comprehensive"
-                )
-                for i in range(5)
-            ]
-            
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            # All should complete (either success or exception)
+    async def test_service_concurrent_requests(self):
+        """Concurrent create_comprehensive_audit calls (pre-cancelled sessions)
+        all complete independently without interfering with each other."""
+        session_ids = [f"test-concurrent-{uuid.uuid4()}" for _ in range(5)]
+        for session_id in session_ids:
+            ComprehensiveAuditService.cancel_audit(session_id)
+        try:
+            with patch(
+                "services.comprehensive_audit_service.AuditLogger",
+                return_value=Mock(),
+            ):
+                service = ComprehensiveAuditService()
+                tasks = [
+                    service.create_comprehensive_audit(
+                        project_id=1,
+                        url=f"https://example.com/page{i}",
+                        audit_session_id=session_id,
+                    )
+                    for i, session_id in enumerate(session_ids)
+                ]
+                results = await asyncio.gather(*tasks, return_exceptions=True)
+
             assert len(results) == 5
-            for result in results:
-                assert result is not None or isinstance(result, Exception)
+            for i, result in enumerate(results):
+                assert not isinstance(result, Exception)
+                assert result["overall_status"] == "CANCELLED"
+                assert result["url"] == f"https://example.com/page{i}"
+        finally:
+            for session_id in session_ids:
+                ComprehensiveAuditService.clear_cancellation_flag(session_id)
 
 
 class TestServiceValidation:
     """Validation tests for services"""
-    
+
     @pytest.mark.unit
     def test_url_validation(self):
         """Test URL validation in services"""
@@ -359,7 +399,7 @@ class TestServiceValidation:
             "https://example.com/path",
             "https://example.com/path?query=value"
         ]
-        
+
         invalid_urls = [
             "not-a-url",
             "ftp://example.com",
@@ -367,11 +407,11 @@ class TestServiceValidation:
             "",
             None
         ]
-        
+
         # This would test actual validation logic if exposed
         for url in valid_urls:
             assert url is not None and ("http://" in url or "https://" in url)
-        
+
         for url in invalid_urls:
             if url is None or url == "":
                 # Should be rejected - validation would happen in actual implementation
@@ -379,16 +419,16 @@ class TestServiceValidation:
             elif not url.startswith(("http://", "https://")):
                 # Should be rejected - validation would happen in actual implementation
                 assert not url.startswith(("http://", "https://"))
-    
+
     @pytest.mark.unit
     def test_project_id_validation(self):
         """Test project ID validation"""
         valid_ids = [1, 100, 999999]
         invalid_ids = [-1, 0, None, "not-a-number"]
-        
+
         for project_id in valid_ids:
             assert isinstance(project_id, int) and project_id > 0
-        
+
         for project_id in invalid_ids:
             if project_id is None or not isinstance(project_id, int) or project_id <= 0:
                 # Should be rejected - validation would happen in actual implementation
@@ -397,43 +437,34 @@ class TestServiceValidation:
 
 class TestServiceIntegration:
     """Integration tests for services"""
-    
+
     @pytest.mark.integration
     @pytest.mark.asyncio
-    async def test_complete_audit_flow(self, mock_db_session, sample_project):
-        """Test complete audit flow from start to completion"""
-        with patch('services.comprehensive_audit_service.get_db', return_value=mock_db_session):
-            mock_db_session.get.return_value = sample_project
-            
-            # Mock audit creation
-            mock_audit = Mock(spec=AuditDB)
-            mock_audit.id = 1
-            mock_audit.project_id = sample_project.id
-            mock_audit.status = "running"
-            mock_audit.created_date = datetime.now()
-            
-            with patch('services.comprehensive_audit_service.AuditDB', return_value=mock_audit):
-                service = ComprehensiveAuditService()
-                
-                # Start audit
-                start_result = await service.start_audit(
-                    project_id=sample_project.id,
-                    url=sample_project.project_domain_url,
-                    audit_type="comprehensive"
-                )
-                assert start_result is not None
-                
-                # Get status
-                mock_audit.status = "running"
-                mock_audit.progress_percentage = 50
-                mock_db_session.get.return_value = mock_audit
-                status_result = await service.get_audit_status(audit_id=1)
-                assert status_result is not None
-                
-                # Get results (when completed)
-                mock_audit.status = "completed"
-                mock_audit.results = {"total_issues": 5}
-                mock_db_session.get.return_value = mock_audit
-                results = await service.get_audit_results(audit_id=1)
-                assert results is not None
+    async def test_complete_audit_flow(self):
+        """Cancellation lifecycle through the real async entry point:
+        flag set -> create_comprehensive_audit returns CANCELLED -> flag cleared."""
+        session_id = f"test-flow-{uuid.uuid4()}"
+        try:
+            # Start with a clean slate
+            assert ComprehensiveAuditService.is_audit_cancelled(session_id) is False
 
+            # Cancel, then invoke the real entry point: it must short-circuit.
+            ComprehensiveAuditService.cancel_audit(session_id)
+            with patch(
+                "services.comprehensive_audit_service.AuditLogger",
+                return_value=Mock(),
+            ):
+                service = ComprehensiveAuditService()
+                result = await service.create_comprehensive_audit(
+                    project_id=1,
+                    url="https://example.com",
+                    audit_session_id=session_id,
+                )
+            assert result["overall_status"] == "CANCELLED"
+            assert result["recommendations"] == ["Audit was cancelled by user"]
+
+            # Clearing the flag re-arms the session id for future runs.
+            ComprehensiveAuditService.clear_cancellation_flag(session_id)
+            assert ComprehensiveAuditService.is_audit_cancelled(session_id) is False
+        finally:
+            ComprehensiveAuditService.clear_cancellation_flag(session_id)

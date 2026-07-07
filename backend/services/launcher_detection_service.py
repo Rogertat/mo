@@ -167,12 +167,16 @@ async def detect_launchers(url: str, timeout_ms: int = 15000) -> Dict[str, Any]:
             "detection_method": method,
         }
     except Exception as e:
-        logger.exception("Launcher detection failed: %s", e)
+        err = str(e)
+        if "ERR_NAME_NOT_RESOLVED" in err or "ENOTFOUND" in err.upper():
+            logger.warning("Launcher detection DNS error for %s: %s", url, err)
+        else:
+            logger.exception("Launcher detection failed: %s", e)
         return {
             "adobe": False,
             "gtm": False,
             "aep": False,
-            "error": str(e),
+            "error": err,
             "detection_method": "none",
         }
     finally:

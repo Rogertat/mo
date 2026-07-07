@@ -3,8 +3,10 @@ from services.adobe_analytics_beacon import (
     BEACON_KIND_PAGE_VIEW,
     TRACKING_METHOD_LINK,
     TRACKING_METHOD_PAGE,
+    build_structured_beacon_record,
     check_link_tracking_in_payload,
     classify_ss_beacon,
+    extract_rsid_from_ss_url,
     is_link_tracking_beacon,
     is_page_view_beacon,
     parse_ss_beacon,
@@ -63,3 +65,25 @@ def test_scroll_link_hit_is_interaction_not_page_view():
     url = "https://x.sc.omtrdc.net/b/ss/rsid/1?ns=1&pev2=scroll%2075&pe=lnk_o"
     assert is_page_view_beacon(url) is False
     assert is_link_tracking_beacon(url) is True
+
+
+def test_parse_ss_beacon_extracts_props_rsid_and_page_url():
+    url = (
+        "https://metrics.example.com/b/ss/site-prod,site-dev/1?"
+        "pageName=Products&g=https%3A%2F%2Fexample.com%2Fproducts&"
+        "c1=Header&v2=Newsletter&products=;SKU1;;;event10=1"
+    )
+    parsed = parse_ss_beacon(url)
+    assert parsed["reportSuites"] == ["site-prod", "site-dev"]
+    assert parsed["g"] == "https://example.com/products"
+    assert parsed["props"]["c1"] == "Header"
+    assert parsed["evars"]["v2"] == "Newsletter"
+    assert parsed["products"] == ";SKU1;;;event10=1"
+
+
+def test_build_structured_beacon_record_includes_classification():
+    url = "https://metrics.example.com/b/ss/rsid/1?pe=lnk_o&pev2=Form+Start"
+    record = build_structured_beacon_record(url)
+    assert record["kind"] == BEACON_KIND_INTERACTION
+    assert record["interaction"] == "Form Start"
+    assert extract_rsid_from_ss_url(url) == ["rsid"]

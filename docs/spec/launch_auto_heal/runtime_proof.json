@@ -1,0 +1,47 @@
+{
+  "module": "launch_auto_heal.core.runtime_proof",
+  "version": "1.0.0",
+  "purpose": "Per-bucket runtime proof drivers and correlation-aware verify loop for Adobe Launch Auto-Heal.",
+  "inputs": {
+    "heal_row": {
+      "proof_driver_key": "One of page_load | click | scroll | search | form | hover | video",
+      "source_url": "Page URL for Playwright navigation",
+      "datalayer_event_name": "Expected data layer event for bleed detection",
+      "element_context": "Selector/placement for click and hover drivers",
+      "_correlation_id": "Heal correlation ID set on Launch rule eVar"
+    },
+    "playwright_page": "Optional browser page for ProfileProofDriver"
+  },
+  "outputs": {
+    "proof_evidence": {
+      "beacon_count": "integer",
+      "matched_event_name": "boolean",
+      "has_correlation_id": "boolean",
+      "samples": "string[]",
+      "control_fired": "boolean (negative control only)"
+    },
+    "ProofReport": "Aggregated per-row PASS | FAIL | LOW_CONFIDENCE from RuntimeProofRunner"
+  },
+  "internal_components": [
+    "core/proof_drivers/registry.py — proof_driver_key → interaction script",
+    "core/proof_drivers/scripts.py — Playwright interactions per bucket",
+    "core/proof_evidence.py — /b/ss/ beacon correlation + event matching",
+    "core/proof_runner_bridge.py — ProfileProofDriver for orchestrator",
+    "core/runtime_proof.py — post-deploy Playwright proof sessions"
+  ],
+  "dependencies": [
+    "services.runtime_proof_runner",
+    "services.launch_auto_heal.interactions.registry",
+    "services.launch_auto_heal.orchestrator.interaction_heal_orchestrator",
+    "playwright (optional, for live proof)"
+  ],
+  "configuration": {
+    "proof_driver_key": "interaction_profiles.json per coarse bucket",
+    "proof_wait_ms": "interaction_profiles.json per coarse bucket"
+  },
+  "consumers": [
+    "services.launch_auto_heal.orchestrator.interaction_heal_orchestrator",
+    "autotag_main run_post_heal_auto_verify path",
+    "services.adobe_heal_runtime_proof shim"
+  ]
+}

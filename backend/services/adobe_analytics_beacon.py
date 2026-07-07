@@ -7,7 +7,8 @@ Classification uses the AppMeasurement ``pe`` query parameter — no URL regex h
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import re
+from typing import Any, Dict, List, Optional
 from urllib.parse import parse_qs, unquote, urlparse
 
 SS_BEACON_PATH = "/b/ss/"
@@ -76,6 +77,33 @@ def _decode_param(value: str) -> str:
         return text
 
 
+def extract_rsid_from_ss_url(url: str) -> List[str]:
+    """Parse report suite id(s) from an Adobe Analytics /b/ss/ beacon URL path."""
+    parsed = urlparse(str(url or ""))
+    match = re.search(r"/b/ss/([^/]+)/", parsed.path or str(url or ""))
+    if not match:
+        return []
+    return [part.strip() for part in match.group(1).split(",") if part.strip()]
+
+
+def _variable_map_from_params(
+    params: Dict[str, str],
+    prefix: str,
+) -> Dict[str, str]:
+    """Collect v1/c1-style query parameters into a normalized map."""
+    prefix_lower = prefix.lower()
+    out: Dict[str, str] = {}
+    for key, value in params.items():
+        key_text = str(key)
+        if len(key_text) < 2 or key_text[0].lower() != prefix_lower:
+            continue
+        suffix = key_text[1:]
+        if not suffix.isdigit():
+            continue
+        out[f"{prefix_lower}{suffix}"] = _decode_param(str(value or ""))
+    return out
+
+
 def _link_type_from_pe(pe: str) -> Optional[str]:
     pe_lower = str(pe or "").strip().lower()
     if not pe_lower.startswith("lnk_") or len(pe_lower) < 5:
@@ -95,20 +123,58 @@ def parse_ss_beacon(
     pe = _first_param(params, "pe")
     pagename = _decode_param(_first_param(params, "pageName") or _first_param(params, "gn"))
 
-    evars: Dict[str, str] = {}
-    for key, value in params.items():
-        key_text = str(key)
-        if len(key_text) >= 2 and key_text[0].lower() == "v" and key_text[1:].isdigit():
-            evars[key_text.lower()] = _decode_param(str(value or ""))
+    evars = _variable_map_from_params(params, "v")
+    props = _variable_map_from_params(params, "c")
+    rsids = extract_rsid_from_ss_url(request_url)
 
     return {
         "events": _decode_param(_first_param(params, "events")),
         "pe": pe,
         "pev2": _decode_param(_first_param(params, "pev2")),
         "pageName": pagename,
+        "g": _decode_param(_first_param(params, "g")),
+        "products": _decode_param(_first_param(params, "products")),
+        "campaign": _decode_param(_first_param(params, "campaign")),
+        "ch": _decode_param(_first_param(params, "ch")),
+        "reportSuite": rsids[0] if len(rsids) == 1 else ",".join(rsids),
+        "reportSuites": rsids,
         "evars": evars,
+        "props": props,
         "raw_params": params,
     }
+
+
+def build_structured_beacon_record(
+    request_url: str,
+    post_data: Optional[str] = None,
+    *,
+    captured_at: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Parse and classify a /b/ss/ hit into a canonical audit/heal record."""
+    parsed = parse_ss_beacon(request_url, post_data)
+    classification = classify_ss_beacon(request_url, post_data)
+    record: Dict[str, Any] = {
+        "raw_url": str(request_url or ""),
+        "reportSuite": parsed.get("reportSuite") or "",
+        "reportSuites": list(parsed.get("reportSuites") or []),
+        "pageName": parsed.get("pageName") or "",
+        "events": parsed.get("events") or "",
+        "eVars": dict(parsed.get("evars") or {}),
+        "props": dict(parsed.get("props") or {}),
+        "pe": parsed.get("pe") or "",
+        "pev2": parsed.get("pev2") or "",
+        "g": parsed.get("g") or "",
+        "products": parsed.get("products") or "",
+        "campaign": parsed.get("campaign") or "",
+        "ch": parsed.get("ch") or "",
+        "kind": classification.get("kind"),
+        "method": classification.get("method"),
+        "link_type": classification.get("link_type"),
+        "interaction": classification.get("interaction") or "",
+    }
+    if captured_at:
+        record["captured_at"] = captured_at
+    return record
 
 
 def classify_ss_beacon(

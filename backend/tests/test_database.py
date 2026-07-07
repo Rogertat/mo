@@ -259,7 +259,8 @@ class TestDatabaseSetup:
     @patch('database.engine')
     @patch('database.logger')
     @patch('database.SQLModel')
-    def test_create_db_and_tables_success(self, mock_sqlmodel, mock_logger, mock_engine):
+    @patch('database.inspect')
+    def test_create_db_and_tables_success(self, mock_inspect, mock_sqlmodel, mock_logger, mock_engine):
         """Test successful database table creation"""
         # Mock the engine.connect() context manager
         mock_connection = Mock()
@@ -267,17 +268,31 @@ class TestDatabaseSetup:
         mock_context.__enter__ = Mock(return_value=mock_connection)
         mock_context.__exit__ = Mock(return_value=None)
         mock_engine.connect.return_value = mock_context
-        
-        # Mock the execute result
+
+        # Mock the execute result (SHOW TABLES rows + users.allowed_domain check)
         mock_result = Mock()
         mock_result.fetchall.return_value = [('table1',), ('table2',)]
+        mock_result.scalar.return_value = 1  # allowed_domain column already exists
         mock_connection.execute.return_value = mock_result
-        
+
+        # Backward-compat schema checks inspect existing columns/indexes;
+        # report everything as already present so no ALTERs run.
+        mock_inspector = Mock()
+        mock_inspector.get_columns.return_value = [
+            {"name": "project_detected_tools"},
+            {"name": "performance_metrics"},
+            {"name": "audit_group_id"},
+        ]
+        mock_inspector.get_indexes.return_value = [
+            {"name": "ix_analytics_presence_audit_group"},
+        ]
+        mock_inspect.return_value = mock_inspector
+
         # Mock SQLModel.metadata.create_all
         mock_sqlmodel.metadata.create_all.return_value = True
-        
+
         result = create_db_and_tables()
-        
+
         assert result is True
     
     @patch('database.engine')

@@ -1,0 +1,278 @@
+"""Unit tests for the AEP Web SDK heal plan (services.aep_heal_plan)."""
+import pytest
+
+from services.aep_heal_plan import (
+    AEP_HEAL_RECIPES,
+    aep_scenario_is_healable,
+    build_aep_heal_plan,
+)
+
+
+def test_reference_recipe_present():
+    assert "aep_button_click_tracking" in AEP_HEAL_RECIPES
+    recipe = AEP_HEAL_RECIPES["aep_button_click_tracking"]
+    assert recipe["xdm_path"] == "web.webInteraction.linkClicks"
+    assert recipe["trigger"] == "click"
+
+
+def test_scenario_is_healable():
+    assert aep_scenario_is_healable("aep_button_click_tracking") is True
+    assert aep_scenario_is_healable("aep_tracking_stability") is False
+    assert aep_scenario_is_healable("") is False
+
+
+def test_build_plan_button_click():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_button_click_tracking"]})
+    assert plan["flow"] == "aep_websdk_heal"
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert fix["scenario_id"] == "aep_button_click_tracking"
+    assert fix["xdm_path"] == "web.webInteraction.linkClicks"
+    assert fix["event_type"] == "web.webinteraction.linkClicks"
+    assert fix["trigger"] == "click"
+    assert plan["skipped_scenarios"] == []
+
+
+def test_build_plan_skips_unknown_scenarios():
+    plan = build_aep_heal_plan(
+        {}, {"scenario_ids": ["aep_tracking_stability", "aep_button_click_tracking"]}
+    )
+    assert len(plan["fixes"]) == 1
+    assert plan["fixes"][0]["scenario_id"] == "aep_button_click_tracking"
+    assert "aep_tracking_stability" in plan["skipped_scenarios"]
+
+
+def test_build_plan_dedupes_repeated_scenarios():
+    plan = build_aep_heal_plan(
+        {}, {"scenario_ids": ["aep_button_click_tracking", "aep_button_click_tracking"]}
+    )
+    assert len(plan["fixes"]) == 1
+
+
+def test_build_plan_empty_context():
+    plan = build_aep_heal_plan({}, {})
+    assert plan["fixes"] == []
+    assert plan["skipped_scenarios"] == []
+
+
+@pytest.mark.parametrize(
+    "scenario,event_type,trigger",
+    [
+        ("aep_page_view", "web.webpagedetails.pageViews", "pageload"),
+        ("aep_form_submit_classified", "web.webinteraction.formSubmit", "submit"),
+        ("aep_internal_search_classified", "web.webinteraction.internalSearch", "submit"),
+        ("aep_scroll_depth", "web.webinteraction.scroll", "scroll"),
+        ("aep_commerce_events_classified", "commerce.productViews", "pageload"),
+        ("aep_form_field_error_tracking", "web.webinteraction.formError", "change"),
+        ("aep_form_load_tracking", "web.webinteraction.formView", "formview"),
+        # Item 6 (2026-07-05): abandon upgraded from the blur/click approximation to a
+        # custom-code EVENT with started/submitted tracking (fires only on real abandons).
+        ("aep_form_abandon_tracking", "web.webinteraction.formAbandon", "formabandon"),
+    ],
+)
+def test_tier1_recipe_shapes(scenario, event_type, trigger):
+    assert aep_scenario_is_healable(scenario)
+    plan = build_aep_heal_plan({}, {"scenario_ids": [scenario]})
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert fix["scenario_id"] == scenario
+    assert fix["event_type"] == event_type
+    assert fix["trigger"] == trigger
+    assert fix["xdm_path"]
+    assert fix["data_element_name"] and fix["rule_name"]
+
+
+def test_build_plan_multiple_tier1_scenarios():
+    ids = ["aep_button_click_tracking", "aep_page_view", "aep_scroll_depth"]
+    plan = build_aep_heal_plan({}, {"scenario_ids": ids})
+    assert len(plan["fixes"]) == 3
+    assert plan["skipped_scenarios"] == []
+
+
+def test_hover_recipe_is_healable():
+    assert aep_scenario_is_healable("aep_hover_tracking")
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_hover_tracking"]})
+    fix = plan["fixes"][0]
+    assert fix["trigger"] == "mouseover"
+    # Hover gets its OWN eventType (not linkClicks) + web.webInteraction.type="other" so a healed
+    # hover is distinguishable from a real click in AEP reporting (mirrors Adobe's pe=o link).
+    assert fix["event_type"] == "web.webinteraction.hover"
+    assert fix["web_interaction_type"] == "other"
+    assert fix["xdm_path"] == "web.webInteraction.linkClicks"
+
+
+def test_form_start_recipe_closed_gap():
+    # Was deferred (Core has no focus event); now heals via a click-on-form-field approximation.
+    assert "aep_form_start_tracking" in AEP_HEAL_RECIPES
+    assert aep_scenario_is_healable("aep_form_start_tracking")
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_form_start_tracking"]})
+    fix = plan["fixes"][0]
+    assert fix["scenario_id"] == "aep_form_start_tracking"
+    assert fix["trigger"] == "focus"
+    assert fix["event_type"] == "web.webinteraction.formStart"
+    assert fix["xdm_path"] == "web.webInteraction.linkClicks"
+
+
+def test_non_click_interactions_carry_distinct_web_interaction_type():
+    # Form/scroll/search/hover ride the linkClicks metric but must stay separable from real clicks:
+    # each carries web.webInteraction.type="other" (the XDM analog of Adobe's pe=o "other" link).
+    for scenario in (
+        "aep_form_submit_classified", "aep_form_start_tracking", "aep_scroll_depth",
+        "aep_internal_search_classified", "aep_hover_tracking",
+        "aep_form_field_error_tracking", "aep_form_load_tracking", "aep_form_abandon_tracking",
+    ):
+        plan = build_aep_heal_plan({}, {"scenario_ids": [scenario]})
+        assert plan["fixes"][0]["web_interaction_type"] == "other"
+
+
+def test_search_recipe_uses_standard_xdm_shape():
+    # Reshaped off the non-standard siteSearch.term/`search` to a valid webInteraction shape.
+    recipe = AEP_HEAL_RECIPES["aep_internal_search_classified"]
+    assert recipe["xdm_path"] == "web.webInteraction.linkClicks"
+    assert recipe["event_type"] == "web.webinteraction.internalSearch"
+
+
+def test_new_form_phases_present_and_healable():
+    from services.aep_heal_plan import resolve_aep_recipe
+
+    for rid in ("aep_form_field_error_tracking", "aep_form_load_tracking", "aep_form_abandon_tracking"):
+        assert rid in AEP_HEAL_RECIPES
+        assert aep_scenario_is_healable(rid)
+    # Phase variant labels route via keyword (not just exact id) — NOT to the generic form-submit.
+    assert resolve_aep_recipe("aep_form_load_impression") == "aep_form_load_tracking"
+    assert resolve_aep_recipe("some_field_error_probe") == "aep_form_field_error_tracking"
+
+
+@pytest.mark.parametrize(
+    "detected_id,expected_recipe,expected_trigger",
+    [
+        ("dropdown_menu_tracking", "aep_dropdown_tracking", "dropdown"),
+        ("location_interaction_tracking", "aep_location_tracking", "location"),
+    ],
+)
+def test_dropdown_location_gaps_closed(detected_id, expected_recipe, expected_trigger):
+    # Dedicated recipes (NOT the generic click recipe): distinct recipe_ids + triggers whose
+    # selectors actually match the controls the probes detect (see test_websdk_rule_trigger).
+    assert aep_scenario_is_healable(detected_id)
+    plan = build_aep_heal_plan({}, {"scenario_ids": [detected_id]})
+    assert plan["skipped_scenarios"] == []
+    fix = plan["fixes"][0]
+    assert fix["scenario_id"] == detected_id          # detected label preserved
+    assert fix["recipe_id"] == expected_recipe        # dedicated recipe, not aep_button_click_tracking
+    assert fix["trigger"] == expected_trigger
+
+
+def test_dropdown_location_not_deduped_with_click():
+    # Regression: dropdown + location must NOT collapse into the generic click recipe when a click
+    # is also selected — three distinct recipe_ids -> three fixes (the old alias-to-click would drop
+    # two of them to the seen_recipes dedup).
+    plan = build_aep_heal_plan(
+        {},
+        {"scenario_ids": [
+            "aep_click_tracking_classified",   # -> aep_button_click_tracking
+            "dropdown_menu_tracking",          # -> aep_dropdown_tracking
+            "location_interaction_tracking",   # -> aep_location_tracking
+        ]},
+    )
+    assert len(plan["fixes"]) == 3
+    assert {f["recipe_id"] for f in plan["fixes"]} == {
+        "aep_button_click_tracking",
+        "aep_dropdown_tracking",
+        "aep_location_tracking",
+    }
+    assert plan["skipped_scenarios"] == []
+
+
+@pytest.mark.parametrize(
+    "scenario,correction",
+    [("aep_duplicate_events", "dedupe"), ("aep_excessive_firing", "throttle")],
+)
+def test_tier2_firing_recipes_are_corrections(scenario, correction):
+    assert aep_scenario_is_healable(scenario)
+    plan = build_aep_heal_plan({}, {"scenario_ids": [scenario]})
+    fix = plan["fixes"][0]
+    assert fix["fix_type"] == "correct_firing"
+    assert fix["correction"] == correction
+    assert "xdm_path" not in fix  # corrections modify an existing rule — no new data element
+
+
+def test_resolve_recipe_exact_alias_keyword_and_none():
+    from services.aep_heal_plan import resolve_aep_recipe
+
+    assert resolve_aep_recipe("aep_button_click_tracking") == "aep_button_click_tracking"      # exact
+    assert resolve_aep_recipe("aep_click_tracking_classified") == "aep_button_click_tracking"  # alias
+    assert resolve_aep_recipe("aep_form_interaction_tracking") == "aep_form_submit_classified" # alias
+    assert resolve_aep_recipe("aep_some_new_scroll_variant") == "aep_scroll_depth"             # keyword
+    # closed gaps: form-start heals (exact); dropdown / location now have DEDICATED recipes
+    assert resolve_aep_recipe("aep_form_start_tracking") == "aep_form_start_tracking"
+    assert resolve_aep_recipe("dropdown_menu_tracking") == "aep_dropdown_tracking"
+    assert resolve_aep_recipe("location_interaction_tracking") == "aep_location_tracking"
+    # infrastructure / empty -> still no recipe
+    assert resolve_aep_recipe("aep_alloy_launch") is None
+    assert resolve_aep_recipe("aep_config_id") is None
+    assert resolve_aep_recipe("aep_tracking_stability") is None
+    assert resolve_aep_recipe("") is None
+
+
+def test_build_plan_heals_variant_label():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_click_tracking_classified"]})
+    assert len(plan["fixes"]) == 1
+    fix = plan["fixes"][0]
+    assert fix["scenario_id"] == "aep_click_tracking_classified"   # detected label preserved
+    assert fix["recipe_id"] == "aep_button_click_tracking"          # mapped to the click recipe
+    assert fix["trigger"] == "click"
+
+
+def test_build_plan_dedupes_variants_of_same_interaction():
+    plan = build_aep_heal_plan(
+        {}, {"scenario_ids": ["aep_button_click_tracking", "aep_click_tracking_classified"]}
+    )
+    assert len(plan["fixes"]) == 1
+    assert plan["fixes"][0]["recipe_id"] == "aep_button_click_tracking"
+
+
+# ---------------------------------------------------------------------------
+# heal_supported stamping (2026-07-07) — the results UI hides "Auto Heal Now"
+# on rows stamped False (infrastructure findings with no fix recipe; the 404
+# row offered the button live and it could only error).
+# ---------------------------------------------------------------------------
+
+
+def test_stamp_heal_supported_flags_each_row():
+    from services.aep_heal_plan import stamp_heal_supported
+
+    scenarios = [
+        {"scenario_id": "aep_page_view", "status": "FAIL"},          # recipe exists
+        {"scenario_id": "dropdown_menu_tracking", "status": "FAIL"}, # alias -> dropdown recipe
+        {"scenario_id": "aep_form_submit_1", "status": "FAIL"},      # keyword -> form submit
+        {"scenario_id": "aep_cta_12", "status": "FAIL"},             # keyword -> button click
+        {"scenario_id": "page404_error_tagging", "status": "FAIL"},  # infrastructure: no recipe
+        {"scenario_id": "404_tracking", "status": "FAIL"},           # infrastructure: no recipe
+        {"scenario_id": "aep_alloy_launch", "status": "PASS"},       # infrastructure: no recipe
+        {"scenario_id": "aep_config_id", "status": "PASS"},          # infrastructure: no recipe
+    ]
+    out = stamp_heal_supported(scenarios)
+
+    by_sid = {s["scenario_id"]: s["heal_supported"] for s in out}
+    assert by_sid["aep_page_view"] is True
+    assert by_sid["dropdown_menu_tracking"] is True
+    assert by_sid["aep_form_submit_1"] is True
+    assert by_sid["aep_cta_12"] is True
+    assert by_sid["page404_error_tagging"] is False
+    assert by_sid["404_tracking"] is False
+    assert by_sid["aep_alloy_launch"] is False
+    assert by_sid["aep_config_id"] is False
+
+
+def test_stamp_heal_supported_preserves_existing_flag_and_tolerates_junk():
+    from services.aep_heal_plan import stamp_heal_supported
+
+    scenarios = [
+        {"scenario_id": "aep_page_view", "heal_supported": False},  # pre-set flag wins
+        {"no_scenario_id": True},                                    # no id -> not healable
+        "not-a-dict",                                                # tolerated, untouched
+    ]
+    out = stamp_heal_supported(scenarios)
+    assert out[0]["heal_supported"] is False
+    assert out[1]["heal_supported"] is False
+    assert out[2] == "not-a-dict"

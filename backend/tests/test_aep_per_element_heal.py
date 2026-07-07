@@ -1,0 +1,217 @@
+"""Phase 3 (2026-07-05): one scoped rule per audited element ("a switch per bulb").
+
+Covers:
+1. build_aep_heal_plan fans out per-element fixes when heal rows carry a selector
+   (unique scoped rule names; shared DE name; same-selector rows collapse; rows without a
+   selector fall back to the grouped recipe fix and are reported in grouped_scenarios).
+2. run_aep_heal_fix creates N scoped rules but ONE shared data element; the rule create
+   receives the element selector; name collisions ("already been taken") are skipped as
+   already-healed instead of failing the deploy; an existing DE is adopted by name.
+3. The service-level rule create swaps the catch-all click selector for the row's selector.
+"""
+import asyncio
+import json
+
+from services.adobe_deploy_manifest import new_adobe_deploy_manifest
+from services.aep_heal_plan import build_aep_heal_plan, build_scoped_rule_name
+from services.aep_heal_setup import run_aep_heal_fix
+from services.tags_client import MockTagsClient
+
+
+def _ctx(rows):
+    return {
+        "scenario_ids": [r["scenario_id"] for r in rows],
+        "heal_rows": rows,
+    }
+
+
+def _row(sid, selector=None, label="Read More"):
+    row = {"scenario_id": sid, "category": "Interaction Tracking Audit", "scenario_title": f"AEP Button Click - {label}"}
+    if selector is not None:
+        row["element_metadata"] = {"control_label": label, "selector": selector, "selector_unique": True}
+    return row
+
+
+def test_plan_fans_out_one_fix_per_selector():
+    rows = [
+        _row("aep_cta_1", 'a[href="/blog/a.html"]', "Read More"),
+        _row("aep_cta_2", 'a[href="/blog/b.html"]', "Read More"),
+        _row("aep_cta_3", "#signup", "Open an Account"),
+    ]
+    plan = build_aep_heal_plan({}, _ctx(rows))
+
+    fixes = plan["fixes"]
+    assert len(fixes) == 3
+    assert [f["element_selector"] for f in fixes] == [
+        'a[href="/blog/a.html"]', 'a[href="/blog/b.html"]', "#signup",
+    ]
+    # Unique names (selector-hashed), shared DE.
+    names = [f["rule_name"] for f in fixes]
+    assert len(set(names)) == 3
+    assert all(n.startswith("AEP Heal - Click: ") for n in names)
+    assert {f["data_element_name"] for f in fixes} == {"AEP Heal - Link Clicks XDM"}
+
+
+def test_plan_same_selector_rows_share_one_switch():
+    rows = [
+        _row("aep_cta_1", "#signup"),
+        _row("aep_cta_2", "#signup"),  # same physical element listed twice
+    ]
+    plan = build_aep_heal_plan({}, _ctx(rows))
+    assert len(plan["fixes"]) == 1
+
+
+def test_plan_rows_without_selector_fall_back_grouped():
+    rows = [
+        _row("aep_cta_1", "#signup"),
+        _row("aep_cta_2"),            # no selector -> grouped generic rule
+        _row("aep_cta_3"),            # second selector-less row folds into the same group
+    ]
+    plan = build_aep_heal_plan({}, _ctx(rows))
+    fixes = plan["fixes"]
+    assert len(fixes) == 2
+    scoped, grouped_fix = fixes
+    assert scoped["element_selector"] == "#signup"
+    assert "element_selector" not in grouped_fix
+    assert grouped_fix["rule_name"] == "AEP Heal - Button Click sendEvent"
+    assert plan["grouped_scenarios"] == ["aep_cta_3"]
+
+
+def test_plan_without_heal_rows_behaves_like_before():
+    plan = build_aep_heal_plan({}, {"scenario_ids": ["aep_cta_1", "aep_cta_2", "aep_scroll_depth"]})
+    # Click family dedupes to one grouped fix; scroll keeps its own recipe fix.
+    assert [f["recipe_id"] for f in plan["fixes"]] == [
+        "aep_button_click_tracking", "aep_scroll_depth",
+    ]
+
+
+def test_scoped_rule_name_is_stable_and_clean():
+    a = build_scoped_rule_name("Read More →", 'a[href="/blog/a.html"]')
+    b = build_scoped_rule_name("Read More →", 'a[href="/blog/a.html"]')
+    c = build_scoped_rule_name("Read More →", 'a[href="/blog/b.html"]')
+    assert a == b            # same element -> same switch name (re-heal collides, not dupes)
+    assert a != c            # different element -> different switch
+    assert "→" not in a      # labels sanitized to printable ascii
+
+
+async def test_heal_fix_creates_n_rules_one_shared_de():
+    rows = [
+        _row("aep_cta_1", 'a[href="/blog/a.html"]'),
+        _row("aep_cta_2", 'a[href="/blog/b.html"]'),
+        _row("aep_cta_3", "#signup"),
+    ]
+    plan = build_aep_heal_plan({}, _ctx(rows))
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+
+    seen_selectors = []
+    orig_rule = client.create_websdk_rule
+
+    async def rule_spy(property_id, name, data_element_refs=None, trigger="click", element_selector="", condition_source=""):
+        seen_selectors.append(element_selector)
+        return await orig_rule(property_id, name, data_element_refs, trigger, element_selector, condition_source)
+
+    de_creates = {"n": 0}
+    orig_de = client.create_xdm_data_element
+
+    async def de_spy(*args, **kwargs):
+        de_creates["n"] += 1
+        return await orig_de(*args, **kwargs)
+
+    client.create_websdk_rule = rule_spy
+    client.create_xdm_data_element = de_spy
+    result = await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
+
+    assert len(result["applied"]) == 3
+    assert de_creates["n"] == 1                       # ONE shared XDM data element
+    assert seen_selectors == [
+        'a[href="/blog/a.html"]', 'a[href="/blog/b.html"]', "#signup",
+    ]
+    assert len(manifest["created"]["rules"]) == 3
+    assert len(manifest["created"]["data_elements"]) == 1
+    # Every applied fix references the same DE id.
+    de_ids = {a["data_element_id"] for a in result["applied"]}
+    assert len(de_ids) == 1
+
+
+async def test_rule_name_collision_is_skipped_as_already_healed():
+    rows = [_row("aep_cta_1", "#signup"), _row("aep_cta_2", "#apply")]
+    plan = build_aep_heal_plan({}, _ctx(rows))
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+
+    orig_rule = client.create_websdk_rule
+
+    async def collide_first(property_id, name, data_element_refs=None, trigger="click", element_selector="", condition_source=""):
+        if element_selector == "#signup":
+            raise RuntimeError('{"errors":[{"code":"invalid-name","detail":"has already been taken"}]}')
+        return await orig_rule(property_id, name, data_element_refs, trigger, element_selector, condition_source)
+
+    client.create_websdk_rule = collide_first
+    result = await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
+
+    # The colliding bulb is reported already-healed; the other one deploys; nothing fails.
+    assert [a["element_selector"] for a in result["applied"]] == ["#apply"]
+    assert len(result["already_healed"]) == 1
+    assert result["already_healed"][0]["scenario_id"] == "aep_cta_1"
+    assert len(manifest["created"]["rules"]) == 1
+
+
+async def test_existing_de_is_adopted_by_name_not_claimed():
+    rows = [_row("aep_cta_1", "#signup")]
+    plan = build_aep_heal_plan({}, _ctx(rows))
+    manifest = new_adobe_deploy_manifest()
+    client = MockTagsClient(property_id="PRtest123")
+
+    async def de_taken(*args, **kwargs):
+        raise RuntimeError('{"errors":[{"code":"invalid-name","detail":"has already been taken"}]}')
+
+    captured_refs = {}
+    orig_rule = client.create_websdk_rule
+
+    async def rule_spy(property_id, name, data_element_refs=None, trigger="click", element_selector="", condition_source=""):
+        captured_refs["refs"] = list(data_element_refs or [])
+        return await orig_rule(property_id, name, data_element_refs, trigger, element_selector, condition_source)
+
+    client.create_xdm_data_element = de_taken
+    client.create_websdk_rule = rule_spy
+    result = await run_aep_heal_fix(client, heal_plan=plan, manifest=manifest, property_id="PRtest123")
+
+    # Rule still deploys, referencing the pre-existing DE by NAME; the manifest claims no DE.
+    assert len(result["applied"]) == 1
+    assert captured_refs["refs"] == ["AEP Heal - Link Clicks XDM"]
+    assert manifest["created"]["data_elements"] == []
+
+
+def test_service_rule_create_uses_row_selector(adobe_http_mock, aep_credentials):
+    import httpx
+
+    from autotag_main import AutotagService
+
+    captured = {}
+
+    def handler(request):
+        url, method = str(request.url), request.method
+        if url.endswith("/rules") and method == "POST":
+            return httpx.Response(201, json={"data": {"id": "RL1"}})
+        if "rule_components" in url and method == "POST":
+            body = json.loads(request.content.decode() or "{}")
+            settings = json.loads(body["data"]["attributes"].get("settings") or "{}")
+            captured.setdefault("component_settings", []).append(settings)
+            return httpx.Response(201, json={"data": {"id": "RC1"}})
+        if "/extensions" in url:
+            return httpx.Response(200, json={"data": [
+                {"id": "EXcore1", "attributes": {"name": "core"}},
+                {"id": "EXalloy", "attributes": {"name": "adobe-alloy", "settings": '{"instances":[{"name":"alloy"}]}'}},
+            ]})
+        return httpx.Response(404, json={"unmatched": url})
+
+    adobe_http_mock(handler)
+    asyncio.run(AutotagService().create_websdk_rule(
+        "tok", aep_credentials, "PR1", "EXalloy", "Scoped Rule", ["AEP Heal - Link Clicks XDM"],
+        trigger="click", element_selector="#signup",
+    ))
+    event_settings = captured["component_settings"][0]
+    assert event_settings.get("elementSelector") == "#signup"
+    # The catch-all default must NOT leak into a scoped rule.
+    assert "a, button" not in json.dumps(event_settings)

@@ -9,6 +9,10 @@ import {
   getStageBadgeClasses,
   getStatusBadgeClasses,
 } from "@/lib/dashboard-ui";
+import {
+  anySourceIndicatesAepWebSdk,
+  appendAepWebSdkToLabel,
+} from "@/lib/quick-scan-detected-tools";
 
 interface Project {
   readonly id: number;
@@ -94,16 +98,25 @@ export function RecentProjectsSummary({
       ? detectedAuditTypesByProject[String(project.id)]
       : [];
     const normalized = Array.from(new Set(types.map((t) => String(t || "").trim().toLowerCase())));
-    const labels: string[] = [];
-    if (normalized.includes("gtm")) labels.push("Google Tag Manager");
-    if (normalized.includes("adobe_launch")) labels.push("Adobe Analytics");
-    if (normalized.includes("aep_websdk")) labels.push("AEP Web SDK");
-    if (labels.length > 0) return labels.join(", ");
-    const detectedFallback = String(project.detectedTools ?? "").trim();
-    if (detectedFallback) return detectedFallback;
-    const fallback = String(project.analyticsTool ?? "").trim();
-    if (fallback) return displayAnalyticsToolLabel(fallback);
-    return "Not specified";
+    const resolveBaseLabel = (): string => {
+      const labels: string[] = [];
+      if (normalized.includes("gtm")) labels.push("Google Tag Manager");
+      if (normalized.includes("adobe_launch")) labels.push("Adobe Analytics");
+      if (normalized.includes("aep_websdk")) labels.push("AEP Web SDK");
+      if (labels.length > 0) return labels.join(", ");
+      const detectedFallback = String(project.detectedTools ?? "").trim();
+      if (detectedFallback) return detectedFallback;
+      const fallback = String(project.analyticsTool ?? "").trim();
+      if (fallback) return displayAnalyticsToolLabel(fallback);
+      return "Not specified";
+    };
+    // A stale first-hit source (old scan) must not hide AEP seen by another source.
+    const base = resolveBaseLabel();
+    const hasAep = anySourceIndicatesAepWebSdk(
+      [normalized],
+      [project.detectedTools, project.analyticsTool]
+    );
+    return hasAep ? appendAepWebSdkToLabel(base) : base;
   };
 
   const uniqueIndustries = useMemo(() => {

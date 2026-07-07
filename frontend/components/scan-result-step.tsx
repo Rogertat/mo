@@ -301,6 +301,7 @@ export function ScanResultStep({
   const scanStatus = calculateScanStatus(scanResults, analyticsImplementationType)
   const implLabel = getImplementationLabel(scanResults)
   const detectedTools = getDetectedTools(scanResults)
+  const isBlocked = !!scanResults.page_blocked
   const needsSelection = detectedTools.count > 1 && !selectedTool
   const canRunAudit = !needsSelection
 
@@ -322,6 +323,28 @@ export function ScanResultStep({
   return (
     <div className="flex-1 bg-white overflow-hidden flex flex-col">
       <div className="w-full space-y-4 flex-1 flex flex-col min-h-0">
+        {/* Blocked-page warning: the site served a bot/security wall, not its real
+            content, so tool detection may be incomplete. Shown above the status so a
+            near-empty tool list is never mistaken for "this site has no analytics". */}
+        {isBlocked && (
+          <div className="p-3 bg-amber-50 border border-amber-300 rounded-lg">
+            <div className="flex items-start gap-2">
+              <span className="text-amber-600 text-sm font-semibold flex-shrink-0">⚠</span>
+              <div className="flex-1">
+                <p className="text-sm font-semibold text-amber-800">
+                  This site blocked our scanner{scanResults.block_vendor ? ` (${scanResults.block_vendor})` : ""}
+                  {scanResults.block_status ? ` — HTTP ${scanResults.block_status}` : ""}
+                </p>
+                <p className="text-sm text-amber-700 mt-0.5">
+                  {scanResults.block_reason ||
+                    "The site's bot protection refused automated access."}{" "}
+                  Detected tools below may be incomplete — this does <span className="font-semibold">not</span> mean the site has no analytics.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* Scan Results - Status Message Only */}
         <div className="flex items-center">
           {/* Status-Specific Messaging */}

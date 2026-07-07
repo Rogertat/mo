@@ -1,4 +1,4 @@
-from services.adobe_heal_metrics import list_metric_specs_from_goals
+from services.launch_auto_heal.core.metrics_matcher import list_metric_specs_from_goals
 from services.audit_data_layer_logging import (
     format_data_layer_audit_log,
     resolve_goals_from_payload,

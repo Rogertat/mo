@@ -28,6 +28,7 @@ export type HealScenarioRow = {
   interaction_filter_key?: string | null
   gap_code?: string | null
   expected_contract?: Record<string, unknown> | null
+  observed_contract?: Record<string, unknown> | null
   element_context?: Record<string, unknown> | null
   element_metadata?: Record<string, unknown> | null
   prescriptive_mode?: boolean

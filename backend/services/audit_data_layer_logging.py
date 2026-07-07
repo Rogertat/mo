@@ -6,8 +6,8 @@ import json
 import logging
 from typing import Any, Dict, List, Optional
 
-from services.adobe_heal_metrics import find_matching_metric_for_row, list_metric_specs_from_goals
-from services.adobe_heal_runtime_proof import push_matches_event_key
+from services.launch_auto_heal.core.metrics_matcher import find_matching_metric_for_row, list_metric_specs_from_goals
+from services.datalayer_event_matcher import filter_pushes_matching_event_key
 from services.audit_data_layer_hook import AUDIT_DATA_LAYER_HOOK_SCRIPT
 
 logger = logging.getLogger(__name__)
@@ -122,7 +122,11 @@ def format_data_layer_audit_log(
             ),
         ]
 
-    matching_pushes = [push for push in pushes if push_matches_event_key(push, expected)]
+    matching_pushes = filter_pushes_matching_event_key(
+        pushes,
+        expected,
+        event_paths=list(dict.fromkeys(matched.get("event_paths") or [])),
+    )
     trigger_type = _read_trigger_type_display(matched)
     paths = list(dict.fromkeys(matched.get("event_paths") or []))
     path_label = ", ".join(paths) if paths else "(not configured)"

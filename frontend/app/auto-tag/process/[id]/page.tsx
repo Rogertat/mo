@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Progress } from "@/components/ui/progress";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
 import {
   CheckCircle,
   AlertTriangle,
@@ -29,6 +30,8 @@ import {
   PollImplementationResponse,
   fetchActiveImplementations,
 } from "@/lib/api/autotag-api";
+import { isStepMocked, MOCK_BADGE_LABEL } from "@/lib/deploy-step-view";
+import { deployBannerState } from "@/lib/aep-preflight-banner";
 import { Link } from "react-router-dom";
 import { Label } from "@/components/ui/label";
 import {
@@ -189,8 +192,18 @@ export default function AutoTagProcessPage() {
     const steps = implementationStatus?.steps;
     if (!steps || !Array.isArray(steps) || steps.length === 0) return null;
 
+    const banner = deployBannerState(undefined, steps);
+
     return (
       <>
+        {banner.show ? (
+          <Alert variant="warning" className="mb-3">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>
+              <strong>{banner.title}.</strong> {banner.message}
+            </AlertDescription>
+          </Alert>
+        ) : null}
         {steps.map((s) => {
           const st = (s.status || "pending") as string;
           const isDone = st === "completed";
@@ -205,7 +218,18 @@ export default function AutoTagProcessPage() {
             <div key={s.id || s.name} className="flex items-center gap-2">
               <Icon className={`h-5 w-5 ${iconClass}`} />
               <div className="flex-1">
-                <span>{s.name}</span>
+                <span className="inline-flex items-center gap-2">
+                  {s.name}
+                  {isStepMocked(s) ? (
+                    <Badge
+                      variant="inactive"
+                      size="sm"
+                      title="Simulated — AEP cloud step ran against the mock"
+                    >
+                      {MOCK_BADGE_LABEL}
+                    </Badge>
+                  ) : null}
+                </span>
                 {isErr && s.error ? (
                   <div className="text-xs text-red-600 mt-1 break-words">
                     {s.error}

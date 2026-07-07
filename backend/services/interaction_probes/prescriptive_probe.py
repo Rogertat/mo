@@ -7,10 +7,14 @@ from typing import Any, Awaitable, Callable, Dict, List, Optional
 from services.interaction_probes.beacon_capture import capture_tracking_during
 from services.interaction_probes.probe_common import build_probe_scenario
 from services.tracking_contract_comparator import (
+    GAP_MISSING_TRACKING,
+    GAP_NO_BLUEPRINT,
     apply_comparison_to_scenario,
+    build_cta_prescriptive_ui_details,
     build_observed_tracking,
     compare,
 )
+from services.aep_xdm_utils import aep_hits_have_link_click_evidence, describe_aep_cta_miss_reason, dedupe_aep_hits_by_payload
 from services.tracking_contract_generator import generate_contract
 
 ProbeAction = Callable[[], Awaitable[None]]
@@ -109,6 +113,48 @@ async def evaluate_probe_interaction(
             session=session,
         )
         if expected is None:
+            # AEP: no blueprint for this subtype (e.g. image_click and the other 11 new subtypes
+            # have no contract rows) — fall back to the LEGACY capture-based verdict instead of a
+            # fabricated FAIL with "0 tracking calls" (on that path the interaction was never even
+            # performed, which tanked real-site scores: vasopotweb image clicks DO fire linkClicks
+            # yet scored FAIL/no_blueprint, 2026-07-02). gap_code=no_blueprint is kept as metadata
+            # when tracking is absent so the missing contract stays visible. Other platforms keep
+            # the hard-FAIL behaviour unchanged.
+            if str(platform or "").strip().lower() == "aep_websdk":
+                capture = await capture_tracking_during(page, action)
+                tracking_count = capture.interaction_count
+                fallback_evidence = list(evidence)
+                fallback_evidence.append(f"Tracking calls after interaction: {tracking_count}")
+                fallback_evidence.append(
+                    "No tracking blueprint configured for this interaction subtype - "
+                    "verdict from observed tracking (legacy evaluation)"
+                )
+                scenario = build_probe_scenario(
+                    scenario_id,
+                    scenario_title,
+                    interaction_kind=interaction_kind,
+                    link_kind=link_kind,
+                    control_label=control_label,
+                    evidence=fallback_evidence,
+                    tracking_count=tracking_count,
+                )
+                scenario["prescriptive_mode"] = True
+                if tracking_count == 0:
+                    scenario["gap_code"] = "no_blueprint"
+                scenario["interaction_filter_key"] = interaction_filter_key
+                if audit_logger:
+                    audit_logger.info(
+                        f"{scenario_title} prescriptive probe: {label} - no blueprint for "
+                        f"'{interaction_filter_key}' (aep_websdk); legacy verdict "
+                        f"{scenario['status']} from {tracking_count} tracking call(s)"
+                    )
+                return _attach_element_metadata(
+                    scenario,
+                    element=element,
+                    control_label=control_label,
+                    interaction_kind=interaction_kind,
+                    link_kind=link_kind,
+                )
             return _attach_element_metadata(
                 _no_blueprint_scenario(
                     scenario_id=scenario_id,
@@ -171,7 +217,9 @@ async def evaluate_probe_interaction(
         )
 
     capture = await capture_tracking_during(page, action)
-    tracking_count = capture.tracking_count
+    # interaction_count (not tracking_count) excludes AEP page-view-only beacons, so a click that
+    # navigates can't be marked "tracked" merely because the destination page fired a page-view.
+    tracking_count = capture.interaction_count
     evidence.append(f"Tracking calls after interaction: {tracking_count}")
     scenario = build_probe_scenario(
         scenario_id,
@@ -226,9 +274,15 @@ def enrich_gtm_cta_scenario_prescriptive(
     expected = generate_contract(filter_key, platform, element, session=session)
     if expected is None:
         scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
+        scenario["gap_code"] = GAP_NO_BLUEPRINT
         scenario["interaction_filter_key"] = filter_key
         scenario["status"] = "FAIL"
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_NO_BLUEPRINT,
+            label=label,
+            section=section,
+        )
         return scenario
 
     pushes: List[Dict[str, Any]] = list(datalayer_pushes or [])
@@ -259,6 +313,7 @@ def enrich_gtm_cta_scenario_prescriptive(
         expected=expected,
         result=result,
         prescriptive_mode=True,
+        ui_context={"control_label": label, "section_heading": section},
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["element_metadata"] = {
@@ -396,6 +451,42 @@ def enrich_scroll_scenario_prescriptive(
     return scenario
 
 
+def _downgrade_aep_cta_without_link_click_evidence(
+    scenario: Dict[str, Any],
+    *,
+    label: str,
+    section: str = "",
+    aep_hits: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Never leave a CTA row as PASS/WARN when no link-click XDM was captured."""
+    scenario["status"] = "FAIL"
+    scenario["gap_code"] = GAP_MISSING_TRACKING
+    scenario["details"] = (
+        describe_aep_cta_miss_reason(
+            [
+                {"url": str(h.get("url") or ""), "post_data": str(h.get("post_data") or "")}
+                for h in (aep_hits or [])
+            ]
+        )
+        if aep_hits
+        else (
+            "No link-click XDM observed (web.webinteraction.linkClicks with linkClicks.value). "
+            "A destination page-view /ee call alone does not prove CTA click tracking."
+        )
+    )
+    scenario["recommendation"] = (
+        "Implement AEP sendEvent with eventType=web.webinteraction.linkClicks "
+        "and web.webInteraction.linkClicks.value=1 on CTA clicks."
+    )
+    scenario["ui_details"] = build_cta_prescriptive_ui_details(
+        status="FAIL",
+        gap_code=GAP_MISSING_TRACKING,
+        label=label,
+        section=section,
+    )
+    return scenario
+
+
 def enrich_aep_cta_scenario_prescriptive(
     scenario: Dict[str, Any],
     *,
@@ -413,7 +504,16 @@ def enrich_aep_cta_scenario_prescriptive(
         if text.startswith("Section:"):
             section = text.split(":", 1)[-1].strip().strip('"')
 
-    filter_key = _resolve_cta_filter_key(label, section, placement)
+    # Respect the row's already-classified subtype (card_click / hero_banner / ... from the
+    # discovery inventory) — re-resolving from the label collapsed every row back to "cta",
+    # which then CONTRADICTED the scoped-audit coverage check ("card_click: no matching control
+    # found" right after two card controls were clicked — vasopotweb, 2026-07-02). Only resolve
+    # from the label when the row carries no specific key.
+    existing_key = str(scenario.get("interaction_filter_key") or "").strip().lower()
+    if existing_key and existing_key != "cta":
+        filter_key = existing_key
+    else:
+        filter_key = _resolve_cta_filter_key(label, section, placement)
     element = {
         "text": label,
         "control_label": label,
@@ -422,20 +522,39 @@ def enrich_aep_cta_scenario_prescriptive(
         "nearest_heading": section,
     }
     expected = generate_contract(filter_key, platform, element, session=session)
+    if expected is None and filter_key != "cta":
+        # Subtype has no blueprint row — try the generic click contract before giving up, so a
+        # card_click/button_click row is still judged against the linkClicks contract.
+        expected = generate_contract("cta", platform, element, session=session)
     if expected is None:
+        # No contract at all: keep the row's LEGACY verdict only when link-click evidence exists.
         scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
         scenario["interaction_filter_key"] = filter_key
-        scenario["status"] = "FAIL"
+        if not aep_hits_have_link_click_evidence(aep_hits):
+            return _downgrade_aep_cta_without_link_click_evidence(
+                scenario, label=label, section=section, aep_hits=aep_hits
+            )
+        if str(scenario.get("status") or "").upper() in ("", "FAIL"):
+            scenario["gap_code"] = GAP_NO_BLUEPRINT
+            scenario["ui_details"] = build_cta_prescriptive_ui_details(
+                status=str(scenario.get("status") or "FAIL").upper() or "FAIL",
+                gap_code=GAP_NO_BLUEPRINT,
+                label=label,
+                section=section,
+            )
         return scenario
 
+    deduped_hits = dedupe_aep_hits_by_payload(
+        [h for h in (aep_hits or []) if isinstance(h, dict)]
+    )
     beacons = [
         {
             "url": str(hit.get("url") or ""),
             "post_data": str(hit.get("post_data") or ""),
+            "via_sendbeacon": bool(hit.get("via_sendbeacon")),
         }
-        for hit in (aep_hits or [])
-        if isinstance(hit, dict) and hit.get("url")
+        for hit in deduped_hits
+        if hit.get("url")
     ]
     observed = build_observed_tracking(beacons=beacons)
     result = compare(expected, observed)
@@ -444,13 +563,21 @@ def enrich_aep_cta_scenario_prescriptive(
         expected=expected,
         result=result,
         prescriptive_mode=True,
+        ui_context={"control_label": label, "section_heading": section},
     )
     scenario["interaction_filter_key"] = filter_key
-    scenario["element_metadata"] = {
-        "control_label": label,
-        "section_heading": section,
-        "href": href,
-    }
+    # MERGE — never replace: the row already carries the live-captured per-element
+    # selector (Phase 1, services/element_selector.py); a wholesale rewrite here
+    # silently destroyed it (found on audit 116, 2026-07-05).
+    merged_meta = dict(scenario.get("element_metadata") or {})
+    merged_meta["control_label"] = label
+    merged_meta["section_heading"] = section
+    merged_meta["href"] = href
+    scenario["element_metadata"] = merged_meta
+    if not aep_hits_have_link_click_evidence(aep_hits):
+        scenario = _downgrade_aep_cta_without_link_click_evidence(
+            scenario, label=label, section=section, aep_hits=aep_hits
+        )
     return scenario
 
 
@@ -509,10 +636,16 @@ def enrich_cta_scenario_prescriptive(
     expected = generate_contract(filter_key, platform, element, session=session)
     if expected is None:
         scenario["prescriptive_mode"] = True
-        scenario["gap_code"] = "no_blueprint"
+        scenario["gap_code"] = GAP_NO_BLUEPRINT
         scenario["interaction_filter_key"] = filter_key
         scenario["status"] = "FAIL"
         scenario["element_metadata"] = element_metadata
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status="FAIL",
+            gap_code=GAP_NO_BLUEPRINT,
+            label=button_name,
+            section=section,
+        )
         return scenario
 
     beacons = list(link_beacons or [])
@@ -526,6 +659,7 @@ def enrich_cta_scenario_prescriptive(
         expected=expected,
         result=result,
         prescriptive_mode=True,
+        ui_context={"control_label": button_name, "section_heading": section},
     )
     scenario["interaction_filter_key"] = filter_key
     scenario["element_metadata"] = element_metadata

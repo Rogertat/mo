@@ -18,6 +18,11 @@ from services.interaction_probes.probe_common import (
 from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
 
 MAX_HOVER_PROBES = 3
+# Bound hover ATTEMPTS, not just successes (see hover_subtype_probes.MAX_ATTEMPTS_PER_SUBTYPE). On an
+# overlay-stalled / content-heavy page every hover times out (5s) and `tested` never advances, so without
+# this the DOM loop would iterate the whole HOVER_SELECTOR match set (100+ elements) and hang the audit
+# for minutes before the cta/form/search stages ever run (seen live: lenovo.com, homedepot.com).
+MAX_HOVER_ATTEMPTS = MAX_HOVER_PROBES * 2
 
 HOVER_SELECTOR = (
     "a[href]:not([href^='javascript:']), button, [role='button'], "
@@ -84,15 +89,17 @@ async def _run_hover_from_inventory(
     scenarios: List[Dict[str, Any]] = []
     candidates = filter_inventory_for_hover(inventory)
     tested = 0
+    attempts = 0
 
     for index, item in enumerate(candidates):
-        if tested >= MAX_HOVER_PROBES:
+        if tested >= MAX_HOVER_PROBES or attempts >= MAX_HOVER_ATTEMPTS:
             break
         timer = ProbeTimer()
         try:
             control = await resolve_locator_from_discovery(page, item)
             if control is None or not await control.is_visible():
                 continue
+            attempts += 1  # bound expensive hovers even if they all fail
             element = item.get("element") or {}
             label = discovery_label(item, fallback=f"control #{index + 1}")
             aria = str(element.get("aria_label") or "").strip()
@@ -150,15 +157,17 @@ async def _run_hover_from_dom(
     locator = page.locator(HOVER_SELECTOR)
     total = await locator.count()
     tested = 0
+    attempts = 0
 
     for index in range(total):
-        if tested >= MAX_HOVER_PROBES:
+        if tested >= MAX_HOVER_PROBES or attempts >= MAX_HOVER_ATTEMPTS:
             break
         control = locator.nth(index)
         timer = ProbeTimer()
         try:
             if not await control.is_visible():
                 continue
+            attempts += 1  # a real hover (the ~8s cost) is about to run; this is what we bound
             label = (await control.inner_text() or "").strip()
             aria = (await control.get_attribute("aria-label") or "").strip()
             title = (await control.get_attribute("title") or "").strip()

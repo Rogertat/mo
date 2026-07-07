@@ -100,7 +100,7 @@ class AuditBrowserPool:
             entry.playwright = None
         entry.ref_count = 0
         try:
-            await asyncio.sleep(0.05)
+            await asyncio.sleep(0.2)
         except Exception:
             pass
 

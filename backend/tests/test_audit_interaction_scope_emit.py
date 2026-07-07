@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import pytest
+
+from services.audit_interaction_filter_service import invalidate_audit_interaction_filters_cache
 from services.audit_interaction_scope import (
     GATE_INFRASTRUCTURE,
     InteractionScopeRunner,
@@ -13,6 +16,14 @@ from services.audit_interaction_scope import (
     should_emit_scroll_tracking_scenario,
     validate_interaction_scope_for_audit_type,
 )
+
+
+@pytest.fixture(autouse=True)
+def _cold_filter_cache():
+    # Guard against filter-cache state leaked by earlier tests in a full-suite
+    # run (the cache is a process-wide module global).
+    invalidate_audit_interaction_filters_cache()
+    yield
 
 
 def _sample_scenarios():
@@ -80,6 +91,27 @@ def test_no_runner_keeps_all_rows():
     assert len(filtered) == 4
 
 
+def test_cta_scope_keeps_aep_baseline_rows_without_page_load_key():
+    runner = InteractionScopeRunner(interaction_scope=["cta"])
+    scenarios = [
+        {"scenario_id": "aep_interact_ee", "status": "FAIL"},
+        {
+            "scenario_id": "button_click_tracking",
+            "status": "WARN",
+            "interaction_filter_key": "cta",
+        },
+    ]
+    from services.audit_infrastructure_scenarios import AEP_BASELINE_SCENARIO_IDS
+
+    filtered = filter_out_of_scope_interaction_scenarios(
+        scenarios,
+        runner,
+        always_keep_scenario_ids=AEP_BASELINE_SCENARIO_IDS,
+    )
+    ids = {s["scenario_id"] for s in filtered}
+    assert ids == {"aep_interact_ee", "button_click_tracking"}
+
+
 def test_unclassified_rows_are_dropped_when_scoped():
     runner = InteractionScopeRunner(interaction_scope=["cta"])
     scenarios = [
@@ -89,6 +121,26 @@ def test_unclassified_rows_are_dropped_when_scoped():
     filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
     ids = {s["scenario_id"] for s in filtered}
     assert ids == {"button_click_tracking"}
+
+
+def test_aep_cta_prefix_rows_kept_when_button_click_scoped():
+    runner = InteractionScopeRunner(interaction_scope=["button_click", "cta"])
+    scenarios = [
+        {
+            "scenario_id": "aep_cta_1",
+            "status": "FAIL",
+            "details": "No /interact or /ee request in click window",
+            "interaction_filter_key": "button_click",
+        },
+        {
+            "scenario_id": "scroll_depth_tracking",
+            "status": "FAIL",
+            "interaction_filter_key": "scroll",
+        },
+    ]
+    filtered = filter_out_of_scope_interaction_scenarios(scenarios, runner)
+    ids = {s["scenario_id"] for s in filtered}
+    assert ids == {"aep_cta_1"}
 
 
 def test_location_scope_drops_unkeyed_click_and_scroll_placeholders():

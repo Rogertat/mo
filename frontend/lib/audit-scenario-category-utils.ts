@@ -25,6 +25,11 @@ export function mapScenarioToCategory(scenarioTitle: string, scenarioId: string)
     id.includes("aep_cta") ||
     id.includes("button_") ||
     id.includes("click_") ||
+    // AEP shared/Web SDK interaction ids that carry no click_/button_ token
+    id.includes("hover") ||
+    id.includes("dropdown") ||
+    id.includes("location") ||
+    id.includes("commerce") ||
     (title.includes("button") &&
       (title.includes("success") || title.includes("failure") || title.includes("tracking"))) ||
     (title.includes("link") && title.includes("tracking"))
@@ -87,7 +92,11 @@ export function mapScenarioToCategory(scenarioTitle: string, scenarioId: string)
     id.includes("rsid") ||
     title.includes("pagename") ||
     title.includes("page name") ||
-    id.includes("pagename")
+    id.includes("pagename") ||
+    // AEP config/datastream/org validation (the Web SDK analog of rsid/pagename validation)
+    id.includes("config_id") ||
+    id.includes("org_id") ||
+    id.includes("datastream_config")
   ) {
     return "Library Validation";
   }

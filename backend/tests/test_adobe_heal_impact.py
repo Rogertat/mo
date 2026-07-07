@@ -1,5 +1,5 @@
 """Tests for heal impact scoring on patched original audit scenarios."""
-from services.adobe_heal_impact import compute_heal_impact, patch_scenarios_for_heal
+from services.launch_auto_heal.core.impact import compute_heal_impact, patch_scenarios_for_heal
 
 
 def _scenario(scenario_id: str, status: str, title: str = "", source_url: str = ""):
@@ -196,7 +196,7 @@ def test_apply_heal_impact_to_audit_updates_scenario_statuses():
         def add(self, obj):
             self.added.append(obj)
 
-    from services.adobe_heal_impact import apply_heal_impact_to_audit
+    from services.launch_auto_heal.core.impact import apply_heal_impact_to_audit
 
     audit = _Audit()
     scenarios = [

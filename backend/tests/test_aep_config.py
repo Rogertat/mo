@@ -1,0 +1,82 @@
+"""Tests for config-driven AEP IDs (WBS 0.4)."""
+
+import pytest
+
+from services.aep_config import (
+    PLACEHOLDER_DATASTREAM_ID,
+    has_real_datastream_id,
+    is_placeholder_datastream_id,
+    resolve_datastream_id,
+    resolve_sandbox_name,
+)
+
+
+# --------------------------------------------------------------------------- #
+# resolve_sandbox_name
+# --------------------------------------------------------------------------- #
+def test_sandbox_prefers_x_sandbox_name():
+    assert resolve_sandbox_name({"x_sandbox_name": "acmebox", "sandbox_name": "other"}) == "acmebox"
+
+
+def test_sandbox_falls_back_to_sandbox_name():
+    assert resolve_sandbox_name({"sandbox_name": "stage1"}) == "stage1"
+
+
+def test_sandbox_strips_whitespace():
+    assert resolve_sandbox_name({"x_sandbox_name": "  prod1 "}) == "prod1"
+
+
+def test_sandbox_uses_env_default_when_absent(monkeypatch):
+    monkeypatch.delenv("AEP_SANDBOX_NAME", raising=False)
+    assert resolve_sandbox_name({}) == "xerago3"  # built-in env default
+
+
+def test_sandbox_uses_env_override(monkeypatch):
+    monkeypatch.setenv("AEP_SANDBOX_NAME", "envbox")
+    assert resolve_sandbox_name({}) == "envbox"
+
+
+def test_sandbox_handles_non_dict():
+    monkeypatch_val = resolve_sandbox_name(None)  # type: ignore[arg-type]
+    assert isinstance(monkeypatch_val, str) and monkeypatch_val  # never blank
+
+
+# --------------------------------------------------------------------------- #
+# resolve_datastream_id
+# --------------------------------------------------------------------------- #
+def test_datastream_from_primary_key():
+    assert resolve_datastream_id({"datastream_id": "abc123"}) == "abc123"
+
+
+@pytest.mark.parametrize("key", ["datastreamId", "edge_config_id", "edgeConfigId"])
+def test_datastream_alt_keys(key):
+    assert resolve_datastream_id({key: "real-ds-id"}) == "real-ds-id"
+
+
+def test_datastream_falls_back_to_placeholder():
+    assert resolve_datastream_id({}) == PLACEHOLDER_DATASTREAM_ID
+    assert resolve_datastream_id({"datastream_id": "   "}) == PLACEHOLDER_DATASTREAM_ID
+
+
+def test_datastream_custom_placeholder():
+    assert resolve_datastream_id({}, placeholder="TBD") == "TBD"
+
+
+# --------------------------------------------------------------------------- #
+# placeholder detection
+# --------------------------------------------------------------------------- #
+@pytest.mark.parametrize("value,expected", [
+    ("", True),
+    (None, True),
+    ("   ", True),
+    (PLACEHOLDER_DATASTREAM_ID, True),
+    ("dsid_real_12345", False),
+])
+def test_is_placeholder(value, expected):
+    assert is_placeholder_datastream_id(value) is expected
+
+
+def test_has_real_datastream_id():
+    assert has_real_datastream_id({"datastream_id": "real_99"}) is True
+    assert has_real_datastream_id({}) is False
+    assert has_real_datastream_id({"datastream_id": PLACEHOLDER_DATASTREAM_ID}) is False

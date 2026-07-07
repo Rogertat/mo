@@ -7,9 +7,15 @@ from services.interaction_discovery.collector_registry import (
 )
 
 
-def test_default_registry_has_four_collectors():
-    assert set(COLLECTOR_REGISTRY.keys()) == {"link", "button", "form", "search"}
-    assert list(DEFAULT_COLLECTOR_ORDER) == ["link", "button", "form", "search"]
+def test_default_registry_collectors():
+    # Updated after the develop merge added 3 collectors (image_link, hover_subtype, scroll_signal)
+    # to the registry/order — the old test still asserted the original 4 and broke.
+    assert set(COLLECTOR_REGISTRY.keys()) == {
+        "link", "button", "form", "search", "image_link", "hover_subtype", "scroll_signal"
+    }
+    assert list(DEFAULT_COLLECTOR_ORDER) == [
+        "link", "button", "image_link", "hover_subtype", "scroll_signal", "form", "search"
+    ]
 
 
 def test_collectors_for_names_respects_order_and_unknown():

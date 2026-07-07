@@ -7,11 +7,13 @@ from services.adobe_launch_rule_components import (
     DELEGATE_DATALAYER_PUSH,
     DELEGATE_SEND_BEACON,
     DELEGATE_SET_VARIABLES,
+    DEFAULT_GLOBAL_PAGE_EVENT_NAME,
     build_rule_component_payloads,
     build_send_beacon_settings,
     build_set_variables_tracker_properties,
     interaction_rule_requires_send_beacon,
     is_pageload_trigger,
+    resolve_global_page_event_name,
     rule_requires_send_beacon,
     summarize_heal_send_beacon_plan,
     validate_analytics_mapping_completeness,
@@ -71,6 +73,50 @@ def test_build_set_variables_maps_resolved_data_elements():
     assert tracker["eVars"] == [
         {"name": "eVar10", "type": "value", "value": "%03|Global|ButtonLabel%"}
     ]
+
+
+def test_resolve_global_page_event_name_uses_pageload_metric_contract():
+    rules = [
+        {
+            "trigger_type": "pageload",
+            "event_datalayer_name": "pageLoad",
+        }
+    ]
+    assert resolve_global_page_event_name(rules) == "pageLoad"
+
+
+def test_resolve_global_page_event_name_defaults_to_page_load():
+    assert resolve_global_page_event_name([]) == DEFAULT_GLOBAL_PAGE_EVENT_NAME
+
+
+def test_build_set_variables_pageload_uses_page_name_data_element():
+    rule = {
+        "trigger_type": "pageload",
+        "metric_name": "Page Load",
+        "associated_evars": [
+            {
+                "name": "eVar1",
+                "dimension_name": "Page Name",
+                "data_layer_path": ["pageInfo.name"],
+            }
+        ],
+    }
+    tracker = build_set_variables_tracker_properties(
+        rule,
+        {"eVar1": "01|Global|PageName"},
+    )
+    assert tracker["pageName"] == "%01|Global|PageName%"
+    assert "Page Load Page" not in str(tracker.get("pageName") or "")
+
+
+def test_build_set_variables_pageload_omits_placeholder_without_data_element():
+    rule = {
+        "trigger_type": "pageload",
+        "metric_name": "Page Load",
+        "associated_evars": [],
+    }
+    tracker = build_set_variables_tracker_properties(rule, {})
+    assert "pageName" not in tracker
 
 
 def test_build_send_beacon_settings_for_link_rule():

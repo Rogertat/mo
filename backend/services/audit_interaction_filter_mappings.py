@@ -326,6 +326,12 @@ class AuditInteractionFilters:
             if sid.startswith(prefix):
                 return key
 
+        if self.default_click_filter_key:
+            from services.audit_interaction_scope import is_click_tracking_scenario_id
+
+            if is_click_tracking_scenario_id(sid):
+                return self.default_click_filter_key
+
         return None
 
     def active_keys(self) -> List[str]:

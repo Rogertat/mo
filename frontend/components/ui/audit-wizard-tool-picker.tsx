@@ -3,7 +3,7 @@
 import { Checkbox } from "@/components/ui/checkbox"
 import { cn } from "@/lib/utils"
 import {
-  AUDIT_WIZARD_TOOL_CATALOG,
+  AUDITABLE_WIZARD_TOOLS,
   GTM_GA4_WIZARD_TOOL_ID,
   normalizeWizardToolIds,
   type AuditWizardToolDefinition,
@@ -25,11 +25,10 @@ export function AuditWizardToolPicker({
   detectedToolIds,
   onChange,
   maxSelections = MAX_TOOL_SELECTIONS,
-  tools = AUDIT_WIZARD_TOOL_CATALOG.filter((tool) => tool.auditType),
+  tools = AUDITABLE_WIZARD_TOOLS,
 }: AuditWizardToolPickerProps) {
-  const visibleTools = tools.filter(
-    (tool) => detectedToolIds.has(tool.id) && tool.auditType
-  )
+  const visibleTools = tools.filter((tool) => detectedToolIds.has(tool.id))
+  const selectionLimit = Math.min(maxSelections, Math.max(visibleTools.length, 1))
 
   const normalizedSelectedToolIds = normalizeWizardToolIds(selectedToolIds)
 
@@ -41,7 +40,7 @@ export function AuditWizardToolPicker({
       onChange(normalizedSelectedToolIds.filter((id) => id !== toolId))
       return
     }
-    if (normalizedSelectedToolIds.length >= maxSelections) return
+    if (normalizedSelectedToolIds.length >= selectionLimit) return
     onChange(normalizeWizardToolIds([...normalizedSelectedToolIds, toolId]))
   }
 
@@ -51,11 +50,11 @@ export function AuditWizardToolPicker({
         <div>
           <h3 className="text-sm font-semibold text-gray-900">Choose what to audit</h3>
           <p className="mt-0.5 text-xs text-gray-500">
-            Pick one or more of the tools TM detected (up to {maxSelections}).
+            Select the analytics platforms you want to audit.
           </p>
         </div>
         <span className="flex-shrink-0 rounded-full bg-[#F5E6D8] px-2 py-0.5 text-[11px] font-semibold text-[#9A6B3A]">
-          {normalizedSelectedToolIds.length}/{maxSelections} selected
+          {normalizedSelectedToolIds.length}/{selectionLimit} selected
         </span>
       </div>
 
@@ -67,7 +66,8 @@ export function AuditWizardToolPicker({
         <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
           {visibleTools.map((tool) => {
             const isSelected = normalizedSelectedToolIds.includes(tool.id)
-            const atMax = normalizedSelectedToolIds.length >= maxSelections && !isSelected
+            const atMax =
+              normalizedSelectedToolIds.length >= selectionLimit && !isSelected
 
             return (
               <button
