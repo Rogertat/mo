@@ -245,31 +245,3 @@ def aep_hits_have_page_view_evidence(hits: List[Dict[str, Any]]) -> bool:
         if any(_is_page_view_event_type(t) for t in types):
             return True
     return False
-
-
-def aep_has_duplicate_link_click_tracking(
-    beacons: List[Dict[str, Any]],
-    *,
-    min_count: int = 2,
-) -> bool:
-    """True when a single interaction produced min_count+ link-click XDM events.
-
-    Counts per Edge request body — batched pageView+linkClick is one request / one event.
-    Two separate /ee|/interact bodies with link-click XDM (or two link-click events inside
-    one body) qualify as mistracked duplicate firing."""
-    link_click_events = 0
-    for beacon in beacons or []:
-        if not isinstance(beacon, dict):
-            continue
-        post_data = str(beacon.get("post_data") or "")
-        if not post_data.strip():
-            continue
-        link_pushes = [
-            push
-            for push in parse_aep_post_data(post_data)
-            if has_web_interaction_link_click([push])
-        ]
-        if len(link_pushes) >= min_count:
-            return True
-        link_click_events += len(link_pushes)
-    return link_click_events >= min_count
