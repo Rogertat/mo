@@ -2,15 +2,23 @@
 
 import uuid
 
+import pytest
+
 from services.audit_logger import AuditLogger
 from services.interaction_detection_logger import (
     InteractionDetectionRunLogger,
     end_interaction_detection_run,
     get_interaction_detection_run,
     get_run_for_logger,
+    is_interaction_log_enabled,
     platform_label,
     start_interaction_detection_run,
 )
+
+
+@pytest.fixture(autouse=True)
+def enable_interaction_log(monkeypatch):
+    monkeypatch.setenv("INTERACTION_LOG", "true")
 
 
 def _new_session_id() -> str:
@@ -167,6 +175,20 @@ def test_end_without_start_is_safe():
     assert get_interaction_detection_run(None) is None
     assert get_interaction_detection_run("") is None
     assert get_run_for_logger(None) is None
+
+
+def test_disabled_when_interaction_log_env_false(monkeypatch, tmp_path):
+    monkeypatch.setenv("INTERACTION_LOG", "false")
+    assert is_interaction_log_enabled() is False
+
+    sid = _new_session_id()
+    run = start_interaction_detection_run(sid, "launch", base_dir=tmp_path)
+    assert run is None
+    assert get_interaction_detection_run(sid) is None
+    assert _summary_files(tmp_path) == []
+    assert _detail_files(tmp_path) == []
+
+    assert end_interaction_detection_run(sid, overall_status="PASS") is None
 
 
 def test_unwritable_dir_disables_logging_without_raising(tmp_path):

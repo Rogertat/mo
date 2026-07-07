@@ -2,6 +2,9 @@
 
 Folder:   backend/logs/interaction_detection/   (gitignored)
 
+Enabled only when ``INTERACTION_LOG=true`` (or ``1`` / ``yes``) in the environment.
+When disabled, no files are created and all logging calls are no-ops.
+
 Two files per audit run, sharing one filename stem:
 
 1. Summary  — <YYYY-MM-DD_HH-MM-SS>_<audit_type>_<short-session>.txt
@@ -23,6 +26,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 import threading
 from datetime import datetime
@@ -32,6 +36,7 @@ from typing import Any, Dict, Optional, Tuple
 logger = logging.getLogger(__name__)
 
 LOGS_SUBDIR = Path("logs") / "interaction_detection"
+INTERACTION_LOG_ENV = "INTERACTION_LOG"
 
 _RULE = "=" * 78
 _PAGE_RULE = "-" * 78
@@ -46,6 +51,15 @@ PLATFORM_LABELS = {
     "launch": "Adobe Launch / Analytics",
     "adobe_launch": "Adobe Launch / Analytics",
 }
+
+
+def is_interaction_log_enabled() -> bool:
+    """Return True when INTERACTION_LOG env is true/1/yes (default: disabled)."""
+    return os.getenv(INTERACTION_LOG_ENV, "false").strip().lower() in (
+        "true",
+        "1",
+        "yes",
+    )
 
 
 def platform_label(audit_type) -> str:
@@ -93,6 +107,9 @@ class InteractionDetectionRunLogger:
         self._stage_started: Dict[Tuple[str, str], datetime] = {}
         self.file_path: Optional[Path] = None
         self.detail_path: Optional[Path] = None
+        if not is_interaction_log_enabled():
+            self._disabled = True
+            return
         try:
             root = Path(base_dir) if base_dir else LOGS_SUBDIR
             root.mkdir(parents=True, exist_ok=True)
@@ -480,6 +497,8 @@ def start_interaction_detection_run(
     base_dir=None,
 ) -> Optional[InteractionDetectionRunLogger]:
     """Create + register the run log files. Returns None (never raises) on failure."""
+    if not is_interaction_log_enabled():
+        return None
     try:
         run = InteractionDetectionRunLogger(
             audit_session_id,

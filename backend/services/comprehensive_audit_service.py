@@ -1348,6 +1348,8 @@ class ComprehensiveAuditService:
             # Use retry mechanism for database operations
             def _save_audit_data(audit_db):
                 """Save audit data to database with retry logic"""
+                # Local copy: assignments below make this a local name; do not rely on closure.
+                evidence_summary = dict(audit_data.get("evidence_summary") or {})
                 # Find existing audit record by audit_id (preferred) or audit_session_id
                 from sqlmodel import select
                 audit = None
