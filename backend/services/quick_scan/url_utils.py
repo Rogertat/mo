@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+from services.url_protocol import default_url_scheme
+
 
 def normalize_url(url: str) -> str:
-    """Add https:// if missing; strip stray slashes."""
+    """Add http(s):// if missing; strip stray slashes. Localhost uses http."""
     if not url:
         raise ValueError("URL cannot be empty")
 
@@ -19,7 +21,7 @@ def normalize_url(url: str) -> str:
             protocol = "http://"
             url_without_protocol = url[7:]
     else:
-        protocol = "https://"
+        protocol = f"{default_url_scheme(url)}://"
         url_without_protocol = url
 
     return f"{protocol}{url_without_protocol}"

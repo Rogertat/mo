@@ -13,6 +13,8 @@ import httpx
 from sqlalchemy.orm import Session
 from sqlalchemy.exc import OperationalError, DisconnectionError
 from sqlalchemy import text
+
+from services.url_protocol import ensure_url_with_protocol
 from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB, ProjectDB
 import uuid
 import time
@@ -366,18 +368,17 @@ class ComprehensiveAuditService:
             Normalized URL string
         """
         from urllib.parse import urlsplit, urlunsplit
+
+        from services.url_protocol import canonical_audit_scheme, ensure_url_with_protocol, is_localhost_host
         
-        # 1. Ensure scheme (default https) and normalize to https
-        url = raw.strip()
-        if not url.startswith(('http://', 'https://')):
-            url = f'https://{url}'
-        # Normalize http:// to https:// for consistency
-        elif url.startswith('http://'):
-            url = url.replace('http://', 'https://', 1)
+        # 1. Ensure scheme; keep http for localhost dev targets
+        url = ensure_url_with_protocol(raw.strip())
+        if url.startswith("http://") and not is_localhost_host(url):
+            url = url.replace("http://", "https://", 1)
         
         # 2. Parse URL
         parts = urlsplit(url)
-        scheme = 'https'  # Force https as canonical
+        scheme = canonical_audit_scheme(url)
         
         # 3. Normalize domain (lowercase, remove default ports)
         netloc = parts.netloc.lower()
@@ -591,7 +592,7 @@ class ComprehensiveAuditService:
                             })
 
                             # Ensure URL has protocol for crawling
-                            crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
+                            crawl_url = ensure_url_with_protocol(url)
 
                             discovery_limit = (
                                 50000
@@ -666,7 +667,7 @@ class ComprehensiveAuditService:
                         raise RuntimeError("url_crawler_dependency_unavailable")
 
                     # Ensure URL has protocol for crawling
-                    crawl_url = url if url.startswith(("http://", "https://")) else f"https://{url}"
+                    crawl_url = ensure_url_with_protocol(url)
                     # Discover broadly first, then dedupe, then apply depth cap.
                     # This avoids missing valid pages due to early cutoff before deduplication.
                     discovery_limit = (

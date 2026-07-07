@@ -22,6 +22,7 @@ import {
   resolveDetectedToolsString,
 } from "@/lib/quick-scan-detected-tools"
 import { AuditApiService, primaryAuditRunSlot, resolveDiscoveryModeForApi } from "@/lib/audit-api"
+import { ensureScanUrl } from "@/lib/audit-url-normalize"
 import { saveActiveAuditSession } from "@/lib/active-audit-session"
 import {
   persistProjectSelectedTool,
@@ -359,11 +360,7 @@ export function CreateProjectForm({ onSuccess, onProjectCreated }: CreateProject
             : "launch"
       const discoveryMode = resolveDiscoveryModeForApi(payload.discoveryMode)
 
-      // Prepare the audit URL - add https:// if not present
-      let auditUrl = createdProject.url
-      if (!auditUrl.startsWith('http://') && !auditUrl.startsWith('https://')) {
-        auditUrl = `https://${auditUrl}`
-      }
+      const auditUrl = ensureScanUrl(createdProject.url)
 
       // Start the audit
       const result = await AuditApiService.runAnalyticsPresenceAudit({

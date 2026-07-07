@@ -3,6 +3,7 @@
 import { ScanSearch, CheckCircle2, Loader2 } from "lucide-react"
 import { useState, useEffect, useRef, useCallback } from "react"
 import { AuditApiService, QuickScanResponse } from "@/lib/audit-api"
+import { ensureScanUrl } from "@/lib/audit-url-normalize"
 import { useToast } from "@/components/ui/use-toast"
 
 interface SmartScanStepProps {
@@ -155,11 +156,7 @@ export function SmartScanStep({ projectId, url, onComplete }: SmartScanStepProps
       isScanningRef.current = true
 
       try {
-        // Ensure URL has protocol
-        let scanUrl = url.trim()
-        if (!scanUrl.startsWith('http://') && !scanUrl.startsWith('https://')) {
-          scanUrl = `https://${scanUrl}`
-        }
+        const scanUrl = ensureScanUrl(url)
 
         // Check if aborted
         if (signal.aborted) return

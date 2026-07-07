@@ -2,20 +2,54 @@
  * Canonical URL normalization for audit results grouping.
  * Mirrors backend ComprehensiveAuditService._normalize_url / normalize_audit_url.
  */
+
+const LOCALHOST_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "0.0.0.0"])
+
+function extractHostname(value: string): string {
+  const raw = String(value ?? "").trim().toLowerCase()
+  if (!raw) return ""
+  try {
+    if (raw.includes("://")) {
+      return new URL(raw).hostname.toLowerCase()
+    }
+  } catch {
+    // fall through to bare host parsing
+  }
+  return raw.split("/")[0]?.split(":")[0]?.split("@").pop() ?? ""
+}
+
+export function isLocalhostHost(value?: string): boolean {
+  const host = extractHostname(String(value ?? ""))
+  if (!host) return false
+  if (LOCALHOST_HOSTS.has(host)) return true
+  return host.startsWith("127.")
+}
+
+/** Add http(s):// when missing; localhost dev servers use http. */
+export function ensureScanUrl(raw: string): string {
+  const value = raw.trim()
+  if (!value) return value
+  if (value.startsWith("http://") || value.startsWith("https://")) return value
+  return `${isLocalhostHost(value) ? "http" : "https"}://${value}`
+}
+
 export function normalizeAuditUrl(raw?: string): string {
   try {
     let u = String(raw ?? "").trim()
     if (!u) return "/"
+    const localhost = isLocalhostHost(u)
     if (!u.startsWith("http://") && !u.startsWith("https://")) {
-      u = `https://${u}`
-    } else if (u.startsWith("http://")) {
+      u = `${localhost ? "http" : "https"}://${u}`
+    } else if (u.startsWith("http://") && !localhost) {
       u = `https://${u.slice("http://".length)}`
     }
     const parsed = new URL(u)
+    const scheme = isLocalhostHost(parsed.hostname) ? "http" : "https"
     const host = parsed.hostname.replace(/^www\./, "").toLowerCase()
     let path = parsed.pathname || "/"
     if (path !== "/" && path.endsWith("/")) path = path.slice(0, -1)
-    return `https://${host}${path}`
+    const port = parsed.port ? `:${parsed.port}` : ""
+    return `${scheme}://${host}${port}${path}`
   } catch {
     return raw ?? "/"
   }

@@ -1,4 +1,4 @@
-import { auditUrlsEquivalent, matchScenarioUrlToRequestedBucket, normalizeAuditUrl } from "@/lib/audit-url-normalize"
+import { auditUrlsEquivalent, ensureScanUrl, matchScenarioUrlToRequestedBucket, normalizeAuditUrl } from "@/lib/audit-url-normalize"
 
 describe("matchScenarioUrlToRequestedBucket", () => {
   it("maps www vs apex to the same requested bucket", () => {
@@ -39,6 +39,13 @@ describe("normalizeAuditUrl", () => {
   it("removes trailing slash on non-root paths", () => {
     expect(normalizeAuditUrl("https://example.com/foo/")).toBe(
       "https://example.com/foo"
+    )
+  })
+
+  it("uses http for localhost dev targets", () => {
+    expect(ensureScanUrl("localhost:8001")).toBe("http://localhost:8001")
+    expect(normalizeAuditUrl("http://localhost:8001/")).toBe(
+      "http://localhost:8001/"
     )
   })
 })
