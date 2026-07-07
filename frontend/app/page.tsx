@@ -1470,8 +1470,8 @@ export default function Dashboard() {
           </div>
         </header>
 
-        {/* Website list */}
-        {dashboardCounts.total_projects > 0 && (
+        {/* Website list — show from projects even if dashboard-counts is slow or fails */}
+        {(isProjectsLoading || projects.length > 0 || dashboardCounts.total_projects > 0) && (
           <section className="space-y-6">
             <DashboardSectionDivider title="YOUR WEBSITES" />
             <Suspense fallback={<LoadingFallback />}>

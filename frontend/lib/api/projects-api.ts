@@ -253,19 +253,27 @@ export class ProjectsApi {
   }
 
   static async getXdrDashboardCounts(): Promise<XdrDashboardCounts> {
-    const response = await ApiClient.get<XdrDashboardCounts>('/xdr-dashboard-counts');
+    const response = await ApiClient.get<XdrDashboardCounts>('/xdr-dashboard-counts', undefined, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectRead,
+    });
     return response;
   }
 
   // Add this method to ProjectsApi
   static async getDashboardCounts(): Promise<DashboardCounts> {
-    const response = await ApiClient.get<DashboardCounts>('/dashboard-counts');
+    const response = await ApiClient.get<DashboardCounts>('/dashboard-counts', undefined, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectRead,
+    });
     return response;
   }
 
   // Get deploy status configurations count
   static async getDeployStatusConfigurationsCount(): Promise<{ configurations_count: number }> {
-    const response = await ApiClient.get<{ configurations_count: number }>('/dashboard/deploy-status/configurations');
+    const response = await ApiClient.get<{ configurations_count: number }>(
+      '/dashboard/deploy-status/configurations',
+      undefined,
+      { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
+    );
     return response;
   }
 
@@ -278,7 +286,9 @@ export class ProjectsApi {
       auto_tags_initiated: number;
       successful_integrations: number;
       integration_errors: number;
-    }>('/dashboard/autotag-stats');
+    }>('/dashboard/autotag-stats', undefined, {
+      timeoutMs: API_TIMEOUT_PROFILES.projectRead,
+    });
     return response;
   }
 
@@ -316,7 +326,9 @@ export class ProjectsApi {
 
   static async getXrapperValidatedProjectsCount(): Promise<{ validated_projects_count: number; validation_initiated_count: number }> {
     const response = await ApiClient.get<{ validated_projects_count: number; validation_initiated_count: number }>(
-      '/dashboard/xrapper/validated-projects'
+      '/dashboard/xrapper/validated-projects',
+      undefined,
+      { timeoutMs: API_TIMEOUT_PROFILES.projectRead },
     );
     return response;
   }

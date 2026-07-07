@@ -13,7 +13,10 @@ from services.launch_auto_heal.core.proof_drivers.registry import (
     get_proof_driver_key_for_row,
     perform_proof_interaction,
 )
-from services.launch_auto_heal.core.scenario_registry import derive_interaction_type
+from services.launch_auto_heal.core.scenario_registry import (
+    derive_interaction_type,
+    interaction_filter_key_for_scenario,
+)
 from services.launch_auto_heal.interactions.registry import get_profile_for_row
 
 logger = logging.getLogger(__name__)
@@ -403,8 +406,13 @@ def build_runtime_proof_contracts(
                 "interaction_type": derive_interaction_type(row),
                 "proof_driver_key": profile.proof_driver_key,
                 "proof_wait_ms": profile.proof_wait_ms,
-                # Adobe Launch fixes do not require the site to push data layer events.
-                "requires_data_layer_runtime": profile.requires_data_layer,
+                "interaction_filter_key": str(
+                    row.get("interaction_filter_key")
+                    or ""
+                ).strip()
+                or interaction_filter_key_for_scenario(str(row.get("scenario_id") or "")),
+                # Adobe Launch heals deploy rules in Launch; site data layer pushes are optional.
+                "requires_data_layer_runtime": False,
             }
         )
     return contracts
@@ -500,7 +508,18 @@ async def run_runtime_proof_for_contract(
             "data_layer_pushes": [],
         }
 
-    pushes = await page.evaluate("() => window.__healProofPushes || []")
+    pushes: List[Any] = []
+    try:
+        pushes = await page.evaluate("() => window.__healProofPushes || []")
+    except Exception as exc:
+        message = str(exc).lower()
+        if "execution context was destroyed" in message or "navigation" in message:
+            logger.warning(
+                "Runtime proof could not read data layer pushes after interaction (page navigated): %s",
+                exc,
+            )
+        else:
+            raise
     if not isinstance(pushes, list):
         pushes = []
 

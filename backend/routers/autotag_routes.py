@@ -2662,9 +2662,23 @@ async def execute_autotag_implementation_with_db_update(
                     **heal_context,
                     "project_id": project_id,
                 }
+                library_build_skipped = False
+                with DatabaseSessionManager() as db:
+                    config = db.get(AutotagConfigureDB, config_id)
+                    completion_details = getattr(config, "completion_details", None) if config else None
+                    if isinstance(completion_details, str):
+                        try:
+                            completion_details = json.loads(completion_details)
+                        except json.JSONDecodeError:
+                            completion_details = {}
+                    if isinstance(completion_details, dict):
+                        library_build = completion_details.get("library_build") or {}
+                        if isinstance(library_build, dict):
+                            library_build_skipped = bool(library_build.get("skipped"))
                 proof_result = await run_post_heal_auto_verify(
                     scoped_project_data,
                     verify_context,
+                    library_build_skipped=library_build_skipped,
                 )
                 logger.info(
                     "Auto-verify after heal %s: skipped=%s rows=%s",

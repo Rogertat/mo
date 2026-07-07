@@ -54,6 +54,23 @@ CLICK_PROBE_SCENARIO_IDS = frozenset(
     }
 )
 
+# Prescriptive probe scenarios → blueprint interaction_filter_key (config-driven matching).
+SCENARIO_INTERACTION_FILTER_KEYS: Dict[str, str] = {
+    "click_to_phone_tracking": "click_phone",
+    "click_to_whatsapp_tracking": "click_whatsapp",
+    "click_to_top_tracking": "click_to_top",
+    "dropdown_menu_tracking": "dropdown",
+    "location_interaction_tracking": "location",
+}
+
+
+def interaction_filter_key_for_scenario(scenario_id: str) -> str:
+    """Resolve interaction_filter_key for a heal scenario when the row omits it."""
+    sid = str(scenario_id or "").strip().lower()
+    if not sid:
+        return ""
+    return str(SCENARIO_INTERACTION_FILTER_KEYS.get(sid) or "").strip()
+
 
 def is_cta_interaction_scenario_id(scenario_id: str) -> bool:
     sid = str(scenario_id or "").strip().lower()
@@ -213,13 +230,15 @@ def heal_rows_from_context(heal_context: Dict[str, Any]) -> List[Dict[str, Any]]
             categories_by_scenario[parsed["scenario_id"]] = parsed.get("category") or ""
 
     for scenario_id in scenario_ids:
-        rows.append(
-            {
-                "scenario_id": scenario_id,
-                "category": categories_by_scenario.get(scenario_id, ""),
-                "scenario_title": "",
-            }
-        )
+        filter_key = interaction_filter_key_for_scenario(scenario_id)
+        row: Dict[str, Any] = {
+            "scenario_id": scenario_id,
+            "category": categories_by_scenario.get(scenario_id, ""),
+            "scenario_title": "",
+        }
+        if filter_key:
+            row["interaction_filter_key"] = filter_key
+        rows.append(row)
 
     return rows
 

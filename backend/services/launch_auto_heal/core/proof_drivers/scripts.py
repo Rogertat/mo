@@ -8,6 +8,49 @@ from services.launch_auto_heal.core.scenario_registry import parse_form_tracking
 
 InteractionFn = Callable[[Any, Dict[str, Any]], Awaitable[None]]
 
+_CLICK_PHONE_SCRIPT = """
+() => {
+  const links = Array.from(document.querySelectorAll('a[href^="tel:"], a[href*="tel:"]'));
+  const target = links.find((el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  });
+  if (!target) return false;
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+  return true;
+}
+"""
+
+_CLICK_WHATSAPP_SCRIPT = """
+() => {
+  const links = Array.from(document.querySelectorAll('a[href]'));
+  const target = links.find((el) => {
+    const href = String(el.getAttribute('href') || '').toLowerCase();
+    if (!href.includes('whatsapp') && !href.includes('wa.me')) return false;
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  });
+  if (!target) return false;
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+  return true;
+}
+"""
+
+_GENERIC_CLICK_SCRIPT = """
+() => {
+  const candidates = Array.from(
+    document.querySelectorAll('button, a[href], [role="button"], input[type="submit"]')
+  );
+  const target = candidates.find((el) => {
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  });
+  if (!target) return false;
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+  return true;
+}
+"""
+
 
 async def page_load_interaction(page, context: Dict[str, Any]) -> None:
     """Reload the page to capture pageload beacons."""
@@ -15,25 +58,33 @@ async def page_load_interaction(page, context: Dict[str, Any]) -> None:
 
 
 async def click_interaction(page, context: Dict[str, Any]) -> None:
+    scenario_id = str(context.get("scenario_id") or "").strip().lower()
+    filter_key = str(context.get("interaction_filter_key") or "").strip().lower()
     element = context.get("element_context") or {}
     selector = str(element.get("placement_id") or element.get("selector") or "").strip()
     if selector:
-        await page.click(selector, timeout=5000)
+        await page.evaluate(
+            """
+            (sel) => {
+              const el = document.querySelector(sel);
+              if (!el) return;
+              el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+            }
+            """,
+            selector,
+        )
         return
-    await page.evaluate(
-        """
-        () => {
-          const candidates = Array.from(
-            document.querySelectorAll('button, a[href], [role="button"], input[type="submit"]')
-          );
-          const target = candidates.find((el) => {
-            const rect = el.getBoundingClientRect();
-            return rect.width > 0 && rect.height > 0;
-          });
-          if (target) target.click();
-        }
-        """
-    )
+
+    if scenario_id == "click_to_phone_tracking" or filter_key == "click_phone":
+        clicked = await page.evaluate(_CLICK_PHONE_SCRIPT)
+        if clicked:
+            return
+    if scenario_id == "click_to_whatsapp_tracking" or filter_key == "click_whatsapp":
+        clicked = await page.evaluate(_CLICK_WHATSAPP_SCRIPT)
+        if clicked:
+            return
+
+    await page.evaluate(_GENERIC_CLICK_SCRIPT)
 
 
 async def scroll_interaction(page, context: Dict[str, Any]) -> None:

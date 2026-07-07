@@ -7596,9 +7596,21 @@ async def execute_implementation(
         
         # Step 6: Create Environments (or reuse existing for Auto-Heal)
         library_build_result: Dict[str, Any] = {}
-        heal_needs_publish = (
-            heal_deploy_ctx.heal_needs_publish if heal_deploy_ctx is not None else False
-        )
+        heal_needs_publish = True
+        if is_heal_deploy:
+            from services.launch_auto_heal.deploy.deploy_orchestrator import (
+                resolve_heal_needs_publish,
+            )
+
+            configure_only = bool(
+                heal_deploy_ctx.configure_only if heal_deploy_ctx is not None else False
+            )
+            heal_needs_publish = resolve_heal_needs_publish(
+                deploy_manifest,
+                configure_only=configure_only,
+            )
+            if heal_deploy_ctx is not None:
+                heal_deploy_ctx.heal_needs_publish = heal_needs_publish
 
         if is_heal_deploy and not heal_needs_publish:
             from services.launch_auto_heal.deploy.deploy_orchestrator import build_skipped_library_result

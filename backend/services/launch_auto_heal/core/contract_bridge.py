@@ -502,7 +502,7 @@ def contract_runtime_proof_row(
         "interaction_type": contract.coarse_interaction or "",
         "proof_driver_key": proof_driver_key,
         "proof_wait_ms": proof_wait_ms,
-        "requires_data_layer_runtime": requires_data_layer,
+        "requires_data_layer_runtime": False,
         "contract_source": SOURCE_BLUEPRINT_GENERATED,
     }
 

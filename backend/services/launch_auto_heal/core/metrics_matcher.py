@@ -9,6 +9,7 @@ from services.launch_auto_heal.core.scenario_registry import (
     derive_interaction_type,
     derive_metric_interaction_type,
     form_phase_trigger_types_map,
+    interaction_filter_key_for_scenario,
     interaction_trigger_types_map,
     is_form_tracking_scenario_id,
     launch_infrastructure_scenario_ids,
@@ -237,6 +238,21 @@ def _collect_metric_event_path_roots(spec: Dict[str, Any]) -> Set[str]:
     return roots
 
 
+def _expected_labels_for_heal_row(row: Dict[str, Any]) -> Set[str]:
+    """Labels from interaction_filter_key / scenario registry (e.g. Click to Phone)."""
+    from services.goal_generator import FILTER_KEY_LABELS
+
+    labels: Set[str] = set()
+    filter_key = str(row.get("interaction_filter_key") or "").strip().lower()
+    if not filter_key:
+        filter_key = interaction_filter_key_for_scenario(str(row.get("scenario_id") or ""))
+    if filter_key:
+        label = FILTER_KEY_LABELS.get(filter_key)
+        if label:
+            labels.add(label)
+    return labels
+
+
 def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optional[int]:
     """Rank heal metric candidates; higher score wins. None means not a candidate."""
     if not heal_row_matches_metric(spec, row):
@@ -257,6 +273,15 @@ def _heal_metric_match_score(spec: Dict[str, Any], row: Dict[str, Any]) -> Optio
         score += 50
 
     scenario_id = str(row.get("scenario_id") or "").strip().lower()
+    expected_labels = _expected_labels_for_heal_row(row)
+    kpi_name = str(spec.get("kpi_name") or "").strip()
+    metric_name = str(spec.get("metric_name") or "").strip()
+    if expected_labels:
+        if kpi_name in expected_labels or metric_name in expected_labels:
+            score += 500
+        elif metric_name == "CTA Clicks" or kpi_name == "Internal Campaign Click":
+            score -= 600
+
     if scenario_id in launch_infrastructure_scenario_ids():
         if row_interaction == metric_interaction:
             score += 200
@@ -306,11 +331,18 @@ def collect_allowed_metric_keys(
         return set()
 
     allowed: Set[str] = set()
+    seen_metric_names: Set[str] = set()
     for row in heal_rows:
         matched = find_matching_metric_for_row(specs, row)
         key = str((matched or {}).get("selection_key") or "")
-        if key:
-            allowed.add(key)
+        metric_name = str((matched or {}).get("metric_name") or "").strip().lower()
+        if not key:
+            continue
+        if metric_name and metric_name in seen_metric_names:
+            continue
+        allowed.add(key)
+        if metric_name:
+            seen_metric_names.add(metric_name)
     return allowed
 
 
