@@ -3,8 +3,8 @@ import {
   autoSelectDatastreamId,
   autoSelectEnvironmentId,
   datastreamOptionLabel,
-  dedupeDatastreams,
   environmentOptionLabel,
+  parseAepDatastreamsResponse,
   parseAepSchemasResponse,
   parseAepSetupResponse,
 } from "@/lib/aep-connect-options"
@@ -34,18 +34,25 @@ describe("parseAepSchemasResponse", () => {
   })
 })
 
-describe("dedupeDatastreams", () => {
-  it("merges same-id scopes into one option", () => {
-    const merged = dedupeDatastreams([
-      { scope: "development", id: "ds-1" },
-      { scope: "staging", id: "ds-1" },
-      { scope: "production", id: "ds-2" },
-      { scope: "x", id: "" },
-    ])
-    expect(merged).toEqual([
-      { id: "ds-1", scopes: ["development", "staging"] },
-      { id: "ds-2", scopes: ["production"] },
-    ])
+describe("parseAepDatastreamsResponse", () => {
+  it("parses sandbox + datastream rows and defaults missing names", () => {
+    const parsed = parseAepDatastreamsResponse({
+      sandbox_name: "xerago3",
+      datastreams: [
+        { id: "9a341bf7-c215-4e44-9818-caea13c70e36", name: "Telecom - Datastream" },
+        { id: "c015ad57-f769-4bbc-9583-073cc37a05a4", name: "" },
+        { title: "dropped (no id)" },
+      ],
+    })
+    expect(parsed.sandboxName).toBe("xerago3")
+    expect(parsed.datastreams).toHaveLength(2)
+    expect(parsed.datastreams[0].name).toBe("Telecom - Datastream")
+    expect(parsed.datastreams[1].name).toBe(parsed.datastreams[1].id)
+  })
+
+  it("tolerates garbage", () => {
+    expect(parseAepDatastreamsResponse(null).datastreams).toEqual([])
+    expect(parseAepDatastreamsResponse({ datastreams: "nope" }).datastreams).toEqual([])
   })
 })
 
@@ -59,16 +66,11 @@ describe("parseAepSetupResponse", () => {
       websdk: {
         installed: true,
         instance_name: "alloy",
-        datastreams: [
-          { scope: "development", id: "dev-ds" },
-          { scope: "staging", id: "dev-ds" },
-        ],
       },
     })
     expect(parsed.environments).toHaveLength(2)
     expect(parsed.websdkInstalled).toBe(true)
     expect(parsed.instanceName).toBe("alloy")
-    expect(parsed.datastreams).toEqual([{ id: "dev-ds", scopes: ["development", "staging"] }])
   })
 
   it("defaults on garbage", () => {
@@ -90,11 +92,13 @@ describe("labels", () => {
     expect(environmentOptionLabel({ id: "EN3", stage: "", name: "", archive: "" })).toBe("EN3")
   })
 
-  it("datastream label joins scopes", () => {
-    expect(datastreamOptionLabel({ id: "ds-1", scopes: ["development", "staging"] })).toBe(
-      "development/staging — ds-1"
-    )
-    expect(datastreamOptionLabel({ id: "ds-2", scopes: [] })).toBe("all — ds-2")
+  it("datastream label shows friendly name and id", () => {
+    expect(
+      datastreamOptionLabel({
+        id: "9a341bf7-c215-4e44-9818-caea13c70e36",
+        name: "Telecom - Datastream",
+      })
+    ).toBe("Telecom - Datastream — 9a341bf7-c215-4e44-9818-caea13c70e36")
   })
 })
 
@@ -108,8 +112,6 @@ describe("auto-select", () => {
   })
 
   it("refuses to guess between several same-stage environments", () => {
-    // The live test property has THREE dev environments — guessing publishes where
-    // the site never looks, so ambiguity must leave the choice to the user.
     expect(autoSelectEnvironmentId([dev, dev2, stg])).toBe("")
   })
 
@@ -118,11 +120,13 @@ describe("auto-select", () => {
   })
 
   it("selects a datastream only when there is exactly one", () => {
-    expect(autoSelectDatastreamId([{ id: "ds-1", scopes: ["development"] }])).toBe("ds-1")
+    expect(
+      autoSelectDatastreamId([{ id: "ds-1", name: "Only DS" }])
+    ).toBe("ds-1")
     expect(
       autoSelectDatastreamId([
-        { id: "ds-1", scopes: ["development"] },
-        { id: "ds-2", scopes: ["production"] },
+        { id: "ds-1", name: "DS One" },
+        { id: "ds-2", name: "DS Two" },
       ])
     ).toBe("")
   })

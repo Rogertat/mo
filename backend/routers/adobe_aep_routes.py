@@ -1459,14 +1459,90 @@ async def list_aep_tenant_schemas(body: AepListSchemasBody):
     return {"tenant_id": tenant_id, "sandbox_name": sandbox, "schemas": schemas}
 
 
+def _aep_upstream_error(prefix: str, resp: httpx.Response) -> str:
+    """Human-readable upstream error (never dump raw HTML into the UI)."""
+    text = (resp.text or "").strip()
+    if text.startswith("<"):
+        return f"{prefix}: Adobe Edge API returned HTTP {resp.status_code}."
+    try:
+        payload = resp.json()
+        if isinstance(payload, dict):
+            detail = payload.get("detail") or payload.get("title") or payload.get("message")
+            if detail:
+                return f"{prefix}: {detail}"
+    except ValueError:
+        pass
+    snippet = text[:200].replace("\n", " ").strip()
+    return f"{prefix}: HTTP {resp.status_code}" + (f" — {snippet}" if snippet else "")
+
+
+@router.post("/aep/datastreams/list")
+async def list_aep_datastreams(body: AepListSchemasBody):
+    """List sandbox datastreams (friendly name + id) for the connect-form dropdown.
+
+    Read-only GET against ``edge.adobe.io/.../datastreams/records/`` — the same list the
+    Data Collection UI and alloy extension use (not ``platform.adobe.io/data/core/edge/configs``).
+    """
+    from services.aep_config import resolve_sandbox_name
+    from services.aep_datastream import (
+        DATASTREAM_LIST_ENDPOINT,
+        build_edge_metadata_list_headers,
+        next_datastreams_page_start,
+        parse_platform_datastreams,
+    )
+
+    token_val = _bearer_value(body.access_token)
+    api_key = (body.api_key or "").strip()
+    ims_org = (body.ims_org or "").strip()
+    if not api_key or not ims_org:
+        raise HTTPException(status_code=400, detail="api_key and ims_org are required")
+    sandbox = resolve_sandbox_name({"x_sandbox_name": body.sandbox_name})
+
+    base_headers = build_edge_metadata_list_headers(token_val, ims_org, sandbox)
+
+    datastreams: List[Dict[str, str]] = []
+    prefix = f"Failed to list AEP datastreams (sandbox '{sandbox}')"
+    try:
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            start_token = ""
+            for _ in range(6):
+                params: Dict[str, Any] = {"orderby": "title", "limit": 100}
+                if start_token:
+                    params["start"] = start_token
+                resp = await client.get(
+                    DATASTREAM_LIST_ENDPOINT,
+                    headers=base_headers,
+                    params=params,
+                )
+                if resp.status_code != 200:
+                    status = 502 if resp.status_code >= 500 else resp.status_code
+                    raise HTTPException(
+                        status_code=status,
+                        detail=_aep_upstream_error(prefix, resp),
+                    )
+                page_body = resp.json() if resp.text else {}
+                datastreams.extend(parse_platform_datastreams(page_body))
+                start_token = next_datastreams_page_start(page_body)
+                if not start_token:
+                    break
+    except HTTPException:
+        raise
+    except httpx.RequestError as exc:
+        logger.error("AEP datastream list connection error: %s", exc)
+        raise HTTPException(status_code=502, detail=str(exc))
+
+    datastreams.sort(key=lambda d: d.get("name", "").lower())
+    return {"sandbox_name": sandbox, "datastreams": datastreams}
+
+
 @router.post("/reactor/properties/{property_id}/aep-setup")
 async def get_property_aep_setup(property_id: str, body: ReactorListPropertiesBody):
-    """The selected property's environments + Web SDK (alloy) datastream bindings.
+    """The selected property's publish environments + Web SDK (alloy) install status.
 
-    Backs two connect-form dropdowns: **publish environment** (a property can carry several
-    same-stage environments and the deploy refuses to guess between them) and **datastream**
-    (read from the installed alloy extension's per-environment ``edgeConfigId`` settings —
-    the Edge Config list API is not entitled for these credentials). Read-only Reactor GETs.
+    Backs the **publish environment** dropdown (a property can carry several same-stage
+    environments and the deploy refuses to guess between them). Datastreams are listed
+    separately via ``POST /aep/datastreams/list`` (Platform Edge Config API). Read-only
+    Reactor GETs.
     """
     from services.aep_connect_options import parse_property_environments, parse_websdk_setup
 

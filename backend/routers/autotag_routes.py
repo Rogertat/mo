@@ -31,6 +31,7 @@ from services.gtm_deploy_catalog import (
     build_gtm_event_definitions_from_project_data,
 )
 from services.adobe_launch_integrity import normalize_launch_publish_environment
+from services.aep_config import resolve_aep_schema_id
 from services.launch_auto_heal.core.deploy_plan import (
     build_adobe_deploy_plan,
     resolve_scoped_project_data_for_heal,
@@ -6166,12 +6167,13 @@ async def trigger_aep_implementation(
             "publish_environment": normalize_launch_publish_environment(request.publish_environment),
             # AEP connect options saved by the configure form (auto-fetched dropdowns).
             # publish_environment_id pins the EXACT environment the site's snippet loads
-            # (properties can carry several same-stage envs); the schema binding is REQUIRED
-            # live (Reactor 409s data elements with an empty schema block); tenant/sandbox
+            # (properties can carry several same-stage envs); schema comes from the saved
+            # connect form OR the deploy manifest (cloud setup creates it); tenant/sandbox
             # feed the correlation stamping + Platform headers.
             "publish_environment_id": str(schema_details.get("publish_environment_id") or "").strip(),
-            "aep_schema_id": str(schema_details.get("aep_schema_id") or "").strip(),
+            "aep_schema_id": resolve_aep_schema_id(schema_details, config.completion_details),
             "aep_tenant": str(schema_details.get("aep_tenant") or "").strip(),
+            "datastream_id": str(schema_details.get("datastream_id") or "").strip(),
             "aep_sandbox_name": str(
                 schema_details.get("x_sandbox_name") or schema_details.get("sandbox_name") or ""
             ).strip(),

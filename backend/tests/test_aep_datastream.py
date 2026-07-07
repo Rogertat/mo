@@ -12,11 +12,15 @@ from fastapi import HTTPException
 
 from services.aep_datastream import (
     AEP_SERVICE_KEY,
+    EDGE_METADATA_API_KEY,
     build_aep_service_settings,
     build_datastream_payload,
+    build_edge_metadata_list_headers,
     datastream_result,
     extract_datastream_id,
     find_datastream_id_by_name,
+    next_datastreams_page_start,
+    parse_platform_datastreams,
 )
 
 
@@ -74,6 +78,68 @@ def test_datastream_result_shape():
         "aep_service_enabled": True,
     }
     assert datastream_result("ds1", "n", "d", reused=True)["reused"] is True
+
+
+def test_parse_platform_datastreams_normalizes_rows():
+    body = {
+        "data": [
+            {"id": "9a341bf7-c215-4e44-9818-caea13c70e36", "name": "Telecom - Datastream"},
+            {"id": "c015ad57-f769-4bbc-9583-073cc37a05a4", "title": "Training_AEP_Datastream"},
+            {"id": "9a341bf7-c215-4e44-9818-caea13c70e36", "name": "duplicate dropped"},
+            {"title": "no id -> dropped"},
+        ]
+    }
+    rows = parse_platform_datastreams(body)
+    assert rows == [
+        {"id": "9a341bf7-c215-4e44-9818-caea13c70e36", "name": "Telecom - Datastream"},
+        {"id": "c015ad57-f769-4bbc-9583-073cc37a05a4", "name": "Training_AEP_Datastream"},
+    ]
+    assert parse_platform_datastreams({}) == []
+
+
+def test_parse_platform_datastreams_reads_edge_metadata_records():
+    body = {
+        "_embedded": {
+            "records": [
+                {
+                    "data": {"title": "Telecom - Datastream"},
+                    "_links": {
+                        "self": {
+                            "href": "/metadata/namespaces/edge/datasets/datastreams/records/9a341bf7-c215-4e44-9818-caea13c70e36",
+                        }
+                    },
+                },
+                {
+                    "data": {
+                        "id": "c015ad57-f769-4bbc-9583-073cc37a05a4",
+                        "title": "Training_AEP_Datastream",
+                    }
+                },
+            ]
+        }
+    }
+    rows = parse_platform_datastreams(body)
+    assert rows == [
+        {"id": "9a341bf7-c215-4e44-9818-caea13c70e36", "name": "Telecom - Datastream"},
+        {"id": "c015ad57-f769-4bbc-9583-073cc37a05a4", "name": "Training_AEP_Datastream"},
+    ]
+
+
+def test_next_datastreams_page_start():
+    assert next_datastreams_page_start({"_page": {"next": "abc123"}}) == "abc123"
+    assert next_datastreams_page_start({
+        "_links": {"next": {"href": "/metadata/namespaces/edge/datasets/datastreams/records/?start=token99&limit=100"}}
+    }) == "token99"
+    assert next_datastreams_page_start({"_page": {}}) == ""
+    assert next_datastreams_page_start({}) == ""
+
+
+def test_build_edge_metadata_list_headers_uses_activation_dtm():
+    headers = build_edge_metadata_list_headers("tok", "org@AdobeOrg", "xerago3")
+    assert headers["Authorization"] == "Bearer tok"
+    assert headers["x-api-key"] == EDGE_METADATA_API_KEY
+    assert headers["x-gw-ims-org-id"] == "org@AdobeOrg"
+    assert headers["x-sandbox-name"] == "xerago3"
 
 
 # --------------------------------------------------------------------------- #

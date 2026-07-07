@@ -6,6 +6,7 @@ from services.aep_config import (
     PLACEHOLDER_DATASTREAM_ID,
     has_real_datastream_id,
     is_placeholder_datastream_id,
+    resolve_aep_schema_id,
     resolve_datastream_id,
     resolve_sandbox_name,
 )
@@ -80,3 +81,17 @@ def test_has_real_datastream_id():
     assert has_real_datastream_id({"datastream_id": "real_99"}) is True
     assert has_real_datastream_id({}) is False
     assert has_real_datastream_id({"datastream_id": PLACEHOLDER_DATASTREAM_ID}) is False
+
+
+def test_resolve_aep_schema_id_prefers_saved_connect_form():
+    assert resolve_aep_schema_id(
+        {"aep_schema_id": "https://ns.adobe.com/x/schemas/saved"},
+        {"schema_id": "https://ns.adobe.com/x/schemas/deploy"},
+    ) == "https://ns.adobe.com/x/schemas/saved"
+
+
+def test_resolve_aep_schema_id_falls_back_to_deploy_manifest():
+    assert resolve_aep_schema_id(
+        {},
+        {"schema_id": "https://ns.adobe.com/x/schemas/deploy"},
+    ) == "https://ns.adobe.com/x/schemas/deploy"

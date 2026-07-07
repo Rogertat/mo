@@ -18,9 +18,32 @@ per the risk register, validate with one read-only live call before enabling liv
 from __future__ import annotations
 
 from typing import Any, Dict, List
+from urllib.parse import parse_qs, urlparse
 
 DATASTREAM_ENDPOINT = "https://platform.adobe.io/data/core/edge/configs"
+# Data Collection UI + alloy extension list datastreams here (not platform.adobe.io).
+DATASTREAM_LIST_ENDPOINT = (
+    "https://edge.adobe.io/metadata/namespaces/edge/datasets/datastreams/records/"
+)
+# edge.adobe.io metadata rejects the user's Adobe IO client id; Launch/alloy use this key.
+EDGE_METADATA_API_KEY = "Activation-DTM"
 AEP_SERVICE_KEY = "com_adobe_experience_platform"
+
+
+def build_edge_metadata_list_headers(
+    access_token: str,
+    ims_org: str,
+    sandbox_name: str,
+) -> Dict[str, str]:
+    """Headers for ``GET edge.adobe.io/.../datastreams/records/`` (alloy extension pattern)."""
+    return {
+        "Authorization": f"Bearer {access_token}",
+        "x-api-key": EDGE_METADATA_API_KEY,
+        "x-gw-ims-org-id": ims_org,
+        "x-sandbox-name": sandbox_name,
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
 
 
 def build_aep_service_settings(dataset_id: str, *, schema_id: str = "") -> Dict[str, Any]:
@@ -75,6 +98,71 @@ def _iter_config_rows(body: Any) -> List[Dict[str, Any]]:
     if isinstance(body.get("results"), list):
         return [r for r in body["results"] if isinstance(r, dict)]
     return []
+
+
+def _iter_datastream_list_rows(body: Any) -> List[Dict[str, Any]]:
+    """Rows from edge metadata list (``_embedded.records``) or legacy platform list shapes."""
+    if not isinstance(body, dict):
+        return []
+    embedded = body.get("_embedded")
+    if isinstance(embedded, dict) and isinstance(embedded.get("records"), list):
+        return [r for r in embedded["records"] if isinstance(r, dict)]
+    return _iter_config_rows(body)
+
+
+def _datastream_row_id(row: Dict[str, Any]) -> str:
+    data = row.get("data") if isinstance(row.get("data"), dict) else row
+    ds_id = extract_datastream_id(data) or extract_datastream_id(row)
+    if ds_id:
+        return ds_id
+    links = row.get("_links") if isinstance(row.get("_links"), dict) else {}
+    self_link = links.get("self") if isinstance(links.get("self"), dict) else {}
+    href = str(self_link.get("href") or "")
+    if "/records/" in href:
+        return href.rstrip("/").rsplit("/records/", 1)[-1].split("?", 1)[0]
+    return ""
+
+
+def _datastream_row_name(row: Dict[str, Any]) -> str:
+    data = row.get("data") if isinstance(row.get("data"), dict) else row
+    return str(
+        data.get("title") or data.get("name") or row.get("title") or row.get("name") or ""
+    ).strip()
+
+
+def parse_platform_datastreams(body: Any) -> List[Dict[str, str]]:
+    """Edge metadata or legacy platform list -> ``[{id, name}]`` for the connect-form dropdown."""
+    rows_out: List[Dict[str, str]] = []
+    seen: set[str] = set()
+    for row in _iter_datastream_list_rows(body):
+        ds_id = _datastream_row_id(row)
+        if not ds_id or ds_id in seen:
+            continue
+        seen.add(ds_id)
+        name = _datastream_row_name(row)
+        rows_out.append({"id": ds_id, "name": name or ds_id})
+    return rows_out
+
+
+def next_datastreams_page_start(body: Any) -> str:
+    """Pagination token from a datastream list response, or ``""``."""
+    if not isinstance(body, dict):
+        return ""
+    page = body.get("_page")
+    if isinstance(page, dict):
+        nxt = page.get("next")
+        if nxt is not None and str(nxt).strip():
+            return str(nxt).strip()
+    links = body.get("_links")
+    if isinstance(links, dict):
+        nxt_link = links.get("next")
+        if isinstance(nxt_link, dict):
+            href = str(nxt_link.get("href") or "").strip()
+            if href:
+                starts = parse_qs(urlparse(href).query).get("start", [])
+                if starts:
+                    return str(starts[0]).strip()
+    return ""
 
 
 def find_datastream_id_by_name(body: Any, name: str) -> str:

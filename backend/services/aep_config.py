@@ -62,3 +62,16 @@ def is_placeholder_datastream_id(value: Optional[str]) -> bool:
 def has_real_datastream_id(config: Dict[str, Any]) -> bool:
     """True only when config carries a real (non-placeholder) datastream ID."""
     return not is_placeholder_datastream_id(resolve_datastream_id(config))
+
+
+def resolve_aep_schema_id(
+    schema_details: Dict[str, Any],
+    completion_details: Any = None,
+) -> str:
+    """XDM schema id for heal data elements — saved connect form or prior deploy manifest."""
+    direct = _first_non_blank(schema_details, "aep_schema_id", "schema_id")
+    if direct:
+        return direct
+    if isinstance(completion_details, dict):
+        return _first_non_blank(completion_details, "schema_id")
+    return ""

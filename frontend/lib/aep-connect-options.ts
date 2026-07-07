@@ -1,6 +1,6 @@
 /** Parse + label helpers for the AEP connect-form auto-fetched dropdowns
- * (XDM schemas / tenant, property environments, alloy datastreams).
- * Backed by POST /api/adobe/aep/schemas/list and
+ * (property environments, Platform datastreams).
+ * Backed by POST /api/adobe/aep/datastreams/list and
  * POST /api/adobe/reactor/properties/{id}/aep-setup. */
 
 export type AepSchemaOption = { id: string; title: string; version: string }
@@ -10,14 +10,14 @@ export type AepEnvironmentOption = {
   name: string
   archive: string
 }
-export type AepDatastreamOption = { scopes: string[]; id: string }
+export type AepDatastreamOption = { id: string; name: string }
 
 export type AepSchemasResult = { tenantId: string; sandboxName: string; schemas: AepSchemaOption[] }
+export type AepDatastreamsResult = { sandboxName: string; datastreams: AepDatastreamOption[] }
 export type AepSetupResult = {
   environments: AepEnvironmentOption[]
   websdkInstalled: boolean
   instanceName: string
-  datastreams: AepDatastreamOption[]
 }
 
 function asString(value: unknown): string {
@@ -51,26 +51,31 @@ export function parseAepSchemasResponse(res: unknown): AepSchemasResult {
   }
 }
 
-/** Merge same-id datastreams across scopes: dev/stg/prod pointing at one id becomes one option. */
-export function dedupeDatastreams(
-  raw: Array<{ scope?: unknown; id?: unknown }>
-): AepDatastreamOption[] {
-  const byId = new Map<string, string[]>()
-  for (const row of raw) {
-    const id = asString(row?.id)
-    const scope = asString(row?.scope)
-    if (!id) continue
-    const scopes = byId.get(id) ?? []
-    if (scope && !scopes.includes(scope)) scopes.push(scope)
-    byId.set(id, scopes)
+export function parseAepDatastreamsResponse(res: unknown): AepDatastreamsResult {
+  const body = (res ?? {}) as { sandbox_name?: unknown; datastreams?: unknown }
+  const datastreams: AepDatastreamOption[] = []
+  if (Array.isArray(body.datastreams)) {
+    for (const raw of body.datastreams) {
+      if (!raw || typeof raw !== "object") continue
+      const row = raw as { id?: unknown; name?: unknown }
+      const id = asString(row.id)
+      if (!id) continue
+      datastreams.push({
+        id,
+        name: asString(row.name) || id,
+      })
+    }
   }
-  return Array.from(byId.entries()).map(([id, scopes]) => ({ id, scopes }))
+  return {
+    sandboxName: asString(body.sandbox_name),
+    datastreams,
+  }
 }
 
 export function parseAepSetupResponse(res: unknown): AepSetupResult {
   const body = (res ?? {}) as {
     environments?: unknown
-    websdk?: { installed?: unknown; instance_name?: unknown; datastreams?: unknown }
+    websdk?: { installed?: unknown; instance_name?: unknown }
   }
   const environments: AepEnvironmentOption[] = []
   if (Array.isArray(body.environments)) {
@@ -88,14 +93,10 @@ export function parseAepSetupResponse(res: unknown): AepSetupResult {
     }
   }
   const websdk = body.websdk ?? {}
-  const rawStreams = Array.isArray(websdk.datastreams)
-    ? (websdk.datastreams as Array<{ scope?: unknown; id?: unknown }>)
-    : []
   return {
     environments,
     websdkInstalled: Boolean(websdk.installed),
     instanceName: asString(websdk.instance_name) || "alloy",
-    datastreams: dedupeDatastreams(rawStreams),
   }
 }
 
@@ -107,8 +108,7 @@ export function environmentOptionLabel(env: AepEnvironmentOption): string {
 }
 
 export function datastreamOptionLabel(d: AepDatastreamOption): string {
-  const scopes = d.scopes.length ? d.scopes.join("/") : "all"
-  return `${scopes} — ${d.id}`
+  return `${d.name} — ${d.id}`
 }
 
 /** Preselect when the choice is unambiguous: a single option, or (for environments)

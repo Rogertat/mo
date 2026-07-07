@@ -7,9 +7,10 @@ The "Connect with AEP Web SDK" dialog auto-fetches, so the user selects instead 
   * **Environments** of the chosen Launch property — a property can have several same-stage
     environments (the test property has three dev envs) and the publish must pin the exact
     one the site's embed snippet loads.
-  * **Datastreams** already bound in the property's installed Web SDK (alloy) extension —
-    the Edge Config list API is not entitled for our credentials, but the extension settings
-    carry the per-environment ``edgeConfigId`` values (live-verified).
+  * **Datastreams** from the Edge metadata list API
+    (``GET edge.adobe.io/.../datastreams/records/``) — friendly name + id, matching the
+    Data Collection UI. The property's alloy extension still exposes per-environment
+    ``edgeConfigId`` values via ``parse_websdk_setup`` (legacy / deploy).
 
 Pure parsers only (unit-tested); the HTTP calls live in ``routers/adobe_aep_routes.py``.
 """
