@@ -542,6 +542,7 @@ class AepWebSdkAuditEngine:
                 probe_scenarios=probe_scenarios,
                 scroll_results=scroll_results,
                 search_scenarios=search_scenarios,
+                scope_runner=scope_runner,
             )
 
             scenario_results = self._apply_interaction_filter_keys(scenario_results)

@@ -2549,6 +2549,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         expected_contract?: Record<string, unknown> | null
         prescriptive_mode?: boolean
         gap_code?: string | null
+        source_url?: string
       }>,
       options?: { deployAllGoals?: boolean; rowKeys?: string[] },
       validation?: AdobeHealValidationResult | null
@@ -2647,6 +2648,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         expected_contract?: Record<string, unknown> | null
         prescriptive_mode?: boolean
         gap_code?: string | null
+        source_url?: string
       }>,
       options?: { deployAllGoals?: boolean; rowKeys?: string[] }
     ) => {

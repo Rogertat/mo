@@ -498,6 +498,7 @@ export type HealableIssueEntry = {
     category: string
     scenario_id?: string
     scenario_title?: string
+    source_url?: string
     details?: string
     status?: string
   }

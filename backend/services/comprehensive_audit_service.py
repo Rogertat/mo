@@ -233,7 +233,7 @@ async def shutdown_audit_playwright_resources() -> None:
 
     # Let Playwright connection subprocesses settle on Windows before loop.close().
     try:
-        await asyncio.sleep(0.15)
+        await asyncio.sleep(0.3)
     except Exception:
         pass
 

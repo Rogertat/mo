@@ -6674,7 +6674,7 @@ async def execute_implementation(
                 else "no_publishable_changes"
             )
             logger.info(
-                "Skipping Launch environment lookup and library publish for heal %s (reason=%s)",
+                "Skipping Launch library publish for heal %s (reason=%s)",
                 implementation_id,
                 skip_reason,
             )
@@ -6700,6 +6700,14 @@ async def execute_implementation(
             )
             environments_result = []
             environment_details = {}
+            if property_id:
+                environments_result = await autotag_service.list_property_environments(
+                    access_token, request.credentials, property_id
+                )
+                if environments_result:
+                    environment_details = autotag_service.generate_environment_details(
+                        environments_result
+                    )
         else:
             await update_step_status(config_id, implementation_id, 5, StepStatus.RUNNING)
             if is_heal_deploy and existing_property_id:
@@ -6750,11 +6758,20 @@ async def execute_implementation(
                 config.rules_count = len(rules_results)
                 config.extensions_count = len(extension_ids)
                 config.environments_created = len(environments_result)
-                config.environment_details = environment_details
-                config.head_tag_scripts = environment_details["head_tag_scripts"]
+                stored_environment_details = (
+                    config.environment_details if isinstance(config.environment_details, dict) else {}
+                )
+                resolved_environment_details = environment_details or stored_environment_details
+                config.environment_details = resolved_environment_details
+                resolved_head_tag_scripts = (
+                    resolved_environment_details.get("head_tag_scripts")
+                    or config.head_tag_scripts
+                    or {}
+                )
+                config.head_tag_scripts = resolved_head_tag_scripts
                 config.script_data = {
-                    "environments": environment_details["environments"],
-                    "scripts": environment_details["head_tag_scripts"],
+                    "environments": resolved_environment_details.get("environments") or [],
+                    "scripts": resolved_head_tag_scripts,
                 }
                 completion_details = {
                     "implementation_id": implementation_id,
