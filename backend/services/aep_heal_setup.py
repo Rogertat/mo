@@ -25,6 +25,106 @@ logger = logging.getLogger(__name__)
 OnStep = Callable[[str, str, Optional[Dict[str, Any]]], Awaitable[None]]
 
 
+def merge_aep_heal_manifest(
+    previous: Optional[Dict[str, Any]], fresh: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Seed a new deploy's manifest with every entry of the previous one.
+
+    The manifest used to be single-slot: a second "Auto Heal Now" overwrote the
+    first deploy's record, so its rule kept firing while the app forgot it ever
+    created it — no rollback possible, and the UI showed "Active heal: 0"
+    (5 orphaned click rules observed live 2026-07-06). Carrying the previous
+    entries forward (``rolled_back`` flags included) makes per-row rollback,
+    the full rollback and ``run_aep_heal_fix``'s duplicate guard span every
+    deploy on the property.
+
+    Merges only when both manifests target the same property — another
+    property's resources could not be rolled back through this config anyway.
+    Returns ``fresh`` (mutated in place).
+    """
+    if not isinstance(previous, dict):
+        return fresh
+    prev_property = str(previous.get("property_id") or "").strip()
+    fresh_property = str(fresh.get("property_id") or "").strip()
+    if prev_property and fresh_property and prev_property != fresh_property:
+        logger.warning(
+            "AEP heal manifest merge skipped: previous property %s != new property %s",
+            prev_property,
+            fresh_property,
+        )
+        return fresh
+
+    for bucket_name in ("created", "updated"):
+        prev_bucket = previous.get(bucket_name) or {}
+        fresh_bucket = fresh.setdefault(bucket_name, {})
+        for resource_type in ("rules", "data_elements"):
+            carried: List[Dict[str, Any]] = [
+                dict(item)
+                for item in (prev_bucket.get(resource_type) or [])
+                if isinstance(item, dict) and item.get("id")
+            ]
+            carried_ids = {str(item.get("id")) for item in carried}
+            for item in fresh_bucket.get(resource_type) or []:
+                if isinstance(item, dict) and str(item.get("id")) not in carried_ids:
+                    carried.append(item)
+            fresh_bucket[resource_type] = carried
+
+    # Library bookkeeping seeds — run_aep_heal_fix unions its own publish on top.
+    for key in ("library_id", "library_ownership"):
+        if not str(fresh.get(key) or "").strip() and previous.get(key):
+            fresh[key] = previous[key]
+    merged_extension_ids = [str(x) for x in (previous.get("library_extension_ids") or [])]
+    for ext_id in fresh.get("library_extension_ids") or []:
+        if str(ext_id) not in merged_extension_ids:
+            merged_extension_ids.append(str(ext_id))
+    if merged_extension_ids:
+        fresh["library_extension_ids"] = merged_extension_ids
+    merged_rows: Dict[str, List[str]] = {}
+    for source in (previous.get("library_revision_rows"), fresh.get("library_revision_rows")):
+        for resource_type, rows in (source or {}).items():
+            if not rows:
+                continue
+            bucket = merged_rows.setdefault(str(resource_type), [])
+            for row_id in rows:
+                if str(row_id) not in bucket:
+                    bucket.append(str(row_id))
+    if merged_rows:
+        fresh["library_revision_rows"] = merged_rows
+
+    # Context union keeps every covered row visible to the UI/history.
+    prev_ctx = previous.get("heal_context") or {}
+    ctx = fresh.setdefault("heal_context", {})
+    for key in ("issue_types", "categories", "scenario_ids", "row_keys"):
+        merged_list = [str(x) for x in (prev_ctx.get(key) or [])]
+        for value in ctx.get(key) or []:
+            if str(value) not in merged_list:
+                merged_list.append(str(value))
+        ctx[key] = merged_list
+    ctx["deploy_all_goals"] = bool(prev_ctx.get("deploy_all_goals")) or bool(
+        ctx.get("deploy_all_goals")
+    )
+
+    # The new deploy is about to add active entries.
+    fresh["rolled_back"] = False
+    fresh["rolled_back_at"] = None
+    return fresh
+
+
+def _reactivate_manifest_entry(
+    manifest: Dict[str, Any], resource_type: str, resource_id: str
+) -> None:
+    """Clear ``rolled_back`` when a re-created resource collides with an old entry's id.
+
+    ``record_created`` dedupes by id, so a re-heal that yields the id of a
+    previously rolled-back entry (mock ids are name-stable; Reactor could in
+    principle recycle ids) would otherwise leave the live resource marked as
+    rolled back — invisible to rollback, the exact orphan bug this module fixes.
+    """
+    for item in (manifest.get("created", {}) or {}).get(resource_type) or []:
+        if str(item.get("id") or "") == str(resource_id) and item.get("rolled_back"):
+            item["rolled_back"] = False
+
+
 async def run_aep_heal_fix(
     tags_client: Any,
     *,
@@ -67,6 +167,16 @@ async def run_aep_heal_fix(
 
     applied: List[Dict[str, Any]] = []
     already_healed: List[Dict[str, Any]] = []
+    # Rules a previous deploy created and never rolled back — carried into this manifest by
+    # merge_aep_heal_manifest. Reactor rule names are NOT unique (unlike data elements), so
+    # re-creating one would NOT collide and would silently double-fire its event (two
+    # identical "Open search" rules observed live 2026-07-06). Skip those fixes instead.
+    previously_active_rule_names = {
+        str(r.get("name") or "").strip()
+        for r in (manifest.get("created", {}) or {}).get("rules") or []
+        if isinstance(r, dict) and not r.get("rolled_back")
+    }
+    previously_active_rule_names.discard("")
     # Phase 3: per-element fixes SHARE one XDM data element per recipe type — create it once
     # per run; a name collision means an earlier heal owns it, so adopt it by NAME (the rule
     # references data elements by name) without claiming it on this manifest.
@@ -95,6 +205,18 @@ async def run_aep_heal_fix(
             continue
 
         # Tier-1: add a new XDM data element + send-event rule.
+        if str(fix.get("rule_name") or "").strip() in previously_active_rule_names:
+            already_healed.append({
+                "scenario_id": sid,
+                "rule_name": fix["rule_name"],
+                "reason": "active_from_previous_heal",
+            })
+            await report(
+                "rule", "completed",
+                {"already_healed": True, "rule_name": fix["rule_name"], "mock": is_mock},
+            )
+            continue
+
         de_name_wanted = str(fix["data_element_name"])
         if de_name_wanted in created_des:
             de_id = created_des[de_name_wanted]
@@ -117,6 +239,7 @@ async def run_aep_heal_fix(
             de_id = str((de or {}).get("data_element_id") or "")
             if de_id:
                 record_created(manifest, "data_elements", de_id, de_name_wanted, scenario_id=sid)
+                _reactivate_manifest_entry(manifest, "data_elements", de_id)
             created_des[de_name_wanted] = de_id
             await report(
                 "data_element", "completed",
@@ -149,6 +272,7 @@ async def run_aep_heal_fix(
             continue
         rule_id = str((rule or {}).get("rule_id") or "")
         record_created(manifest, "rules", rule_id, fix["rule_name"], scenario_id=sid)
+        _reactivate_manifest_entry(manifest, "rules", rule_id)
         await report("rule", "completed", {"rule_id": rule_id, "mock": is_mock})
 
         applied.append({
@@ -181,15 +305,34 @@ async def run_aep_heal_fix(
         ) or {}
         # Rollback strips OUR rows from this library and republishes; on a JOINED library
         # (Phase 2: ownership "existing") everything else in it belongs to the customer and
-        # survives. attached_revision_rows are the exact rows this publish created.
-        manifest["library_id"] = str(publish.get("library_id") or "")
-        manifest["library_ownership"] = str(publish.get("library_ownership") or "")
-        manifest["library_extension_ids"] = list(publish.get("attached_extension_ids") or [])
-        manifest["library_revision_rows"] = {
+        # survives. attached_revision_rows are the exact rows this publish created — UNION
+        # them with the rows the merged manifest carried from previous deploys; replacing
+        # would orphan the earlier heals' library rows on the next full rollback.
+        manifest["library_id"] = (
+            str(publish.get("library_id") or "") or str(manifest.get("library_id") or "")
+        )
+        manifest["library_ownership"] = (
+            str(publish.get("library_ownership") or "")
+            or str(manifest.get("library_ownership") or "")
+        )
+        merged_extension_ids = [str(x) for x in (manifest.get("library_extension_ids") or [])]
+        for ext_id in publish.get("attached_extension_ids") or []:
+            if str(ext_id) not in merged_extension_ids:
+                merged_extension_ids.append(str(ext_id))
+        manifest["library_extension_ids"] = merged_extension_ids
+        merged_revision_rows: Dict[str, List[str]] = {
             k: [str(x) for x in v]
-            for k, v in (publish.get("attached_revision_rows") or {}).items()
+            for k, v in (manifest.get("library_revision_rows") or {}).items()
             if v
         }
+        for resource_type, rows in (publish.get("attached_revision_rows") or {}).items():
+            if not rows:
+                continue
+            bucket = merged_revision_rows.setdefault(str(resource_type), [])
+            for row_id in rows:
+                if str(row_id) not in bucket:
+                    bucket.append(str(row_id))
+        manifest["library_revision_rows"] = merged_revision_rows
         await report("library_build", "completed", dict(publish))
 
     return {

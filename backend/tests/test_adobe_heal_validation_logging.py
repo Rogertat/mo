@@ -1,6 +1,6 @@
 import logging
 
-from services.adobe_heal_validation_logging import log_heal_validation_result
+from services.launch_auto_heal.core.validation_logging import log_heal_validation_result
 
 
 def test_log_heal_validation_result_writes_failed_checks(caplog, monkeypatch):

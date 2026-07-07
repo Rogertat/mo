@@ -62,6 +62,8 @@ export type AuditResultsRowFilters = {
   healStatus: string
   healUser: string
   issueType: string
+  healChannels: string[]
+  interactionTypes: string[]
   healFrom: string
   healTo: string
   searchText: string
@@ -92,6 +94,8 @@ export type AuditTableRow = {
   element_metadata?: Record<string, unknown> | null
   gap_details?: unknown[]
   observed_contract?: Record<string, unknown> | null
+  /** Backend-stamped (AEP engine): false = no heal recipe exists, hide Auto Heal Now. */
+  heal_supported?: boolean
 }
 
 export type RowHealState = "none" | "active" | "rolled_back"
@@ -101,6 +105,8 @@ export function defaultAuditResultsRowFilters(): AuditResultsRowFilters {
     healStatus: "all",
     healUser: "all",
     issueType: "all",
+    healChannels: [],
+    interactionTypes: [],
     healFrom: "",
     healTo: "",
     searchText: "",
@@ -112,6 +118,8 @@ export function isRowFiltersActive(filters: AuditResultsRowFilters): boolean {
     filters.healStatus !== "all" ||
     filters.healUser !== "all" ||
     filters.issueType !== "all" ||
+    filters.healChannels.length > 0 ||
+    filters.interactionTypes.length > 0 ||
     Boolean(filters.healFrom) ||
     Boolean(filters.healTo) ||
     Boolean(filters.searchText.trim())
@@ -312,6 +320,8 @@ export function buildUrlGroupTableRows(
           element_metadata: elementMetadata ?? null,
           gap_details: gapDetails.length ? gapDetails : undefined,
           observed_contract: observedContract,
+          heal_supported:
+            typeof it.heal_supported === "boolean" ? it.heal_supported : undefined,
         })
       })
     }
@@ -384,6 +394,19 @@ export function rowMatchesAuditResultsFilters(
     return false
   }
 
+  if (filters.healChannels.length > 0) {
+    const channelLabel = row.healChannelLabel
+    if (!channelLabel || !filters.healChannels.includes(channelLabel)) {
+      return false
+    }
+  }
+
+  if (filters.interactionTypes.length > 0) {
+    if (!filters.interactionTypes.includes(row.interactionType)) {
+      return false
+    }
+  }
+
   const record = getRowHealRecord(healRecords, url, row.key)
   const healState = getRowHealState(record)
   const history = record?.history || []
@@ -418,6 +441,7 @@ export function rowMatchesAuditResultsFilters(
       row.interaction,
       row.metadata,
       row.issueTypeLabel,
+      row.healChannelLabel,
     ]
       .map((value) => String(value || "").toLowerCase())
       .join(" ")
@@ -438,11 +462,24 @@ export function filterAuditTableRows(
 }
 
 export function collectInteractionTypes(rows: AuditTableRow[]): string[] {
-  return [...new Set(rows.map((row) => row.interactionFilterKey || row.interactionType).filter(Boolean))].sort()
+  return [...new Set(rows.map((row) => row.interactionType).filter(Boolean))].sort()
 }
 
 export function collectIssueTypes(rows: AuditTableRow[]): string[] {
   return [...new Set(rows.map((row) => row.issueTypeLabel).filter(Boolean))].sort()
+}
+
+const HEAL_CHANNEL_LABEL_ORDER = ["Launch heal", "CMS fix", "CMS + Launch"]
+
+export function orderHealChannelLabels(labels: Iterable<string>): string[] {
+  const present = new Set(labels)
+  return HEAL_CHANNEL_LABEL_ORDER.filter((label) => present.has(label))
+}
+
+export function collectHealChannels(rows: AuditTableRow[]): string[] {
+  return orderHealChannelLabels(
+    rows.map((row) => row.healChannelLabel).filter(Boolean) as string[]
+  )
 }
 
 export function collectHealUsers(healRecords: Record<string, AuditHealRecord>): string[] {
@@ -469,6 +506,7 @@ export type HealableIssueEntry = {
     category: string
     scenario_id?: string
     scenario_title?: string
+    source_url?: string
     details?: string
     status?: string
     element_metadata?: Record<string, unknown>
@@ -558,6 +596,7 @@ export function collectHealableIssueEntries(
           category: row.category,
           scenario_id: row.scenario_id,
           scenario_title: row.scenario_title,
+          source_url: url,
           details: row.details,
           status: row.status,
           // Phase 3: the element's address must ride into the heal request — dropping it

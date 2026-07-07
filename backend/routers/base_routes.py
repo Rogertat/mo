@@ -4080,6 +4080,11 @@ def _run_detect_launchers_sync(url: str):
         return loop.run_until_complete(detect_launchers(url))
     finally:
         try:
+            pending = [t for t in asyncio.all_tasks(loop) if not t.done()]
+            for task in pending:
+                task.cancel()
+            if pending:
+                loop.run_until_complete(asyncio.gather(*pending, return_exceptions=True))
             loop.run_until_complete(loop.shutdown_asyncgens())
         except Exception:
             pass

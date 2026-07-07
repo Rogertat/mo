@@ -98,10 +98,32 @@ backend/
     │   ├── form_tracking_engine.py
     │   └── interaction_probes/
     │
-    └── HEAL (EXISTING)
-        ├── adobe_heal_plan.py
-        ├── adobe_heal_scenario_registry.py
-        └── heal_interaction_mappings.py
+    └── HEAL — launch_auto_heal/ (modular package)
+        ├── core/
+        │   ├── deploy_plan.py          # scoped goals + heal plan
+        │   ├── scenario_registry.py    # scenario → coarse bucket
+        │   ├── metrics_matcher.py      # row → metric spec
+        │   ├── contract_bridge.py      # expected_contract → goals
+        │   ├── gap_resolver.py         # gap_code → HealFixAction[]
+        │   ├── runtime_proof.py        # post-deploy Playwright proof
+        │   ├── proof_drivers/          # per-bucket interaction scripts
+        │   ├── proof_evidence.py       # correlation eVar + beacon match
+        │   ├── history.py              # heal manifest persistence
+        │   ├── impact.py               # audit score impact
+        │   └── validation_logging.py
+        ├── orchestrator/
+        │   └── interaction_heal_orchestrator.py
+        ├── interactions/               # 7 coarse bucket profiles
+        │   └── registry.py
+        ├── deploy/                     # Reactor upsert + library publish
+        │   ├── data_elements.py
+        │   ├── rules.py
+        │   ├── library_publish.py
+        │   ├── rollback.py
+        │   └── deploy_orchestrator.py
+        ├── config/
+        │   └── interaction_profiles.json
+        └── heal_interaction_mappings.py  # DB-backed coarse mappings (legacy path)
 ```
 
 ---
@@ -155,6 +177,7 @@ flowchart BT
 
     subgraph remediation [Remediation]
         GG[goal_generator]
+        LAH[launch_auto_heal]
         AT[autotag]
     end
 
@@ -167,7 +190,8 @@ flowchart BT
     ENG --> CMP
     TCG --> GG
     HEAL_MAP --> GG
-    GG --> AT
+    GG --> LAH
+    LAH --> AT
 ```
 
 ---
@@ -213,10 +237,11 @@ ComprehensiveAuditService._process_url_batch()
 
 | File | Reason |
 |------|--------|
-| `autotag_main.py` | Contract-driven already |
 | `audit_interaction_taxonomy.py` | Post-emit resolver unchanged |
 | `heal_interaction_defaults.py` | Coarse mappings remain |
 | `cta_tracking_engine.py` | Phase 5 comparator wire |
+
+**Migrated (2026-07):** `adobe_heal_*.py` shims removed — import `services.launch_auto_heal.*` directly.
 
 ---
 
@@ -229,6 +254,10 @@ backend/tests/
     test_tracking_contract_generator.py
     test_tracking_contract_comparator.py
     test_goal_generator.py
+    test_launch_auto_heal_interaction_profiles.py
+    test_launch_auto_heal_proof_drivers.py
+    test_launch_auto_heal_bucket_integration.py
+    test_interaction_heal_orchestrator.py
     test_prescriptive_phone_probe_e2e.py
     fixtures/discovery/
         phone_link.html

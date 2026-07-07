@@ -10,7 +10,7 @@ from services.adobe_analytics_beacon import (
     BEACON_KIND_PAGE_VIEW,
     classify_ss_beacon,
 )
-from services.adobe_heal_runtime_proof import resolve_data_layer_path
+from services.launch_auto_heal.core.runtime_proof import resolve_data_layer_path
 from services.datalayer_event_matcher import filter_pushes_matching_event_key
 from services.aep_xdm_utils import aep_events_from_beacon, has_web_interaction_link_click
 from services.ga4_collect_utils import ga4_events_from_beacon

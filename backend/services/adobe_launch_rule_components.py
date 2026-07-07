@@ -27,13 +27,17 @@ EXTENSION_COMMON_PLUGINS = "common-analytics-plugins"
 
 DATA_ELEMENT_TOKEN_RE = re.compile(r"%([^%]+)%")
 
+DEFAULT_GLOBAL_PAGE_EVENT_NAME = "pageLoad"
+
 __all__ = [
     "DELEGATE_DATALAYER_PUSH",
     "DELEGATE_SEND_BEACON",
     "DELEGATE_SET_VARIABLES",
     "EXTENSION_ADOBE_ANALYTICS",
+    "DEFAULT_GLOBAL_PAGE_EVENT_NAME",
     "build_global_page_send_beacon_settings",
     "build_rule_component_payloads",
+    "resolve_global_page_event_name",
     "build_send_beacon_settings",
     "build_set_variables_tracker_properties",
     "components_for_deploy_manifest",
@@ -69,6 +73,52 @@ def rule_requires_send_beacon(rule: Dict[str, Any], *, skip_global_rule: bool = 
 def interaction_rule_requires_send_beacon(rule: Dict[str, Any]) -> bool:
     """Non-pageload interaction rules must include a Send Beacon action."""
     return rule_requires_send_beacon(rule, skip_global_rule=False)
+
+
+def resolve_global_page_event_name(rules: List[Dict[str, Any]]) -> str:
+    """
+    Return the Client Data Layer eventKey for the global page-view rule.
+
+    Uses the first pageload metric's datalayer_event_name from Define Goals so the
+    global Send Beacon rule listens for the same event the website pushes.
+    """
+    for rule in rules or []:
+        if not isinstance(rule, dict):
+            continue
+        if not is_pageload_trigger(rule.get("trigger_type")):
+            continue
+        event_name = str(
+            rule.get("event_datalayer_name") or rule.get("event_key") or ""
+        ).strip()
+        if event_name:
+            return event_name
+    return DEFAULT_GLOBAL_PAGE_EVENT_NAME
+
+
+def _pageload_page_name_data_element_token(
+    rule: Dict[str, Any],
+    data_elements_map: Dict[str, str],
+) -> Optional[str]:
+    """Resolve %DataElement% token for pageName on pageload Set Variables actions."""
+    associated_evars = rule.get("associated_evars") or []
+    preferred: List[Dict[str, Any]] = []
+    fallback: List[Dict[str, Any]] = []
+    for evar_info in associated_evars:
+        if not isinstance(evar_info, dict):
+            continue
+        dim = str(evar_info.get("dimension_name") or "").strip().lower()
+        if dim in {"page name", "pagename"} or "page name" in dim:
+            preferred.append(evar_info)
+        else:
+            fallback.append(evar_info)
+
+    for bucket in (preferred, fallback):
+        for evar_info in bucket:
+            evar_key = str(evar_info.get("name") or "").strip()
+            data_element_name = data_elements_map.get(evar_key)
+            if data_element_name:
+                return f"%{data_element_name}%"
+    return None
 
 
 def build_event_display_name(rule: Dict[str, Any]) -> Optional[str]:
@@ -122,9 +172,9 @@ def build_set_variables_tracker_properties(
         tracker_properties["events"] = [{"name": event_display_name}]
 
     if is_pageload_trigger(rule.get("trigger_type")):
-        metric_name = str(rule.get("metric_name") or "").strip()
-        if metric_name:
-            tracker_properties["pageName"] = f"{metric_name} Page"
+        page_name_token = _pageload_page_name_data_element_token(rule, data_elements_map)
+        if page_name_token:
+            tracker_properties["pageName"] = page_name_token
 
     return tracker_properties
 

@@ -130,6 +130,7 @@ import {
   computeJohariCountsFromUrlGroups,
   buildUrlGroupTableRows,
   collectHealUsers,
+  orderHealChannelLabels,
   collectHealableIssueEntries,
   defaultAuditResultsRowFilters,
   filterAuditTableRows,
@@ -487,12 +488,12 @@ function issueTypeTextClass(rawStatus: string): string {
   return "text-gray-700"
 }
 
-function healPossibilityTextClass(label: string): string {
-  const normalized = String(label || "").trim()
-  if (/mistracked/i.test(normalized)) return JOHARI_MISTRACKED_TEXT_CLASS
-  if (/dark/i.test(normalized)) return JOHARI_DARK_DATA_TEXT_CLASS
-  return "text-gray-700"
-}
+// function healPossibilityTextClass(label: string): string {
+//   const normalized = String(label || "").trim()
+//   if (/mistracked/i.test(normalized)) return JOHARI_MISTRACKED_TEXT_CLASS
+//   if (/dark/i.test(normalized)) return JOHARI_DARK_DATA_TEXT_CLASS
+//   return "text-gray-700"
+// }
 
 function healChannelTextClass(label: string): string {
   const normalized = String(label || "").trim().toLowerCase()
@@ -555,6 +556,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     category: string
     scenario_id?: string
     scenario_title?: string
+    source_url?: string
     details?: string
     raw_details?: string
     status?: string
@@ -2238,6 +2240,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   category: categoryToToggle,
                   scenario_id: it.scenario_id,
                   scenario_title: it.scenario_title,
+                  source_url: url,
                   details: getMistrackedDetailDisplay(
                     it.scenario_id,
                     it.ui_details,
@@ -2548,6 +2551,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         expected_contract?: Record<string, unknown> | null
         prescriptive_mode?: boolean
         gap_code?: string | null
+        source_url?: string
       }>,
       options?: { deployAllGoals?: boolean; rowKeys?: string[] },
       validation?: AdobeHealValidationResult | null
@@ -2612,7 +2616,11 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         url,
         categories,
         issueTypes,
-        rows: rowsForTypes,
+        rows: rowsForTypes.map((row) => ({
+          ...row,
+          source_url:
+            row.source_url || (url !== "__all__" ? url : undefined),
+        })),
         rowKeys,
         scenarioIds,
         beforeSnapshots,
@@ -2642,6 +2650,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         expected_contract?: Record<string, unknown> | null
         prescriptive_mode?: boolean
         gap_code?: string | null
+        source_url?: string
       }>,
       options?: { deployAllGoals?: boolean; rowKeys?: string[] }
     ) => {
@@ -2919,6 +2928,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
           rowKeys: pendingHeal.rowKeys,
           scenarioIds: pendingHeal.scenarioIds || [],
           rows: pendingHeal.rows || [],
+          healUrl: pendingHeal.url !== "__all__" ? pendingHeal.url : undefined,
           publishEnvironment: healPublishEnvironment,
           originalAuditId: auditData?.id,
         }
@@ -3511,6 +3521,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   const rowFilterMeta = React.useMemo(() => {
     const issueTypes = new Set<string>()
+    const healChannelTypes = new Set<string>()
+    const interactionTypeLabels = new Set<string>()
     let total = 0
     let showing = 0
     let active = 0
@@ -3530,6 +3542,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       )
       allRows.forEach((row) => {
         issueTypes.add(row.issueTypeLabel)
+        if (row.healChannelLabel) healChannelTypes.add(row.healChannelLabel)
+        if (row.interactionType) interactionTypeLabels.add(row.interactionType)
       })
       const filteredRows = filterAuditTableRows(allRows, rowFilters, healRecords, url)
       const summary = summarizeHealStates(filteredRows, healRecords, url)
@@ -3542,6 +3556,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     return {
       issueTypes: [...issueTypes].sort(),
+      healChannels: orderHealChannelLabels(healChannelTypes),
+      interactionTypes: [...interactionTypeLabels].sort(),
       healUsers: collectHealUsers(healRecords),
       summary: { total, showing, active, rolledBack, healed },
     }
@@ -4680,6 +4696,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
               filters={rowFilters}
               onChange={setRowFilters}
               issueTypes={rowFilterMeta.issueTypes}
+              healChannels={rowFilterMeta.healChannels}
+              interactionTypes={rowFilterMeta.interactionTypes}
               healUsers={rowFilterMeta.healUsers}
               summary={{
                 active: rowFilterMeta.summary.active,
@@ -4989,7 +5007,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                   )
                               )
                               const severity = getDarkSeverityForCategory(row.category, row.status)
-                              const showHealNow = status === "FAIL" || status === "WARN"
+                              // heal_supported === false is stamped by the AEP audit engine on
+                              // rows with no fix recipe (infrastructure findings like 404 page
+                              // tagging) — offering the button there only produced an error.
+                              const showHealNow =
+                                (status === "FAIL" || status === "WARN") &&
+                                row.heal_supported !== false
                               const showSelectCheckbox = showHealNow
                               const issueTypeLabel = scenarioStatusDisplayLabel(row.status)
                               const enriched = enrichAuditRow(
@@ -5071,7 +5094,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                       >
                                         {row.issueTypeLabel}
                                       </span>
-                                      {row.healPossibilityLabel ? (
+                                      {/* {row.healPossibilityLabel ? (
                                         <span
                                           className={`text-[0.65rem] font-medium whitespace-nowrap ${healPossibilityTextClass(
                                             row.healPossibilityLabel
@@ -5080,7 +5103,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                         >
                                           {row.healPossibilityLabel}
                                         </span>
-                                      ) : null}
+                                      ) : null} */}
                                       {row.healChannelLabel ? (
                                         <span
                                           className={`text-[0.65rem] font-medium whitespace-nowrap ${healChannelTextClass(
@@ -5184,6 +5207,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 category: String(row.category || ""),
                                                 scenario_id: row.scenario_id,
                                                 scenario_title: row.scenario_title,
+                                                source_url: url,
                                                 details: row.details,
                                                 raw_details: row.raw_details,
                                                 status: row.status,

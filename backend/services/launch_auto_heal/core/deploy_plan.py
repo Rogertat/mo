@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any, Dict, List, Optional
 
-from services.adobe_heal_metrics import (
+from services.launch_auto_heal.core.metrics_matcher import (
     collect_allowed_metric_keys,
     collect_pageload_metric_selection_keys,
     count_deployable_rules,
@@ -15,7 +15,7 @@ from services.adobe_heal_metrics import (
     list_metric_specs_from_goals,
     prune_goals_to_selection_keys,
 )
-from services.adobe_heal_scenario_registry import (
+from services.launch_auto_heal.core.scenario_registry import (
     collect_heal_issue_types,
     heal_rows_from_context,
     heal_selection_requires_tracking_rules,
@@ -23,7 +23,7 @@ from services.adobe_heal_scenario_registry import (
     parse_form_tracking_scenario,
     scenario_to_issue_types,
 )
-from services.adobe_heal_contract import (
+from services.launch_auto_heal.core.contract_bridge import (
     enrich_scoped_project_data_with_contracts,
     resolve_contract_heal_actions,
 )

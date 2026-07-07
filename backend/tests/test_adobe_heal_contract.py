@@ -1,6 +1,6 @@
 """Tests for contract-driven Adobe Launch Auto Heal."""
 
-from services.adobe_heal_contract import (
+from services.launch_auto_heal.core.contract_bridge import (
     enrich_scoped_project_data_with_contracts,
     extract_contracts_from_heal_rows,
     merge_contract_goals_into_scoped_data,
@@ -8,7 +8,7 @@ from services.adobe_heal_contract import (
     normalize_heal_row,
     resolve_launch_beacon_intent,
 )
-from services.adobe_heal_plan import (
+from services.launch_auto_heal.core.deploy_plan import (
     scope_project_data_for_heal,
     validate_heal_deploy_project_data,
 )

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Set
 
-from services.adobe_heal_scenario_registry import (
+from services.launch_auto_heal.core.scenario_registry import (
     _path_roots_match_interaction,
     derive_interaction_type,
     derive_metric_interaction_type,

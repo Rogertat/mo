@@ -1,4 +1,4 @@
-from services.adobe_heal_plan import (
+from services.launch_auto_heal.core.deploy_plan import (
     build_adobe_deploy_plan,
     parse_form_tracking_scenario,
     scope_project_data_for_heal,
@@ -156,7 +156,7 @@ def test_scope_project_data_for_heal_selects_one_metric_for_beacon_infrastructur
 
 
 def test_resolve_scoped_project_data_reapplies_server_scope_over_client_payload():
-    from services.adobe_heal_plan import resolve_scoped_project_data_for_heal
+    from services.launch_auto_heal.core.deploy_plan import resolve_scoped_project_data_for_heal
 
     project_data = _pageload_form_metrics_project_data()
     client_scoped = {

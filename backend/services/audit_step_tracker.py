@@ -383,6 +383,7 @@ def log_interaction_detection_step(
     scroll_results=None,
     search_scenarios=None,
     skipped: bool = False,
+    scope_runner=None,
     reason: Optional[str] = None,
 ) -> None:
     summary = summarize_interaction_detection(
@@ -392,6 +393,16 @@ def log_interaction_detection_step(
         scroll_results=scroll_results,
         search_scenarios=search_scenarios,
     )
+    if not skipped and scope_runner is not None:
+        from services.audit_interaction_scope import any_interaction_audit_enabled
+
+        if getattr(scope_runner, "is_scoped", False) and not any_interaction_audit_enabled(
+            scope_runner
+        ):
+            skipped = True
+            reason = reason or (
+                "Interaction detection not in scope — only infrastructure audits requested"
+            )
     if skipped:
         status = STATUS_SKIPPED
     else:

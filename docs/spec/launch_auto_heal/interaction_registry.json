@@ -1,0 +1,45 @@
+{
+  "module": "launch_auto_heal.interactions.registry",
+  "version": "1.0.0",
+  "purpose": "Load coarse heal bucket profiles from config and resolve them for audit/heal rows.",
+  "inputs": {
+    "heal_row": {
+      "scenario_id": "string (required)",
+      "category": "string (optional)",
+      "row_key": "string (optional)",
+      "interaction_filter_key": "string (optional)"
+    },
+    "coarse_bucket": "One of Page Load | Click | Scroll | Search | Form | Hover | Video"
+  },
+  "outputs": {
+    "InteractionHealProfile": {
+      "coarse_bucket": "string",
+      "allowed_triggers": "string[]",
+      "default_beacon_type": "page | lnk_o | o",
+      "datalayer_path_roots": "string[]",
+      "requires_send_beacon": "boolean",
+      "requires_data_layer": "boolean",
+      "proof_driver_key": "string",
+      "infrastructure_only": "boolean",
+      "proof_wait_ms": "integer",
+      "form_phase_triggers": "object (Form bucket only)"
+    }
+  },
+  "internal_components": [
+    "interactions/base.py — InteractionHealProfile dataclass",
+    "interactions/registry.py — config loader and row resolver",
+    "interactions/<bucket>/profile.py — bucket accessor",
+    "config/interaction_profiles.json — config source of truth"
+  ],
+  "dependencies": [
+    "services.launch_auto_heal.core.scenario_registry.derive_interaction_type",
+    "services.heal_interaction_config_service (via scenario_registry DB mappings)"
+  ],
+  "configuration": {
+    "path": "backend/services/launch_auto_heal/config/interaction_profiles.json",
+    "keys": ["profiles", "issue_type_to_coarse_bucket"]
+  },
+  "consumers": [
+    "services.launch_auto_heal.orchestrator.interaction_heal_orchestrator"
+  ]
+}

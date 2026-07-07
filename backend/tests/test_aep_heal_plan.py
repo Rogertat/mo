@@ -229,3 +229,50 @@ def test_build_plan_dedupes_variants_of_same_interaction():
     )
     assert len(plan["fixes"]) == 1
     assert plan["fixes"][0]["recipe_id"] == "aep_button_click_tracking"
+
+
+# ---------------------------------------------------------------------------
+# heal_supported stamping (2026-07-07) — the results UI hides "Auto Heal Now"
+# on rows stamped False (infrastructure findings with no fix recipe; the 404
+# row offered the button live and it could only error).
+# ---------------------------------------------------------------------------
+
+
+def test_stamp_heal_supported_flags_each_row():
+    from services.aep_heal_plan import stamp_heal_supported
+
+    scenarios = [
+        {"scenario_id": "aep_page_view", "status": "FAIL"},          # recipe exists
+        {"scenario_id": "dropdown_menu_tracking", "status": "FAIL"}, # alias -> dropdown recipe
+        {"scenario_id": "aep_form_submit_1", "status": "FAIL"},      # keyword -> form submit
+        {"scenario_id": "aep_cta_12", "status": "FAIL"},             # keyword -> button click
+        {"scenario_id": "page404_error_tagging", "status": "FAIL"},  # infrastructure: no recipe
+        {"scenario_id": "404_tracking", "status": "FAIL"},           # infrastructure: no recipe
+        {"scenario_id": "aep_alloy_launch", "status": "PASS"},       # infrastructure: no recipe
+        {"scenario_id": "aep_config_id", "status": "PASS"},          # infrastructure: no recipe
+    ]
+    out = stamp_heal_supported(scenarios)
+
+    by_sid = {s["scenario_id"]: s["heal_supported"] for s in out}
+    assert by_sid["aep_page_view"] is True
+    assert by_sid["dropdown_menu_tracking"] is True
+    assert by_sid["aep_form_submit_1"] is True
+    assert by_sid["aep_cta_12"] is True
+    assert by_sid["page404_error_tagging"] is False
+    assert by_sid["404_tracking"] is False
+    assert by_sid["aep_alloy_launch"] is False
+    assert by_sid["aep_config_id"] is False
+
+
+def test_stamp_heal_supported_preserves_existing_flag_and_tolerates_junk():
+    from services.aep_heal_plan import stamp_heal_supported
+
+    scenarios = [
+        {"scenario_id": "aep_page_view", "heal_supported": False},  # pre-set flag wins
+        {"no_scenario_id": True},                                    # no id -> not healable
+        "not-a-dict",                                                # tolerated, untouched
+    ]
+    out = stamp_heal_supported(scenarios)
+    assert out[0]["heal_supported"] is False
+    assert out[1]["heal_supported"] is False
+    assert out[2] == "not-a-dict"

@@ -1,4 +1,4 @@
-"""Unit tests for ``services.heal_gap_resolver``.
+"""Unit tests for ``services.launch_auto_heal.core.gap_resolver``.
 
 Matrix coverage per Dynamic Fix Guide §3.2.1:
 
@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import pytest
 
-from services.heal_gap_resolver import (
+from services.launch_auto_heal.core.gap_resolver import (
     AEPNotSupported,
     FIX_ACTION_TYPES,
     GapCode,
@@ -199,7 +199,10 @@ def test_resolve_blocked_when_unclassified():
         resolve_heal_actions(_context(gap_code=GapCode.UNCLASSIFIED_ELEMENT))
 
 
-def test_resolve_blocked_for_aep():
+def test_resolve_blocked_for_aep(monkeypatch):
+    # Asserts the flag-OFF default — pin it, or a dev .env left with
+    # AEP_HEAL_ENABLED=1 after live testing flips the expectation.
+    monkeypatch.setenv("AEP_HEAL_ENABLED", "false")
     with pytest.raises(AEPNotSupported):
         resolve_heal_actions(_context(gap_code=GapCode.MISSING_TRACKING, platform=Platform.AEP))
 
@@ -310,14 +313,14 @@ def test_severity_weights(gap_code, expected_weight):
 
 
 def test_rollback_without_handler_returns_false():
-    from services.heal_gap_resolver import HealFixAction, rollback
+    from services.launch_auto_heal.core.gap_resolver import HealFixAction, rollback
 
     action = HealFixAction(action_type="launch_rule", priority=20)
     assert rollback(action) is False
 
 
 def test_rollback_with_handler_runs_and_returns_true():
-    from services.heal_gap_resolver import (
+    from services.launch_auto_heal.core.gap_resolver import (
         HealFixAction,
         Platform,
         register_rollback_handler,

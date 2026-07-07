@@ -31,11 +31,12 @@ from services.gtm_deploy_catalog import (
     build_gtm_event_definitions_from_project_data,
 )
 from services.adobe_launch_integrity import normalize_launch_publish_environment
-from services.adobe_heal_plan import (
+from services.launch_auto_heal.core.deploy_plan import (
     build_adobe_deploy_plan,
     resolve_scoped_project_data_for_heal,
     validate_heal_deploy_project_data,
 )
+from services.launch_auto_heal.core.runtime_proof import enrich_heal_rows_source_urls
 from services.adobe_launch_rule_components import (
     build_rule_component_payloads,
     build_send_beacon_settings,
@@ -46,8 +47,8 @@ from services.adobe_launch_rule_components import (
     validate_data_element_dependencies,
     validate_rules_send_beacon_readiness,
 )
-from services.adobe_heal_scenario_registry import heal_selection_requires_tracking_rules
-from services.adobe_heal_history import (
+from services.launch_auto_heal.core.scenario_registry import heal_selection_requires_tracking_rules
+from services.launch_auto_heal.core.history import (
     append_adobe_heal_history,
     build_heal_manifest_from_completion,
     load_adobe_manifest_from_config,
@@ -239,6 +240,7 @@ class AdobeTriggerImplementationRequest(BaseModel):
     auto_verify: bool = True
     publish_environment: str = "staging"
     original_audit_id: Optional[int] = None
+    heal_url: Optional[str] = None
 
 
 class AdobeHealImpactRequest(BaseModel):
@@ -286,6 +288,8 @@ class AdobeHealRuntimeProofRequest(BaseModel):
     heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
     library_build_skipped: bool = False
     original_audit_id: Optional[int] = None
+    row_keys: List[str] = Field(default_factory=list)
+    heal_url: Optional[str] = None
 
 
 class AdobeSendBeaconPreviewRequest(BaseModel):
@@ -2645,7 +2649,7 @@ async def execute_autotag_implementation_with_db_update(
 
         if heal_context.get("auto_verify"):
             try:
-                from services.adobe_heal_runtime_proof import run_post_heal_auto_verify
+                from services.launch_auto_heal.core.runtime_proof import run_post_heal_auto_verify
 
                 scoped_project_data = heal_context.get("scoped_project_data")
                 if not isinstance(scoped_project_data, dict):
@@ -5644,7 +5648,12 @@ async def trigger_adobe_implementation(
             "scenario_ids": list(request.scenario_ids or []),
             "deploy_all_goals": bool(request.deploy_all_goals),
             "row_keys": list(request.row_keys or []),
-            "heal_rows": list(request.heal_rows or []),
+            "heal_rows": enrich_heal_rows_source_urls(
+                list(request.heal_rows or []),
+                row_keys=list(request.row_keys or []),
+                heal_url=request.heal_url,
+            ),
+            "heal_url": request.heal_url,
         }
 
         complete_details = db.exec(
@@ -5872,7 +5881,7 @@ async def log_adobe_heal_validation(
 ):
     """Record Auto Heal prerequisite validation (including blockers) in application logs."""
     try:
-        from services.adobe_heal_validation_logging import log_heal_validation_result
+        from services.launch_auto_heal.core.validation_logging import log_heal_validation_result
 
         summary = log_heal_validation_result(
             project_id=request.project_id,
@@ -5910,13 +5919,15 @@ async def run_adobe_heal_runtime_proof(
     Uses Define Goals contracts + heal row scenario identity (not per-site regex).
     """
     try:
-        from services.adobe_heal_runtime_proof import run_heal_runtime_proof
+        from services.launch_auto_heal.core.runtime_proof import run_heal_runtime_proof
         from services.audit_step_tracker import log_verification_step, resolve_audit_logger_for_original_audit
 
         result = await run_heal_runtime_proof(
             request.project_data,
             list(request.heal_rows or []),
             library_build_skipped=bool(request.library_build_skipped),
+            row_keys=list(request.row_keys or []),
+            heal_url=request.heal_url,
         )
         verify_logger = resolve_audit_logger_for_original_audit(
             request.original_audit_id,
@@ -5974,7 +5985,7 @@ async def compute_adobe_heal_impact(
     try:
         from sqlmodel import select
         from models import AnalyticsPresenceAuditDB, AnalyticsPresenceScenarioDB
-        from services.adobe_heal_impact import compute_heal_impact
+        from services.launch_auto_heal.core.impact import compute_heal_impact
         from services.audit_weighted_scoring import scenarios_dicts_from_db_rows
 
         audit = db.get(AnalyticsPresenceAuditDB, request.original_audit_id)
@@ -6024,7 +6035,7 @@ async def persist_adobe_heal_verification(
 
         impact = None
         if request.original_audit_id:
-            from services.adobe_heal_impact import apply_heal_impact_to_audit
+            from services.launch_auto_heal.core.impact import apply_heal_impact_to_audit
 
             impact = apply_heal_impact_to_audit(
                 db,

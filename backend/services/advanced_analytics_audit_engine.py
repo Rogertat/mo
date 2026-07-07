@@ -1832,6 +1832,10 @@ class AdvancedAnalyticsAuditEngine:
 
     def _log_interaction_detection_step(self, audit_logger, url, **kwargs):
         from services.audit_step_tracker import log_interaction_detection_step
+        kwargs.setdefault(
+            "scope_runner",
+            getattr(self, "interaction_scope_runner", None),
+        )
         log_interaction_detection_step(audit_logger, url, **kwargs)
 
     def _log_data_layer_capture_step(self, audit_logger, url, **kwargs):

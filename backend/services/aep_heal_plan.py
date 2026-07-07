@@ -321,6 +321,24 @@ def aep_scenario_is_healable(scenario_id: str) -> bool:
     return resolve_aep_recipe(scenario_id) is not None
 
 
+def stamp_heal_supported(scenarios: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Stamp ``heal_supported`` on each AEP scenario row (mutates in place, returns the list).
+
+    The results UI shows "Auto Heal Now" on every FAIL/WARN row, but rows whose scenario
+    resolves to no recipe (infrastructure signals: 404 page tagging, alloy/config presence,
+    stability) can never be healed — the button only produced an error (observed live
+    2026-07-07 on the "404 Error Page Tagging" row). The frontend hides the button when
+    ``heal_supported`` is explicitly ``False``; rows stamped by other platforms' engines
+    (no flag) keep today's behavior.
+    """
+    for scenario in scenarios:
+        if isinstance(scenario, dict) and "heal_supported" not in scenario:
+            scenario["heal_supported"] = aep_scenario_is_healable(
+                str(scenario.get("scenario_id") or "")
+            )
+    return scenarios
+
+
 def aep_fix_action_payload(
     interaction_filter_key: Optional[str],
     gap_code: str,

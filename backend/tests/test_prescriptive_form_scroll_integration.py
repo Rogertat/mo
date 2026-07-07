@@ -1,6 +1,6 @@
 """Integration tests for form/scroll prescriptive enrich + heal contract flow."""
 
-from services.adobe_heal_plan import validate_heal_deploy_project_data
+from services.launch_auto_heal.core.deploy_plan import validate_heal_deploy_project_data
 from services.goal_generator import generate_from_contract_dicts
 from services.interaction_probes.prescriptive_probe import (
     enrich_form_scenario_prescriptive,

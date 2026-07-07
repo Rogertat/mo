@@ -14,7 +14,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, Iterable, List
 
-from services.heal_gap_resolver import (
+from services.launch_auto_heal.core.gap_resolver import (
     GapCode,
     REGRESSION_PENALTY_MULTIPLIER,
     severity_weight,

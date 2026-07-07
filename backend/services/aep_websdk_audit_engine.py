@@ -880,6 +880,7 @@ class AepWebSdkAuditEngine:
                 probe_scenarios=probe_scenarios,
                 scroll_results=scroll_results,
                 search_scenarios=search_scenarios,
+                scope_runner=scope_runner,
             )
 
             scenario_results = self._apply_interaction_filter_keys(scenario_results)
@@ -889,7 +890,11 @@ class AepWebSdkAuditEngine:
                 always_keep_scenario_ids=AEP_BASELINE_SCENARIO_IDS,
             )
             scenario_results = self._add_scoped_no_target_rows(scenario_results, scope_runner)
-            scenario_results = self._ensure_aep_scenario_results(scenario_results, detection_results)
+            # Every row carries heal_supported so the UI never offers "Auto Heal Now" on a
+            # scenario with no fix recipe (e.g. 404 page tagging — infrastructure finding).
+            from services.aep_heal_plan import stamp_heal_supported
+
+            scenario_results = stamp_heal_supported(scenario_results)
 
             total_scenarios = len(scenario_results)
             passed_scenarios = len([s for s in scenario_results if s.get("status") == "PASS"])

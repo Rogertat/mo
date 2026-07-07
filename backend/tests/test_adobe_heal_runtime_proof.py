@@ -1,10 +1,15 @@
-from services.adobe_heal_runtime_proof import (
+from services.launch_auto_heal.core.runtime_proof import (
     beacon_has_evar,
     beacon_has_event,
+    build_runtime_proof_contracts,
     combine_heal_verification_status,
     derive_analytics_proof_status,
+    enrich_heal_rows_source_urls,
+    normalize_heal_proof_url,
     parse_ss_beacon_url,
+    parse_source_url_from_heal_storage_key,
     push_matches_event_key,
+    resolve_heal_row_source_url,
     validate_beacon_payload_mapping,
     validate_data_layer_runtime,
 )
@@ -111,3 +116,61 @@ def test_push_matches_event_key():
         datalayer_root="hover",
     ) is True
     assert beacon_has_evar({"v10": "x"}, "eVar10") is True
+
+
+def test_normalize_heal_proof_url_rejects_bare_scheme():
+    assert normalize_heal_proof_url("") == ""
+    assert normalize_heal_proof_url("https://") == ""
+    assert (
+        normalize_heal_proof_url("https://xerabank.xerago.com/products.html")
+        == "https://xerabank.xerago.com/products.html"
+    )
+
+
+def test_parse_source_url_from_heal_storage_key():
+    parsed = parse_source_url_from_heal_storage_key(
+        "https://xerabank.xerago.com/products.html::Interaction::dropdown_menu_tracking"
+    )
+    assert parsed == "https://xerabank.xerago.com/products.html"
+
+
+def test_resolve_heal_row_source_url_from_row_keys():
+    row = {"scenario_id": "dropdown_menu_tracking"}
+    row_keys = [
+        "https://xerabank.xerago.com/products.html::Interaction::dropdown_menu_tracking"
+    ]
+    assert (
+        resolve_heal_row_source_url(row, row_keys=row_keys)
+        == "https://xerabank.xerago.com/products.html"
+    )
+
+
+def test_enrich_heal_rows_source_urls_sets_missing_source_url():
+    rows = enrich_heal_rows_source_urls(
+        [{"scenario_id": "pagename_detection"}],
+        row_keys=[
+            "https://xerabank.xerago.com/products.html::Library::pagename_detection"
+        ],
+    )
+    assert rows[0]["source_url"] == "https://xerabank.xerago.com/products.html"
+
+
+def test_build_runtime_proof_contracts_uses_row_key_fallback():
+    contracts = build_runtime_proof_contracts(
+        {"goals": []},
+        [
+            {
+                "scenario_id": "dropdown_menu_tracking",
+                "expected_contract": {
+                    "interaction_filter_key": "dropdown",
+                    "datalayer_event_name": "internalcampaignClick",
+                    "required_field_paths": ["internalCampaign.category"],
+                },
+            }
+        ],
+        row_keys=[
+            "https://xerabank.xerago.com/products.html::Interaction::dropdown_menu_tracking"
+        ],
+    )
+    assert len(contracts) == 1
+    assert contracts[0]["source_url"] == "https://xerabank.xerago.com/products.html"

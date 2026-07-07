@@ -60,6 +60,8 @@ def _normalize_datalayer_path(raw_path: Optional[str], *, dimension_name: str = 
             return "form.validationError"
         if dim_lower in ("keyword", "search keyword"):
             return "search.keyword"
+        if dim_lower in ("page name", "pagename"):
+            return "pageInfo.name"
         return None
 
     # Normalize old "searches.*" payloads to canonical search.keyword
@@ -68,6 +70,13 @@ def _normalize_datalayer_path(raw_path: Optional[str], *, dimension_name: str = 
         return "search.keyword"
     if pl in ("searches.withresult", "searches.withoutresult", "searches.resultclick"):
         return "search.keyword"
+
+    if dim_lower in ("page name", "pagename") and pl in {
+        "page.pagename",
+        "page.page_name",
+        "page.name",
+    }:
+        return "pageInfo.name"
 
     # Accept as-is (case-sensitive)
     return p

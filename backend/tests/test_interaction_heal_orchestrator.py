@@ -1,4 +1,4 @@
-"""Unit tests for ``services.interaction_heal_orchestrator``.
+"""Unit tests for ``services.launch_auto_heal.orchestrator.interaction_heal_orchestrator``.
 
 Uses a mock deploy function and a deterministic proof driver.
 """
@@ -9,7 +9,7 @@ import asyncio
 
 import pytest
 
-from services.heal_gap_resolver import (
+from services.launch_auto_heal.core.gap_resolver import (
     AEPNotSupported,
     GapCode,
     HealFixAction,
@@ -18,7 +18,7 @@ from services.heal_gap_resolver import (
     ResolveContext,
     resolve_heal_actions,
 )
-from services.interaction_heal_orchestrator import (
+from services.launch_auto_heal.orchestrator.interaction_heal_orchestrator import (
     HealRowRequest,
     InteractionHealOrchestrator,
 )
@@ -106,6 +106,8 @@ async def test_happy_path_heals_and_runs_proof():
     assert result.proof_report is not None
     assert result.all_pass is True
     assert result.rows[0].status == "HEALED"
+    assert result.rows[0].coarse_bucket == "Click"
+    assert result.rows[0].proof_driver_key == "click"
     assert result.proof_report.rows[0].status == "PASS"
     assert result.score_delta is not None
     assert result.score_delta.total == 5  # weight of missing_tracking
@@ -119,6 +121,7 @@ async def test_blocked_when_filter_key_null():
     row.interaction_filter_key = None
     result = await orch.execute(rows=[row], platform=Platform.LAUNCH)
     assert result.rows[0].status == "BLOCKED"
+    assert result.rows[0].coarse_bucket == "Click"
     assert result.proof_report is None
 
 
@@ -132,7 +135,10 @@ async def test_blocked_when_no_blueprint():
 
 
 @pytest.mark.asyncio
-async def test_aep_unsupported():
+async def test_aep_unsupported(monkeypatch):
+    # Asserts the flag-OFF default — pin it, or a dev .env left with
+    # AEP_HEAL_ENABLED=1 after live testing flips the expectation.
+    monkeypatch.setenv("AEP_HEAL_ENABLED", "false")
     deploy = _make_deploy()
     orch = InteractionHealOrchestrator(audit_logger=FakeAuditLogger(), deploy_fn=deploy)
     result = await orch.execute(rows=[_row()], platform=Platform.AEP)
