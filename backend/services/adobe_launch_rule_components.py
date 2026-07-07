@@ -24,6 +24,7 @@ DELEGATE_APPEND_TO_LIST = "common-analytics-plugins::actions::initialize-apl"
 EXTENSION_CLIENT_DATA_LAYER = "client-data-layer"
 EXTENSION_ADOBE_ANALYTICS = "adobe-analytics"
 EXTENSION_COMMON_PLUGINS = "common-analytics-plugins"
+EXTENSION_CORE = "core"
 
 DATA_ELEMENT_TOKEN_RE = re.compile(r"%([^%]+)%")
 
@@ -258,6 +259,22 @@ def build_rule_component_payloads(
             },
             "extension_id": client_data_id,
         },
+    ]
+
+    condition_source = str(rule.get("condition_source") or "").strip()
+    core_id = extension_ids.get(EXTENSION_CORE)
+    if condition_source and core_id:
+        payloads.append(
+            {
+                "delegate_descriptor_id": "core::conditions::custom-code",
+                "name": "Heal scope condition",
+                "order": 0,
+                "settings": {"source": condition_source},
+                "extension_id": core_id,
+            }
+        )
+
+    payloads.append(
         {
             "delegate_descriptor_id": DELEGATE_SET_VARIABLES,
             "name": "Set Variables",
@@ -269,8 +286,8 @@ def build_rule_component_payloads(
                 )
             },
             "extension_id": analytics_id,
-        },
-    ]
+        }
+    )
 
     if rule_requires_send_beacon(rule, skip_global_rule=skip_global_rule):
         payloads.append(
@@ -560,6 +577,8 @@ def validate_rule_components_have_send_beacon(
         DELEGATE_SEND_BEACON,
         DELEGATE_CLEAR_VARIABLES,
     }
+    if str(rule.get("condition_source") or "").strip():
+        required.add("core::conditions::custom-code")
     missing = required - delegate_ids
     if missing:
         return (

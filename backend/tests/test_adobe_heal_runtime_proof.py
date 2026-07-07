@@ -101,6 +101,48 @@ def test_derive_analytics_proof_status_adobe_only_without_data_layer():
     )
 
 
+def test_derive_analytics_proof_status_adobe_only_partial_without_payload():
+    assert (
+        derive_analytics_proof_status(
+            data_layer_pass=False,
+            beacon_present=True,
+            payload_complete=False,
+            audit_improved=True,
+            library_build_skipped=False,
+            requires_data_layer=False,
+        )
+        == "partial"
+    )
+
+
+def test_validate_beacon_payload_mapping_rejects_exit_link_and_duplicates():
+    exit_beacon = (
+        "https://metrics.example.com/b/ss/rsid/?pe=lnk_e&pev1=tel:+9118001234567"
+    )
+    other_beacon = (
+        "https://metrics.example.com/b/ss/rsid/?pe=lnk_o&pev2=Click%20to%20Phone&v1=Call"
+    )
+    _, complete_exit, exit_errors = validate_beacon_payload_mapping(
+        [exit_beacon],
+        event_id="event1",
+        associated_evars=[],
+        launch_link_type="lnk_o",
+        max_beacons=1,
+    )
+    assert complete_exit is False
+    assert any("pe mismatch" in error.lower() for error in exit_errors)
+
+    _, complete_dup, dup_errors = validate_beacon_payload_mapping(
+        [exit_beacon, other_beacon],
+        event_id="event1",
+        associated_evars=[],
+        launch_link_type="lnk_o",
+        max_beacons=1,
+    )
+    assert complete_dup is False
+    assert any("multiple" in error.lower() for error in dup_errors)
+
+
 def test_combine_heal_verification_status_prefers_stricter_proof():
     assert combine_heal_verification_status("verified", "failed") == "failed"
     assert combine_heal_verification_status("verified", "partial") == "partial"

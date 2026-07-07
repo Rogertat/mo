@@ -176,6 +176,123 @@ def test_resolve_scoped_project_data_reapplies_server_scope_over_client_payload(
     assert metrics[0]["metric_name"] == "Page View"
 
 
+def _phone_whatsapp_goals_project_data():
+    def _phone_metric(metric_id: int):
+        return {
+            "metric_id": metric_id,
+            "metric_name": "Click to Phone",
+            "events": [
+                {
+                    "event_name": "Click to Phone",
+                    "datalayer_event_name": "internalcampaignClick",
+                    "datalayer_path": ["internalCampaign.ctatext"],
+                    "event_trigger_type": "Click",
+                }
+            ],
+        }
+
+    def _whatsapp_metric(metric_id: int):
+        return {
+            "metric_id": metric_id,
+            "metric_name": "Click to WhatsApp",
+            "events": [
+                {
+                    "event_name": "Click to WhatsApp",
+                    "datalayer_event_name": "internalcampaignClick",
+                    "datalayer_path": ["internalCampaign.ctatext"],
+                    "event_trigger_type": "Click",
+                }
+            ],
+        }
+
+    return {
+        "goals": [
+            {
+                "goal_name": "Engagement Tracking",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Engagement",
+                        "kpis": [
+                            {
+                                "kpi_name": "Internal Campaign Click",
+                                "metrics": [
+                                    {
+                                        "metric_id": 1,
+                                        "metric_name": "CTA Clicks",
+                                        "events": [
+                                            {
+                                                "event_name": "CTA Clicks",
+                                                "datalayer_event_name": "internalcampaignClick",
+                                                "datalayer_path": ["internalCampaign.ctatext"],
+                                                "event_trigger_type": "click",
+                                            }
+                                        ],
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+            },
+            {
+                "goal_name": "Audit Prescription",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Button / CTA",
+                        "kpis": [
+                            {
+                                "kpi_name": "Click to Phone",
+                                "metrics": [_phone_metric(2), _phone_metric(3)],
+                                "dimensions": [],
+                            },
+                            {
+                                "kpi_name": "Click to WhatsApp",
+                                "metrics": [_whatsapp_metric(4), _whatsapp_metric(5)],
+                                "dimensions": [],
+                            },
+                        ],
+                    }
+                ],
+            },
+        ]
+    }
+
+
+def test_scope_project_data_for_phone_whatsapp_excludes_cta_clicks_and_dedupes():
+    scoped = scope_project_data_for_heal(
+        _phone_whatsapp_goals_project_data(),
+        {
+            "scenario_ids": [
+                "click_to_phone_tracking",
+                "click_to_whatsapp_tracking",
+            ],
+            "issue_types": ["Button / CTA"],
+        },
+    )
+    metric_names = []
+    for goal in scoped.get("goals") or []:
+        for category in goal.get("kpi_categories") or []:
+            for kpi in category.get("kpis") or []:
+                for metric in kpi.get("metrics") or []:
+                    metric_names.append(metric["metric_name"])
+    assert metric_names == ["Click to Phone", "Click to WhatsApp"]
+
+
+def test_apply_scoped_goals_replaces_root_goals():
+    from services.launch_auto_heal.core.deploy_plan import apply_scoped_goals_to_xdr_config
+
+    xdr = {
+        "goals": [{"goal_name": "Full", "kpi_categories": []}],
+        "project_domain": "example.com",
+    }
+    scoped = {
+        "goals": [{"goal_name": "Scoped", "kpi_categories": []}],
+        "project_domain": "example.com",
+    }
+    merged = apply_scoped_goals_to_xdr_config(xdr, scoped)
+    assert merged["goals"][0]["goal_name"] == "Scoped"
+
+
 def test_build_adobe_deploy_plan_includes_form_context():
     plan = build_adobe_deploy_plan(
         _sample_project_data(),
@@ -194,3 +311,60 @@ def test_build_adobe_deploy_plan_includes_form_context():
     assert ctx["matched_metric"] == "Form Start"
     assert ctx["datalayer_event_name"] == "formStart"
     assert any(a["type"] == "library_build" for a in plan["actions"])
+
+
+def test_scope_click_to_phone_collapses_multi_event_metric_to_one_rule():
+    from services.launch_auto_heal.core.metrics_matcher import count_deployable_rules
+
+    phone_metric = {
+        "metric_id": 10,
+        "metric_name": "Click to Phone",
+        "metadata": {"interaction_filter_key": "click_phone"},
+        "events": [
+            {
+                "event_name": "Click to Phone",
+                "datalayer_event_name": "internalcampaignClick",
+                "event_trigger_type": "Click",
+            }
+            for _ in range(5)
+        ],
+    }
+    project_data = {
+        "goals": [
+            {
+                "goal_name": "Engagement",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Button / CTA",
+                        "kpis": [
+                            {
+                                "kpi_name": "Click to Phone",
+                                "metrics": [phone_metric],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    heal_rows = [
+        {
+            "scenario_id": "click_to_phone_tracking",
+            "interaction_filter_key": "click_phone",
+            "expected_contract": {
+                "interaction_filter_key": "click_phone",
+                "datalayer_event_name": "internalcampaignClick",
+                "datalayer_root": "internalCampaign",
+                "event_trigger_type": "click",
+                "expected_datalayer_push": {
+                    "internalCampaign": {"category": "Phone Click"},
+                },
+            },
+        }
+    ]
+    scoped = scope_project_data_for_heal(
+        project_data,
+        {"scenario_ids": ["click_to_phone_tracking"], "heal_rows": heal_rows},
+    )
+    assert count_deployable_rules(scoped.get("goals") or []) == 1
+
