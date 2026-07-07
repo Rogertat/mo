@@ -16,6 +16,7 @@ from services.goal_generator import (
     contract_from_dict,
     generate_from_contract_dicts,
 )
+from services.launch_auto_heal.core.launch_rule_scope import stamp_heal_rule_scope_on_metric
 from services.launch_auto_heal.core.gap_resolver import (
     GapCode,
     HealFixAction,
@@ -263,9 +264,14 @@ def merge_contract_goals_into_scoped_data(
                         patched_metrics.append(metric)
                         continue
                     row = row_by_key.get(_contract_dedupe_key(matched_contract), {})
+                    patched = apply_launch_beacon_intent_to_metric(
+                        metric,
+                        matched_contract,
+                        element_context_from_heal_row(row),
+                    )
                     patched_metrics.append(
-                        apply_launch_beacon_intent_to_metric(
-                            metric,
+                        stamp_heal_rule_scope_on_metric(
+                            patched,
                             matched_contract,
                             element_context_from_heal_row(row),
                         )

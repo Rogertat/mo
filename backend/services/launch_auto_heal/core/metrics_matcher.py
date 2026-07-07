@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any, Dict, List, Optional, Set
 
 from services.launch_auto_heal.core.scenario_registry import (
@@ -511,3 +512,93 @@ def count_heal_ready_rules(goals: List[Any]) -> int:
         metric = spec.get("metric") or {}
         count += len(_metric_events(metric))
     return count
+
+
+def _metric_interaction_filter_key(metric: Dict[str, Any]) -> str:
+    meta = metric.get("metadata") if isinstance(metric.get("metadata"), dict) else {}
+    return str(meta.get("interaction_filter_key") or "").strip().lower()
+
+
+def _metric_contract_dedupe_key(metric: Dict[str, Any]) -> tuple[str, str]:
+    event_name = _read_datalayer_event_name(metric, *_metric_events(metric)).lower()
+    return _metric_interaction_filter_key(metric), event_name
+
+
+def collapse_metric_to_primary_event(metric: Dict[str, Any]) -> Dict[str, Any]:
+    """Keep a single deployable event per metric (heal creates one Launch rule per metric)."""
+    events = _metric_events(metric)
+    if len(events) <= 1:
+        return metric
+
+    result = copy.deepcopy(metric)
+    preferred_name = _read_datalayer_event_name(metric, *events)
+    chosen = next(
+        (
+            event
+            for event in events
+            if str(event.get("datalayer_event_name") or "").strip() == preferred_name
+        ),
+        events[0],
+    )
+    result["events"] = [copy.deepcopy(chosen)]
+    return result
+
+
+def dedupe_metrics_by_contract_key(metrics: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Collapse duplicate metrics that share interaction_filter_key + datalayer event."""
+    deduped: List[Dict[str, Any]] = []
+    seen: Set[tuple[str, str]] = set()
+    for metric in metrics:
+        if not isinstance(metric, dict):
+            continue
+        key = _metric_contract_dedupe_key(metric)
+        if key != ("", "") and key in seen:
+            continue
+        if key != ("", ""):
+            seen.add(key)
+        deduped.append(metric)
+    return deduped
+
+
+def collapse_goals_for_heal_deploy(
+    goals: List[Any],
+    *,
+    deploy_all_goals: bool = False,
+) -> List[Dict[str, Any]]:
+    """
+    One Launch rule per heal metric: collapse multi-event metrics and dedupe
+    metrics that share the same contract key (e.g. duplicate Click to Phone rows).
+    """
+    if deploy_all_goals or not isinstance(goals, list):
+        return goals if isinstance(goals, list) else []
+
+    collapsed_goals: List[Dict[str, Any]] = []
+    for goal in goals:
+        if not isinstance(goal, dict):
+            continue
+        kpi_categories: List[Dict[str, Any]] = []
+        for category in goal.get("kpi_categories") or []:
+            if not isinstance(category, dict):
+                continue
+            kpis: List[Dict[str, Any]] = []
+            for kpi in category.get("kpis") or []:
+                if not isinstance(kpi, dict):
+                    continue
+                raw_metrics = [
+                    metric
+                    for metric in (kpi.get("metrics") or [])
+                    if isinstance(metric, dict)
+                ]
+                metrics = dedupe_metrics_by_contract_key(
+                    [collapse_metric_to_primary_event(metric) for metric in raw_metrics]
+                )
+                if not metrics:
+                    continue
+                kpis.append({**kpi, "metrics": metrics})
+            if not kpis:
+                continue
+            kpi_categories.append({**category, "kpis": kpis})
+        if not kpi_categories:
+            continue
+        collapsed_goals.append({**goal, "kpi_categories": kpi_categories})
+    return collapsed_goals

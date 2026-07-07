@@ -8,6 +8,7 @@ from typing import Any, Dict, List, Optional
 from services.launch_auto_heal.core.metrics_matcher import (
     collect_allowed_metric_keys,
     collect_pageload_metric_selection_keys,
+    collapse_goals_for_heal_deploy,
     count_deployable_rules,
     count_heal_ready_rules,
     count_metrics_in_goals,
@@ -130,6 +131,11 @@ def scope_project_data_for_heal(
     if isinstance(goals, list):
         normalize_goals_missing_event_trigger_types(goals)
     scoped = enrich_scoped_project_data_with_contracts(scoped, heal_context)
+    if not heal_context.get("deploy_all_goals"):
+        scoped["goals"] = collapse_goals_for_heal_deploy(
+            scoped.get("goals") or [],
+            deploy_all_goals=False,
+        )
     return scoped
 
 

@@ -218,6 +218,9 @@ def validate_beacon_payload_mapping(
     *,
     event_id: Any,
     associated_evars: List[Dict[str, Any]],
+    launch_link_type: Optional[str] = None,
+    link_name: Optional[str] = None,
+    max_beacons: int = 1,
 ) -> Tuple[bool, bool, List[str]]:
     """
     Module 4 + 8 — return (beacon_present, payload_complete, errors).
@@ -229,6 +232,22 @@ def validate_beacon_payload_mapping(
     errors: List[str] = []
     payload_complete = True
     parsed_rows = [parse_ss_beacon_url(url) for url in ss_urls]
+
+    if max_beacons > 0 and len(ss_urls) > max_beacons:
+        payload_complete = False
+        errors.append(
+            f"Multiple interaction beacons detected ({len(ss_urls)}); expected at most {max_beacons}"
+        )
+
+    expected_pe = str(launch_link_type or "").strip()
+    if expected_pe:
+        matching_pe = [row for row in parsed_rows if str(row.get("pe") or "") == expected_pe]
+        if not matching_pe:
+            payload_complete = False
+            observed = ", ".join(sorted({str(row.get("pe") or "") for row in parsed_rows}))
+            errors.append(f"Beacon pe mismatch: expected '{expected_pe}', observed [{observed}]")
+        else:
+            parsed_rows = matching_pe
 
     if event_id:
         if not any(beacon_has_event(row.get("events") or "", event_id) for row in parsed_rows):
@@ -263,10 +282,12 @@ def derive_analytics_proof_status(
         return "failed"
     if audit_improved and not beacon_present:
         return "failed"
-    # Adobe-only heal: site data layer pushes are optional; beacon proof is enough.
+    # Adobe-only heal: site data layer pushes are optional; beacon must match mapping.
     if not requires_data_layer:
-        if beacon_present and audit_improved:
+        if beacon_present and audit_improved and payload_complete:
             return "verified"
+        if beacon_present and audit_improved:
+            return "partial"
         if beacon_present:
             return "partial"
         return "failed"
@@ -540,6 +561,9 @@ async def run_runtime_proof_for_contract(
         beacon_urls,
         event_id=contract.get("event_id"),
         associated_evars=contract.get("associated_evars") or [],
+        launch_link_type=str(contract.get("launch_link_type") or "").strip() or None,
+        link_name=str(contract.get("metric_name") or "").strip() or None,
+        max_beacons=1,
     )
 
     errors = [*dl_errors, *beacon_errors]

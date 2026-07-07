@@ -127,6 +127,24 @@ def test_merge_contract_goals_produces_deployable_metrics():
     assert event["launch_link_type"] == "lnk_o"
 
 
+def test_merge_contract_goals_stamps_phone_rule_scope():
+    heal_rows = [
+        {
+            "scenario_id": "click_to_phone_tracking",
+            "category": "Button / CTA",
+            "interaction_filter_key": "click_phone",
+            "gap_code": GAP_MISSING_TRACKING,
+            "expected_contract": _phone_contract_dict(),
+            "element_context": {"tag_name": "a", "href": "tel:+123", "placement_id": "a.header-phone"},
+        }
+    ]
+    scoped = merge_contract_goals_into_scoped_data({"goals": []}, heal_rows)
+    metric = scoped["goals"][0]["kpi_categories"][0]["kpis"][0]["metrics"][0]
+    meta = metric["metadata"]
+    assert meta["element_selector"] == "a.header-phone"
+    assert "phone click" in meta["heal_condition_source"].lower()
+
+
 def test_scope_project_data_enriches_from_heal_rows():
     heal_rows = [
         {

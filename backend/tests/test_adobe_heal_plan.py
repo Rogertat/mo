@@ -311,3 +311,60 @@ def test_build_adobe_deploy_plan_includes_form_context():
     assert ctx["matched_metric"] == "Form Start"
     assert ctx["datalayer_event_name"] == "formStart"
     assert any(a["type"] == "library_build" for a in plan["actions"])
+
+
+def test_scope_click_to_phone_collapses_multi_event_metric_to_one_rule():
+    from services.launch_auto_heal.core.metrics_matcher import count_deployable_rules
+
+    phone_metric = {
+        "metric_id": 10,
+        "metric_name": "Click to Phone",
+        "metadata": {"interaction_filter_key": "click_phone"},
+        "events": [
+            {
+                "event_name": "Click to Phone",
+                "datalayer_event_name": "internalcampaignClick",
+                "event_trigger_type": "Click",
+            }
+            for _ in range(5)
+        ],
+    }
+    project_data = {
+        "goals": [
+            {
+                "goal_name": "Engagement",
+                "kpi_categories": [
+                    {
+                        "kpi_category_name": "Button / CTA",
+                        "kpis": [
+                            {
+                                "kpi_name": "Click to Phone",
+                                "metrics": [phone_metric],
+                            }
+                        ],
+                    }
+                ],
+            }
+        ]
+    }
+    heal_rows = [
+        {
+            "scenario_id": "click_to_phone_tracking",
+            "interaction_filter_key": "click_phone",
+            "expected_contract": {
+                "interaction_filter_key": "click_phone",
+                "datalayer_event_name": "internalcampaignClick",
+                "datalayer_root": "internalCampaign",
+                "event_trigger_type": "click",
+                "expected_datalayer_push": {
+                    "internalCampaign": {"category": "Phone Click"},
+                },
+            },
+        }
+    ]
+    scoped = scope_project_data_for_heal(
+        project_data,
+        {"scenario_ids": ["click_to_phone_tracking"], "heal_rows": heal_rows},
+    )
+    assert count_deployable_rules(scoped.get("goals") or []) == 1
+
