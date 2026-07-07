@@ -94,6 +94,8 @@ export type AuditTableRow = {
   element_metadata?: Record<string, unknown> | null
   gap_details?: unknown[]
   observed_contract?: Record<string, unknown> | null
+  /** Backend-stamped (AEP engine): false = no heal recipe exists, hide Auto Heal Now. */
+  heal_supported?: boolean
 }
 
 export type RowHealState = "none" | "active" | "rolled_back"
@@ -318,6 +320,8 @@ export function buildUrlGroupTableRows(
           element_metadata: elementMetadata ?? null,
           gap_details: gapDetails.length ? gapDetails : undefined,
           observed_contract: observedContract,
+          heal_supported:
+            typeof it.heal_supported === "boolean" ? it.heal_supported : undefined,
         })
       })
     }
