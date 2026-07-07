@@ -12,7 +12,12 @@ from services.adobe_analytics_beacon import (
 )
 from services.launch_auto_heal.core.runtime_proof import resolve_data_layer_path
 from services.datalayer_event_matcher import filter_pushes_matching_event_key
-from services.aep_xdm_utils import aep_events_from_beacon, has_web_interaction_link_click
+from services.aep_xdm_utils import (
+    aep_events_from_beacon,
+    aep_has_duplicate_link_click_tracking,
+    dedupe_aep_hits_by_payload,
+    has_web_interaction_link_click,
+)
 from services.ga4_collect_utils import ga4_events_from_beacon
 from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
 from services.tracking_contract_generator import TrackingContract
@@ -25,6 +30,108 @@ GAP_MISSING_FIELD = "missing_field"
 GAP_DUPLICATE_TRACKING = "duplicate_tracking"
 GAP_UNCLASSIFIED_ELEMENT = "unclassified_element"
 GAP_NO_BLUEPRINT = "no_blueprint"
+
+_CTA_INTERACTION_FILTER_KEYS = frozenset(
+    {
+        "button_click",
+        "text_link",
+        "logo_home",
+        "click_phone",
+        "click_whatsapp",
+        "cta",
+        "card_click",
+        "hero_banner",
+        "image_link",
+        "internal_campaign",
+    }
+)
+
+
+def _cta_target_phrase(label: str = "", section: str = "") -> str:
+    label = (label or "").strip()
+    section = (section or "").strip()
+    if label and section:
+        return f'"{label}" in "{section}"'
+    if label:
+        return f'"{label}"'
+    if section:
+        return f'the button in "{section}"'
+    return "this button"
+
+
+def _label_from_scenario_title(scenario_title: Optional[str]) -> str:
+    title = str(scenario_title or "").strip()
+    for prefix in ("AEP Button Click - ", "GTM Button Click - ", "Button Click - "):
+        if title.lower().startswith(prefix.lower()):
+            return title[len(prefix) :].strip()
+    return title
+
+
+def build_cta_prescriptive_ui_details(
+    *,
+    status: str,
+    gap_code: Optional[str] = None,
+    label: str = "",
+    section: str = "",
+    click_failed: bool = False,
+) -> str:
+    """Plain-language detail text for CTA rows in the audit results table."""
+    target = _cta_target_phrase(label, section)
+    if click_failed:
+        return f"Could not click {target} to test tracking."
+
+    st = (status or "").strip().upper()
+    gap = (gap_code or "").strip().lower()
+
+    if st == "PASS":
+        return f"{target.capitalize()} click is tracked."
+    if gap == GAP_MISSING_TRACKING:
+        return f"No tracking fired when {target} was clicked."
+    if gap == GAP_MISSING_DATALAYER:
+        return f"No data layer event fired when {target} was clicked."
+    if gap == GAP_WRONG_EVENT:
+        return f"Wrong tracking event fired when {target} was clicked."
+    if gap == GAP_WRONG_BEACON_TYPE:
+        return f"Wrong beacon type fired when {target} was clicked."
+    if gap == GAP_MISSING_FIELD:
+        return f"Tracking for {target} is missing required fields."
+    if gap == GAP_DUPLICATE_TRACKING:
+        return f"More than one tracking call fired when {target} was clicked."
+    if gap == GAP_NO_BLUEPRINT:
+        return f"No tracking blueprint is configured for {target}."
+    if st == "FAIL":
+        return f"Tracking failed when {target} was clicked."
+    if st == "WARN":
+        return f"Tracking for {target} needs a fix."
+    return f"Tracking check for {target}."
+
+
+def _is_cta_prescriptive_scenario(scenario: Dict[str, Any], contract: TrackingContract) -> bool:
+    sid = str(scenario.get("scenario_id") or "").lower()
+    if "cta" in sid or sid.startswith("cta_interaction"):
+        return True
+    key = str(contract.interaction_filter_key or "").strip().lower()
+    return key in _CTA_INTERACTION_FILTER_KEYS
+
+
+def _resolve_cta_ui_context(
+    scenario: Dict[str, Any],
+    ui_context: Optional[Dict[str, str]] = None,
+) -> Dict[str, str]:
+    ctx = dict(ui_context or {})
+    meta = scenario.get("element_metadata")
+    if not isinstance(meta, dict):
+        meta = {}
+    label = str(ctx.get("control_label") or meta.get("control_label") or "").strip()
+    if not label:
+        label = _label_from_scenario_title(scenario.get("scenario_title"))
+    section = str(
+        ctx.get("section_heading")
+        or meta.get("section_heading")
+        or meta.get("nearest_heading")
+        or ""
+    ).strip()
+    return {"control_label": label, "section_heading": section}
 
 
 @dataclass
@@ -539,9 +646,12 @@ def _compare_aep(
     pushes = list(observed.datalayer_pushes or [])
     synthetic = _synthetic_pushes_from_beacons(beacons, platform=PLATFORM_AEP_WEBSDK)
     merged_pushes = pushes + synthetic
+    link_click_pushes = [
+        push for push in merged_pushes if has_web_interaction_link_click([push])
+    ]
     event_name = str(expected.datalayer_event_name or "").strip()
     matching_pushes = _matching_dl_pushes(merged_pushes, event_name, platform=PLATFORM_AEP_WEBSDK)
-    has_xdm_activity = bool(synthetic) or bool(pushes)
+    has_xdm_activity = bool(link_click_pushes)
     observed_contract = observed.to_api_dict()
     if synthetic:
         observed_contract = dict(observed_contract)
@@ -559,14 +669,9 @@ def _compare_aep(
     if event_name and not matching_pushes:
         if (
             event_name.lower() == "web.webinteraction.linkclicks"
-            and has_web_interaction_link_click(merged_pushes)
+            and link_click_pushes
         ):
-            matching_pushes = [
-                push
-                for push in merged_pushes
-                if isinstance(push.get("web"), dict)
-                and isinstance(push["web"].get("webInteraction"), dict)
-            ]
+            matching_pushes = list(link_click_pushes)
         else:
             observed_events = _observed_event_names(merged_pushes)
             gap_details.append(
@@ -596,8 +701,19 @@ def _compare_aep(
             matched=False,
         )
 
-    if len(matching_pushes) > 1:
-        gap_details.append("Multiple matching XDM events observed for single interaction")
+    deduped_beacons = dedupe_aep_hits_by_payload(
+        [
+            {
+                "url": b.get("url"),
+                "post_data": b.get("post_data"),
+                "via_sendbeacon": b.get("via_sendbeacon"),
+            }
+            for b in beacons
+            if isinstance(b, dict)
+        ]
+    )
+    if aep_has_duplicate_link_click_tracking(deduped_beacons, min_count=2):
+        gap_details.append("Multiple link-click XDM events observed for single CTA interaction")
         return ComparisonResult(
             status="WARN",
             gap_code=GAP_DUPLICATE_TRACKING,
@@ -621,6 +737,7 @@ def apply_comparison_to_scenario(
     expected: TrackingContract,
     result: ComparisonResult,
     prescriptive_mode: bool = True,
+    ui_context: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     """Merge comparator output onto a probe scenario row."""
     scenario["status"] = result.status
@@ -648,5 +765,13 @@ def apply_comparison_to_scenario(
         scenario["details"] = (
             f"Prescriptive audit: {result.status}"
             + (f" ({result.gap_code})" if result.gap_code else "")
+        )
+    if prescriptive_mode and _is_cta_prescriptive_scenario(scenario, expected):
+        ctx = _resolve_cta_ui_context(scenario, ui_context)
+        scenario["ui_details"] = build_cta_prescriptive_ui_details(
+            status=result.status,
+            gap_code=result.gap_code,
+            label=ctx.get("control_label", ""),
+            section=ctx.get("section_heading", ""),
         )
     return scenario

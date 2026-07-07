@@ -7,13 +7,12 @@ import json
 import logging
 from typing import Any, Callable, Dict, List, Optional
 
+from services.aep_xdm_utils import is_aep_tracking_url
 from services.interaction_probes.beacon_capture import count_tracking_during
 from services.interaction_probes.prescriptive_probe import evaluate_probe_interaction
 from services.interaction_probes.probe_common import build_probe_scenario
 
 logger = logging.getLogger(__name__)
-
-AEP_TRACKING_PATH_MARKERS = ("/interact", "/ee/", "/ee")
 
 SEARCH_SELECTORS = [
     "input[type='search']",
@@ -21,6 +20,15 @@ SEARCH_SELECTORS = [
     "input[name*='search' i]",
     "input[id*='search' i]",
     "[role='search'] input",
+    # Common search boxes the substring list above missed (item 3, 2026-07-01). Use EXACT name matches
+    # for the classic search conventions (`name="q"` / `name="query"`) rather than a broad `name*='q'`
+    # (which would also match quantity/inquiry/frequency), plus accessible-label variants. A false match
+    # is low-harm anyway: the probe only types+Enter and a scenario is scored only if a search-shaped
+    # event actually fires (aep_payload_looks_like_search / count_search_ga4_hits).
+    "input[name='q' i]",
+    "input[name='query' i]",
+    "input[aria-label*='search' i]",
+    "input[title*='search' i]",
 ]
 
 
@@ -182,7 +190,7 @@ def count_search_aep_ee_hits(payloads: List[Dict[str, Any]], *, after_index: int
 
 
 def _is_aep_tracking_url(url: str) -> bool:
-    return any(marker in str(url or "") for marker in AEP_TRACKING_PATH_MARKERS)
+    return is_aep_tracking_url(url)
 
 
 async def count_aep_search_hits_during(
@@ -191,20 +199,46 @@ async def count_aep_search_hits_during(
     *,
     settle_seconds: float = 1.5,
 ) -> int:
-    """Count search-shaped /ee or /interact payloads fired during an interaction."""
+    """Count search-shaped /ee or /interact payloads fired during an interaction.
+
+    Reads the OUTBOUND request body (``response.request.post_data``) — that is where the XDM
+    ``events[]`` live. The previous implementation parsed ``response.body()``, i.e. the Edge
+    server's REPLY (a ``handle``/``errors`` envelope with no ``events[]``), which could never look
+    like a search — so AEP search detection could only ever FAIL on a live site (bug, fixed
+    2026-07-02). Listening on "response" (not "request") also gives us the delivery receipt: a
+    positively-rejected beacon (HTTP >= 400) is not counted while edge validation is on.
+    """
     payloads: List[Dict[str, Any]] = []
+
+    def _edge_validation_on() -> bool:
+        try:
+            from env_defaults import env_aep_edge_validation_enabled
+
+            return env_aep_edge_validation_enabled()
+        except Exception:
+            return False
 
     async def on_response(response) -> None:
         url = str(getattr(response, "url", "") or "")
         if not _is_aep_tracking_url(url):
             return
         try:
-            if str(getattr(response.request, "method", "") or "").upper() != "POST":
+            request = getattr(response, "request", None)
+            if str(getattr(request, "method", "") or "").upper() != "POST":
                 return
-            body = await response.body()
+            try:
+                body = request.post_data
+            except Exception:
+                body = None
             if not body:
                 return
-            parsed = json.loads(body.decode("utf-8", errors="ignore"))
+            try:
+                status = int(getattr(response, "status", None) or 0)
+            except Exception:
+                status = 0
+            if status >= 400 and _edge_validation_on():
+                return
+            parsed = json.loads(body)
             if isinstance(parsed, dict):
                 payloads.append(parsed)
         except Exception:

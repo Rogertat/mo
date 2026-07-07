@@ -157,7 +157,11 @@ export function applyHealDateRangeChange(
 
 function iterationMatchesJohariFilter(rawStatus: string, johariFilter: JohariFilter): boolean {
   const status = String(rawStatus || "").toUpperCase()
-  if (johariFilter === "all") return status !== "INFO"
+  // "all" includes INFO rows: a scoped audit emits an INFO row per selected interaction that had
+  // no matching control on the page ("checked - nothing to test"). Hiding them made a scoped
+  // audit look like the selection was silently ignored. INFO stays out of the four Johari
+  // quadrant views and their counts (it is neither an issue nor a pass).
+  if (johariFilter === "all") return true
   if (johariFilter === "open") return status === "PASS"
   if (johariFilter === "blind") return status === "WARN"
   if (johariFilter === "hiddenUnknown") return status === "FAIL"
@@ -501,6 +505,7 @@ export type HealableIssueEntry = {
     source_url?: string
     details?: string
     status?: string
+    element_metadata?: Record<string, unknown>
   }
 }
 
@@ -590,6 +595,9 @@ export function collectHealableIssueEntries(
           source_url: url,
           details: row.details,
           status: row.status,
+          // Phase 3: the element's address must ride into the heal request — dropping it
+          // here silently degraded every Select-All heal to one grouped rule.
+          element_metadata: row.element_metadata ?? undefined,
         },
       })
     })
@@ -618,4 +626,55 @@ export function summarizeHealStates(
   })
 
   return { none, active, rolledBack, healed }
+}
+
+export type JohariCountBucket = {
+  total: number
+  open: number
+  blind: number
+  hiddenUnknown: number
+  orphan: number
+}
+
+/** Johari quadrant counts using the same scope/infrastructure visibility as the results table. */
+export function computeJohariCountsFromUrlGroups(
+  urlGroups: ReadonlyArray<{ url?: string; allCategories?: unknown[] }>,
+  options: {
+    goalMetrics: GoalMetricSpec[]
+    auditType: string
+    showInfrastructureIssues?: boolean
+    interactionScope?: readonly string[]
+  }
+): JohariCountBucket {
+  const {
+    goalMetrics,
+    auditType,
+    showInfrastructureIssues = true,
+    interactionScope,
+  } = options
+
+  const counts: JohariCountBucket = {
+    total: 0,
+    open: 0,
+    blind: 0,
+    hiddenUnknown: 0,
+    orphan: 0,
+  }
+
+  urlGroups.forEach((ug) => {
+    const rows = applyAuditRowVisibility(
+      buildUrlGroupTableRows(ug, "all", goalMetrics, auditType),
+      { showInfrastructureIssues, interactionScope }
+    )
+    rows.forEach((row) => {
+      const status = String(row.status || "").toUpperCase()
+      if (status === "PASS") counts.open += 1
+      else if (status === "WARN") counts.blind += 1
+      else if (status === "FAIL") counts.hiddenUnknown += 1
+      else if (status === "ORPHAN") counts.orphan += 1
+    })
+  })
+
+  counts.total = counts.open + counts.blind + counts.hiddenUnknown + counts.orphan
+  return counts
 }

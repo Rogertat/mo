@@ -15,6 +15,7 @@ import {
   getGtmAuditRecommendation,
   isGtmAuditType,
 } from '@/lib/gtm-audit-playbook';
+import { normalizeAuditUrl } from '@/lib/audit-url-normalize';
 
 /** Scenario ID to business impact (non-technical). Explains consequences if issue not fixed. */
 const SCENARIO_BUSINESS_IMPACT: Record<string, string> = {
@@ -194,6 +195,25 @@ export function transformAuditData(
     'aep_scroll_tracking_classified',
   ]);
 
+  // Shared, platform-NEUTRAL interaction-probe findings (no aep_ prefix) that the AEP audit appends
+  // to its results (backend services/aep_websdk_audit_engine.py -> scenario_results.extend(probe_scenarios)).
+  // Source of truth = the probe files under services/interaction_probes/ + services/scroll_probes/.
+  // Without this set an AEP export silently drops every dropdown / location / hover / scroll-sub-type /
+  // phone / image / search finding. Keep in sync when a new shared interaction probe is added.
+  const AEP_SHARED_PROBE_SCENARIO_IDS = new Set([
+    // click-family probes
+    'click_to_phone_tracking', 'click_to_whatsapp_tracking', 'click_to_top_tracking',
+    'dropdown_menu_tracking', 'location_interaction_tracking', 'image_click_tracking',
+    // hover probes
+    'hover_interaction_tracking', 'hover_tooltip_tracking', 'hover_dropdown_tracking',
+    'hover_animation_tracking', 'hover_zoom_tracking',
+    // scroll sub-type probes
+    'horizontal_scroll_tracking', 'infinite_scroll_tracking', 'sticky_scroll_tracking',
+    'scroll_reveal_animation_tracking', 'parallax_scroll_tracking',
+    // internal-search probe
+    'internal_search_tracking',
+  ]);
+
   const isScenarioForAuditType = (scenarioId: string | undefined, type: string): boolean => {
     const id = (scenarioId || '').toLowerCase();
 
@@ -210,9 +230,15 @@ export function transformAuditData(
     }
 
     if (type === 'aep_websdk') {
-      // AEP: aep_* scenarios plus 404/error-page tagging from page404_tracking_engine
-      // (scenario_id page404_error_tagging — not aep_-prefixed but part of AEP audit runs)
-      return id.startsWith('aep_') || id === 'page404_error_tagging';
+      // AEP exports: aep_* scenarios, 404/error-page tagging (page404_tracking_engine — not aep_-
+      // prefixed but part of AEP runs), and ALL shared interaction-probe findings the AEP audit
+      // appends (dropdown / location / hover / scroll sub-types / phone / image / search). These
+      // carry no aep_ prefix, so without the set they'd be silently dropped from the report.
+      return (
+        id.startsWith('aep_') ||
+        id === 'page404_error_tagging' ||
+        AEP_SHARED_PROBE_SCENARIO_IDS.has(id)
+      );
     }
 
     // Default (launch / adobe): exclude GA4 and AEP-only scenarios
@@ -318,11 +344,11 @@ export function transformAuditData(
   const requestedUrlsNormalized = Array.from(
     new Set(
       requestedUrlsRaw
-        .map((u) => normalizeUrl(String(u || '').trim()))
+        .map((u) => normalizeAuditUrl(String(u || '').trim()))
         .filter((u) => !!u && u !== '/')
     )
   );
-  const existingPageUrls = new Set(pages.map((p) => normalizeUrl(p.url)));
+  const existingPageUrls = new Set(pages.map((p) => normalizeAuditUrl(p.url)));
   requestedUrlsNormalized.forEach((url, idx) => {
     if (!existingPageUrls.has(url)) {
       pages.push({
@@ -453,24 +479,6 @@ export function transformAuditData(
 }
 
 /**
- * Normalize URL to match component normalization logic
- */
-function normalizeUrl(raw?: string): string {
-  try {
-    let u = String(raw ?? '').trim();
-    if (!u) return '/';
-    if (!u.startsWith('http')) u = 'https://' + u;
-    const parsed = new URL(u);
-    const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-    let path = parsed.pathname || '/';
-    if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
-    return `https://${host}${path}`;
-  } catch {
-    return raw ?? '/';
-  }
-}
-
-/**
  * Resolve the audited page URL for a scenario row (multi-URL audits).
  */
 export function resolveScenarioSourceUrl(
@@ -532,12 +540,12 @@ export function computeAuditExportMetrics(
 
   const uniqueUrls = new Set<string>();
   requestedUrls.forEach((rawUrl) => {
-    const normalized = normalizeUrl(String(rawUrl || '').trim());
+    const normalized = normalizeAuditUrl(String(rawUrl || '').trim());
     if (normalized && normalized !== '/') uniqueUrls.add(normalized);
   });
 
   scenarios.forEach((scenario, index) => {
-    const url = normalizeUrl(getSourceUrl(scenario, index));
+    const url = normalizeAuditUrl(getSourceUrl(scenario, index));
     if (url && url !== '/') uniqueUrls.add(url);
   });
 
@@ -568,7 +576,7 @@ function getExportStatusLabel(status: string | undefined | null): string {
 function getPagesByUrl(data: AuditExportData): Record<string, typeof data.pages> {
   const pagesByUrl: Record<string, typeof data.pages> = {};
   data.pages.forEach((page) => {
-    const url = normalizeUrl(page.url);
+    const url = normalizeAuditUrl(page.url);
     if (!pagesByUrl[url]) pagesByUrl[url] = [];
     pagesByUrl[url].push(page);
   });
@@ -582,7 +590,7 @@ function getPagesByUrl(data: AuditExportData): Record<string, typeof data.pages>
 function getScenarioIdToUrlMapping(data: AuditExportData): Record<string, string> {
   const scenarioIdToUrl: Record<string, string> = {};
   data.pages.forEach((page) => {
-    const url = normalizeUrl(page.url);
+    const url = normalizeAuditUrl(page.url);
     scenarioIdToUrl[page.scenarioId] = url;
   });
   return scenarioIdToUrl;
@@ -604,7 +612,7 @@ function getIssuesByUrl(
     let url: string | undefined;
 
     // Prefer explicit page URL (supports duplicate scenario IDs across multiple audited URLs)
-    const pageUrl = normalizeUrl(issue.page);
+    const pageUrl = normalizeAuditUrl(issue.page);
     if (pagesByUrl[pageUrl]) {
       url = pageUrl;
     } else if (issue.scenarioId && issue.scenarioId !== 'N/A') {

@@ -1,5 +1,6 @@
 import asyncio
 import json
+import os
 from playwright.async_api import async_playwright
 import re
 import random
@@ -12,10 +13,15 @@ from services.adobe_analytics_beacon import (
     check_link_tracking_in_payload,
     classify_ss_beacon,
 )
+from services.aep_xdm_utils import is_aep_tracking_url
 from services.web_proxy_settings import get_web_proxy_enabled, get_web_proxy_entries_raw
 
 logger = logging.getLogger(__name__)
-CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [role='button'], a.button, a.btn, a[href]"
+CTA_LOCATOR_SELECTOR = (
+    "button, input[type='button'], input[type='submit'], [role='button'], "
+    "a.button, a.btn, a[class*='btn'], a[class*='button'], a[class*='cta'], "
+    "a[role='link'], a[href]"
+)
 
 # ============================================================================
 # CONFIGURATION
@@ -23,6 +29,129 @@ CTA_LOCATOR_SELECTOR = "button, input[type='button'], input[type='submit'], [rol
 NUM_WORKERS = 2  # Number of parallel browser instances
 MAX_ITERATIONS = 4  # Total iterations to distribute across workers
 QUEUE_JOIN_TIMEOUT_SECONDS = 900
+
+# Fix 2: bound how many CTAs the AEP path clicks. The AEP CTA loop (run_cta_tracking_analysis_with_page)
+# previously iterated EVERY discovered CTA with no cap and no stage timeout, so on a large site it could
+# run for minutes or stall the audit — unlike the Launch path, which is bounded. Main-content CTAs are
+# ordered first, so the cap keeps the important ones. Configurable via AUDIT_MAX_AEP_CTA_CLICKS (0 = no
+# cap). The stage is ALSO time-bounded in the audit preset (CTA_ANALYSIS_TIMEOUT_SECONDS).
+DEFAULT_MAX_AEP_CTA_CLICKS = 100
+
+
+def _env_max_aep_cta_clicks() -> int:
+    try:
+        return int(os.getenv("AUDIT_MAX_AEP_CTA_CLICKS", str(DEFAULT_MAX_AEP_CTA_CLICKS)))
+    except (TypeError, ValueError):
+        return DEFAULT_MAX_AEP_CTA_CLICKS
+
+
+def _apply_cta_cap(buttons: List[Any], cap: int, audit_logger=None) -> List[Any]:
+    """Return at most ``cap`` CTAs, preserving the main-content-first ordering. ``cap`` <= 0
+    disables the cap. Logs when it trims (no silent truncation)."""
+    if cap and cap > 0 and len(buttons) > cap:
+        if audit_logger:
+            audit_logger.info(
+                "AEP CTA: capping to %s of %s discovered CTAs (AUDIT_MAX_AEP_CTA_CLICKS)",
+                cap, len(buttons),
+            )
+        return buttons[:cap]
+    return buttons
+
+
+# The click-family subtype keys the CTA engine can attribute a row to. Matches the CTA-family
+# set in interaction_probes.inventory_utils (_CTA_FILTER_KEYS) plus popup, which discovery
+# classifies via interaction_kind.
+_AEP_CTA_SUBTYPE_KEYS = frozenset(
+    {"cta", "button_click", "text_link", "logo_home", "card_click", "hero_banner", "popup"}
+)
+
+
+def _tag_based_click_key(tag: str, role: str) -> str:
+    """Generic click key from the element's tag/role (the registry's default click family)."""
+    tag_low = str(tag or "").strip().lower()
+    role_low = str(role or "").strip().lower()
+    if tag_low in ("button", "input") or role_low == "button":
+        return "button_click"
+    if tag_low == "a":
+        return "text_link"
+    return ""
+
+
+def _aep_cta_subtype_key(
+    inventory_item: Optional[Dict[str, Any]],
+    label: str = "",
+    section: str = "",
+    *,
+    tag: str = "",
+    role: str = "",
+    scoped_keys: Optional[List[str]] = None,
+) -> str:
+    """interaction_filter_key for one AEP CTA row.
+
+    Resolution ladder: the discovery inventory's classified key (button_click / text_link /
+    logo_home / card_click / hero_banner / popup / cta) -> the inventory interaction_kind -> the
+    registry resolver over the discovery signals (placement_id / link_kind / nav_role, so a
+    hero-placement link keys hero_banner and a header logo keys logo_home) -> a label keyword
+    fallback -> the element's tag (button/input -> button_click, a -> text_link) -> "cta".
+
+    When the audit is SCOPED (``scoped_keys``), a resolved key outside the scope is remapped to an
+    in-scope click-family equivalent when the element plausibly matches (tag-derived key, else the
+    umbrella "cta") — so a button_click-scoped audit that clicked 10 buttons reports 10 button_click
+    rows instead of dropping everything as out-of-scope. Previously every AEP CTA row was hardcoded
+    "cta", which made every subtype-scoped AEP audit come back empty (Obs O3, 2026-07-01)."""
+    item = inventory_item if isinstance(inventory_item, dict) else {}
+    resolved = ""
+
+    key = str(item.get("interaction_filter_key") or "").strip().lower()
+    if key in _AEP_CTA_SUBTYPE_KEYS:
+        resolved = key
+
+    meta = item.get("element_metadata") or {}
+    if not resolved:
+        kind = str(meta.get("interaction_kind") or "").strip().lower()
+        if kind in _AEP_CTA_SUBTYPE_KEYS:
+            resolved = kind
+
+    if not resolved:
+        # Same mapping tables the taxonomy merge uses, fed with the discovery signals.
+        try:
+            element = item.get("element") or {}
+            merged = {}
+            for signal in ("link_kind", "placement_id", "nav_role"):
+                value = meta.get(signal) or element.get(signal)
+                if value:
+                    merged[signal] = value
+            if merged:
+                from services.audit_interaction_filter_service import get_audit_interaction_filters
+
+                via_resolver = get_audit_interaction_filters(None).resolve_filter_key("", merged)
+                if via_resolver in _AEP_CTA_SUBTYPE_KEYS:
+                    resolved = via_resolver
+        except Exception:
+            resolved = resolved or ""
+
+    if not resolved:
+        haystack = f"{label} {section}".lower()
+        if "hero" in haystack or "banner" in haystack:
+            resolved = "hero_banner"
+        elif "logo" in haystack or "home" in haystack:
+            resolved = "logo_home"
+        elif "popup" in haystack or "modal" in haystack:
+            resolved = "popup"
+
+    element_tag = tag or str((item.get("element") or {}).get("tag") or "")
+    if not resolved:
+        resolved = _tag_based_click_key(element_tag, role) or "cta"
+
+    if scoped_keys:
+        scoped = {str(k).strip().lower() for k in scoped_keys if str(k).strip()}
+        if resolved not in scoped:
+            tag_key = _tag_based_click_key(element_tag, role)
+            if tag_key and tag_key in scoped:
+                resolved = tag_key
+            elif "cta" in scoped and resolved in ("button_click", "text_link", "cta"):
+                resolved = "cta"
+    return resolved
 
 # ============================================================================
 # DATA STRUCTURES
@@ -68,6 +197,274 @@ async def _filter_cta_button_entries(entries, filter_fn, page=None):
         if result:
             filtered.append(_pack_cta_button_entry(button, inventory_item))
     return filtered
+
+
+async def _cta_element_fingerprint(locator) -> str:
+    try:
+        fp = await locator.evaluate(
+            """
+            (el) => {
+              const tag = (el.tagName || '').toLowerCase();
+              const href = String(el.href || el.getAttribute('href') || '');
+              const id = el.id || '';
+              const cls = String(el.className || '').slice(0, 80);
+              const text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 60);
+              return [tag, id, href, cls, text].join('|');
+            }
+            """
+        )
+        return str(fp or "").strip()
+    except Exception:
+        return str(id(locator))
+
+
+async def _infer_cta_filter_key_from_locator(locator) -> str:
+    try:
+        meta = await locator.evaluate(
+            """
+            (el) => {
+              const tag = (el.tagName || '').toLowerCase();
+              const href = String(el.href || el.getAttribute('href') || '').toLowerCase();
+              const cls = String(el.className || '').toLowerCase();
+              const role = String(el.getAttribute('role') || '').toLowerCase();
+              let inHeaderNav = false;
+              let cur = el;
+              for (let i = 0; i < 8 && cur; i++) {
+                const t = (cur.tagName || '').toLowerCase();
+                if (t === 'header' || t === 'nav' || t === 'footer') {
+                  inHeaderNav = true;
+                  break;
+                }
+                cur = cur.parentElement;
+              }
+              return { tag, href, cls, role, inHeaderNav };
+            }
+            """
+        )
+    except Exception:
+        return "button_click"
+
+    tag = str((meta or {}).get("tag") or "")
+    href = str((meta or {}).get("href") or "")
+    cls = str((meta or {}).get("cls") or "")
+    role = str((meta or {}).get("role") or "")
+    in_header_nav = bool((meta or {}).get("inHeaderNav"))
+
+    if tag in {"button", "input"} or role == "button":
+        return "button_click"
+    if in_header_nav and (href in {"", "/", "#"} or "logo" in cls or "home" in cls):
+        return "logo_home"
+    if "btn" in cls or "button" in cls or "cta" in cls:
+        return "cta"
+    if tag == "a" and href:
+        return "text_link"
+    return "button_click"
+
+
+def _synthetic_inventory_item(filter_key: str) -> Dict[str, Any]:
+    return {
+        "interaction_filter_key": filter_key,
+        "element_metadata": {},
+        "discovery_source": "dom_locator",
+    }
+
+
+async def _sort_cta_entries_main_content_first(entries: List[Any]) -> List[Any]:
+    primary: List[Any] = []
+    secondary: List[Any] = []
+    for entry in entries:
+        button, _ = _unpack_cta_button_entry(entry)
+        try:
+            is_main = await _is_main_content_cta_entry(button)
+        except Exception:
+            is_main = False
+        (primary if is_main else secondary).append(entry)
+    return primary + secondary
+
+
+async def _is_main_content_cta_entry(el) -> bool:
+    try:
+        return bool(
+            await el.evaluate(
+                """
+                (node) => {
+                  let cur = node;
+                  let depth = 0;
+                  while (cur && depth < 8) {
+                    const tag = (cur.tagName || '').toLowerCase();
+                    if (tag === 'header' || tag === 'nav' || tag === 'footer') return false;
+                    if (tag === 'main' || tag === 'article') return true;
+                    const role = String(cur.getAttribute && cur.getAttribute('role') || '').toLowerCase();
+                    if (role === 'main') return true;
+                    cur = cur.parentElement;
+                    depth += 1;
+                  }
+                  return false;
+                }
+                """
+            )
+        )
+    except Exception:
+        return False
+
+
+async def _scan_dom_cta_button_entries(
+    page,
+    *,
+    include_nav_ctas: bool = False,
+    audit_logger=None,
+    url: Optional[str] = None,
+) -> Tuple[List[Any], Dict[str, int]]:
+    """Full DOM scan for clickable CTAs (buttons + links)."""
+    matched_by_subtype: Dict[str, int] = {}
+    buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
+    button_entries = [_pack_cta_button_entry(button) for button in buttons]
+    if audit_logger:
+        from services.interaction_crawl_logging import log_probe_crawl
+
+        log_probe_crawl(
+            audit_logger,
+            url=url or getattr(page, "url", None),
+            stage="cta_tracking",
+            subtype_key="cta",
+            method="dom_locator",
+            matched_count=len(buttons),
+            extra={"selector": CTA_LOCATOR_SELECTOR},
+        )
+    button_entries = await _filter_cta_button_entries(
+        button_entries, filter_clickable_elements
+    )
+    if not include_nav_ctas:
+        button_entries = await _filter_cta_button_entries(
+            button_entries, filter_menu_elements, page
+        )
+    button_entries = await _filter_cta_button_entries(
+        button_entries, filter_hashtag_style_links
+    )
+    matched_by_subtype["cta"] = len(button_entries)
+    return button_entries, matched_by_subtype
+
+
+async def collect_merged_cta_button_entries(
+    page,
+    *,
+    interaction_inventory=None,
+    include_nav_ctas: bool = False,
+    audit_logger=None,
+    url: Optional[str] = None,
+    cta_filter_keys: Optional[List[str]] = None,
+    max_entries: int = 40,
+) -> Tuple[List[Any], Dict[str, int]]:
+    """
+    Merge discovery inventory with a full DOM scan so every visible CTA on the page
+    can be probed (inventory alone often misses hero/content buttons).
+    """
+    from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
+
+    dom_entries, matched_by_subtype = await _scan_dom_cta_button_entries(
+        page,
+        include_nav_ctas=include_nav_ctas,
+        audit_logger=audit_logger,
+        url=url,
+    )
+
+    inventory_pairs: List[tuple] = []
+    if interaction_inventory:
+        inventory_pairs = await collect_cta_locators_from_inventory(
+            page,
+            interaction_inventory,
+            filter_keys=cta_filter_keys,
+        )
+        if audit_logger and inventory_pairs:
+            from services.interaction_crawl_logging import (
+                inventory_samples,
+                log_inventory_subtype_probe_crawls,
+                log_probe_crawl,
+            )
+
+            groups: Dict[str, int] = {}
+            for item in interaction_inventory:
+                if not isinstance(item, dict):
+                    continue
+                key = str(item.get("interaction_filter_key") or "").strip()
+                if key:
+                    groups[key] = groups.get(key, 0) + 1
+            matched_by_subtype.update(groups)
+            log_inventory_subtype_probe_crawls(
+                audit_logger,
+                url=url or getattr(page, "url", None),
+                stage="cta_tracking",
+                inventory=interaction_inventory,
+                method="interaction_inventory",
+                subtype_keys=sorted(groups.keys()),
+            )
+            log_probe_crawl(
+                audit_logger,
+                url=url or getattr(page, "url", None),
+                stage="cta_tracking",
+                subtype_key="cta",
+                method="interaction_inventory",
+                matched_count=len(inventory_pairs),
+                samples=inventory_samples([pair[1] for pair in inventory_pairs]),
+            )
+
+    merged: List[Any] = []
+    seen: set[str] = set()
+
+    for entry in dom_entries:
+        button, inv_item = _unpack_cta_button_entry(entry)
+        fp = await _cta_element_fingerprint(button)
+        if not fp or fp in seen:
+            continue
+        seen.add(fp)
+        if inv_item is None:
+            inv_item = _synthetic_inventory_item(await _infer_cta_filter_key_from_locator(button))
+        merged.append(_pack_cta_button_entry(button, inv_item))
+
+    for locator, inv_item in inventory_pairs:
+        fp = await _cta_element_fingerprint(locator)
+        if not fp or fp in seen:
+            continue
+        seen.add(fp)
+        merged.append(_pack_cta_button_entry(locator, inv_item))
+
+    merged = await _sort_cta_entries_main_content_first(merged)
+
+    if cta_filter_keys:
+        allowed = {str(k).strip().lower() for k in cta_filter_keys if str(k).strip()}
+        if allowed:
+            scoped: List[Any] = []
+            for entry in merged:
+                button, inv_item = _unpack_cta_button_entry(entry)
+                key = ""
+                if isinstance(inv_item, dict):
+                    key = str(inv_item.get("interaction_filter_key") or "").strip().lower()
+                if not key:
+                    key = (await _infer_cta_filter_key_from_locator(button)).strip().lower()
+                    if isinstance(inv_item, dict):
+                        inv_item["interaction_filter_key"] = key
+                if key in allowed:
+                    scoped.append(_pack_cta_button_entry(button, inv_item))
+            merged = scoped
+
+    if len(merged) > max_entries:
+        if audit_logger:
+            audit_logger.info(
+                "CTA merge: limiting probes from %s to %s (main-content CTAs prioritized)",
+                len(merged),
+                max_entries,
+            )
+        merged = merged[:max_entries]
+
+    if audit_logger:
+        audit_logger.info(
+            "CTA merge: dom=%s inventory_visible=%s merged_unique=%s",
+            len(dom_entries),
+            len(inventory_pairs),
+            len(merged),
+        )
+
+    return merged, matched_by_subtype
 
 @dataclass
 class AggregatedResults:
@@ -620,6 +1017,124 @@ async def get_comprehensive_button_info(button):
         return "<unknown>"
 
 
+async def read_cta_context_fields(button) -> Dict[str, str]:
+    """Nearest section heading and placement zone for CTA metadata in audit UI."""
+    section_heading = ""
+    try:
+        from services.advanced_analytics_audit_engine import read_cta_card_context
+
+        section_heading = (await read_cta_card_context(button) or "").strip()
+    except Exception:
+        pass
+    if not section_heading:
+        try:
+            section_heading = (
+                await button.evaluate(
+                    """
+                    (el) => {
+                      const clean = (t) => String(t || '').replace(/\\s+/g, ' ').trim();
+                      const headingSelector = 'h1,h2,h3,h4,h5,h6';
+                      let cur = el;
+                      while (cur) {
+                        if (cur.querySelector) {
+                          const h = cur.querySelector(headingSelector);
+                          const ht = h ? clean(h.innerText || h.textContent) : '';
+                          if (ht) return ht.substring(0, 120);
+                        }
+                        const parent = cur.parentElement;
+                        if (parent) {
+                          let sib = cur.previousElementSibling;
+                          while (sib) {
+                            if (sib.matches && sib.matches(headingSelector)) {
+                              const t = clean(sib.innerText || sib.textContent);
+                              if (t) return t.substring(0, 120);
+                            }
+                            if (sib.querySelector) {
+                              const hs = sib.querySelector(headingSelector);
+                              const st = hs ? clean(hs.innerText || hs.textContent) : '';
+                              if (st) return st.substring(0, 120);
+                            }
+                            sib = sib.previousElementSibling;
+                          }
+                        }
+                        cur = parent;
+                      }
+                      return '';
+                    }
+                    """
+                )
+                or ""
+            ).strip()
+        except Exception:
+            section_heading = ""
+
+    placement_id = "body"
+    placement_label = ""
+    try:
+        from services.cta_placement import cta_placement_display_label, read_cta_placement
+
+        placement_id = (await read_cta_placement(button) or "body").strip().lower()
+        placement_label = cta_placement_display_label(placement_id)
+    except Exception:
+        placement_id = "body"
+        placement_label = ""
+
+    return {
+        "section_heading": section_heading[:120],
+        "placement_id": placement_id,
+        "placement_label": placement_label,
+    }
+
+
+def merge_cta_element_metadata(
+    element_metadata: Optional[Dict[str, Any]],
+    *,
+    label: str,
+    section_heading: str,
+    placement_id: str,
+) -> Dict[str, Any]:
+    meta = dict(element_metadata or {})
+    if label:
+        meta["control_label"] = label
+    if section_heading:
+        meta["section_heading"] = section_heading
+        meta["nearest_heading"] = section_heading
+    if placement_id:
+        meta["placement_id"] = placement_id
+    return meta
+
+
+def build_cta_metadata_evidence(
+    *,
+    label: str = "",
+    section_heading: str = "",
+    placement_label: str = "",
+) -> List[str]:
+    lines: List[str] = []
+    if placement_label:
+        lines.append(f'Placement: "{placement_label}"')
+    if section_heading:
+        lines.append(f'Section: "{section_heading}"')
+    if label:
+        lines.append(f'CTA: "{label}"')
+    return lines
+
+
+def prepend_cta_metadata_evidence(
+    evidence: List[str],
+    *,
+    label: str = "",
+    section_heading: str = "",
+    placement_label: str = "",
+) -> List[str]:
+    meta_lines = build_cta_metadata_evidence(
+        label=label,
+        section_heading=section_heading,
+        placement_label=placement_label,
+    )
+    return meta_lines + list(evidence or [])
+
+
 async def _resolve_cta_buttons_for_page(
     page,
     *,
@@ -629,123 +1144,17 @@ async def _resolve_cta_buttons_for_page(
     url: Optional[str] = None,
     cta_filter_keys: Optional[List[str]] = None,
 ):
-    """Prefer discovery inventory CTA locators; fall back to full DOM scan.
-
-    Returns (buttons, matched_by_subtype) for crawl logging.
-    """
-    from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
-
-    matched_by_subtype: Dict[str, int] = {}
-
-    if interaction_inventory:
-        inventory_pairs = await collect_cta_locators_from_inventory(
-            page,
-            interaction_inventory,
-            filter_keys=cta_filter_keys,
-        )
-        if inventory_pairs:
-            if audit_logger:
-                from services.interaction_crawl_logging import (
-                    inventory_samples,
-                    log_inventory_subtype_probe_crawls,
-                    log_probe_crawl,
-                )
-
-                groups = {}
-                for item in interaction_inventory:
-                    if not isinstance(item, dict):
-                        continue
-                    key = str(item.get("interaction_filter_key") or "").strip()
-                    if key:
-                        groups[key] = groups.get(key, 0) + 1
-                matched_by_subtype = groups
-                log_inventory_subtype_probe_crawls(
-                    audit_logger,
-                    url=url or getattr(page, "url", None),
-                    stage="cta_tracking",
-                    inventory=interaction_inventory,
-                    method="interaction_inventory",
-                    subtype_keys=sorted(groups.keys()),
-                )
-                items = [pair[1] for pair in inventory_pairs]
-                log_probe_crawl(
-                    audit_logger,
-                    url=url or getattr(page, "url", None),
-                    stage="cta_tracking",
-                    subtype_key="cta",
-                    method="interaction_inventory",
-                    matched_count=len(inventory_pairs),
-                    samples=inventory_samples(items),
-                )
-            button_entries = [
-                _pack_cta_button_entry(pair[0], pair[1]) for pair in inventory_pairs
-            ]
-            button_entries = await _filter_cta_button_entries(
-                button_entries, filter_clickable_elements
-            )
-            if not include_nav_ctas:
-                button_entries = await _filter_cta_button_entries(
-                    button_entries, filter_menu_elements, page
-                )
-            button_entries = await _filter_cta_button_entries(
-                button_entries, filter_hashtag_style_links
-            )
-            return button_entries, matched_by_subtype
-
-    button_selector = (
-        "button, input[type='button'], input[type='submit'], [role='button']"
-    )
-    link_selector = "a.button, a.btn, a[href]"
-    buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
-    button_entries = [_pack_cta_button_entry(button) for button in buttons]
-    if audit_logger:
-        from services.interaction_crawl_logging import log_probe_crawl
-
-        button_count = await page.locator(button_selector).count()
-        link_count = await page.locator(link_selector).count()
-        page_url = url or getattr(page, "url", None)
-        if button_count:
-            matched_by_subtype["button_click"] = button_count
-            log_probe_crawl(
-                audit_logger,
-                url=page_url,
-                stage="cta_tracking",
-                subtype_key="button_click",
-                method="dom_locator",
-                matched_count=button_count,
-                extra={"selector": button_selector},
-            )
-        if link_count:
-            matched_by_subtype["text_link"] = link_count
-            log_probe_crawl(
-                audit_logger,
-                url=page_url,
-                stage="cta_tracking",
-                subtype_key="text_link",
-                method="dom_locator",
-                matched_count=link_count,
-                extra={"selector": link_selector},
-            )
-        log_probe_crawl(
-            audit_logger,
-            url=page_url,
-            stage="cta_tracking",
-            subtype_key="cta",
-            method="dom_locator",
-            matched_count=len(buttons),
-            extra={"selector": CTA_LOCATOR_SELECTOR},
-        )
-    button_entries = await _filter_cta_button_entries(
-        button_entries, filter_clickable_elements
-    )
-    if not include_nav_ctas:
-        button_entries = await _filter_cta_button_entries(
-            button_entries, filter_menu_elements, page
-        )
-    button_entries = await _filter_cta_button_entries(
-        button_entries, filter_hashtag_style_links
+    """Prefer merged DOM + inventory CTA locators for full page coverage."""
+    button_entries, matched_by_subtype = await collect_merged_cta_button_entries(
+        page,
+        interaction_inventory=interaction_inventory,
+        include_nav_ctas=include_nav_ctas,
+        audit_logger=audit_logger,
+        url=url,
+        cta_filter_keys=cta_filter_keys,
     )
     return button_entries, matched_by_subtype
+
 
 # ============================================================================
 # WORKER FUNCTION - Core Iteration Logic
@@ -1257,6 +1666,9 @@ async def run_launch_cta_tracking_with_page(
     """
     Adobe Launch CTA on an existing audit page — no parallel workers or extra contexts.
     """
+    from services.interaction_detection_logger import get_run_for_logger
+
+    detection_run = get_run_for_logger(audit_logger)
     if not url.startswith(("http://", "https://")):
         url = "https://" + url
 
@@ -1343,6 +1755,7 @@ async def run_launch_cta_tracking_with_page(
             navigation_occurred = False
             popup_detected = False
             error_msg = None
+            click_started = time.time()
 
             try:
                 await button.scroll_into_view_if_needed()
@@ -1416,6 +1829,39 @@ async def run_launch_cta_tracking_with_page(
                 for call in link_calls
             ]
 
+            if detection_run is not None:
+                launch_notes = []
+                if error_msg:
+                    launch_notes.append(error_msg)
+                if navigation_occurred:
+                    launch_notes.append("click navigated the page (restored)")
+                if popup_detected:
+                    launch_notes.append("popup appeared")
+                launch_selector = None
+                if isinstance(inventory_item, dict):
+                    launch_selector = (inventory_item.get("element") or {}).get("selector")
+                detection_run.interaction_attempt(
+                    url=url,
+                    stage="cta_tracking",
+                    action="click",
+                    label=_extract_button_name(str(button_info or "")),
+                    index=iteration + 1,
+                    outcome=(
+                        "timeout" if timeout_occurred
+                        else "failed" if error_msg
+                        else "ok"
+                    ),
+                    duration_s=max(0.0, time.time() - click_started),
+                    selector=launch_selector,
+                    tracking=(
+                        f"{len(link_calls)} Launch call(s), link_type={link_type}"
+                        if has_link_tracking
+                        else f"{len(link_calls)} call(s), none with link tracking"
+                        if link_calls
+                        else "NONE"
+                    ),
+                    note="; ".join(launch_notes) if launch_notes else None,
+                )
             worker_results.append(
                 WorkerResult(
                     worker_id=1,
@@ -1649,18 +2095,27 @@ def _has_web_interaction_in_payload(post_data: str) -> Tuple[bool, Optional[str]
         if not isinstance(payload, dict):
             return False, None, None
 
+        # NOTE: this inner helper returns a 2-tuple (name, url). EVERY branch must return exactly
+        # two values to match the `n, u = check_xdm(...)` unpacking below. Previously the
+        # "not found" branches returned a 3-tuple (None, None, None), which raised an UNCAUGHT
+        # `ValueError: too many values to unpack (expected 2)` on every AEP beacon WITHOUT a
+        # web.webInteraction (page views, identity/consent, an empty webInteraction, etc.). The
+        # except clause below did not catch ValueError, so it propagated into the AEP on_request /
+        # sendBeacon listeners and aborted them — genuine click / CTA / dropdown beacons were
+        # never counted, producing intermittent false-negative FAILs (e.g. qualcomm dropdown,
+        # cross-confirmed by the Adobe run and the oracle). Keep all returns 2-arity.
         def check_xdm(xdm):
             if not isinstance(xdm, dict):
-                return None, None, None
+                return None, None
             web = xdm.get("web", {})
             wi = web.get("webInteraction") if isinstance(web, dict) else None
             if not isinstance(wi, dict):
-                return None, None, None
+                return None, None
             name = wi.get("name") or wi.get("linkName")
             url_val = wi.get("URL") or wi.get("linkUrl")
             if name or url_val:
                 return str(name) if name else None, str(url_val) if url_val else None
-            return None, None, None
+            return None, None
 
         events = payload.get("events", [])
         if isinstance(events, list):
@@ -1674,7 +2129,9 @@ def _has_web_interaction_in_payload(post_data: str) -> Tuple[bool, Optional[str]
             n, u = check_xdm(xdm)
             if n is not None or u is not None:
                 return True, n, u
-    except (json.JSONDecodeError, TypeError, KeyError):
+    # ValueError guarded too: a tuple-arity slip in a helper must degrade to "not found" rather
+    # than crash the (swallowed-exception) network listener and silently drop click beacons.
+    except (json.JSONDecodeError, TypeError, KeyError, ValueError):
         pass
     return False, None, None
 
@@ -1766,6 +2223,82 @@ def _extract_event_type_from_payload(post_data: str) -> Optional[str]:
     return None
 
 
+async def _read_sendbeacon_aep_hits(target_page, t0: float, t1: float) -> List[Dict]:
+    """AEP /collect link-click payloads sent via navigator.sendBeacon (Blob bodies the network layer
+    hides from Playwright), recovered from the in-page hook (services.audit_sendbeacon_hook) and shaped
+    like the network-captured hits so the existing [t0, t1] window picks them up. Returns [] when the
+    hook isn't installed. See docs/AEP-Interaction-Detection-Live-Findings-2026-06-30.md (Fix B)."""
+    try:
+        entries = await target_page.evaluate("() => window.__aepSendBeaconCapture || []")
+    except Exception:
+        return []
+    if not isinstance(entries, list):
+        return []
+    hits: List[Dict] = []
+    for entry in entries:
+        if not isinstance(entry, dict):
+            continue
+        url = str(entry.get("url") or "")
+        body = entry.get("body") or ""
+        if not (url and body and is_aep_tracking_url(url)):
+            continue
+        ts_ms = entry.get("t")
+        ts = (ts_ms / 1000.0) if isinstance(ts_ms, (int, float)) else time.time()
+        if not (t0 <= ts <= t1):
+            continue
+        has_wi, name, link_url = _has_web_interaction_in_payload(body)
+        d_name, d_url, lc_value, page_url = _extract_web_interaction_details_from_payload(body)
+        event_type = _extract_event_type_from_payload(body)
+        hits.append({
+            "ts": ts,
+            "url": url,
+            "post_data": body,
+            "has_web_interaction": has_wi,
+            "link_name": d_name or name,
+            "link_url": d_url or link_url,
+            "link_clicks_value": lc_value,
+            "page_url": page_url,
+            "event_type": event_type,
+            "via_sendbeacon": True,
+        })
+    return hits
+
+
+def _drop_positively_rejected_aep_hits(
+    hits: List[Dict],
+    edge_status_by_url: Dict[str, int],
+    audit_logger=None,
+) -> List[Dict]:
+    """Drop AEP hits whose every observed Edge receipt was a rejection (HTTP >= 400).
+
+    Same non-degrading rule as beacon_capture.beacon_positively_rejected: no observed receipt for a
+    URL (fire-and-forget sendBeacon, late response) never disqualifies a hit; only a positively-read
+    rejection does — so a CTA click whose beacon Adobe refused stops counting as tracked. Gated by
+    AEP_HEAL_EDGE_VALIDATION (default ON)."""
+    if not hits or not edge_status_by_url:
+        return hits
+    try:
+        from env_defaults import env_aep_edge_validation_enabled
+
+        if not env_aep_edge_validation_enabled():
+            return hits
+    except Exception:
+        return hits
+    kept: List[Dict] = []
+    dropped = 0
+    for hit in hits:
+        status = edge_status_by_url.get(str(hit.get("url") or ""))
+        if status is not None and status >= 400:
+            dropped += 1
+            continue
+        kept.append(hit)
+    if dropped and audit_logger:
+        audit_logger.info(
+            f"AEP CTA: ignored {dropped} beacon(s) whose Edge response was a rejection (HTTP >= 400)"
+        )
+    return kept
+
+
 def _detect_duplicates_within_window(
     hits: List[Dict],
     window_secs: float = 1.0,
@@ -1774,7 +2307,7 @@ def _detect_duplicates_within_window(
     """
     Detect true CTA duplicates conservatively.
     Same CTA identity (event_type + link_name/link_url + linkClicks.value=1) must appear
-    at least 3 times within window_secs; pairs of rapid calls are often normal (batching).
+    at least 2 times within window_secs for the same click interaction.
     """
     if len(hits) <= 1:
         return False, 0
@@ -1801,13 +2334,25 @@ def _detect_duplicates_within_window(
 
     dup_count = 0
     for _, timestamps in grouped.items():
-        if len(timestamps) < 3:
+        if len(timestamps) < 2:
             continue
         timestamps.sort()
         if timestamps[-1] - timestamps[0] <= window_secs:
             dup_count += len(timestamps)
 
     return dup_count > 0, dup_count
+
+
+def _should_skip_repeat_failure(
+    label_key: str,
+    last_failed_label: str,
+    consecutive_failures: int,
+    threshold: int = 2,
+) -> bool:
+    """Fix 1 (2026-07-03): True when a candidate's label has already failed
+    ``threshold`` times in a row - clicking it again will almost certainly waste
+    another timeout cycle (seen live: troweprice country picker)."""
+    return bool(label_key) and label_key == last_failed_label and consecutive_failures >= threshold
 
 
 async def run_cta_tracking_analysis_with_page(
@@ -1820,20 +2365,39 @@ async def run_cta_tracking_analysis_with_page(
     platform: str = "aep_websdk",
     session=None,
     interaction_inventory: Optional[List[Dict[str, Any]]] = None,
+    cta_filter_keys: Optional[List[str]] = None,
+    max_ctas: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM."""
-    from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+    """AEP Web SDK: use existing page, listen for /interact|/ee, click buttons, check web.webInteraction in XDM.
 
-    AEP_PATHS = ("/interact", "/ee")
+    ``max_ctas`` bounds how many discovered CTAs are clicked (Fix 2). Default None reads
+    ``AUDIT_MAX_AEP_CTA_CLICKS`` (``DEFAULT_MAX_AEP_CTA_CLICKS``); 0 disables the cap. Main-content
+    CTAs are ordered first, so the cap keeps the important ones."""
+    from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
+    from services.tracking_contract_comparator import (
+        GAP_DUPLICATE_TRACKING,
+        GAP_MISSING_FIELD,
+        GAP_MISSING_TRACKING,
+        GAP_WRONG_EVENT,
+        build_cta_prescriptive_ui_details,
+    )
+    from services.interaction_detection_logger import get_run_for_logger
+
+    detection_run = get_run_for_logger(audit_logger)
+
     EXPECTED_EVENT_TYPE = "web.webinteraction.linkClicks"
     captured = []
     SAME_PAGE_MODE = True
     PAGE_LOAD_WAIT_SECS = 5.0
     BUTTON_CLICK_WINDOW_SECS = 3.0
     DUPLICATE_WINDOW_SECS = 1.0
+    CTA_CLICK_TIMEOUT_MS = 8000
+    MAX_CTA_PROBES = 40
 
     def _is_aep_url(u: str) -> bool:
-        return any(p in u for p in AEP_PATHS)
+        # Fix C: strict Adobe Edge path match (services.aep_xdm_utils) — was a loose '/ee'/'/interact'
+        # substring that also matched Google Ads / CloudFront / Glassbox / Adobe housekeeping.
+        return is_aep_tracking_url(u)
 
     def _normalize_origin_path(raw_url: str) -> str:
         try:
@@ -1870,6 +2434,7 @@ async def run_cta_tracking_analysis_with_page(
     async def _click_cta_same_page(btn, context_obj):
         errors: List[str] = []
         popup_page = None
+        navigated = False
         try:
             meta = await btn.evaluate(
                 """
@@ -1889,55 +2454,99 @@ async def run_cta_tracking_analysis_with_page(
         target = str(meta.get("target") or "")
 
         if SAME_PAGE_MODE and tag == "a" and _anchor_navigates_document(href) and context_obj is not None:
+            aep_real_nav_click = str(platform or "").strip().lower() == "aep_websdk"
+            if not aep_real_nav_click:
+                try:
+                    if target == "_blank":
+                        async with context_obj.expect_page(timeout=10000) as new_page_event:
+                            await btn.click(timeout=CTA_CLICK_TIMEOUT_MS)
+                    else:
+                        async with context_obj.expect_page(timeout=10000) as new_page_event:
+                            await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, modifiers=["Control"])
+                    popup_page = await new_page_event.value
+                    return True, errors, popup_page, True
+                except Exception as e:
+                    errors.append(f"same_page_new_tab_failed: {e}")
+            # AEP: mirror a real same-tab navigation click. Ctrl+new-tab let Luma-style demos
+            # false-PASS when alloy fires linkClicks only for the synthetic tab open while manual
+            # clicks only produce the destination page-view (web.webPageDetails.pageView).
             try:
-                if target == "_blank":
-                    async with context_obj.expect_page(timeout=10000) as new_page_event:
-                        await btn.click(timeout=3000)
-                else:
-                    async with context_obj.expect_page(timeout=10000) as new_page_event:
-                        await btn.click(timeout=3000, modifiers=["Control"])
-                popup_page = await new_page_event.value
-                return True, errors, popup_page
+                before_url = ""
+                try:
+                    before_url = page.url or ""
+                except Exception:
+                    before_url = ""
+                await btn.click(timeout=CTA_CLICK_TIMEOUT_MS if aep_real_nav_click else 3000)
+                await asyncio.sleep(1.0)
+                after_url = ""
+                try:
+                    after_url = page.url or ""
+                except Exception:
+                    after_url = ""
+                if before_url and after_url and after_url != before_url:
+                    navigated = True
+                    await page.goto(before_url, wait_until="domcontentloaded", timeout=30000)
+                    # Absorb the restore's page-view beacon here so it can't fall into the
+                    # NEXT candidate's click window and read as that CTA's tracking.
+                    await asyncio.sleep(2.5)
+                return True, errors, None, navigated
+            except Exception as e2:
+                errors.append(f"fallback_click_failed: {e2}")
+                return False, errors, None, False
+
+        for force in (False, True):
+            try:
+                try:
+                    before_click_url = page.url or ""
+                except Exception:
+                    before_click_url = ""
+                await btn.click(timeout=CTA_CLICK_TIMEOUT_MS, force=force)
+                try:
+                    after_click_url = page.url or ""
+                except Exception:
+                    after_click_url = ""
+                if (
+                    before_click_url
+                    and after_click_url
+                    and after_click_url != before_click_url
+                ):
+                    navigated = True
+                return True, errors, None, navigated
             except Exception as e:
-                errors.append(f"same_page_new_tab_failed: {e}")
-                return False, errors, None
+                errors.append(f"click_failed{'_force' if force else ''}: {e}")
+        return False, errors, None, False
 
+    async def _restore_page_after_cta_click(landing_url: str) -> None:
+        """Return to the audited URL after a CTA navigates away so remaining CTAs can be probed."""
         try:
-            await btn.click(timeout=3000)
-            return True, errors, None
-        except Exception as e:
-            errors.append(f"click_failed: {e}")
-            return False, errors, None
-
-    async def _is_main_content_cta(el) -> bool:
-        try:
-            return bool(
-                await el.evaluate(
-                    """
-                    (node) => {
-                      let cur = node;
-                      let depth = 0;
-                      while (cur && depth < 8) {
-                        const tag = (cur.tagName || '').toLowerCase();
-                        if (tag === 'header' || tag === 'nav' || tag === 'footer') return false;
-                        if (tag === 'main' || tag === 'article') return true;
-                        const role = String(cur.getAttribute && cur.getAttribute('role') || '').toLowerCase();
-                        if (role === 'main') return true;
-                        cur = cur.parentElement;
-                        depth += 1;
-                      }
-                      return false;
-                    }
-                    """
-                )
-            )
+            current = page.url or ""
         except Exception:
-            return False
+            return
+        if _normalize_origin_path(current) == _normalize_origin_path(landing_url):
+            return
+        try:
+            if audit_logger:
+                audit_logger.info(
+                    "AEP CTA: restoring page after navigation (%s -> %s)",
+                    current[:120],
+                    landing_url[:120],
+                )
+            await page.goto(landing_url, wait_until="domcontentloaded", timeout=60000)
+            await handle_cookie_consent(page)
+            await asyncio.sleep(1.5)
+        except Exception as exc:
+            if audit_logger:
+                audit_logger.info(f"AEP CTA: page restore warning: {exc}")
 
     async def on_request(req):
         if req.method != "POST" or not _is_aep_url(req.url):
             return
-        post_data = req.post_data
+        # req.post_data decodes the body as UTF-8 and can raise UnicodeDecodeError on a gzip/binary
+        # body; guard so it can't crash this swallowed-exception listener and drop an AEP click beacon.
+        try:
+            post_data = req.post_data
+        except Exception:
+            post_data = None
         has_wi, name, link_url = _has_web_interaction_in_payload(post_data)
         d_name, d_url, lc_value, page_url = _extract_web_interaction_details_from_payload(post_data)
         event_type = _extract_event_type_from_payload(post_data)
@@ -1953,12 +2562,34 @@ async def run_cta_tracking_analysis_with_page(
             "event_type": event_type,
         })
 
+    # Best (lowest) observed Edge response status per beacon URL — the delivery receipt used by
+    # _drop_positively_rejected_aep_hits (a beacon Adobe refused must not count as tracked).
+    edge_status_by_url: Dict[str, int] = {}
+
+    def on_response(resp) -> None:
+        try:
+            resp_url = str(getattr(resp, "url", "") or "")
+            if not resp_url or not _is_aep_url(resp_url):
+                return
+            status = int(getattr(resp, "status", None) or 0)
+        except Exception:
+            return
+        if status <= 0:
+            return
+        prev = edge_status_by_url.get(resp_url)
+        if prev is None or status < prev:
+            edge_status_by_url[resp_url] = status
+
     try:
         if audit_logger:
             audit_logger.info(f"Starting AEP CTA tracking for {url}")
         page_context = _resolve_context_from_page()
         request_target = page_context or page
         request_target.on("request", on_request)
+        try:
+            request_target.on("response", on_response)
+        except Exception:
+            pass
         if not url.startswith(("http://", "https://")):
             url = "https://" + url
         requested_url = url
@@ -1997,79 +2628,45 @@ async def run_cta_tracking_analysis_with_page(
         if audit_logger:
             audit_logger.info(f"Page load wait: {PAGE_LOAD_WAIT_SECS}s, button window: {BUTTON_CLICK_WINDOW_SECS}s")
 
-        from services.interaction_probes.inventory_utils import collect_cta_locators_from_inventory
-
-        inventory_pairs = await collect_cta_locators_from_inventory(
+        packed_button_entries, matched_by_subtype = await collect_merged_cta_button_entries(
             page,
-            interaction_inventory,
-            filter_keys=cta_filter_keys,
+            interaction_inventory=interaction_inventory,
+            include_nav_ctas=include_nav_ctas,
+            audit_logger=audit_logger,
+            url=url,
+            cta_filter_keys=cta_filter_keys,
+            max_entries=MAX_CTA_PROBES,
         )
-        matched_by_subtype: Dict[str, int] = {}
-        if inventory_pairs:
-            if audit_logger:
-                from services.interaction_crawl_logging import (
-                    inventory_samples,
-                    log_inventory_subtype_probe_crawls,
-                    log_probe_crawl,
-                )
-
-                for item in interaction_inventory or []:
-                    if not isinstance(item, dict):
-                        continue
-                    key = str(item.get("interaction_filter_key") or "").strip()
-                    if key:
-                        matched_by_subtype[key] = matched_by_subtype.get(key, 0) + 1
-                log_inventory_subtype_probe_crawls(
-                    audit_logger,
-                    url=url,
-                    stage="cta_tracking",
-                    inventory=interaction_inventory or [],
-                    method="interaction_inventory",
-                    subtype_keys=sorted(matched_by_subtype.keys()),
-                )
-                log_probe_crawl(
-                    audit_logger,
-                    url=url,
-                    stage="cta_tracking",
-                    subtype_key="cta",
-                    method="interaction_inventory",
-                    matched_count=len(inventory_pairs),
-                    samples=inventory_samples([pair[1] for pair in inventory_pairs]),
-                )
-                audit_logger.info(
-                    "AEP CTA using interaction inventory (%s visible candidates)",
-                    len(inventory_pairs),
-                )
-            buttons = [pair[0] for pair in inventory_pairs]
-        else:
-            buttons = await page.locator(CTA_LOCATOR_SELECTOR).all()
-            if audit_logger:
-                from services.interaction_crawl_logging import log_probe_crawl
-
-                log_probe_crawl(
-                    audit_logger,
-                    url=url,
-                    stage="cta_tracking",
-                    subtype_key="cta",
-                    method="dom_locator",
-                    matched_count=len(buttons),
-                    extra={"selector": CTA_LOCATOR_SELECTOR},
-                )
-            buttons = await filter_clickable_elements(buttons)
-            if not include_nav_ctas:
-                buttons = await filter_menu_elements(buttons, page)
-            buttons = await filter_hashtag_style_links(buttons)
-            primary_buttons = []
-            secondary_buttons = []
-            for candidate in buttons:
-                if await _is_main_content_cta(candidate):
-                    primary_buttons.append(candidate)
-                else:
-                    secondary_buttons.append(candidate)
-            buttons = primary_buttons + secondary_buttons
+        _cta_cap = _env_max_aep_cta_clicks() if max_ctas is None else max_ctas
+        packed_button_entries = _apply_cta_cap(packed_button_entries, _cta_cap, audit_logger)
         successful = 0
         with_payload = 0
         scenarios = []
+
+        if not packed_button_entries:
+            if audit_logger:
+                audit_logger.warning("AEP CTA: no clickable button/link candidates found")
+            return {
+                "cta_scenarios": [
+                    {
+                        "scenario_id": "aep_cta_no_candidates",
+                        "scenario_title": "AEP Button Click",
+                        "status": "FAIL",
+                        "details": "No clickable CTA candidates found on page",
+                        "recommendation": "Ensure buttons/links are visible and in the DOM for click tracking validation.",
+                        "interaction_filter_key": "button_click",
+                        "source_url": requested_url,
+                        "evidence": [f"requested_url={requested_url}"],
+                    }
+                ],
+                "total_interactions": 0,
+                "successful_interactions": 0,
+                "failed_interactions": 0,
+                "tracking_calls_with_link_params": 0,
+                "requested_url": requested_url,
+                "landed_url": landed_url,
+                "requested_url_matched_landed_url": requested_url_matched_landed_url,
+            }
 
         async def _get_clean_cta_label(el) -> str:
             """
@@ -2116,46 +2713,203 @@ async def run_cta_tracking_analysis_with_page(
             except Exception:
                 return "<cta>"
 
-        for i, btn in enumerate(buttons):
+        async def _dismiss_open_overlay(reason: str) -> None:
+            # Fix 2 (2026-07-03): a clicked CTA can open a modal (seen live: troweprice
+            # "Change Site" country picker) that swallows every later candidate's click.
+            # Close it before moving on. Cheap when no popup is open (one JS check).
+            try:
+                if await check_popup_exists(page):
+                    closed, method = await escape_popup(page)
+                    if closed:
+                        if audit_logger:
+                            audit_logger.info(f"AEP CTA: dismissed overlay via {method} ({reason})")
+                        if detection_run is not None:
+                            detection_run.detail_line(f"Overlay dismissed via {method} ({reason})")
+            except Exception:
+                pass
+
+        # Fix 1 (2026-07-03): stop repeating identical failures. Once the same label has
+        # failed twice in a row, later candidates with that exact label are skipped
+        # (seen live: troweprice country picker - 14 "English" links x ~9s of timeouts each).
+        skipped_repeat_labels: Dict[str, int] = {}
+        last_failed_label = ""
+        consecutive_same_label_failures = 0
+
+        from services.element_selector import build_element_selector
+
+        for i, packed_entry in enumerate(packed_button_entries):
+            btn, inv_item = _unpack_cta_button_entry(packed_entry)
+            filter_key = "button_click"
+            element_metadata: Dict[str, Any] = {}
+            if isinstance(inv_item, dict):
+                filter_key = (
+                    str(inv_item.get("interaction_filter_key") or "button_click").strip()
+                    or "button_click"
+                )
+                raw_meta = inv_item.get("element_metadata")
+                if isinstance(raw_meta, dict):
+                    element_metadata = dict(raw_meta)
             try:
                 t0 = time.time()
+                btn_selector_info: Dict[str, Any] = {}
+                btn_label = await _get_clean_cta_label(btn)
+                label_key = btn_label.strip().lower()
+                if _should_skip_repeat_failure(
+                    label_key, last_failed_label, consecutive_same_label_failures
+                ):
+                    skipped_repeat_labels[label_key] = skipped_repeat_labels.get(label_key, 0) + 1
+                    if audit_logger:
+                        audit_logger.info(
+                            f"AEP CTA button {i+1} skipped: label '{btn_label}' already failed "
+                            f"{consecutive_same_label_failures} times in a row"
+                        )
+                    if detection_run is not None:
+                        detection_run.interaction_attempt(
+                            url=url,
+                            stage="cta_tracking",
+                            action="click",
+                            label=btn_label,
+                            index=i + 1,
+                            outcome="skipped",
+                            note=(
+                                f"identical label already failed "
+                                f"{consecutive_same_label_failures}x in a row"
+                            ),
+                        )
+                    continue
+                # Per-bulb address (Phase 1, 2026-07-05): capture the element's durable CSS
+                # selector BEFORE the click — a navigating click can detach the handle. Rows
+                # without one heal grouped (shared rule) instead of per-element.
+                btn_selector_info = await build_element_selector(btn)
                 captured.clear()
-                await btn.scroll_into_view_if_needed()
-                await asyncio.sleep(0.3)
-                clicked, click_errors, popup_page = await _click_cta_same_page(btn, page_context)
+                await btn.scroll_into_view_if_needed(timeout=CTA_CLICK_TIMEOUT_MS)
+                await asyncio.sleep(0.4)
+                btn_label = await _get_clean_cta_label(btn)
+                cta_ctx = await read_cta_context_fields(btn)
+                element_metadata = merge_cta_element_metadata(
+                    element_metadata,
+                    label=btn_label,
+                    section_heading=cta_ctx.get("section_heading", ""),
+                    placement_id=cta_ctx.get("placement_id", ""),
+                )
+                clicked, click_errors, popup_page, click_navigated = await _click_cta_same_page(btn, page_context)
+                if popup_page:
+                    click_navigated = True
                 if audit_logger:
                     for err in click_errors:
                         audit_logger.info(f"AEP CTA button {i+1} click warning: {err}")
                 if not clicked:
-                    raise RuntimeError("; ".join(click_errors) or "click_failed")
+                    if label_key and label_key == last_failed_label:
+                        consecutive_same_label_failures += 1
+                    else:
+                        last_failed_label = label_key
+                        consecutive_same_label_failures = 1
+                    scenarios.append(
+                        {
+                            "scenario_id": f"aep_cta_{i+1}",
+                            "scenario_title": f"AEP Button Click - {btn_label}",
+                            "status": "FAIL",
+                            "evidence": prepend_cta_metadata_evidence(
+                                [
+                                    f"requested_url={requested_url}",
+                                    f"landed_url={landed_url or 'N/A'}",
+                                ],
+                                label=btn_label,
+                                section_heading=cta_ctx.get("section_heading", ""),
+                                placement_label=cta_ctx.get("placement_label", ""),
+                            ),
+                            "ui_details": build_cta_prescriptive_ui_details(
+                                status="FAIL",
+                                label=btn_label,
+                                section=cta_ctx.get("section_heading", ""),
+                                click_failed=True,
+                            ),
+                            "details": (
+                                "Could not simulate CTA click: "
+                                + ("; ".join(click_errors) if click_errors else "click_failed")
+                            ),
+                            "recommendation": "Ensure the CTA is visible, enabled, and clickable in the audit browser.",
+                            "interaction_filter_key": filter_key,
+                            "element_metadata": element_metadata,
+                            "source_url": requested_url,
+                        }
+                    )
+                    if detection_run is not None:
+                        detection_run.interaction_attempt(
+                            url=url,
+                            stage="cta_tracking",
+                            action="click",
+                            label=btn_label,
+                            index=i + 1,
+                            outcome="failed",
+                            duration_s=max(0.0, time.time() - t0),
+                            selector=btn_selector_info.get("selector"),
+                            tracking=None,
+                            note="; ".join(click_errors) if click_errors else "click_failed",
+                        )
+                    await _dismiss_open_overlay(f"after failed click {i+1}")
+                    continue
+                last_failed_label = ""
+                consecutive_same_label_failures = 0
                 await asyncio.sleep(BUTTON_CLICK_WINDOW_SECS)
+                t1 = time.time()
                 if popup_page:
                     try:
                         await popup_page.close()
                     except Exception as e:
                         if audit_logger:
                             audit_logger.info(f"AEP CTA button {i+1} popup close warning: {e}")
-                t1 = time.time()
-                hits = [c for c in captured if t0 <= c["ts"] <= t1]
+                await _restore_page_after_cta_click(landed_url or requested_url)
+                # Recover sendBeacon /collect link-clicks (Blob bodies the network listener can't read)
+                # so a CTA tracked only via sendBeacon isn't a false negative. Shaped like network hits
+                # and time-windowed, so the filter below treats them identically.
+                captured.extend(await _read_sendbeacon_aep_hits(page, t0, t1))
+                raw_window_hits = [c for c in captured if t0 <= c["ts"] <= t1]
+                hits = list(raw_window_hits)
+                # Keep only beacons that positively carry link-click XDM. Page-view-only payloads
+                # (web.webPageDetails.pageView — common when a CTA navigates and alloy flushes a
+                # destination page-view into the click window, e.g. Luma demo) must not count.
+                from services.aep_xdm_utils import (
+                    aep_has_duplicate_link_click_tracking,
+                    aep_hits_have_page_view_evidence,
+                    aep_post_data_is_link_click_evidence,
+                    dedupe_aep_hits_by_payload,
+                    describe_aep_cta_miss_reason,
+                    enrich_aep_cta_hits_link_click_fields,
+                )
+
+                raw_window_hits = dedupe_aep_hits_by_payload(raw_window_hits)
+                hits = [
+                    h for h in hits
+                    if aep_post_data_is_link_click_evidence(str(h.get("post_data") or ""))
+                ]
+                hits = enrich_aep_cta_hits_link_click_fields(hits)
+                hits = dedupe_aep_hits_by_payload(hits)
+                hits = _drop_positively_rejected_aep_hits(hits, edge_status_by_url, audit_logger)
                 has_call = len(hits) > 0
                 has_wi = any(h.get("has_web_interaction") for h in hits)
+                page_view_in_window = aep_hits_have_page_view_evidence(raw_window_hits)
+                is_duplicate, dup_count = _detect_duplicates_within_window(
+                    hits,
+                    DUPLICATE_WINDOW_SECS,
+                    EXPECTED_EVENT_TYPE,
+                )
+                if not is_duplicate:
+                    is_duplicate = aep_has_duplicate_link_click_tracking(hits, min_count=2)
+                    if is_duplicate:
+                        dup_count = max(dup_count, 2)
                 matched_event_type = any(
                     isinstance(h.get("event_type"), str)
                     and (h["event_type"] or "").strip().lower() == EXPECTED_EVENT_TYPE.lower()
                     for h in hits
                 )
                 matched_link_clicks_value_1 = any(h.get("link_clicks_value") == 1 for h in hits)
-                is_duplicate, dup_count = _detect_duplicates_within_window(
-                    hits,
-                    DUPLICATE_WINDOW_SECS,
-                    EXPECTED_EVENT_TYPE,
-                )
                 if has_call:
                     successful += 1
                 if has_wi:
                     with_payload += 1
                 btn_info = await get_comprehensive_button_info(btn)
-                btn_label = await _get_clean_cta_label(btn)
+                # btn_label already resolved at the top of this iteration (Fix 1).
                 # Evidence call: prefer expected eventType, else first call (matches aepaudit.py strategy)
                 ev = {}
                 if hits:
@@ -2179,9 +2933,15 @@ async def run_cta_tracking_analysis_with_page(
                         f"requested_url={requested_url}",
                         f"landed_url={landed_url or 'N/A'}",
                     ]
+                evidence = prepend_cta_metadata_evidence(
+                    evidence,
+                    label=btn_label,
+                    section_heading=cta_ctx.get("section_heading", ""),
+                    placement_label=cta_ctx.get("placement_label", ""),
+                )
                 if is_duplicate:
                     evidence.append(
-                        f"DUPLICATE: {dup_count} calls same event_type/identity within {DUPLICATE_WINDOW_SECS}s (3+ required)"
+                        f"DUPLICATE: {dup_count} link-click call(s) same identity within {DUPLICATE_WINDOW_SECS}s (2+ = mistracked)"
                     )
                     if audit_logger:
                         audit_logger.info(
@@ -2193,29 +2953,40 @@ async def run_cta_tracking_analysis_with_page(
                 # - linkClicks.value should be 1
                 # - web.webInteraction context should exist (name/URL)
                 if not has_call:
-                    status = "FAIL"
-                    details = "No /interact or /ee request in click window"
-                    recommendation = "Implement CTA click tracking with AEP sendEvent (/interact or /ee)."
-                elif matched_event_type and matched_link_clicks_value_1 and has_wi:
-                    status = "PASS" if not is_duplicate else "WARN"
-                    details = "Captured expected CTA click eventType with web.webInteraction and linkClicks.value=1"
-                    recommendation = (
-                        "CTA click tracking looks correct."
-                        if not is_duplicate
-                        else "CTA click tracking present, but duplicates detected; ensure only one sendEvent fires per click."
-                    )
-                elif matched_event_type and has_wi and not matched_link_clicks_value_1:
+                    if not click_navigated and page_view_in_window:
+                        status = "WARN"
+                        details = (
+                            "Page-view Edge call fired on a non-navigating CTA click without "
+                            "link-click XDM — wrongly tracked (expected web.webinteraction.linkClicks)."
+                        )
+                        recommendation = (
+                            "Do not fire page-view sendEvent on in-page CTA clicks; use "
+                            "eventType=web.webinteraction.linkClicks with linkClicks.value=1."
+                        )
+                    else:
+                        status = "FAIL"
+                        details = describe_aep_cta_miss_reason(raw_window_hits)
+                        recommendation = "Implement AEP sendEvent with eventType=web.webinteraction.linkClicks and web.webInteraction.linkClicks.value=1 on CTA clicks."
+                elif is_duplicate:
                     status = "WARN"
-                    details = "eventType matched and web.webInteraction present, but linkClicks.value!=1 (or missing)"
-                    recommendation = "Set web.webInteraction.linkClicks.value=1 for linkClicks events."
-                elif has_wi and not matched_event_type:
+                    details = "Duplicate link-click XDM events in click window"
+                    recommendation = "CTA click tracking present, but duplicates detected; ensure only one sendEvent fires per click."
+                elif matched_link_clicks_value_1 and matched_event_type:
+                    status = "PASS"
+                    details = "Captured link-click XDM in /interact|/ee payload (web.webinteraction.linkClicks, linkClicks.value=1)"
+                    recommendation = "CTA click tracking looks correct."
+                elif matched_link_clicks_value_1 or matched_event_type:
                     status = "WARN"
-                    details = "web.webInteraction present but eventType did not match expected linkClicks"
-                    recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE}."
+                    if matched_event_type and not matched_link_clicks_value_1:
+                        details = "link-click eventType present but linkClicks.value is missing or not 1"
+                        recommendation = "Set web.webInteraction.linkClicks.value=1 for linkClicks events."
+                    else:
+                        details = "linkClicks.value=1 present but eventType is not web.webinteraction.linkClicks"
+                        recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE}."
                 else:
                     status = "WARN"
-                    details = "AEP call captured but missing expected CTA click fields (eventType/webInteraction/linkClicks.value)"
-                    recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE} with web.webInteraction name/URL and linkClicks.value=1."
+                    details = "Edge payload carried link-click hints but required link-click fields were incomplete"
+                    recommendation = f"Ensure CTA clicks fire eventType={EXPECTED_EVENT_TYPE} with web.webInteraction.linkClicks.value=1."
                 if not requested_url_matched_landed_url and status == "PASS":
                     status = "WARN"
                     details = (
@@ -2224,13 +2995,79 @@ async def run_cta_tracking_analysis_with_page(
                     recommendation = (
                         "Confirm this page resolves to the intended route before validating CTA tracking."
                     )
+                ui_details = build_cta_prescriptive_ui_details(
+                    status=status,
+                    gap_code=(
+                        GAP_WRONG_EVENT
+                        if not has_call and not click_navigated and page_view_in_window
+                        else GAP_MISSING_TRACKING
+                        if not has_call
+                        else GAP_DUPLICATE_TRACKING
+                        if is_duplicate
+                        else GAP_WRONG_EVENT
+                        if has_wi and not matched_event_type
+                        else GAP_MISSING_FIELD
+                        if not matched_link_clicks_value_1 or not has_wi
+                        else None
+                    ),
+                    label=btn_label,
+                    section=cta_ctx.get("section_heading", ""),
+                )
+                # Per-subtype attribution: use the discovery item's classified key (button_click /
+                # text_link / logo_home / card_click / hero_banner / popup) so each click family gets
+                # its own verdict — previously every row was hardcoded "cta", which made a scoped
+                # audit (e.g. button_click only) drop every AEP CTA row as out-of-scope and report
+                # nothing. Falls back through the registry resolver, label keywords, and the element
+                # tag; a scoped audit remaps to the in-scope click-family key when the element
+                # plausibly matches. enrich (prescriptive mode) may still overwrite with its own
+                # refinement; the taxonomy merge preserves non-null keys.
+                try:
+                    btn_tag_role = await btn.evaluate(
+                        "(el) => ({tag: (el.tagName || '').toLowerCase(),"
+                        " role: String((el.getAttribute && el.getAttribute('role')) || '')})"
+                    ) or {}
+                except Exception:
+                    btn_tag_role = {}
+                subtype_key = _aep_cta_subtype_key(
+                    inv_item,
+                    label=btn_label,
+                    tag=str(btn_tag_role.get("tag") or ""),
+                    role=str(btn_tag_role.get("role") or ""),
+                    scoped_keys=cta_filter_keys,
+                )
+                # Keep row metadata to NON-classifying fields: the taxonomy merge prefers its own
+                # resolver over the row key, so carrying placement_id/link_kind here would let it
+                # override the scoped remap above.
+                row_meta: Dict[str, Any] = dict(element_metadata)
+                row_meta["control_label"] = btn_label
+                # Live-captured selector wins (verified unique on the page at click time);
+                # the discovery inventory's snapshot is only a fallback — it was observed
+                # EMPTY on real audits (Phase 0 finding, 2026-07-05).
+                if btn_selector_info.get("selector"):
+                    row_meta["selector"] = btn_selector_info["selector"]
+                    row_meta["selector_source"] = btn_selector_info.get("source", "")
+                    row_meta["selector_unique"] = bool(btn_selector_info.get("unique"))
+                if isinstance(inv_item, dict):
+                    if inv_item.get("discovery_id"):
+                        row_meta["discovery_id"] = inv_item.get("discovery_id")
+                    inv_meta = inv_item.get("element_metadata") or {}
+                    if inv_meta.get("section_heading") and not row_meta.get("section_heading"):
+                        row_meta["section_heading"] = inv_meta["section_heading"]
+                    inv_element = inv_item.get("element") or {}
+                    if inv_element.get("selector") and not row_meta.get("selector"):
+                        row_meta["selector"] = inv_element["selector"]
+                        row_meta["selector_source"] = "inventory"
                 scenario_row = {
                     "scenario_id": f"aep_cta_{i+1}",
                     "scenario_title": f"AEP Button Click - {btn_label}",
+                    "interaction_filter_key": subtype_key,
+                    "element_metadata": row_meta,
                     "status": status,
                     "evidence": evidence[:6],
                     "details": details,
+                    "ui_details": ui_details,
                     "recommendation": recommendation,
+                    "source_url": requested_url,
                     "debug": {
                         "aep_calls_in_window": len(hits),
                         "matched_event_type": matched_event_type,
@@ -2248,20 +3085,133 @@ async def run_cta_tracking_analysis_with_page(
                         session=session,
                     )
                 scenarios.append(scenario_row)
+                if detection_run is not None:
+                    detection_run.interaction_attempt(
+                        url=url,
+                        stage="cta_tracking",
+                        action="click",
+                        label=btn_label,
+                        index=i + 1,
+                        outcome="ok",
+                        duration_s=t1 - t0,
+                        selector=row_meta.get("selector"),
+                        tracking=(
+                            f"{len(hits)} AEP call(s), eventType={ev.get('event_type') or 'N/A'}, "
+                            f"linkName={ev.get('link_name') or 'N/A'}, "
+                            f"linkClicks.value={ev.get('link_clicks_value') if ev.get('link_clicks_value') is not None else 'N/A'}"
+                            f"{', DUPLICATE' if is_duplicate else ''} -> verdict {status}"
+                            if hits
+                            else f"NONE -> verdict {status}"
+                        ),
+                        note=details,
+                    )
+                await _dismiss_open_overlay(f"after click {i+1}")
             except Exception as e:
                 logger.debug(f"AEP CTA click {i+1} failed: {e}")
                 if audit_logger:
                     audit_logger.info(f"AEP CTA click {i+1} error: {e}")
+                label = btn_label if btn_label else "<cta>"
+                cta_ctx: Dict[str, str] = {}
+                try:
+                    if not btn_label or btn_label == "<cta>":
+                        label = await _get_clean_cta_label(btn)
+                    cta_ctx = await read_cta_context_fields(btn)
+                    element_metadata = merge_cta_element_metadata(
+                        element_metadata,
+                        label=label,
+                        section_heading=cta_ctx.get("section_heading", ""),
+                        placement_id=cta_ctx.get("placement_id", ""),
+                    )
+                except Exception:
+                    pass
+                if label_key and label_key == last_failed_label:
+                    consecutive_same_label_failures += 1
+                else:
+                    last_failed_label = label_key
+                    consecutive_same_label_failures = 1
+                scenarios.append(
+                    {
+                        "scenario_id": f"aep_cta_{i+1}",
+                        "scenario_title": f"AEP Button Click - {label}",
+                        "status": "FAIL",
+                        "evidence": prepend_cta_metadata_evidence(
+                            [f"requested_url={requested_url}"],
+                            label=label,
+                            section_heading=cta_ctx.get("section_heading", ""),
+                            placement_label=cta_ctx.get("placement_label", ""),
+                        ),
+                        "ui_details": build_cta_prescriptive_ui_details(
+                            status="FAIL",
+                            label=label,
+                            section=cta_ctx.get("section_heading", ""),
+                            click_failed=False,
+                        ),
+                        "details": f"CTA probe error: {e}",
+                        "recommendation": "Check AEP sendEvent for button clicks.",
+                        "interaction_filter_key": filter_key,
+                        "element_metadata": element_metadata,
+                        "source_url": requested_url,
+                    }
+                )
+                if detection_run is not None:
+                    fail_selector = None
+                    if isinstance(inv_item, dict):
+                        fail_selector = (inv_item.get("element") or {}).get("selector")
+                    detection_run.interaction_attempt(
+                        url=url,
+                        stage="cta_tracking",
+                        action="click",
+                        label=label,
+                        index=i + 1,
+                        outcome="failed",
+                        duration_s=max(0.0, time.time() - t0),
+                        selector=fail_selector,
+                        tracking=None,
+                        note=str(e),
+                    )
+                await _dismiss_open_overlay(f"after failed click {i+1}")
         try:
             request_target.off("request", on_request)
         except Exception:
             pass
-        failed = len(buttons) - successful
+        try:
+            request_target.off("response", on_response)
+        except Exception:
+            pass
+        if skipped_repeat_labels:
+            skip_summary = ", ".join(
+                f"'{k}' x{v}" for k, v in skipped_repeat_labels.items()
+            )
+            if audit_logger:
+                audit_logger.info(
+                    f"AEP CTA: skipped repeat-failing labels (Fix 1): {skip_summary}"
+                )
+            if detection_run is not None:
+                detection_run.detail_line(
+                    f"CTA repeat-failure skips: {skip_summary}"
+                )
+        failed = len(packed_button_entries) - successful
+        # Suspicion signal (2026-07-03): the page loaded fine but EVERY clickable CTA
+        # failed to register any tracking. On a real site at least some clicks land — a
+        # clean sweep of failures usually means the site neutralizes automated clicks
+        # (bot protection), so downstream "0 tracking" verdicts are unreliable, not proof
+        # the site lacks tracking. Only flag when we actually tried a few (>=3).
+        attempted_clicks = successful + failed
+        if attempted_clicks >= 3 and successful == 0:
+            suspicion = (
+                f"Site likely blocks automated interaction: 0 of {attempted_clicks} CTA "
+                "clicks registered any tracking (page loaded, but every click was "
+                "neutralized). CTA results below are unreliable, not proof of missing tracking."
+            )
+            if audit_logger:
+                audit_logger.warning(f"AEP CTA: {suspicion}")
+            if detection_run is not None:
+                detection_run.line(f"SUSPECTED INTERACTION BLOCK: {suspicion}")
         if audit_logger:
             audit_logger.info(f"AEP CTA: {successful} calls, {with_payload} with web.webInteraction, {failed} failed")
             from services.interaction_crawl_logging import log_cta_click_completion_crawls
 
-            completion_map = matched_by_subtype or {"cta": len(buttons)}
+            completion_map = matched_by_subtype or {"cta": len(packed_button_entries)}
             log_cta_click_completion_crawls(
                 audit_logger,
                 url=url,
@@ -2270,7 +3220,7 @@ async def run_cta_tracking_analysis_with_page(
             )
         return {
             "cta_scenarios": scenarios,
-            "total_interactions": len(buttons),
+            "total_interactions": len(packed_button_entries),
             "successful_interactions": successful,
             "failed_interactions": failed,
             "tracking_calls_with_link_params": with_payload,
@@ -2283,7 +3233,7 @@ async def run_cta_tracking_analysis_with_page(
             audit_logger.error(f"AEP CTA tracking failed: {e}")
         logger.error(f"AEP CTA tracking failed: {e}")
         return {
-            "cta_scenarios": [{"scenario_id": "aep_cta_error", "scenario_title": "AEP Button Click", "status": "FAIL", "details": str(e), "recommendation": "Check AEP sendEvent for button clicks"}],
+            "cta_scenarios": [{"scenario_id": "aep_cta_error", "scenario_title": "AEP Button Click", "status": "FAIL", "details": str(e), "recommendation": "Check AEP sendEvent for button clicks", "interaction_filter_key": "button_click"}],
             "total_interactions": 0, "successful_interactions": 0, "tracking_calls_with_link_params": 0,
         }
 

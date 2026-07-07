@@ -7,7 +7,7 @@ Complete FastAPI service for automated Adobe Launch property setup
 from fastapi import FastAPI, HTTPException, BackgroundTasks, Depends
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, field_validator
-from typing import AbstractSet, Awaitable, Dict, List, Optional, Any, Tuple
+from typing import AbstractSet, Awaitable, Dict, List, Optional, Any, Set, Tuple
 import asyncio
 import httpx
 import json
@@ -1500,7 +1500,774 @@ class AutotagService:
         if isinstance(data, list):
             return {"data": data}
         return data
-    
+
+    async def create_aep_datastream(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+        name: str,
+        dataset_id: str,
+        schema_id: str = "",
+    ) -> Dict[str, Any]:
+        """Create a datastream (Edge Config) with the AEP service enabled + dataset bound.
+
+        The "data link": POST /data/core/edge/configs with the Experience Platform
+        service enabled and the Web Event dataset bound as the event dataset.
+        Idempotent: on a name conflict, look up and reuse the existing datastream.
+        """
+        from services.aep_datastream import (
+            DATASTREAM_ENDPOINT,
+            build_datastream_payload,
+            datastream_result,
+            extract_datastream_id,
+            find_datastream_id_by_name,
+        )
+
+        headers = self._platform_headers(access_token, credentials, sandbox_name)
+        payload = build_datastream_payload(name, dataset_id, schema_id=schema_id)
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(DATASTREAM_ENDPOINT, headers=headers, json=payload)
+
+        if response.status_code in (200, 201):
+            body = response.json() if response.text else {}
+            return datastream_result(extract_datastream_id(body), name, dataset_id)
+
+        body_text = response.text or ""
+        # Idempotency: if a datastream with this name already exists, reuse it.
+        if response.status_code in (400, 409) and (
+            "exist" in body_text.lower() or "conflict" in body_text.lower()
+        ):
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                listing = await client.get(DATASTREAM_ENDPOINT, headers=headers)
+            if listing.status_code in (200, 201):
+                existing_id = find_datastream_id_by_name(
+                    listing.json() if listing.text else {}, name
+                )
+                if existing_id:
+                    logger.info("Datastream already exists; reusing id: %s", existing_id)
+                    return datastream_result(existing_id, name, dataset_id, reused=True)
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create datastream '{name}': {body_text}",
+        )
+
+    async def install_websdk_extension(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        datastream_id: str,
+    ) -> Dict[str, Any]:
+        """Install the Adobe Experience Platform Web SDK (alloy) extension (WBS 2.1).
+
+        Looks up the alloy extension package, then installs it on the property with
+        the datastream bound across environments. Idempotent: reuses an existing
+        alloy extension on a name/already-exists conflict.
+        """
+        from services.websdk_extension import (
+            EXTENSION_PACKAGES_PATH,
+            WEBSDK_EXTENSION_DISPLAY_NAME,
+            build_websdk_extension_payload,
+            build_websdk_extension_settings,
+            extract_extension_id,
+            find_extension_package_id,
+            find_installed_extension_id,
+        )
+
+        read_headers = self._reactor_request_headers(access_token, credentials)
+        write_headers = self._reactor_request_headers(
+            access_token, credentials, include_content_type=True
+        )
+
+        # 1. Resolve the alloy extension package id.
+        pkg_url = f"{self.base_url}/{EXTENSION_PACKAGES_PATH}?filter[name]=EQ%20adobe-alloy"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            pkg_response = await client.get(pkg_url, headers=read_headers)
+        if pkg_response.status_code != 200:
+            raise HTTPException(
+                status_code=pkg_response.status_code,
+                detail=f"Failed to find Web SDK extension package: {pkg_response.text}",
+            )
+        package_id = find_extension_package_id(pkg_response.json() if pkg_response.text else {})
+        if not package_id:
+            raise HTTPException(
+                status_code=404,
+                detail="Adobe Experience Platform Web SDK (alloy) extension package not found.",
+            )
+
+        # 2. Install the extension on the property.
+        settings = build_websdk_extension_settings(datastream_id, credentials.ims_org)
+        payload = build_websdk_extension_payload(package_id, settings)
+        ext_url = f"{self.base_url}/properties/{property_id}/extensions"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(ext_url, headers=write_headers, json=payload)
+
+        if response.status_code in (200, 201):
+            extension_id = extract_extension_id(response.json() if response.text else {})
+            return {
+                "extension_id": extension_id,
+                "property_id": property_id,
+                "datastream_id": datastream_id,
+                "package_id": package_id,
+                "name": WEBSDK_EXTENSION_DISPLAY_NAME,
+            }
+
+        body_text = response.text or ""
+        # Idempotency: if already installed, reuse the existing alloy extension.
+        if response.status_code in (400, 409) and "exist" in body_text.lower():
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                listing = await client.get(ext_url, headers=read_headers)
+            if listing.status_code == 200:
+                existing_id = find_installed_extension_id(listing.json() if listing.text else {})
+                if existing_id:
+                    logger.info("Web SDK extension already installed; reusing id: %s", existing_id)
+                    return {
+                        "extension_id": existing_id,
+                        "property_id": property_id,
+                        "datastream_id": datastream_id,
+                        "package_id": package_id,
+                        "name": WEBSDK_EXTENSION_DISPLAY_NAME,
+                        "reused": True,
+                    }
+
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to install Web SDK extension: {body_text}",
+        )
+
+    async def find_websdk_extension(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+    ) -> Dict[str, Any]:
+        """Find the already-installed alloy extension on a property (heal attaches to it).
+
+        Read-only — no install attempt (mirrors the idempotent reuse path of
+        ``install_websdk_extension``). Returns ``{extension_id, reused}``; ``extension_id`` is
+        "" when alloy is not present on the property.
+        """
+        from services.websdk_extension import find_installed_extension_id
+
+        read_headers = self._reactor_request_headers(access_token, credentials)
+        ext_url = f"{self.base_url}/properties/{property_id}/extensions"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            listing = await client.get(ext_url, headers=read_headers)
+        if listing.status_code != 200:
+            raise HTTPException(
+                status_code=listing.status_code,
+                detail=f"Failed to list extensions for property {property_id}: {listing.text}",
+            )
+        existing_id = find_installed_extension_id(listing.json() if listing.text else {})
+        return {"extension_id": existing_id, "property_id": property_id, "reused": bool(existing_id)}
+
+    async def create_xdm_data_element(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        extension_id: str,
+        name: str,
+        xdm_path: str,
+        event_type: str = "",
+        correlation_id: str = "",
+        tenant: str = "",
+        web_interaction_type: str = "",
+        web_interaction_name: str = "",
+        schema_id: str = "",
+        schema_version: str = "1.0",
+        sandbox_name: str = "",
+    ) -> Dict[str, Any]:
+        """Create an alloy XDM-object data element on a property (WBS 2.2).
+
+        ``event_type`` (optional) stamps the XDM root ``eventType`` field so AEP classifies the
+        event; omitted by the from-scratch setup path, supplied by the heal recipes.
+        ``web_interaction_type``/``web_interaction_name`` (optional) stamp the standard
+        ``web.webInteraction.type``/``name`` fields so non-click interactions (e.g. hover) stay
+        distinct from clicks in reporting. ``correlation_id``/``tenant`` (optional) stamp
+        ``_{tenant}.healCorrelationId`` for the heal runtime proof (default ``""`` adds nothing —
+        wire body unchanged).
+        """
+        from services.websdk_rules import build_xdm_data_element_payload, extract_data_element_id
+
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        url = f"{self.base_url}/properties/{property_id}/data_elements"
+        payload = build_xdm_data_element_payload(
+            name, extension_id, xdm_path, event_type, correlation_id, tenant,
+            web_interaction_type, web_interaction_name,
+            schema_id=schema_id, schema_version=schema_version, sandbox_name=sandbox_name,
+        )
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.post(url, headers=headers, json=payload)
+        if response.status_code in (200, 201):
+            data_element_id = extract_data_element_id(response.json() if response.text else {})
+            return {"data_element_id": data_element_id, "name": name, "xdm_path": xdm_path, "event_type": event_type}
+        raise HTTPException(
+            status_code=response.status_code,
+            detail=f"Failed to create XDM data element '{name}': {response.text}",
+        )
+
+    async def create_websdk_rule(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        extension_id: str,
+        name: str,
+        data_element_refs: Optional[List[str]] = None,
+        trigger: str = "click",
+        element_selector: str = "",
+        condition_source: str = "",
+    ) -> Dict[str, Any]:
+        """Create a Web SDK rule: a trigger (event) + an alloy send-event action (WBS 2.2 / B1).
+
+        The rule fires on ``trigger`` ("click" / "pageload", owned by the **Core** extension) and
+        then runs the alloy send-event action with the XDM data element. Without the trigger the
+        rule would never fire — that was the B1 gap.
+
+        Phase 3 (2026-07-05): ``element_selector`` scopes a click trigger to ONE element (the
+        per-bulb switch) — it replaces the trigger's default catch-all selector. Empty keeps
+        the recipe's default settings (grouped rule).
+
+        Item 4 (2026-07-05): ``condition_source`` installs a custom-code CONDITION (the
+        "doorman") between trigger and action — e.g. field-error rules only send when the
+        changed field is actually invalid. A doorman that fails to install FAILS the whole
+        rule creation: deploying the rule without it would mistrack (fire on every change).
+        """
+        from services.websdk_extension import find_alloy_instance_name, find_core_extension_id
+        from services.websdk_rules import (
+            build_rule_condition_component_payload,
+            build_rule_event_component_payload,
+            build_send_event_component_payload,
+            build_websdk_rule_payload,
+            event_delegate_for_trigger,
+            event_settings_for,
+            extract_rule_component_id,
+            extract_rule_id,
+        )
+
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        read_headers = self._reactor_request_headers(access_token, credentials)
+        rule_url = f"{self.base_url}/properties/{property_id}/rules"
+        component_url = f"{self.base_url}/properties/{property_id}/rule_components"
+        ext_url = f"{self.base_url}/properties/{property_id}/extensions"
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            rule_response = await client.post(rule_url, headers=headers, json=build_websdk_rule_payload(name))
+        if rule_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=rule_response.status_code,
+                detail=f"Failed to create Web SDK rule '{name}': {rule_response.text}",
+            )
+        rule_id = extract_rule_id(rule_response.json() if rule_response.text else {})
+
+        # B1: trigger (event) component — owned by the Core extension; this makes the rule fire.
+        event_component_id = ""
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            ext_listing = await client.get(ext_url, headers=read_headers)
+        ext_listing_body = ext_listing.json() if ext_listing.status_code == 200 and ext_listing.text else {}
+        core_extension_id = find_core_extension_id(ext_listing_body)
+        # The send-event action must name the alloy SDK instance configured on THIS property
+        # (live sample shape: {"instanceName":"alloy", ...}); default "alloy" if unreadable.
+        alloy_instance_name = find_alloy_instance_name(ext_listing_body, extension_id)
+        if core_extension_id:
+            event_settings = event_settings_for(trigger, element_selector)
+            event_payload = build_rule_event_component_payload(
+                rule_id,
+                core_extension_id,
+                f"{name} - {trigger} trigger",
+                event_delegate_for_trigger(trigger),
+                event_settings,
+            )
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                event_response = await client.post(component_url, headers=headers, json=event_payload)
+            if event_response.status_code in (200, 201):
+                event_component_id = extract_rule_component_id(event_response.json() if event_response.text else {})
+            else:
+                logger.warning(
+                    "Web SDK rule '%s': failed to create %s trigger: %s",
+                    name, trigger, event_response.text,
+                )
+        else:
+            logger.warning("Web SDK rule '%s': Core extension not found; rule created without a trigger.", name)
+
+        # CONDITION component (the doorman) — must succeed or the rule must not exist:
+        # without it a field-error rule would fire on EVERY change (mistracked data).
+        condition_component_id = ""
+        if str(condition_source or "").strip():
+            if not core_extension_id:
+                raise HTTPException(
+                    status_code=502,
+                    detail=f"Web SDK rule '{name}': condition required but Core extension not found",
+                )
+            condition_payload = build_rule_condition_component_payload(
+                rule_id, core_extension_id, f"{name} - condition", condition_source.strip(),
+            )
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                condition_response = await client.post(component_url, headers=headers, json=condition_payload)
+            if condition_response.status_code not in (200, 201):
+                raise HTTPException(
+                    status_code=condition_response.status_code,
+                    detail=f"Failed to create Web SDK condition for '{name}': {condition_response.text}",
+                )
+            condition_component_id = extract_rule_component_id(
+                condition_response.json() if condition_response.text else {}
+            )
+
+        # Send-event ACTION component (alloy), referencing the XDM data element.
+        ref = ""
+        refs = list(data_element_refs or [])
+        if refs:
+            ref = str(refs[0] or "")
+        component_payload = build_send_event_component_payload(
+            rule_id, extension_id, f"{name} - Send Event", ref,
+            instance_name=alloy_instance_name,
+        )
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            component_response = await client.post(component_url, headers=headers, json=component_payload)
+        if component_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=component_response.status_code,
+                detail=f"Failed to create Web SDK send-event action for '{name}': {component_response.text}",
+            )
+        component_id = extract_rule_component_id(component_response.json() if component_response.text else {})
+
+        return {
+            "rule_id": rule_id,
+            "component_id": component_id,
+            "event_component_id": event_component_id,
+            "condition_component_id": condition_component_id,
+            "trigger": trigger,
+            "name": name,
+            "data_element_refs": refs,
+        }
+
+    async def build_and_publish_websdk(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        environment: str = "staging",
+        library_name: Optional[str] = None,
+        environment_id: str = "",
+        resource_ids: Optional[Dict[str, List[str]]] = None,
+        library_id: str = "",
+        remove_resource_ids: Optional[Dict[str, List[str]]] = None,
+        remove_revision_rows: Optional[Dict[str, List[str]]] = None,
+        remove_rows_by_origin: Optional[Dict[str, List[str]]] = None,
+        poll_interval_s: float = 3.0,
+        poll_timeout_s: float = 180.0,
+    ) -> Dict[str, Any]:
+        """Join/create a Web SDK library, attach env + resources, build, and WAIT (WBS 2.3).
+
+        Phase 2 (2026-07-05) — library REUSE: when the target environment already holds a
+        library, the deploy JOINS it (attaches our revisions to the occupant and rebuilds)
+        instead of creating a new one; the occupant is never deleted, renamed, or replaced.
+        The result carries ``library_ownership`` ("existing"|"created") and
+        ``attached_revision_rows`` — the exact relationship rows THIS publish added, so a
+        rollback can strip precisely those (``remove_revision_rows``) and leave the
+        occupant's own content untouched. ``remove_resource_ids`` keeps the legacy
+        strip-everything behavior for pre-Phase-2 manifests (only safe on libraries the
+        pipeline created for itself).
+
+        Completed 2026-07-04 for the live Phase 6 run. A Reactor build only contains the
+        resources attached to the library plus the published upstream baseline — on the test
+        property NOTHING is published upstream, so the library must carry the created rules and
+        data elements (``resource_ids``) AND their extension dependencies (alloy + core, resolved
+        from the property automatically). ``environment_id`` pins the exact environment the
+        site's embed snippet loads (the test property has three dev envs — resolution by stage
+        refuses to guess between several). Rollback passes ``library_id`` (from the deploy
+        manifest) + ``remove_resource_ids`` to rebuild the same library back to empty.
+        The build is polled to a terminal state so the runtime proof never runs against a
+        half-built bundle.
+        """
+        from services.websdk_extension import ALLOY_PACKAGE_NAME, CORE_EXTENSION_NAME
+        from services.websdk_publish import (
+            LIBRARY_OWNERSHIP_CREATED,
+            LIBRARY_OWNERSHIP_EXISTING,
+            LIBRARY_RESOURCE_TYPES,
+            build_library_build_payload,
+            build_library_environment_relationship_payload,
+            build_library_payload,
+            build_library_typed_resources_payload,
+            build_status_from_response,
+            extract_build_id,
+            extract_environment_library,
+            extract_library_id,
+            extract_relationship_row_ids,
+            extract_revision_origin_id,
+            is_build_terminal,
+            resolve_environment_id,
+        )
+
+        headers = self._reactor_request_headers(access_token, credentials, include_content_type=True)
+        read_headers = self._reactor_request_headers(access_token, credentials)
+        name = library_name or f"Web SDK Library ({environment})"
+
+        # 1) Pin the target environment (explicit id wins; stage lookup refuses ambiguity).
+        env_id = str(environment_id or "").strip()
+        if not env_id and not library_id:
+            env_list_url = f"{self.base_url}/properties/{property_id}/environments"
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                env_response = await client.get(env_list_url, headers=read_headers)
+            if env_response.status_code != 200:
+                raise HTTPException(
+                    status_code=env_response.status_code,
+                    detail=f"Failed to list environments for publish: {env_response.text}",
+                )
+            env_id, env_error = resolve_environment_id(
+                env_response.json() if env_response.text else {}, environment
+            )
+            if not env_id:
+                raise HTTPException(status_code=409, detail=f"Cannot pin publish environment: {env_error}")
+
+        # 2) Resolve the library. Phase 2 (2026-07-05): if the environment already holds a
+        #    library, JOIN it — real properties keep the customer's library in the env slot,
+        #    and it must never be deleted or replaced. Only a FREE environment gets a new
+        #    pipeline-created library.
+        library_id = str(library_id or "").strip()
+        library_ownership = LIBRARY_OWNERSHIP_EXISTING if library_id else LIBRARY_OWNERSHIP_CREATED
+        if not library_id and env_id:
+            occupant_url = f"{self.base_url}/environments/{env_id}/library"
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                occupant_response = await client.get(occupant_url, headers=read_headers)
+            if occupant_response.status_code == 200 and occupant_response.text:
+                occupant_id, occupant_name = extract_environment_library(occupant_response.json())
+                if occupant_id:
+                    library_id = occupant_id
+                    library_ownership = LIBRARY_OWNERSHIP_EXISTING
+                    name = occupant_name or name
+                    logger.info(
+                        "Environment %s already holds library %s (%r) — joining it "
+                        "instead of creating a new one.",
+                        env_id, occupant_id, occupant_name,
+                    )
+        if not library_id:
+            lib_url = f"{self.base_url}/properties/{property_id}/libraries"
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                lib_response = await client.post(lib_url, headers=headers, json=build_library_payload(name))
+            if lib_response.status_code not in (200, 201):
+                raise HTTPException(
+                    status_code=lib_response.status_code,
+                    detail=f"Failed to create Web SDK library: {lib_response.text}",
+                )
+            library_id = extract_library_id(lib_response.json() if lib_response.text else {})
+
+            from services.websdk_publish import (
+                is_heal_library_name,
+                parse_environment_in_use_library_id,
+            )
+
+            env_rel_url = f"{self.base_url}/libraries/{library_id}/relationships/environment"
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                env_rel_response = await client.patch(
+                    env_rel_url, headers=headers,
+                    json=build_library_environment_relationship_payload(env_id),
+                )
+
+            # Self-heal the recurring clog: each env holds ONE library, and a rolled-back heal
+            # can leave its emptied library parked in the slot (env-in-use 409). If the occupant
+            # is one of OURS (an "AEP Auto-Heal …" library), delete it and retry once. A
+            # non-ours occupant (e.g. a colleague's library) is never touched — surface the 409.
+            if env_rel_response.status_code == 409:
+                blocker_id = parse_environment_in_use_library_id(env_rel_response.text)
+                blocker_is_ours = False
+                if blocker_id:
+                    async with httpx.AsyncClient(timeout=60.0) as client:
+                        blk = await client.get(f"{self.base_url}/libraries/{blocker_id}", headers=read_headers)
+                    if blk.status_code == 200 and blk.text:
+                        blk_name = ((blk.json().get("data") or {}).get("attributes") or {}).get("name")
+                        blocker_is_ours = is_heal_library_name(blk_name)
+                if blocker_is_ours:
+                    logger.warning(
+                        "Environment %s clogged by our stale library %s; removing it and retrying.",
+                        env_id, blocker_id,
+                    )
+                    async with httpx.AsyncClient(timeout=60.0) as client:
+                        await client.delete(f"{self.base_url}/libraries/{blocker_id}", headers=headers)
+                        env_rel_response = await client.patch(
+                            env_rel_url, headers=headers,
+                            json=build_library_environment_relationship_payload(env_id),
+                        )
+
+            if env_rel_response.status_code not in (200, 201):
+                raise HTTPException(
+                    status_code=env_rel_response.status_code,
+                    detail=(
+                        f"Failed to assign environment {env_id} to library {library_id} "
+                        f"(is another library already attached to it?): {env_rel_response.text}"
+                    ),
+                )
+
+        # NOTE (live-verified 2026-07-04): Reactor has NO combined relationships/resources
+        # endpoint — rules / data_elements / extensions each have their own relationship URL.
+        def _typed_rel_url(resource_type: str) -> str:
+            return f"{self.base_url}/libraries/{library_id}/relationships/{resource_type}"
+
+        # 3) Rollback republish: strip the library BEFORE rebuilding. The library's relationship
+        #    rows hold REVISION ids, not the original resource ids (live-verified 2026-07-04:
+        #    removing by original ids silently no-ops, and the later resource deletes then 409
+        #    with "invalid-deleted_at ... upstream revisions must be removed from libraries").
+        #
+        #    Phase 4 PER-ROW strip (remove_rows_by_origin): remove only the rows whose ORIGIN
+        #    resource is being rolled back — resolves each library row's origin (rows hold
+        #    revision ids) so a partial rollback can pull ONE rule out of a shared library
+        #    while every other row (ours or the customer's) survives.
+        if remove_rows_by_origin:
+            for resource_type in LIBRARY_RESOURCE_TYPES:
+                wanted_origins = {
+                    str(x).strip() for x in (remove_rows_by_origin.get(resource_type) or [])
+                    if str(x or "").strip()
+                }
+                if not wanted_origins:
+                    continue
+                rel_url = _typed_rel_url(resource_type)
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    current = await client.get(rel_url, headers=read_headers)
+                row_ids = (
+                    extract_relationship_row_ids(current.json())
+                    if current.status_code == 200 and current.text else []
+                )
+                rows: List[Dict[str, str]] = []
+                for row_id in row_ids:
+                    async with httpx.AsyncClient(timeout=60.0) as client:
+                        rev = await client.get(
+                            f"{self.base_url}/{resource_type}/{row_id}", headers=read_headers
+                        )
+                    if rev.status_code == 200 and rev.text:
+                        origin = extract_revision_origin_id(rev.json())
+                        if origin in wanted_origins:
+                            rows.append({"id": row_id, "type": resource_type})
+                if not rows:
+                    continue
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    remove_response = await client.request(
+                        "DELETE", rel_url, headers=headers, json={"data": rows}
+                    )
+                if remove_response.status_code not in (200, 201, 204):
+                    raise HTTPException(
+                        status_code=remove_response.status_code,
+                        detail=(
+                            f"Failed to strip {resource_type} rows (by origin) from library "
+                            f"{library_id}: {remove_response.text}"
+                        ),
+                    )
+        #    Phase 2 SURGICAL strip (remove_revision_rows): remove ONLY the rows the deploy
+        #    recorded as its own — mandatory when the deploy JOINED an occupant library, whose
+        #    other rows belong to the customer and must survive the rollback.
+        elif remove_revision_rows:
+            for resource_type in LIBRARY_RESOURCE_TYPES:
+                wanted = [
+                    str(x).strip() for x in (remove_revision_rows.get(resource_type) or [])
+                    if str(x or "").strip()
+                ]
+                if not wanted:
+                    continue
+                rel_url = _typed_rel_url(resource_type)
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    current = await client.get(rel_url, headers=read_headers)
+                present = set(
+                    extract_relationship_row_ids(current.json())
+                    if current.status_code == 200 and current.text else []
+                )
+                rows = [{"id": rid, "type": resource_type} for rid in wanted if rid in present]
+                if not rows:
+                    continue
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    remove_response = await client.request(
+                        "DELETE", rel_url, headers=headers, json={"data": rows}
+                    )
+                if remove_response.status_code not in (200, 201, 204):
+                    raise HTTPException(
+                        status_code=remove_response.status_code,
+                        detail=(
+                            f"Failed to strip our {resource_type} rows from library "
+                            f"{library_id}: {remove_response.text}"
+                        ),
+                    )
+        #    LEGACY strip (pre-Phase-2 manifests): remove EVERYTHING the library contains —
+        #    only safe on libraries the pipeline created exclusively for itself.
+        elif remove_resource_ids:
+            for resource_type in LIBRARY_RESOURCE_TYPES:
+                rel_url = _typed_rel_url(resource_type)
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    current = await client.get(rel_url, headers=read_headers)
+                raw_rows = (
+                    (current.json() or {}).get("data")
+                    if current.status_code == 200 and current.text else []
+                )
+                rows = [
+                    {"id": str(row.get("id")), "type": resource_type}
+                    for row in (raw_rows or [])
+                    if isinstance(row, dict) and row.get("id")
+                ]
+                if not rows:
+                    continue
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    remove_response = await client.request(
+                        "DELETE", rel_url, headers=headers, json={"data": rows}
+                    )
+                if remove_response.status_code not in (200, 201, 204):
+                    raise HTTPException(
+                        status_code=remove_response.status_code,
+                        detail=(
+                            f"Failed to strip {resource_type} from library {library_id}: "
+                            f"{remove_response.text}"
+                        ),
+                    )
+
+        # 4) Attach resources + their extension dependencies (alloy + core), per type.
+        #    On a JOINED library, a dependency whose ORIGIN is already attached is skipped
+        #    (the occupant's own alloy/core row must not be duplicated or claimed as ours).
+        #    The rows each attach CREATES are recorded (pre/post diff) so the manifest can
+        #    later strip exactly them — the per-bulb rollback contract.
+        attach_ids: Dict[str, List[str]] = {k: list(v) for k, v in (resource_ids or {}).items() if v}
+        attached_revision_rows: Dict[str, List[str]] = {}
+        if attach_ids:
+            ext_url = f"{self.base_url}/properties/{property_id}/extensions"
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                ext_response = await client.get(ext_url, headers=read_headers)
+            if ext_response.status_code == 200:
+                dependency_ids: List[str] = []
+                for row in (ext_response.json() or {}).get("data", []):
+                    attrs = (row or {}).get("attributes") or {}
+                    if str(attrs.get("name") or "").strip().lower() in (
+                        ALLOY_PACKAGE_NAME, CORE_EXTENSION_NAME,
+                    ) and row.get("id"):
+                        dependency_ids.append(str(row["id"]))
+                if dependency_ids and library_ownership == LIBRARY_OWNERSHIP_EXISTING:
+                    async with httpx.AsyncClient(timeout=60.0) as client:
+                        existing_ext = await client.get(
+                            _typed_rel_url("extensions"), headers=read_headers
+                        )
+                    existing_origins: Set[str] = set()
+                    if existing_ext.status_code == 200 and existing_ext.text:
+                        for row_id in extract_relationship_row_ids(existing_ext.json()):
+                            async with httpx.AsyncClient(timeout=60.0) as client:
+                                rev = await client.get(
+                                    f"{self.base_url}/extensions/{row_id}", headers=read_headers
+                                )
+                            if rev.status_code == 200 and rev.text:
+                                origin = extract_revision_origin_id(rev.json())
+                                if origin:
+                                    existing_origins.add(origin)
+                    dependency_ids = [d for d in dependency_ids if d not in existing_origins]
+                if dependency_ids:
+                    attach_ids.setdefault("extensions", [])
+                    attach_ids["extensions"] = list(dict.fromkeys(attach_ids["extensions"] + dependency_ids))
+            for resource_type in LIBRARY_RESOURCE_TYPES:
+                attach = build_library_typed_resources_payload(
+                    resource_type, attach_ids.get(resource_type) or [], revise=True
+                )
+                if not attach["data"]:
+                    continue
+                pre_rows: Set[str] = set()
+                if library_ownership == LIBRARY_OWNERSHIP_EXISTING:
+                    async with httpx.AsyncClient(timeout=60.0) as client:
+                        pre_response = await client.get(
+                            _typed_rel_url(resource_type), headers=read_headers
+                        )
+                    if pre_response.status_code == 200 and pre_response.text:
+                        pre_rows = set(extract_relationship_row_ids(pre_response.json()))
+                async with httpx.AsyncClient(timeout=60.0) as client:
+                    attach_response = await client.post(
+                        _typed_rel_url(resource_type), headers=headers, json=attach
+                    )
+                if attach_response.status_code not in (200, 201):
+                    raise HTTPException(
+                        status_code=attach_response.status_code,
+                        detail=(
+                            f"Failed to attach {resource_type} to library {library_id}: "
+                            f"{attach_response.text}"
+                        ),
+                    )
+                post_rows = (
+                    extract_relationship_row_ids(attach_response.json())
+                    if attach_response.text else []
+                )
+                new_rows = [rid for rid in post_rows if rid not in pre_rows]
+                if new_rows:
+                    attached_revision_rows[resource_type] = new_rows
+
+        # 5) Build and poll to a terminal state (dev builds are async server-side).
+        build_url = f"{self.base_url}/libraries/{library_id}/builds"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            build_response = await client.post(build_url, headers=headers, json=build_library_build_payload())
+        if build_response.status_code not in (200, 201):
+            raise HTTPException(
+                status_code=build_response.status_code,
+                detail=f"Failed to build Web SDK library: {build_response.text}",
+            )
+        build_body = build_response.json() if build_response.text else {}
+        build_id = extract_build_id(build_body)
+        status = build_status_from_response(build_body)
+
+        deadline = asyncio.get_event_loop().time() + max(poll_timeout_s, 0.0)
+        while not is_build_terminal(status) and asyncio.get_event_loop().time() < deadline:
+            await asyncio.sleep(max(poll_interval_s, 0.05))
+            status_url = f"{self.base_url}/builds/{build_id}"
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                status_response = await client.get(status_url, headers=read_headers)
+            if status_response.status_code == 200:
+                status = build_status_from_response(status_response.json() if status_response.text else {})
+
+        if status == "failed":
+            raise HTTPException(
+                status_code=502,
+                detail=f"Web SDK library build {build_id} FAILED (library {library_id}).",
+            )
+        if not is_build_terminal(status):
+            raise HTTPException(
+                status_code=504,
+                detail=(
+                    f"Web SDK library build {build_id} still '{status}' after "
+                    f"{poll_timeout_s:.0f}s (library {library_id})."
+                ),
+            )
+        return {
+            "library_id": library_id,
+            "build_id": build_id,
+            "status": status,
+            "environment": environment,
+            "environment_id": env_id,
+            # The extension ORIGIN ids this publish attached as dependencies (already-present
+            # deps on a joined library are skipped and never claimed as ours).
+            "attached_extension_ids": list(attach_ids.get("extensions") or []) if attach_ids else [],
+            # Phase 2: exactly the relationship rows THIS publish created, per type — the
+            # rollback strips these (and only these) via remove_revision_rows.
+            "attached_revision_rows": attached_revision_rows,
+            "library_ownership": library_ownership,
+            "name": name,
+        }
+
+    async def check_websdk_environments(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        property_id: str,
+        stage: str = "staging",
+    ) -> Dict[str, Any]:
+        """Validate the property has a ``stage`` environment with a host pre-publish (WBS 2.4)."""
+        from services.websdk_environments import validate_publish_readiness
+
+        headers = self._reactor_request_headers(access_token, credentials)
+        url = f"{self.base_url}/properties/{property_id}/environments"
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            response = await client.get(url, headers=headers)
+        if response.status_code != 200:
+            raise HTTPException(
+                status_code=response.status_code,
+                detail=f"Failed to list environments: {response.text}",
+            )
+        body = response.json() if response.text else {}
+        environments = body.get("data") if isinstance(body, dict) else None
+        return validate_publish_readiness(
+            environments if isinstance(environments, list) else [], stage
+        )
+
     async def get_property_by_name(self, access_token: str, credentials: AdobeCredentials,
                                    property_name: str) -> Optional[Dict[str, Any]]:
         """Fetch an existing Adobe Launch property by name (for 409 reuse)."""
@@ -6179,15 +6946,36 @@ async def execute_implementation(
             description="Deploy to the connected Adobe Launch property.",
         )
 
+    # An AEP heal touches an EXISTING setup (attach extension → DE → rule → publish); showing
+    # the from-scratch cloud list froze the progress dialog at 8% — the heal never reports
+    # tenant_id/datatypes/…, so the bar could not advance. Step ids match run_aep_heal_fix.
+    aep_heal_steps = [
+        ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
+        ImplementationStep(id="extension", name="Find Web SDK Extension", description="Attach to the existing AEP Web SDK (alloy) extension on the connected property."),
+        ImplementationStep(id="data_element", name="Create XDM Data Element", description="Create the XDM data element carrying the healed interaction (with the heal correlation id)."),
+        ImplementationStep(id="rule", name="Create Send-Event Rule", description="Create the Web SDK send-event rule that fires the healed tracking."),
+        ImplementationStep(id="library_build", name="Build & Publish Library", description="Attach the new resources to a library, build, and publish so the heal goes live."),
+    ]
+
     implementation_steps = (
-        [
-            ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
-            ImplementationStep(id="tenant_id", name="Retrieve Tenant ID", description="Retrieve AEP tenant ID from schema registry stats."),
-            ImplementationStep(id="datatypes", name="Create Datatypes", description="Create AEP datatypes based on selected Define Goals modules."),
-            ImplementationStep(id="fieldgroup", name="Create Field Group", description="Create a tenant field group using selected datatype references."),
-            ImplementationStep(id="schema", name="Create Web Event Schema", description="Create Web Event Schema with standard and custom field group refs."),
-            ImplementationStep(id="dataset", name="Create Web Event Dataset", description="Create dataset bound to the created Web Event Schema."),
-        ]
+        (
+            aep_heal_steps
+            if is_heal_deploy
+            else [
+                ImplementationStep(id="auth", name="Authentication", description="Authenticate with Adobe IMS to get access token."),
+                ImplementationStep(id="tenant_id", name="Retrieve Tenant ID", description="Retrieve AEP tenant ID from schema registry stats."),
+                ImplementationStep(id="datatypes", name="Create Datatypes", description="Create AEP datatypes based on selected Define Goals modules."),
+                ImplementationStep(id="fieldgroup", name="Create Field Group", description="Create a tenant field group using selected datatype references."),
+                ImplementationStep(id="schema", name="Create Web Event Schema", description="Create Web Event Schema with standard and custom field group refs."),
+                ImplementationStep(id="dataset", name="Create Web Event Dataset", description="Create dataset bound to the created Web Event Schema."),
+                ImplementationStep(id="datastream", name="Create Data Link (Datastream)", description="Create the AEP datastream, enable the Experience Platform service, and bind the Web Event dataset."),
+                ImplementationStep(id="property", name="Create Launch Property", description="Create or reuse the Adobe Launch property for the Web SDK tags."),
+                ImplementationStep(id="websdk_extension", name="Install Web SDK Extension", description="Install the Adobe Experience Platform Web SDK (alloy) extension and bind the datastream."),
+                ImplementationStep(id="xdm_data_elements", name="Create XDM Data Elements", description="Create XDM data elements for the Web SDK rules."),
+                ImplementationStep(id="websdk_rules", name="Create Web SDK Rules", description="Create Web SDK send-event rules from the saved goals."),
+                ImplementationStep(id="library_build", name="Build & Publish Library", description="Build and publish the Launch library so the Web SDK rules go live."),
+            ]
+        )
         if use_aep_websdk_flow
         else launch_steps
     )
@@ -6250,176 +7038,292 @@ async def execute_implementation(
                 )
 
         if use_aep_websdk_flow:
+            if is_heal_deploy:
+                # AEP Web SDK targeted auto-heal (parallel branch — leaves the from-scratch
+                # setup below untouched). Maps detected aep_* scenarios -> Web SDK fixes and
+                # applies them to the connected property via the TagsClient. Mock by default
+                # (TAGS_MODE=mock); flips to live Reactor writes under TAGS_MODE=live + a
+                # designated test property — the same switch the from-scratch flow uses.
+                from services.adobe_deploy_manifest import new_adobe_deploy_manifest
+                from services.aep_heal_plan import build_aep_heal_plan
+                from services.aep_heal_setup import run_aep_heal_fix
+                from services.tags_client import get_tags_client
+                from services.heal_gap_resolver import new_correlation_id
+
+                heal_config_data = autotag_service._get_config_data(request.xdr_config)
+                aep_heal_plan = build_aep_heal_plan(heal_config_data, heal_context)
+                # Mint a heal correlation id (stamped into the deployed XDM via run_aep_heal_fix)
+                # and remember the target URL, so a later read-only /aep/heal-runtime-proof (and the
+                # scheduled re-check) can prove THIS heal fired. Both are persisted below.
+                heal_correlation_id = new_correlation_id()
+                heal_target_url = str(
+                    (heal_config_data or {}).get("project_domain_url")
+                    or (heal_config_data or {}).get("project_url")
+                    or (heal_config_data or {}).get("project_domain")
+                    or (heal_context or {}).get("url")
+                    or ""
+                ).strip()
+                aep_manifest = new_adobe_deploy_manifest(
+                    issue_types=list(heal_context.get("issue_types") or []),
+                    categories=list(heal_context.get("categories") or []),
+                    scenario_ids=list(heal_context.get("scenario_ids") or []),
+                    row_keys=list(heal_context.get("row_keys") or []),
+                    property_id=str(request.existing_property_id or "").strip() or None,
+                )
+                from services.aep_heal_run_logger import AepHealRunLogger, LoggingTagsClient
+
+                heal_run_logger = AepHealRunLogger(
+                    "deploy",
+                    property_id=str(request.existing_property_id or "").strip(),
+                    correlation_id=heal_correlation_id,
+                    environment=normalize_launch_publish_environment(
+                        heal_context.get("publish_environment")
+                    ),
+                    environment_id=str(heal_context.get("publish_environment_id") or "").strip(),
+                    config_id=config_id,
+                    implementation_id=implementation_id,
+                )
+                heal_run_logger.log_plan(aep_heal_plan)
+                # Selector coverage diagnostic (Phase 3): a low "with selector" count means
+                # the frontend sent address-less rows -> the plan degrades to grouped rules.
+                _heal_rows_ctx = [
+                    r for r in (heal_context.get("heal_rows") or []) if isinstance(r, dict)
+                ]
+                _rows_with_selector = sum(
+                    1 for r in _heal_rows_ctx
+                    if str(((r.get("element_metadata") or {}) or {}).get("selector") or "").strip()
+                )
+                heal_run_logger.note(
+                    f"heal rows received: {len(_heal_rows_ctx)}; "
+                    f"with element selector: {_rows_with_selector}"
+                )
+
+                heal_tags_client = LoggingTagsClient(
+                    get_tags_client(
+                        service=autotag_service,
+                        access_token=access_token,
+                        credentials=request.credentials,
+                    ),
+                    heal_run_logger,
+                )
+                from env_defaults import env_aep_tenant
+
+                # Advance the short heal step list as the engine reports; auth (index 0)
+                # was already reported above. Ids match aep_heal_steps + run_aep_heal_fix.
+                _aep_heal_step_index = {
+                    "extension": 1,
+                    "data_element": 2,
+                    "rule": 3,
+                    "library_build": 4,
+                }
+
+                async def _report_aep_heal_step(step_id, status, result=None):
+                    heal_run_logger.log_step(str(step_id), str(status), result)
+                    index = _aep_heal_step_index.get(str(step_id))
+                    if index is None:
+                        return
+                    if status == "failed":
+                        await update_step_status(
+                            config_id, implementation_id, index, StepStatus.ERROR,
+                            error=str((result or {}).get("error") or "Step failed"),
+                        )
+                        return
+                    step_status = (
+                        StepStatus.RUNNING if status == "running" else StepStatus.COMPLETED
+                    )
+                    await update_step_status(
+                        config_id, implementation_id, index, step_status, result
+                    )
+
+                try:
+                    aep_heal_result = await run_aep_heal_fix(
+                        heal_tags_client,
+                        heal_plan=aep_heal_plan,
+                        manifest=aep_manifest,
+                        property_id=str(request.existing_property_id or "").strip(),
+                        environment=normalize_launch_publish_environment(
+                            heal_context.get("publish_environment")
+                        ),
+                        environment_id=str(heal_context.get("publish_environment_id") or "").strip(),
+                        correlation_id=heal_correlation_id,
+                        tenant=str(heal_context.get("aep_tenant") or "").strip() or env_aep_tenant(),
+                        schema_id=str(heal_context.get("aep_schema_id") or "").strip(),
+                        sandbox_name=str(heal_context.get("aep_sandbox_name") or "").strip(),
+                        on_step=_report_aep_heal_step,
+                    )
+                except Exception as heal_exc:
+                    heal_run_logger.log_error(f"deploy failed: {heal_exc}")
+                    heal_run_logger.log_manifest(aep_manifest, label="manifest at failure")
+                    heal_run_logger.finish({"error": str(heal_exc)}, success=False)
+                    raise
+                heal_run_logger.log_manifest(aep_manifest)
+                heal_run_logger.finish(aep_heal_result)
+                with DatabaseSessionManager() as db:
+                    config = db.get(AutotagConfigureDB, config_id)
+                    if config:
+                        config.auto_tag_status = StepStatus.COMPLETED.value
+                        config.rules_count = len(aep_manifest.get("created", {}).get("rules") or [])
+                        config.data_elements_count = len(
+                            aep_manifest.get("created", {}).get("data_elements") or []
+                        )
+                        config.completion_details = {
+                            "flow": "aep_websdk_heal",
+                            "heal_plan": aep_heal_plan,
+                            "heal_result": aep_heal_result,
+                            "aep_heal_manifest": aep_manifest,
+                            "correlation_id": heal_correlation_id,
+                            "heal_url": heal_target_url,
+                            "implementation_completed_at": datetime.now(timezone.utc).isoformat(),
+                        }
+                        # Finalize the step progress (mirrors the Launch-path finalize) — without
+                        # this the progress dialog polls forever even though the heal is done.
+                        # Steps a given plan never runs (e.g. no data_element on a Tier-2-only
+                        # heal) are completed here so the dialog can reach 100%.
+                        try:
+                            heal_impl_results = (
+                                json.loads(config.implementation_results)
+                                if config.implementation_results
+                                else {}
+                            )
+                        except (json.JSONDecodeError, TypeError):
+                            heal_impl_results = {}
+                        heal_impl_results["implementation_id"] = implementation_id
+                        for heal_step in heal_impl_results.get("steps", []) or []:
+                            if (
+                                isinstance(heal_step, dict)
+                                and heal_step.get("status") != StepStatus.COMPLETED.value
+                            ):
+                                heal_step["status"] = StepStatus.COMPLETED.value
+                                heal_step.setdefault(
+                                    "completed_at", datetime.now(timezone.utc).isoformat()
+                                )
+                        heal_impl_results["status"] = StepStatus.COMPLETED.value
+                        heal_impl_results["implementation_finalized"] = True
+                        heal_impl_results["current_step"] = heal_impl_results.get(
+                            "total_steps", len(heal_impl_results.get("steps", []))
+                        )
+                        config.implementation_results = json.dumps(heal_impl_results)
+                        config.updated_at = datetime.now(timezone.utc)
+                        db.add(config)
+                logger.info(
+                    "AEP Web SDK heal implementation %s completed (mock=%s, fixes=%s).",
+                    implementation_id,
+                    aep_heal_result.get("mock"),
+                    len(aep_heal_result.get("applied") or []),
+                )
+                return
+
+            # WBS 1.4: route AEP cloud calls through the AEPClient (mock vs live per
+            # AEP_MODE / preflight). With the current key (AEP Platform 403) `auto`
+            # resolves to MockAEPClient, so these steps are *simulated* and the deploy
+            # no longer dead-ends at the tenant step; AEP entitlement flips them live
+            # with no code change here. The cloud sequence itself lives in the
+            # unit-tested services.aep_cloud_setup helper.
+            from services.aep_client import resolve_aep_client
+            from services.aep_cloud_setup import run_aep_cloud_setup
+            from services.aep_config import resolve_sandbox_name
+
             config_data = autotag_service._get_config_data(request.xdr_config)
-            sandbox_name = (
-                str(config_data.get("x_sandbox_name") or "").strip()
-                or str(config_data.get("sandbox_name") or "").strip()
-                or env_aep_sandbox_name().strip()
-                or "prod"
-            )
+            sandbox_name = resolve_sandbox_name(config_data)
             project_title = str(config_data.get("project_title") or "Project").strip()
-
-            # Step 2: Tenant ID (skip sandbox-management read to avoid SMS-2010-403)
-            await update_step_status(config_id, implementation_id, 1, StepStatus.RUNNING)
-            tenant_id = await autotag_service.get_aep_tenant_id(
-                access_token, request.credentials, sandbox_name
-            )
-            await update_step_status(
-                config_id,
-                implementation_id,
-                1,
-                StepStatus.COMPLETED,
-                {"tenant_id": tenant_id, "sandbox_name": sandbox_name},
-            )
-
-            # Step 3: Datatypes based on goal selection
-            await update_step_status(config_id, implementation_id, 2, StepStatus.RUNNING)
             selected_modules = _detect_aep_modules_from_goals(config_data)
-            datatype_ids: Dict[str, str] = {}
 
-            if selected_modules.get("form"):
-                form_res = await autotag_service.create_aep_datatype(
-                    access_token,
-                    request.credentials,
-                    sandbox_name,
-                    f"{project_title} Form Details",
-                    {
-                        "formType": {"title": "formType", "description": "", "type": "string", "meta:xdmType": "string"},
-                        "formLoad": {"title": "formLoad", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formStart": {"title": "formStart", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formComplete": {"title": "formComplete", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formStepsComplete": {"title": "formStepsComplete", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formAbandonment": {"title": "formAbandonment", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formCompletionTime": {"title": "formCompletionTime", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "formValidation": {"title": "formValidation", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "adandonmentFieldName": {"title": "adandonmentFieldName", "description": "", "type": "string", "meta:xdmType": "string"},
-                        "errorMessage": {"title": "errorMessage", "description": "", "type": "string", "meta:xdmType": "string"},
-                    },
-                )
-                datatype_ids["form"] = form_res.get("$id") or form_res.get("meta:altId")
-
-            if selected_modules.get("search"):
-                search_res = await autotag_service.create_aep_datatype(
-                    access_token,
-                    request.credentials,
-                    sandbox_name,
-                    f"{project_title} Search Details",
-                    {
-                        "withResult": {"title": "withResult", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "withOutResult": {"title": "withOutResult", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                        "resultClick": {"title": "resultClick", "description": "", "type": "object", "$ref": "https://ns.adobe.com/xdm/data/measure", "meta:xdmType": "object"},
-                    },
-                )
-                datatype_ids["search"] = search_res.get("$id") or search_res.get("meta:altId")
-
-            if selected_modules.get("webInteraction"):
-                web_res = await autotag_service.create_aep_datatype(
-                    access_token,
-                    request.credentials,
-                    sandbox_name,
-                    f"{project_title} Web Interaction",
-                    {
-                        "slot": {"title": "slot", "description": "", "type": "string", "meta:xdmType": "string"},
-                        "title": {"title": "title", "description": "", "type": "string", "meta:xdmType": "string"},
-                    },
-                )
-                datatype_ids["webInteraction"] = web_res.get("$id") or web_res.get("meta:altId")
-
-            await update_step_status(
-                config_id,
-                implementation_id,
-                2,
-                StepStatus.COMPLETED,
-                {"selected_modules": selected_modules, "datatype_ids": datatype_ids},
-            )
-
-            # Step 4: Field Group
-            await update_step_status(config_id, implementation_id, 3, StepStatus.RUNNING)
-            fieldgroup = await autotag_service.create_aep_fieldgroup(
-                access_token,
+            aep_client = await resolve_aep_client(
                 request.credentials,
                 sandbox_name,
-                tenant_id,
-                datatype_ids,
-                f"{project_title} Implementation Details",
-            )
-            fieldgroup_id = fieldgroup.get("$id") or fieldgroup.get("meta:altId")
-            await update_step_status(
-                config_id,
-                implementation_id,
-                3,
-                StepStatus.COMPLETED,
-                {"fieldgroup_id": fieldgroup_id},
+                service=autotag_service,
+                access_token=access_token,
             )
 
-            # Step 5: Web Event Schema
-            await update_step_status(config_id, implementation_id, 4, StepStatus.RUNNING)
-            schema = await autotag_service.create_aep_web_event_schema(
-                access_token,
-                request.credentials,
-                sandbox_name,
-                f"{project_title} Web Events Schema",
-                fieldgroup_id,
-            )
-            schema_title = f"{project_title} Web Events Schema"
-            schema_id = schema.get("$id") or schema.get("meta:altId")
-            await update_step_status(
-                config_id,
-                implementation_id,
-                4,
-                StepStatus.COMPLETED,
-                {"schema_id": schema_id, "schema_title": schema_title},
+            _aep_step_index = {
+                "tenant_id": 1,
+                "datatypes": 2,
+                "fieldgroup": 3,
+                "schema": 4,
+                "dataset": 5,
+                "datastream": 6,
+            }
+
+            async def _report_aep_step(step_id, status, result=None):
+                index = _aep_step_index[step_id]
+                step_status = (
+                    StepStatus.RUNNING if status == "running" else StepStatus.COMPLETED
+                )
+                await update_step_status(
+                    config_id, implementation_id, index, step_status, result
+                )
+
+            cloud = await run_aep_cloud_setup(
+                aep_client,
+                project_title=project_title,
+                selected_modules=selected_modules,
+                sandbox_name=sandbox_name,
+                on_step=_report_aep_step,
             )
 
-            # Step 6: Dataset
-            await update_step_status(config_id, implementation_id, 5, StepStatus.RUNNING)
-            dataset = await autotag_service.create_aep_web_event_dataset(
-                access_token,
-                request.credentials,
-                sandbox_name,
-                f"{project_title} Web Event Dataset",
-                schema_id,
+            # WBS 2.0: unified path — after the AEP cloud setup, run the Tags sub-flow
+            # (Web SDK extension + XDM rules + build/publish) on the SAME deploy, through
+            # the TagsClient. Defaults to MockTagsClient (TAGS_MODE=mock); no live Reactor
+            # write fires until a designated throwaway test property is set + TAGS_MODE=live.
+            from services.tags_client import get_tags_client
+            from services.websdk_tags_setup import run_websdk_tags_setup
+
+            tags_client = get_tags_client(
+                service=autotag_service,
+                access_token=access_token,
+                credentials=request.credentials,
             )
-            dataset_name = f"{project_title} Web Event Dataset"
-            dataset_id = ""
-            if isinstance(dataset, dict):
-                dataset_id = str(dataset.get("id") or dataset.get("@id") or "").strip()
-                if not dataset_id and isinstance(dataset.get("data"), list) and dataset["data"]:
-                    first = dataset["data"][0]
-                    if isinstance(first, dict):
-                        dataset_id = str(first.get("id") or first.get("@id") or "").strip()
-            await update_step_status(
-                config_id,
-                implementation_id,
-                5,
-                StepStatus.COMPLETED,
-                {"dataset_id": dataset_id, "dataset_name": dataset_name},
+
+            _tags_step_index = {
+                "property": 7,
+                "websdk_extension": 8,
+                "xdm_data_elements": 9,
+                "websdk_rules": 10,
+                "library_build": 11,
+            }
+
+            async def _report_tags_step(step_id, status, result=None):
+                index = _tags_step_index[step_id]
+                step_status = (
+                    StepStatus.RUNNING if status == "running" else StepStatus.COMPLETED
+                )
+                await update_step_status(
+                    config_id, implementation_id, index, step_status, result
+                )
+
+            tags_domain = str(config_data.get("project_domain") or "").strip() or "example.com"
+            tags = await run_websdk_tags_setup(
+                tags_client,
+                project_title=project_title,
+                domain=tags_domain,
+                datastream_id=str(cloud.get("datastream_id") or ""),
+                selected_modules=selected_modules,
+                on_step=_report_tags_step,
             )
 
             with DatabaseSessionManager() as db:
                 config = db.get(AutotagConfigureDB, config_id)
                 if config:
                     config.auto_tag_status = StepStatus.COMPLETED.value
-                    config.data_elements_count = 0
-                    config.rules_count = 0
-                    config.extensions_count = 0
+                    config.data_elements_count = len(tags.get("data_element_ids") or {})
+                    config.rules_count = len(tags.get("rule_ids") or {})
+                    config.extensions_count = 1 if tags.get("extension_id") else 0
                     config.environments_created = 0
                     config.completion_details = {
-                        "flow": "aep_websdk",
-                        "tenant_id": tenant_id,
-                        "sandbox_name": sandbox_name,
-                        "selected_modules": selected_modules,
-                        "datatype_ids": datatype_ids,
-                        "fieldgroup_id": fieldgroup_id,
-                        "schema_id": schema_id,
-                        "schema_title": schema_title,
-                        "dataset_id": dataset_id,
-                        "dataset_name": dataset_name,
+                        **cloud,
+                        "tags": tags,
+                        "property_id": tags.get("property_id"),
+                        "extension_id": tags.get("extension_id"),
+                        "data_element_ids": tags.get("data_element_ids"),
+                        "rule_ids": tags.get("rule_ids"),
+                        "library_id": tags.get("library_id"),
                         "implementation_completed_at": datetime.now(timezone.utc).isoformat(),
                     }
                     config.updated_at = datetime.now(timezone.utc)
                     db.add(config)
-            logger.info(f"AEP Web SDK implementation {implementation_id} completed successfully.")
+            logger.info(
+                f"AEP Web SDK (unified cloud + tags) implementation {implementation_id} completed successfully."
+            )
             return
 
         # Step 2: Property Creation (or reuse connected property for Auto-Heal)

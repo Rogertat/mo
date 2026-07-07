@@ -49,7 +49,11 @@ import {
   startAnalyticsPresenceAudit,
 } from "@/lib/audit-multi-platform";
 import { saveActiveAuditSession, sessionsToStoredPayload } from "@/lib/active-audit-session";
-import { getDetectedTools } from "@/lib/quick-scan-detected-tools";
+import {
+  getDetectedTools,
+  isAepWebSdkDetectedFromScan,
+  persistDetectedAuditTypesForProject,
+} from "@/lib/quick-scan-detected-tools";
 import { resolveReAuditDialogTypesFromProject, inferAuditTypeFromProjectTool } from "@/lib/audit-reaudit-dialog-types";
 import {
   persistProjectSelectedTool,
@@ -640,7 +644,7 @@ export default function Dashboard() {
                 beacons: results?.beacon_count,
               },
             });
-            const isWebSdk = !!results?.websdk_detected;
+            const isWebSdk = isAepWebSdkDetectedFromScan(results);
             const hasAdobe = !!results?.adobe_beacons_detected || !!results?.launch_container_detected;
             const resolvedDetectedTools = detectedTools.count > 0
               ? detectedTools.tools.map((tool) => tool.value).join(", ")
@@ -866,30 +870,8 @@ export default function Dashboard() {
   };
 
   const persistDetectedAuditTypes = useCallback((projectId: number, results: any) => {
-    if (!projectId) return;
-    try {
-      const detected: Array<"adobe_launch" | "aep_websdk" | "gtm"> = [];
-      const hasLaunch = !!results?.launch_container_detected || !!results?.js_objects?.hasSatellite;
-      const hasWebSdk = !!results?.websdk_detected || !!results?.js_objects?.hasAlloy;
-      const hasGtm = !!results?.gtm_detected || !!results?.js_objects?.hasDataLayer || !!results?.js_objects?.hasGoogleTagManager;
-
-      if (hasLaunch) detected.push("adobe_launch");
-      if (hasWebSdk) detected.push("aep_websdk");
-      if (hasGtm) detected.push("gtm");
-
-      if (detected.length === 0) return;
-
-      const storageKey = "detected_audit_types_by_project";
-      const existingRaw = localStorage.getItem(storageKey);
-      const existing = existingRaw ? JSON.parse(existingRaw) : {};
-      existing[String(projectId)] = Array.from(new Set(detected));
-      localStorage.setItem(storageKey, JSON.stringify(existing));
-      if (typeof window !== "undefined") {
-        window.dispatchEvent(new CustomEvent("detected_audit_types_updated")); // keep in sync with RecentProjectsSummary
-      }
-    } catch (err) {
-      console.warn("Could not persist detected audit types:", err);
-    }
+    // Shared with the create-project wizard — keeps RecentProjectsSummary + audit dashboard in sync.
+    persistDetectedAuditTypesForProject(projectId, results);
   }, []);
 
   /** Scan results in localStorage + project tool — drives Select Audit Depth / URL list platform options */

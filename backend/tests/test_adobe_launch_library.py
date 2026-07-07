@@ -1547,6 +1547,12 @@ def test_publish_launch_library_to_staging_skips_when_no_publishable_changes():
     async def fake_extension_deps(_token, _creds, resources):
         return resources
 
+    async def fake_required_property_extensions(_token, _creds, _property_id, **_kwargs):
+        # publish_launch_library now also merges required property extension head ids
+        # (core/data-layer/analytics) before preparing the library; fake it so the
+        # test stays network-free and still exercises the "nothing to publish" path.
+        return []
+
     async def fake_prepare(_token, _creds, resources, **kwargs):
         return {"rules": [], "data_elements": [], "extensions": []}
 

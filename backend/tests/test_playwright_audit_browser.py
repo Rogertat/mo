@@ -14,11 +14,26 @@ def test_chromium_launch_args_include_automation_control_disable():
     assert "--disable-blink-features=AutomationControlled" in args
 
 
-def test_cta_timing_defaults_are_higher_than_legacy():
+def test_cta_timing_defaults_match_current_tuning(monkeypatch):
+    """Pin today's intended CTA timing defaults.
+
+    The original defaults (22000/14000/28000) were deliberately re-tuned twice to cut
+    per-CTA audit runtime (see get_cta_audit_timing history); current intended defaults
+    are 4000/2000/18000/200 with env-var overrides for slower environments
+    (override behavior covered by test_cta_timing_env_override).
+    """
+    for name in (
+        "AUDIT_CTA_GA4_EXPECT_TIMEOUT_MS",
+        "AUDIT_CTA_GA4_EXPECT_RETRY_MS",
+        "AUDIT_CTA_POST_CLICK_MAX_WAIT_MS",
+        "AUDIT_CTA_POST_CLICK_STEP_MS",
+    ):
+        monkeypatch.delenv(name, raising=False)
     timing = get_cta_audit_timing()
-    assert timing.ga4_expect_timeout_ms >= 22000
-    assert timing.ga4_expect_retry_ms >= 14000
-    assert timing.post_click_max_wait_ms >= 28000
+    assert timing.ga4_expect_timeout_ms == 4000
+    assert timing.ga4_expect_retry_ms == 2000
+    assert timing.post_click_max_wait_ms == 18000
+    assert timing.post_click_step_ms == 200
 
 
 def test_cta_timing_env_override(monkeypatch):

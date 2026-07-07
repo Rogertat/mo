@@ -60,6 +60,10 @@ import {
 } from "@/lib/audit-reaudit-dialog-types"
 import { buildAuditResultsPageUrl } from "@/lib/audit-multi-platform"
 import type { AuditType } from "@/lib/audit-api"
+import {
+  anySourceIndicatesAepWebSdk,
+  appendAepWebSdkToLabel,
+} from "@/lib/quick-scan-detected-tools"
 
 /** Project list item shape used by audit dashboard (includes latest_status, latest_health_score from API). */
 interface AuditProjectItem {
@@ -211,18 +215,28 @@ export function AuditDashboard({ onStartAudit, projectId, projectName, projects 
   }
 
   const getDetectedToolsLabel = (project: any): string => {
-    if (project?.is_multi_platform && Array.isArray(project.latest_audit_types) && project.latest_audit_types.length > 0) {
-      return formatDetectedAuditTypesLabel(project.latest_audit_types)
-    }
     const key = String(project?.id || "")
     const storedTypes = detectedAuditTypesByProject[key]
-    if (Array.isArray(storedTypes) && storedTypes.length > 0) {
-      return formatDetectedAuditTypesLabel(storedTypes)
+    const resolveBaseLabel = (): string => {
+      if (project?.is_multi_platform && Array.isArray(project.latest_audit_types) && project.latest_audit_types.length > 0) {
+        return formatDetectedAuditTypesLabel(project.latest_audit_types)
+      }
+      if (Array.isArray(storedTypes) && storedTypes.length > 0) {
+        return formatDetectedAuditTypesLabel(storedTypes)
+      }
+      if (project?.project_detected_tools) {
+        return String(project.project_detected_tools)
+      }
+      return project?.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : "Not specified"
     }
-    if (project?.project_detected_tools) {
-      return String(project.project_detected_tools)
-    }
-    return project?.project_analytics_tool ? displayAnalyticsToolLabel(project.project_analytics_tool) : "Not specified"
+    // First-hit resolution can surface a stale source (old audit group / old scan) that
+    // predates AEP on the site — if ANY source saw AEP Web SDK, it must show.
+    const base = resolveBaseLabel()
+    const hasAep = anySourceIndicatesAepWebSdk(
+      [project?.latest_audit_types, storedTypes],
+      [project?.latest_audit_type, project?.project_detected_tools, project?.project_analytics_tool]
+    )
+    return hasAep ? appendAepWebSdkToLabel(base) : base
   }
 
   useEffect(() => {

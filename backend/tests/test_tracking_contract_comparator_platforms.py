@@ -1,5 +1,7 @@
 """Tests for GTM and AEP prescriptive comparator paths."""
 
+import json
+
 from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
 from services.tracking_blueprint_models import TrackingBlueprint
 from services.tracking_contract_comparator import (
@@ -97,3 +99,93 @@ def test_compare_aep_missing_tracking():
     result = compare(contract, build_observed_tracking())
     assert result.status == "FAIL"
     assert result.gap_code == GAP_MISSING_TRACKING
+
+
+def test_compare_aep_pageview_only_not_pass():
+    """Luma-style: click navigates and only web.webPageDetails.pageView fires — must FAIL, not Accurate."""
+    contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "cta")
+    pageview_body = (
+        '{"events":[{"xdm":{"eventType":"web.webPageDetails.pageView",'
+        '"web":{"webPageDetails":{"pageViews":{"value":1},"name":"Shop"}}}}]}'
+    )
+    observed = build_observed_tracking(
+        beacons=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": pageview_body}],
+    )
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+    assert result.gap_code in (GAP_MISSING_TRACKING, GAP_WRONG_EVENT)
+
+
+def test_compare_aep_pageview_with_empty_webinteraction_not_pass():
+    """Prescriptive path must not PASS on any webInteraction dict without linkClicks."""
+    contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "cta")
+    body = (
+        '{"events":[{"xdm":{"eventType":"web.webPageDetails.pageView",'
+        '"web":{"webPageDetails":{"pageViews":{"value":1}},'
+        '"webInteraction":{"name":"Shop Now","URL":"https://example.com"}}}}]}'
+    )
+    observed = build_observed_tracking(
+        beacons=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": body}],
+    )
+    result = compare(contract, observed)
+    assert result.status == "FAIL"
+
+
+def test_compare_aep_batched_pageview_linkclick_passes_not_duplicate():
+    """Batched pageView+linkClick in one /ee body must stay Accurate (not mistracked duplicate)."""
+    contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "cta")
+    post_data = json.dumps({
+        "events": [
+            {
+                "xdm": {
+                    "eventType": "web.webPageDetails.pageView",
+                    "web": {"webPageDetails": {"pageViews": {"value": 1}}},
+                }
+            },
+            {
+                "xdm": {
+                    "eventType": "web.webinteraction.linkClicks",
+                    "web": {
+                        "webInteraction": {
+                            "name": "Know More",
+                            "URL": "https://example.com/know-more",
+                            "linkClicks": {"value": 1},
+                        }
+                    },
+                }
+            },
+        ]
+    })
+    observed = build_observed_tracking(
+        beacons=[{"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": post_data}],
+    )
+    result = compare(contract, observed)
+    assert result.status == "PASS"
+    assert result.gap_code is None
+
+
+def test_compare_aep_two_distinct_linkclick_bodies_warn_duplicate():
+    contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "cta")
+    single = json.dumps({
+        "events": [{
+            "xdm": {
+                "eventType": "web.webinteraction.linkClicks",
+                "web": {
+                    "webInteraction": {
+                        "name": "Know More",
+                        "URL": "https://example.com/know-more",
+                        "linkClicks": {"value": 1},
+                    }
+                },
+            }
+        }]
+    })
+    observed = build_observed_tracking(
+        beacons=[
+            {"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": single},
+            {"url": "https://edge.adobedc.net/ee/va6/v1/interact", "post_data": single},
+        ],
+    )
+    result = compare(contract, observed)
+    assert result.status == "WARN"
+    assert result.gap_code == "duplicate_tracking"

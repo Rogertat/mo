@@ -84,6 +84,8 @@ import {
 import { getDarkSeverityForCategory } from "@/lib/audit-severity-utils"
 import { ensureAuditInteractionFiltersLoaded } from "@/lib/audit-interaction-filter-config"
 import { mapScenarioToCategory } from "@/lib/audit-scenario-category-utils"
+import { normalizeAuditUrl, matchScenarioUrlToRequestedBucket } from "@/lib/audit-url-normalize"
+import { resolveScenarioSourceUrl } from "@/lib/audit-export-utils"
 import { resolveShowInfrastructureIssues } from "@/lib/audit-validation-scope"
 import {
   getGtmAuditImpact,
@@ -115,6 +117,7 @@ import { AutoTagConfigureForm } from "@/components/auto-tag-configure-form"
 import { disconnectGtmByProject, getAutotagByProject } from "@/lib/api/autotag-api"
 import {
   rollbackAdobeAutoHealDeploy,
+  rollbackAepAutoHealDeploy,
   rollbackGtmAutoHealDeploy,
   runAuditAutoHealDeploy,
   persistAdobeHealVerification,
@@ -124,6 +127,7 @@ import { AuditHealHistoryProvider, AuditHealStatusCell } from "@/components/audi
 import { AuditResultsFiltersPanel } from "@/components/audit-results-filters-panel"
 import {
   applyAuditRowVisibility,
+  computeJohariCountsFromUrlGroups,
   buildUrlGroupTableRows,
   collectHealUsers,
   orderHealChannelLabels,
@@ -144,6 +148,7 @@ import {
   mergeAdobeHealRecordsFromBackend,
   mergeHealRecordsFromBackend,
   readHealRecords,
+  getRecordScenarioId,
   recordHealRollback,
   saveHealRecordsForBatch,
   type AuditHealRecord,
@@ -517,7 +522,7 @@ function isRowActiveHealReadyForRollback(
   rowKey: string,
   deployPlatform: string
 ): boolean {
-  if (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch") return false
+  if (!["gtm", "adobe_launch", "aep_websdk"].includes(deployPlatform)) return false
   const record = healRecords[healRecordStorageKey(url, rowKey)]
   return Boolean(record?.implementationId && !record.rolledBack)
 }
@@ -965,6 +970,14 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [])
 
   const getRollbackExplanationBullets = React.useCallback((issueTypes: string[]) => {
+    // AEP rollbacks remove Web SDK resources — the GTM-worded bullets below don't apply
+    // (they showed verbatim on the AEP dialog; found live 2026-07-05).
+    if (deployPlatform === "aep_websdk") {
+      return [
+        "Remove the Web SDK send-event rule(s) and XDM data element created by this Auto Heal deploy.",
+        "Rebuild and republish the library — everything else in it stays untouched.",
+      ]
+    }
     const bullets: string[] = []
     const types = Array.isArray(issueTypes) ? issueTypes : []
 
@@ -1023,14 +1036,21 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
 
     if (!bullets.length) {
-      bullets.push(
-        "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
-        "Publish an updated GTM container version after the entities are deleted."
-      )
+      if (deployPlatform === "adobe_launch") {
+        bullets.push(
+          "Remove the Adobe Launch rules and data elements created by this Auto Heal deploy.",
+          "Build and publish an updated library after the entities are deleted."
+        )
+      } else {
+        bullets.push(
+          "Remove GTM tags, triggers, and variables created by this Auto Heal deploy.",
+          "Publish an updated GTM container version after the entities are deleted."
+        )
+      }
     }
 
     return bullets
-  }, [])
+  }, [deployPlatform])
 
   // Load Define Goals contract for the effective linked project (prop or URL).
   useEffect(() => {
@@ -1334,24 +1354,41 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
   // When a finished status is observed, the backend's final save briefly deletes-then-reinserts
   // scenarios; a poll can catch that empty window. Re-fetch scenarios shortly after to land on
-  // the canonical, complete set. Only applies the result if it actually returns scenarios.
+  // the canonical, complete set. Also retry when the audit record reports scenarios but the
+  // client state is still empty (URL drift or race on first load).
   useEffect(() => {
     const id = auditData?.id
     if (!id || !isAuditRunFinished(auditData?.overall_status)) return
+    const expectedCount = Number(auditData?.total_scenarios ?? 0)
     let cancelled = false
-    const t = setTimeout(async () => {
+
+    const fetchFinalScenarios = async (attempt: number) => {
       try {
         const finalScenarios = await AuditApiService.getAuditScenarios(id)
-        if (!cancelled && finalScenarios.length > 0) setScenarios(finalScenarios)
+        if (cancelled) return
+        if (finalScenarios.length > 0) {
+          setScenarios(finalScenarios)
+          return
+        }
+        const shouldRetry =
+          attempt < 4 &&
+          (expectedCount > 0 || attempt < 2)
+        if (shouldRetry) {
+          window.setTimeout(() => fetchFinalScenarios(attempt + 1), 1500)
+        }
       } catch {
-        // Keep whatever scenarios we already have.
+        if (!cancelled && attempt < 4) {
+          window.setTimeout(() => fetchFinalScenarios(attempt + 1), 1500)
+        }
       }
-    }, 1800)
+    }
+
+    const t = window.setTimeout(() => fetchFinalScenarios(0), 800)
     return () => {
       cancelled = true
-      clearTimeout(t)
+      window.clearTimeout(t)
     }
-  }, [auditData?.overall_status, auditData?.id])
+  }, [auditData?.overall_status, auditData?.id, auditData?.total_scenarios])
 
   // Only surface errors to the user if they persist for a short time.
   // This prevents brief, non-terminal states from flashing an error card.
@@ -1654,86 +1691,28 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     }
   }
 
+  const scenarioIndexById = React.useMemo(() => {
+    const map = new Map<number, number>()
+    scenarios.forEach((s, i) => {
+      if (s.id != null) map.set(s.id, i)
+    })
+    return map
+  }, [scenarios])
+
   // Helper function to extract source_url from a scenario
-  const getSourceUrlForScenario = (scenario: AnalyticsPresenceScenario, index: number): string => {
-    // Get scenario URL mapping from technical_details
-    const technicalDetails = (auditData as any)?.technical_details || {};
-    const scenarioUrlMapping = technicalDetails.scenario_url_mapping || [];
+  const getSourceUrlForScenario = React.useCallback(
+    (scenario: AnalyticsPresenceScenario, displayIndex: number): string => {
+      if (!auditData) return "/"
+      const sourceIndex =
+        scenario.id != null && scenarioIndexById.has(scenario.id)
+          ? scenarioIndexById.get(scenario.id)!
+          : displayIndex
+      return resolveScenarioSourceUrl(auditData, scenario, sourceIndex)
+    },
+    [auditData, scenarioIndexById]
+  )
 
-    // Map position -> source_url (matches all_scenario_results / DB row order at save time).
-    // Do not key only by scenario_id — multi-URL AEP has many rows with the same scenario_id.
-    const mappingByPosition = new Map<number, string>();
-
-    scenarioUrlMapping.forEach((mapping: any) => {
-      if (mapping.position !== undefined && mapping.source_url) {
-        mappingByPosition.set(mapping.position, mapping.source_url);
-      }
-    });
-
-    // Helper: Extract URL from evidence item
-    const extractUrlFromEvidenceItem = (item: string): string | null => {
-      if (!item.includes('__METADATA_SOURCE_URL__:')) {
-        return null;
-      }
-      
-      const match = item.match(/__METADATA_SOURCE_URL__:(.+?)__/);
-      if (match?.[1]) {
-        return match[1];
-      }
-      
-      const altMatch = item.match(/__METADATA_SOURCE_URL__:(.+)/);
-      if (altMatch?.[1]) {
-        return altMatch[1].replace(/__$/, '');
-      }
-      
-      return null;
-    };
-
-    // Extract source_url from evidence array
-    const extractSourceUrlFromEvidence = (): string | null => {
-      if (!scenario.evidence || !Array.isArray(scenario.evidence)) {
-        return null;
-      }
-
-      for (const item of scenario.evidence) {
-        if (typeof item !== 'string') {
-          continue;
-        }
-        
-        const url = extractUrlFromEvidenceItem(item);
-        if (url) {
-          return url;
-        }
-      }
-      
-      return null;
-    };
-
-    // Priority: explicit scenario.source_url -> evidence marker -> mapping by position -> audit root URL
-    return (
-      (scenario as any).source_url ||
-      extractSourceUrlFromEvidence() ||
-      mappingByPosition.get(index) ||
-      auditData?.url ||
-      '/'
-    );
-  };
-
-  // Normalize URL to match backend normalization: https, strip www, remove default trailing slash
-  const normalizeUrl = (raw?: string): string => {
-    try {
-      let u = String(raw ?? '').trim();
-      if (!u) return '/';
-      if (!u.startsWith('http')) u = 'https://' + u;
-      const parsed = new URL(u);
-      const host = parsed.hostname.replace(/^www\./, '').toLowerCase();
-      let path = parsed.pathname || '/';
-      if (path !== '/' && path.endsWith('/')) path = path.slice(0, -1);
-      return `https://${host}${path}`;
-    } catch {
-      return raw ?? '/';
-    }
-  };
+  const normalizeUrl = normalizeAuditUrl
 
   // PRD-based scoring function with detailed interpretation
   const getScoreStatus = (score: number) => {
@@ -1994,7 +1973,12 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     const requestedUrls = Array.isArray(technicalDetails.requested_urls)
       ? technicalDetails.requested_urls
       : [];
-    const normalizedRequestedUrls = requestedUrls
+    const auditRootUrl = String(auditData?.url || "").trim();
+    const urlsToSeed = [
+      ...requestedUrls,
+      ...(auditRootUrl ? [auditRootUrl] : []),
+    ];
+    const normalizedRequestedUrls = urlsToSeed
       .map((rawUrl: string) => normalizeUrl(rawUrl))
       .filter(Boolean);
     const requestedUrlSet = new Set(normalizedRequestedUrls);
@@ -2002,7 +1986,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
 
     // Seed all requested/discovered URLs so UI shows all attempted pages,
     // including URLs that failed and produced no scenario rows.
-    requestedUrls.forEach((rawUrl: string) => {
+    urlsToSeed.forEach((rawUrl: string) => {
       const normalized = normalizeUrl(rawUrl);
       if (!byUrl[normalized]) {
         byUrl[normalized] = [];
@@ -2010,11 +1994,28 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     });
     
     (scenariosForDisplay || []).forEach((s, index) => {
-      const url = normalizeUrl(getSourceUrlForScenario(s, index));
-      if (hasRequestedUrlScope && !requestedUrlSet.has(url)) return;
-      if (!byUrl[url]) byUrl[url] = [];
-      byUrl[url].push(s);
-    });
+      const rawUrl = getSourceUrlForScenario(s, index)
+      let url = normalizeUrl(rawUrl)
+      if (hasRequestedUrlScope) {
+        const bucket = matchScenarioUrlToRequestedBucket(rawUrl, normalizedRequestedUrls)
+        if (bucket) {
+          url = bucket
+        } else if (!requestedUrlSet.has(url)) {
+          return
+        }
+      }
+      if (!byUrl[url]) byUrl[url] = []
+      byUrl[url].push(s)
+    })
+
+    // Last resort: scenarios loaded but none matched requested URL buckets (normalization drift).
+    if (hasRequestedUrlScope && (scenariosForDisplay?.length ?? 0) > 0) {
+      const totalAssigned = Object.values(byUrl).reduce((n, list) => n + list.length, 0)
+      if (totalAssigned === 0 && normalizedRequestedUrls.length > 0) {
+        const fallback = normalizedRequestedUrls[0]
+        byUrl[fallback] = [...(scenariosForDisplay || [])]
+      }
+    }
 
     const statusPriority: Record<string, number> = { ORPHAN: 4, FAIL: 3, WARN: 2, PASS: 1 };
 
@@ -2245,14 +2246,15 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                     it.ui_details,
                     it.details,
                     it.recommendation,
-                    it.status,
-                    gapDetails,
-                    observedContract
+                    it.status
                   ),
                   raw_details: String(it.details || ""),
                   status: it.status,
                   evidence: Array.isArray(it.evidence) ? it.evidence : [],
                   recommendation: String(it.recommendation || ""),
+                  // Phase 3: keep the element's address on the selected row (it was computed
+                  // above but never stored — heals arrived address-less).
+                  element_metadata: elementMetadata,
                 }
               }
             })
@@ -2989,6 +2991,23 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       return
     }
 
+    if (deployPlatform === "aep_websdk") {
+      saveHealRecordsForBatch(pid, {
+        rowKeys: payload.batch.rowKeys,
+        url: payload.batch.url,
+        implementationId: payload.result.implementationId,
+        configId: payload.result.configId,
+        issueTypes: payload.batch.issueTypes,
+        categories: payload.batch.categories,
+        scenarioIds: payload.batch.scenarioIds,
+        platform: "aep_websdk",
+      })
+      setHealRecords(readHealRecords(pid))
+      setSelectedIssuesByUrl({})
+      lastHealDeployRef.current = null
+      return
+    }
+
     if (deployPlatform === "adobe_launch") {
       saveHealRecordsForBatch(pid, {
         rowKeys: payload.batch.rowKeys,
@@ -3137,7 +3156,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
         !record ||
         record.rolledBack ||
         !record.implementationId ||
-        (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch")
+        (deployPlatform !== "gtm" &&
+          deployPlatform !== "adobe_launch" &&
+          deployPlatform !== "aep_websdk")
       ) {
         return
       }
@@ -3164,7 +3185,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       const uniqueKeys = [...new Set(storageKeys.filter(Boolean))]
       if (
         uniqueKeys.length === 0 ||
-        (deployPlatform !== "gtm" && deployPlatform !== "adobe_launch")
+        (deployPlatform !== "gtm" &&
+          deployPlatform !== "adobe_launch" &&
+          deployPlatform !== "aep_websdk")
       ) {
         return
       }
@@ -3175,6 +3198,32 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       setRollbackConfirmOpen(true)
     },
     [deployPlatform]
+  )
+
+  // Phase 4: clear ONLY the rolled-back rows (per-bulb rollback keeps the rest active).
+  const finalizePartialRollbackUi = React.useCallback(
+    (pid: number, storageKeys: string[]) => {
+      const latest = readHealRecords(pid)
+      storageKeys.forEach((storageKey) => {
+        const record = latest[storageKey]
+        if (record?.implementationId && !record.rolledBack) {
+          recordHealRollback(pid, storageKey, record.implementationId)
+        }
+      })
+      setHealRecords(readHealRecords(pid))
+      setSelectedIssuesByUrl((prev) => {
+        const next: Record<string, Record<string, SelectedIssueRow>> = { ...prev }
+        storageKeys.forEach((storageKey) => {
+          const record = latest[storageKey]
+          if (!record) return
+          const perUrl = { ...(next[record.url] || {}) }
+          delete perUrl[record.rowKey]
+          next[record.url] = perUrl
+        })
+        return next
+      })
+    },
+    []
   )
 
   const finalizeRollbackBatchUi = React.useCallback(
@@ -3315,6 +3364,73 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
       return
     }
 
+    if (deployPlatform === "aep_websdk") {
+      let hadError = false
+      try {
+        for (const [implementationId, group] of implGroups) {
+          // Phase 4 (per-bulb rollback): when the selection does NOT cover every active
+          // row of this deploy, send the selected rows' scenario ids — the backend then
+          // removes only those rules and the other healed issues stay live.
+          const activeKeysForImpl = Object.entries(healRecords)
+            .filter(([, r]) => r.implementationId === implementationId && !r.rolledBack)
+            .map(([k]) => k)
+          const selectedSet = new Set(group.storageKeys)
+          const coversAll = activeKeysForImpl.every((k) => selectedSet.has(k))
+          const scenarioIds = group.storageKeys
+            .map((k) => getRecordScenarioId(healRecords[k]))
+            .filter((s): s is string => Boolean(s))
+          const requestPartial =
+            !coversAll && scenarioIds.length === group.storageKeys.length
+          try {
+            const result = await rollbackAepAutoHealDeploy(
+              pid,
+              group.configId,
+              implementationId,
+              {
+                includeBase: group.includeBase,
+                scenarioIds: requestPartial ? scenarioIds : undefined,
+              }
+            )
+            const rollbackOk =
+              result.aep_rollback_status === "completed" ||
+              result.status === "completed"
+            if (rollbackOk) {
+              // Trust the server's verdict: a requested partial can legally degrade to a
+              // full rollback (older grouped deploys) — clear accordingly.
+              if (result.partial) {
+                finalizePartialRollbackUi(pid, group.storageKeys)
+              } else {
+                finalizeRollbackBatchUi(pid, implementationId)
+              }
+              continue
+            }
+            hadError = true
+            setRollbackError(result.message || "Failed to roll back AEP Web SDK Auto Heal.")
+            break
+          } catch (err) {
+            const message =
+              err instanceof Error ? err.message : "Failed to roll back AEP Web SDK Auto Heal."
+            if (isAlreadyRolledBackMessage(message)) {
+              finalizeRollbackBatchUi(pid, implementationId)
+              continue
+            }
+            hadError = true
+            setRollbackError(message)
+            break
+          }
+        }
+        if (!hadError) {
+          setRollbackConfirmOpen(false)
+          setPendingBulkRollbackKeys(null)
+          setPendingRollbackKey(null)
+          setPendingRollback(null)
+        }
+      } finally {
+        setRollingBackRowKey(null)
+      }
+      return
+    }
+
     setRollbackProgressError(null)
     setRollbackProgressWarning(null)
     setRollbackConfirmOpen(false)
@@ -3378,6 +3494,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
   }, [
     deployPlatform,
     effectiveProjectId,
+    finalizePartialRollbackUi,
     finalizeRollbackBatchUi,
     healRecords,
     pendingBulkRollbackKeys,
@@ -3630,17 +3747,7 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
             it.ui_details,
             it.details,
             it.recommendation,
-            it.status,
-            readGapDetails({
-              gap_details: it.gap_details as unknown[] | undefined,
-              element_metadata:
-                it.element_metadata && typeof it.element_metadata === "object"
-                  ? (it.element_metadata as Record<string, unknown>)
-                  : undefined,
-            }),
-            it.observed_contract && typeof it.observed_contract === "object"
-              ? (it.observed_contract as Record<string, unknown>)
-              : undefined
+            it.status
           ),
         }))
       )
@@ -3748,7 +3855,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
     )
   }
 
-  const auditRunning = !!auditData && !isAuditRunFinished(auditData.overall_status)
+  const auditRunning =
+    isLive && !!auditData && !isAuditRunFinished(auditData.overall_status)
   const liveEvidence = (auditData?.evidence_summary ?? {}) as Record<string, unknown>
   const liveCompletedPages = Number(liveEvidence.completed_urls)
   const liveTotalPages = Number(liveEvidence.total_urls)
@@ -3897,12 +4005,16 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                   <div>
                     {deployPlatform === "adobe_launch"
                       ? `We will remove the Adobe Launch rules and data elements created by Auto Heal for this issue, then build and publish an updated ${launchPublishEnvironmentLabel(healPublishEnvironment).toLowerCase()} library.`
-                      : "We will remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version."}
+                      : deployPlatform === "aep_websdk"
+                        ? "We will remove the Web SDK send-event rule(s) created for the selected issue(s) and republish the library — other healed issues stay active. The shared XDM data element is removed only when the last healed issue is rolled back."
+                        : "We will remove the GTM tags, triggers, and variables created by Auto Heal for this issue and publish an updated container version."}
                   </div>
                   {pendingRollback?.scenarioTitle ? (
                     <div className="mt-2 text-foreground">
                       <span className="font-medium">Issue:</span>{" "}
-                      {pendingRollback.scenarioTitle}
+                      {/* Quoted: element labels inside titles (e.g. Read More →) otherwise
+                          read like dialog controls. */}
+                      “{pendingRollback.scenarioTitle}”
                     </div>
                   ) : null}
                   {pendingRollback?.issueDetail ? (
@@ -5099,6 +5211,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                 expected_contract: row.expected_contract ?? null,
                                                 gap_code: row.gap_code ?? null,
                                                 prescriptive_mode: row.prescriptive_mode,
+                                                // Phase 3: element address rides with the row.
+                                                element_metadata:
+                                                  row.element_metadata ?? undefined,
                                               }
                                             }
                                             return { ...prev, [url]: perUrl }
@@ -5121,7 +5236,8 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                           !!healRecord?.implementationId &&
                                           !healRecord.rolledBack &&
                                           (deployPlatform === "gtm" ||
-                                            deployPlatform === "adobe_launch")
+                                            deployPlatform === "adobe_launch" ||
+                                            deployPlatform === "aep_websdk")
                                         const showAdobeHealed =
                                           deployPlatform === "adobe_launch" &&
                                           !!healRecord?.implementationId &&
@@ -5208,7 +5324,9 @@ export function AuditResults({ onBack, auditId, auditSessionId, projectId, isLiv
                                                   ? healConnectDisabledTitle
                                                   : !effectiveProjectId
                                                     ? "Project is required"
-                                                    : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
+                                                    : deployPlatform === "aep_websdk"
+                                                      ? "Remove the Web SDK send-event rule and XDM data element created by Auto Heal for this issue"
+                                                      : "Remove GTM tags, triggers, and variables created by Auto Heal for this issue"
                                               }
                                               onClick={() => {
                                                 if (

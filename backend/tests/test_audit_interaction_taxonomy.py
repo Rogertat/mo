@@ -1,9 +1,20 @@
 """Tests for interaction_filter_key merge at scenario emit time."""
 
+import pytest
+
+from services.audit_interaction_filter_service import invalidate_audit_interaction_filters_cache
 from services.audit_interaction_taxonomy import (
     apply_interaction_filter_key,
     apply_interaction_filter_keys,
 )
+
+
+@pytest.fixture(autouse=True)
+def _cold_filter_cache():
+    # Guard against filter-cache state leaked by earlier tests in a full-suite
+    # run (the cache is a process-wide module global).
+    invalidate_audit_interaction_filters_cache()
+    yield
 
 
 def test_apply_preserves_existing_key_when_resolver_returns_none():

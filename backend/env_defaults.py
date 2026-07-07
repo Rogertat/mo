@@ -23,6 +23,10 @@ def _first_non_blank(*values: Optional[str]) -> str:
 
 # --- Built-in defaults (mirror typical demo / internal deployment) ---
 _DEFAULT_AEP_SANDBOX_NAME = "xerago3"
+_DEFAULT_AEP_MODE = "auto"
+_VALID_AEP_MODES = ("auto", "mock", "live")
+_DEFAULT_TAGS_MODE = "mock"
+_VALID_TAGS_MODES = ("mock", "live")
 _DEFAULT_SMTP_HOST = "xmail.xerago.com"
 _DEFAULT_SMTP_PORT = 465
 _DEFAULT_SMTP_USERNAME = "xeragotruemeasure@xerago.com"
@@ -34,6 +38,128 @@ _DEFAULT_APPLICATION_URL = "https://truemeasuredemo.xerago.com"
 
 def env_aep_sandbox_name() -> str:
     return _first_non_blank(os.getenv("AEP_SANDBOX_NAME"), _DEFAULT_AEP_SANDBOX_NAME)
+
+
+def env_aep_mode() -> str:
+    """AEP client mode: 'auto' | 'mock' | 'live' (default 'auto').
+
+    'auto' lets the read-only preflight decide live vs mock. An unrecognised
+    value falls back to 'auto' so a typo can never silently force live calls.
+    """
+    value = _first_non_blank(os.getenv("AEP_MODE"), _DEFAULT_AEP_MODE).lower()
+    return value if value in _VALID_AEP_MODES else _DEFAULT_AEP_MODE
+
+
+def env_tags_mode() -> str:
+    """Tags (Reactor) sub-flow mode: 'mock' | 'live' (default 'mock').
+
+    Defaults to 'mock' and has NO 'auto': live Reactor writes require a designated
+    throwaway test property, so going live is always an explicit opt-in (the 25
+    visible Launch properties are live client production — never deploy to them).
+    """
+    value = _first_non_blank(os.getenv("TAGS_MODE"), _DEFAULT_TAGS_MODE).lower()
+    return value if value in _VALID_TAGS_MODES else _DEFAULT_TAGS_MODE
+
+
+def env_deploy_notifications_enabled() -> bool:
+    """Whether deploy-request approval emails actually send (default OFF).
+
+    Default-off so the feature ships dark: real SMTP delivery requires an explicit
+    opt-in (``DEPLOY_EMAIL_NOTIFICATIONS=true``). Off, the notifier no-ops (the
+    template still builds and is testable), so no mail is sent in dev / unattended
+    runs / until ops enables it.
+    """
+    value = _first_non_blank(os.getenv("DEPLOY_EMAIL_NOTIFICATIONS"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_scheduled_recheck_enabled() -> bool:
+    """Whether the scheduled post-deploy re-check actually runs (default OFF).
+
+    Default-off so the Celery task ships dark: even if a worker/beat is started,
+    it no-ops until ``SCHEDULED_RECHECK_ENABLED=true``. Prevents an unattended run
+    from firing live scans (no designated test URL yet).
+    """
+    value = _first_non_blank(os.getenv("SCHEDULED_RECHECK_ENABLED"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_aep_tenant() -> str:
+    """XDM tenant namespace for the heal correlation field (default ``_aeppsemea``).
+
+    The heal stamps ``xdm._{tenant}.healCorrelationId`` into deployed data elements and the
+    runtime proof matches the same path. ``_aeppsemea`` is the demo org's tenant, confirmed
+    live 2026-07-04 via ``schemaregistry/stats`` (and visible in the real rule payloads in
+    ``docs/aep-live-rule-samples/``). Override with ``AEP_TENANT`` for another org. The value
+    is normalized to carry exactly one leading underscore.
+    """
+    value = _first_non_blank(os.getenv("AEP_TENANT"), "_aeppsemea").strip()
+    return "_" + value.lstrip("_") if value.lstrip("_") else "_aeppsemea"
+
+
+def env_aep_heal_enabled() -> bool:
+    """Whether AEP Web SDK heal is routed through the generic resolver (default OFF).
+
+    Default-off so AEP heal ships dark: with the flag unset the generic resolver
+    still raises AEPNotSupported (existing behavior) and the orchestrator reports the
+    AEP platform as unsupported. Set ``AEP_HEAL_ENABLED=true`` to let AEP rows flow
+    through ``resolve_heal_actions`` and emit real ``aep_rule`` actions. Going live on
+    Adobe still ADDITIONALLY requires ``TAGS_MODE=live`` + a throwaway test property —
+    this flag only enables resolution/planning, never a live write on its own.
+    """
+    value = _first_non_blank(os.getenv("AEP_HEAL_ENABLED"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_aep_heal_recheck_enabled() -> bool:
+    """Whether the scheduled re-check runs the AEP Web SDK heal runtime-proof (default OFF).
+
+    Separate from ``SCHEDULED_RECHECK_ENABLED`` so the (headless-browser) AEP proof stays
+    independently dark and the Analytics/Launch scan re-check is byte-identical until this is
+    explicitly turned on (``AEP_HEAL_RECHECK_ENABLED=true``). The proof is read-only against the
+    target site and writes nothing to Adobe.
+    """
+    value = _first_non_blank(os.getenv("AEP_HEAL_RECHECK_ENABLED"), "false").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_aep_edge_validation_enabled() -> bool:
+    """Whether AEP Edge Network responses factor into PASS/FAIL decisions (default ON since 2026-07-02).
+
+    ON: a beacon whose ONLY readable Edge receipts were rejections (HTTP >= 400 or an ``errors``
+    array) does not count as proof — the heal runtime-proof downgrades a would-be PASS to
+    LOW_CONFIDENCE, and the audit interaction probes stop counting positively-rejected AEP beacons
+    as tracked interactions. An unreadable/absent receipt (fire-and-forget sendBeacon /collect)
+    NEVER downgrades — see ``services.aep_edge_response`` (the 'unreadable != failure' rule), so
+    this can only catch real rejections, never invent a failure. Set
+    ``AEP_HEAL_EDGE_VALIDATION=false`` to restore request-only PASS semantics (kill switch).
+    """
+    value = _first_non_blank(os.getenv("AEP_HEAL_EDGE_VALIDATION"), "true").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_aep_unified_presence_enabled() -> bool:
+    """Whether the AEP audit engine adopts the unified 'AEP present' definition (default ON since 2026-07-02).
+
+    ON: the audit engine and quick_scan share ONE presence verdict
+    (services.aep_presence.aep_websdk_present) — the alloy global / __alloyNS registry alone counts
+    as 'present', else Launch plus a live /ee Edge call. This stops the deep audit reporting 'not
+    detected' on real Web SDK sites whose /ee call fires late or that use a custom alloy instance
+    name, which quick_scan already detected (the two engines disagreed). Set
+    ``AEP_UNIFIED_PRESENCE=false`` to restore the old strict gate (Launch AND alloy AND live /ee)
+    as a kill switch.
+    """
+    value = _first_non_blank(os.getenv("AEP_UNIFIED_PRESENCE"), "true").lower()
+    return value in ("1", "true", "yes", "on")
+
+
+def env_scheduled_recheck_interval_seconds() -> int:
+    """How old a request's last re-check may be before it's due again (default 24h)."""
+    raw = _first_non_blank(os.getenv("SCHEDULED_RECHECK_INTERVAL_SECONDS"), "86400")
+    try:
+        return max(60, int(raw))
+    except ValueError:
+        return 86400
 
 
 def env_application_url() -> str:

@@ -51,9 +51,17 @@ def test_resolve_filter_key_form_prefix():
     assert filters.resolve_filter_key("form_tracking_2_formSubmit", {}) == "form"
 
 
+def test_resolve_filter_key_aep_cta_prefix():
+    filters = AuditInteractionFilters.from_rows([], _mapping_rows())
+    assert filters.resolve_filter_key("aep_cta_1", {}) == "button_click"
+    assert filters.resolve_filter_key("aep_cta_12", {}) == "button_click"
+    assert filters.resolve_filter_key("gtm_cta_tracking_missing", {}) == "button_click"
+
+
 def test_unresolved_returns_none():
     filters = AuditInteractionFilters.from_rows([], _mapping_rows())
     assert filters.resolve_filter_key("unknown_scenario", {}) is None
+    assert filters.resolve_filter_key("aep_cta_", {}) == "button_click"
 
 
 def test_from_rows_preserves_taxonomy_fields():

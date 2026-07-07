@@ -320,6 +320,32 @@ class AdobeRollbackRequest(BaseModel):
     include_base: bool = False
 
 
+class AepTriggerImplementationRequest(BaseModel):
+    config_id: int
+    project_id: int
+    issue_types: List[str] = Field(default_factory=list)
+    categories: List[str] = Field(default_factory=list)
+    scenario_ids: List[str] = Field(default_factory=list)
+    row_keys: List[str] = Field(default_factory=list)
+    heal_rows: List[Dict[str, Any]] = Field(default_factory=list)
+    publish_environment: str = "staging"
+    original_audit_id: Optional[int] = None
+
+
+class AepHealRuntimeProofRequest(BaseModel):
+    config_id: int
+    project_id: int
+
+
+class AepRollbackRequest(BaseModel):
+    implementation_id: str
+    config_id: int
+    project_id: int
+    include_base: bool = False
+    # Phase 4: roll back only these scenarios' rules (empty = whole deploy).
+    scenario_ids: List[str] = Field(default_factory=list)
+
+
 class GtmOAuthStartRequest(BaseModel):
     client_id: str
     client_secret: str
@@ -6086,6 +6112,348 @@ async def persist_adobe_heal_verification(
     except Exception as e:
         logger.error(f"Error persisting Adobe heal verification: {str(e)}")
         raise HTTPException(status_code=500, detail=f"Error persisting Adobe heal verification: {str(e)}")
+
+
+@router.post("/aep/trigger-implementation", response_model=Dict[str, Any])
+async def trigger_aep_implementation(
+    background_tasks: BackgroundTasks,
+    request: AepTriggerImplementationRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Trigger AEP Web SDK Auto-Heal on the connected property.
+
+    Parallel to ``/adobe/trigger-implementation`` but for the Web SDK path: it sends the heal
+    scenarios with **empty report suites** + an **AEP marker** so ``execute_implementation``
+    routes through the AEP heal branch. Mock by default; live Reactor writes need
+    ``TAGS_MODE=live`` + a designated test property.
+    """
+    actor_user_id, actor_email = actor_fields(current_user)
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+        try:
+            schema_details = json.loads(config.auto_tag_schema_details or "{}")
+            project_details = json.loads(config.auto_tag_project_details or "{}")
+        except json.JSONDecodeError as e:
+            raise HTTPException(status_code=400, detail=f"Invalid configuration data: {str(e)}")
+
+        property_id = resolve_configured_launch_property_id(schema_details)
+
+        heal_context = {
+            "issue_types": list(request.issue_types or []),
+            "categories": list(request.categories or []),
+            "scenario_ids": list(request.scenario_ids or []),
+            "row_keys": list(request.row_keys or []),
+            "heal_rows": list(request.heal_rows or []),
+            "publish_environment": normalize_launch_publish_environment(request.publish_environment),
+            # AEP connect options saved by the configure form (auto-fetched dropdowns).
+            # publish_environment_id pins the EXACT environment the site's snippet loads
+            # (properties can carry several same-stage envs); the schema binding is REQUIRED
+            # live (Reactor 409s data elements with an empty schema block); tenant/sandbox
+            # feed the correlation stamping + Platform headers.
+            "publish_environment_id": str(schema_details.get("publish_environment_id") or "").strip(),
+            "aep_schema_id": str(schema_details.get("aep_schema_id") or "").strip(),
+            "aep_tenant": str(schema_details.get("aep_tenant") or "").strip(),
+            "aep_sandbox_name": str(
+                schema_details.get("x_sandbox_name") or schema_details.get("sandbox_name") or ""
+            ).strip(),
+        }
+        if request.original_audit_id:
+            heal_context["original_audit_id"] = request.original_audit_id
+
+        implementation_id = f"aep_impl_{request.config_id}_{int(datetime.now(timezone.utc).timestamp())}"
+
+        with DatabaseSessionManager() as write_db:
+            cfg = write_db.get(AutotagConfigureDB, request.config_id)
+            if cfg:
+                cfg.implementation_id = implementation_id
+                cfg.auto_tag_status = "implementing"
+                cfg.updated_at = datetime.now(timezone.utc)
+                cfg.error_details = None
+                write_db.add(cfg)
+
+        implementation_request = ImplementationRequest(
+            credentials=SimpleDataProcessor.normalize_credentials(schema_details),
+            xdr_config={
+                **(project_details if isinstance(project_details, dict) else {}),
+                # AEP marker (a VALUE, not a key) so _is_aep_websdk_flow() selects the Web SDK path.
+                "aep_websdk_heal": "aep web sdk heal",
+            },
+            report_suite_dev="",
+            report_suite_staging="",
+            report_suite_prod="",
+            heal_context=heal_context,
+            existing_property_id=property_id,
+            healed_by_email=actor_email,
+            healed_by_user_id=actor_user_id,
+        )
+
+        log_activity_fresh_session(
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
+            category="deploy",
+            action="AEP_HEAL_START",
+            description=f"Started AEP Web SDK Auto-Heal for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "config_id": request.config_id,
+                "implementation_id": implementation_id,
+                "platform": "aep_websdk",
+                "scenario_ids": heal_context.get("scenario_ids") or [],
+                "issue_types": heal_context.get("issue_types") or [],
+                "property_id": property_id,
+            },
+        )
+
+        background_tasks.add_task(
+            execute_autotag_implementation_with_db_update,
+            implementation_id,
+            implementation_request,
+            request.config_id,
+            actor_user_id,
+            actor_email,
+            request.project_id,
+        )
+
+        return {
+            "implementation_id": implementation_id,
+            "config_id": request.config_id,
+            "project_id": request.project_id,
+            "status": "started",
+            "message": "AEP Web SDK Auto-Heal started successfully",
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"AEP heal trigger failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to start AEP Web SDK Auto-Heal: {str(e)}")
+
+
+@router.post("/aep/heal-runtime-proof", response_model=Dict[str, Any])
+async def run_aep_heal_runtime_proof(
+    request: AepHealRuntimeProofRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Read-only proof that an already-deployed AEP Web SDK heal actually fires.
+
+    Loads the stored heal (``heal_plan`` / ``heal_url`` / ``correlation_id`` from the config's
+    ``completion_details``) and drives a headless browser to capture the live Edge beacons. Writes
+    NOTHING to Adobe and never rolls back — invoke it after allowing publish/propagation time.
+    Mirrors ``/adobe/heal/runtime-proof`` for the Web SDK path.
+    """
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+
+        completion = config.completion_details if isinstance(config.completion_details, dict) else {}
+        if completion.get("flow") != "aep_websdk_heal" or not ((completion.get("heal_plan") or {}).get("fixes")):
+            raise HTTPException(
+                status_code=400,
+                detail="No AEP Web SDK heal found for this configuration; nothing to verify.",
+            )
+
+        from services.aep_heal_proof_service import real_audit_page_factory, run_aep_heal_proof_for_config
+
+        # Read-only: drives a headless browser + reads beacons; no Reactor writes, no rollback.
+        return await run_aep_heal_proof_for_config(completion, page_factory=real_audit_page_factory)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error("Error running AEP heal runtime proof: %s", e)
+        raise HTTPException(status_code=500, detail=f"Error running AEP heal runtime proof: {str(e)}")
+
+
+@router.post("/aep/rollback", response_model=Dict[str, Any])
+async def rollback_aep_implementation(
+    request: AepRollbackRequest,
+    db: Session = Depends(get_db),
+    current_user: UserDB = Depends(get_current_user),
+):
+    """Undo an AEP Web SDK Auto-Heal: delete the created rule + data element, then republish.
+
+    Reads the heal manifest stored in the config's ``completion_details['aep_heal_manifest']``
+    and runs the Web SDK rollback engine through the TagsClient (mock by default; live via
+    ``TAGS_MODE=live``). Mirrors ``/adobe/rollback`` for the Web SDK path.
+    """
+    actor_user_id, actor_email = actor_fields(current_user)
+    try:
+        config = db.get(AutotagConfigureDB, request.config_id)
+        if not config:
+            raise HTTPException(status_code=404, detail=f"Configuration with ID {request.config_id} not found")
+        if config.project_id != request.project_id:
+            raise HTTPException(status_code=400, detail="Config ID and Project ID mismatch")
+
+        completion = config.completion_details if isinstance(config.completion_details, dict) else {}
+        manifest = completion.get("aep_heal_manifest")
+        if not isinstance(manifest, dict) or not (manifest.get("created") or {}):
+            raise HTTPException(
+                status_code=400,
+                detail="No AEP Web SDK heal found for this configuration; nothing to roll back.",
+            )
+        if manifest.get("rolled_back"):
+            # Exact phrase matters: the frontend treats "already rolled back" as success
+            # and clears the row instead of surfacing an error.
+            raise HTTPException(
+                status_code=400,
+                detail="This AEP Web SDK heal was already rolled back.",
+            )
+
+        # Phase 4 — per-row scope. Partial applies only when every requested scenario maps
+        # to a rule THIS deploy created (older grouped deploys fall back to a full rollback,
+        # matching their all-or-nothing reality).
+        requested_scenarios = {
+            str(s).strip() for s in (request.scenario_ids or []) if str(s).strip()
+        }
+        manifest_rules = list((manifest.get("created") or {}).get("rules") or [])
+        manifest_rule_sids = {
+            str(r.get("scenario_id") or "").strip() for r in manifest_rules
+        }
+        effective_scenarios: List[str] = (
+            sorted(requested_scenarios)
+            if requested_scenarios and requested_scenarios <= manifest_rule_sids
+            else []
+        )
+        if effective_scenarios:
+            matching_active = [
+                r for r in manifest_rules
+                if str(r.get("scenario_id") or "").strip() in requested_scenarios
+                and not r.get("rolled_back")
+            ]
+            if not matching_active:
+                raise HTTPException(
+                    status_code=400,
+                    detail="The selected issue(s) were already rolled back.",
+                )
+
+        property_id = str(manifest.get("property_id") or "")
+        heal_result_details = completion.get("heal_result") or {}
+        environment = normalize_launch_publish_environment(
+            heal_result_details.get("environment") or "staging"
+        )
+        environment_id = str(heal_result_details.get("environment_id") or "")
+
+        from services.aep_heal_run_logger import AepHealRunLogger, LoggingTagsClient
+        from services.aep_heal_setup import run_aep_heal_rollback
+        from services.tags_client import get_tags_client
+
+        rollback_run_logger = AepHealRunLogger(
+            "rollback",
+            property_id=property_id,
+            correlation_id=str(completion.get("correlation_id") or ""),
+            environment=environment,
+            environment_id=environment_id,
+            config_id=request.config_id,
+            implementation_id=str(request.implementation_id or ""),
+        )
+        rollback_run_logger.log_manifest(manifest, label="manifest to roll back")
+        rollback_run_logger.note(
+            "scope: " + (f"scenarios {effective_scenarios}" if effective_scenarios else "WHOLE deploy")
+        )
+
+        async def _log_rollback_step(step_id, status, result_payload=None):
+            rollback_run_logger.log_step(str(step_id), str(status), result_payload)
+
+        # In live mode the client must carry the stored deploy credentials — a bare
+        # RealTagsClient has no service/token and crashes on the first Reactor call
+        # (found while fixing the dead Roll Back button, 2026-07-05). Mirrors the
+        # Adobe Launch rollback: credentials from auto_tag_schema_details + IMS auth.
+        from env_defaults import env_tags_mode
+
+        if str(env_tags_mode() or "").strip().lower() == "live":
+            try:
+                stored_schema = json.loads(config.auto_tag_schema_details or "{}")
+            except (json.JSONDecodeError, TypeError):
+                stored_schema = {}
+            rollback_credentials = resolve_adobe_credentials_from_storage(stored_schema)
+            rollback_service = AutotagService()
+            rollback_token = await rollback_service.authenticate(rollback_credentials)
+            raw_tags_client = get_tags_client(
+                service=rollback_service,
+                access_token=rollback_token,
+                credentials=rollback_credentials,
+            )
+        else:
+            raw_tags_client = get_tags_client()  # mock
+
+        tags_client = LoggingTagsClient(raw_tags_client, rollback_run_logger)
+
+        try:
+            result = await run_aep_heal_rollback(
+                tags_client,
+                manifest=manifest,
+                property_id=property_id,
+                environment=environment,
+                environment_id=environment_id,
+                scenario_ids=effective_scenarios or None,
+                on_step=_log_rollback_step,
+            )
+        except Exception as rollback_exc:
+            rollback_run_logger.log_error(f"rollback failed: {rollback_exc}")
+            rollback_run_logger.finish({"error": str(rollback_exc)}, success=False)
+            raise
+        rollback_run_logger.finish(result, success=not (result.get("errors") or []))
+
+        fully_rolled_back = bool(result.get("rolled_back"))
+        with DatabaseSessionManager() as write_db:
+            cfg = write_db.get(AutotagConfigureDB, request.config_id)
+            if cfg and isinstance(cfg.completion_details, dict):
+                cd = dict(cfg.completion_details)
+                # Persist the MUTATED manifest (per-item rolled_back flags; manifest-level
+                # flag only when nothing active remains — Phase 4).
+                cd["aep_heal_manifest"] = dict(result.get("manifest") or manifest)
+                cd["aep_rollback_result"] = {
+                    k: v for k, v in result.items() if k != "manifest"
+                }
+                cfg.completion_details = cd
+                if fully_rolled_back:
+                    cfg.auto_tag_status = "rolled_back"
+                cfg.updated_at = datetime.now(timezone.utc)
+                write_db.add(cfg)
+
+        log_activity_fresh_session(
+            actor_user_id=actor_user_id,
+            actor_email=actor_email,
+            category="deploy",
+            action="AEP_ROLLBACK",
+            description=f"Rolled back AEP Web SDK heal for project {request.project_id}",
+            details={
+                "project_id": request.project_id,
+                "config_id": request.config_id,
+                "implementation_id": request.implementation_id,
+                "platform": "aep_websdk",
+                "deleted": result.get("deleted"),
+                "errors": result.get("errors"),
+            },
+        )
+
+        return {
+            "implementation_id": request.implementation_id,
+            "status": "completed",
+            "aep_rollback_status": "completed",
+            "deleted": result.get("deleted"),
+            "errors": result.get("errors"),
+            "publish_status": result.get("publish_status"),
+            "partial": bool(result.get("partial")),
+            "remaining_active_rules": result.get("remaining_active_rules"),
+            "message": (
+                "AEP Web SDK partial rollback completed (other healed issues stay active)"
+                if result.get("partial")
+                else "AEP Web SDK rollback completed successfully"
+            ),
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"AEP rollback failed: {e}")
+        raise HTTPException(status_code=500, detail=f"Failed to roll back AEP Web SDK heal: {str(e)}")
 
 
 @router.post("/adobe/rollback", response_model=Dict[str, Any])

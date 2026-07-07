@@ -232,12 +232,9 @@ export function AuditDepthDialog({
     )
   }, [
     open,
-    defaultAuditType,
-    resolvedAllowedAuditTypes,
     startStep,
     initialInteractionScope,
-    detectedToolsRaw,
-    projectAnalyticsTool,
+    detectedToolIds,
     initialManualUrls,
     initialDepth,
     maxManualUrls,

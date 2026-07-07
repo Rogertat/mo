@@ -113,7 +113,7 @@ else:
     )
 
 try:
-    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes, diagnosis_routes, tracking_blueprint_routes
+    from routers import base_routes, mapping_routes, autotag_routes, heal_interaction_routes, audit_interaction_filter_routes, quick_scan_routes, diagnosis_routes, deploy_request_routes, tracking_blueprint_routes
     routers_available = True
 except ImportError as e:
     print("Routers import failed: %s" % e)
@@ -902,6 +902,7 @@ if routers_available:
     app.include_router(audit_interaction_filter_routes.router)
     app.include_router(tracking_blueprint_routes.router)
     app.include_router(diagnosis_routes.router)
+    app.include_router(deploy_request_routes.router)
     logger.info(" Base routers included successfully")
     _agent_dbg(
         "H3",
