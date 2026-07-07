@@ -164,7 +164,8 @@ def test_compare_aep_batched_pageview_linkclick_passes_not_duplicate():
     assert result.gap_code is None
 
 
-def test_compare_aep_two_distinct_linkclick_bodies_warn_duplicate():
+def test_compare_aep_two_distinct_linkclick_bodies_still_pass():
+    """Two /ee bodies for one click are not treated as CTA mistracked."""
     contract = _blueprint_contract(PLATFORM_AEP_WEBSDK, "cta")
     single = json.dumps({
         "events": [{
@@ -187,5 +188,5 @@ def test_compare_aep_two_distinct_linkclick_bodies_warn_duplicate():
         ],
     )
     result = compare(contract, observed)
-    assert result.status == "WARN"
-    assert result.gap_code == "duplicate_tracking"
+    assert result.status == "PASS"
+    assert result.gap_code is None

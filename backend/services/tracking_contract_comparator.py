@@ -12,12 +12,7 @@ from services.adobe_analytics_beacon import (
 )
 from services.adobe_heal_runtime_proof import resolve_data_layer_path
 from services.datalayer_event_matcher import filter_pushes_matching_event_key
-from services.aep_xdm_utils import (
-    aep_events_from_beacon,
-    aep_has_duplicate_link_click_tracking,
-    dedupe_aep_hits_by_payload,
-    has_web_interaction_link_click,
-)
+from services.aep_xdm_utils import aep_events_from_beacon, has_web_interaction_link_click
 from services.ga4_collect_utils import ga4_events_from_beacon
 from services.tracking_blueprint_defaults import PLATFORM_AEP_WEBSDK, PLATFORM_GTM
 from services.tracking_contract_generator import TrackingContract
@@ -699,27 +694,6 @@ def _compare_aep(
             gap_details=gap_details,
             observed_contract=observed_contract,
             matched=False,
-        )
-
-    deduped_beacons = dedupe_aep_hits_by_payload(
-        [
-            {
-                "url": b.get("url"),
-                "post_data": b.get("post_data"),
-                "via_sendbeacon": b.get("via_sendbeacon"),
-            }
-            for b in beacons
-            if isinstance(b, dict)
-        ]
-    )
-    if aep_has_duplicate_link_click_tracking(deduped_beacons, min_count=2):
-        gap_details.append("Multiple link-click XDM events observed for single CTA interaction")
-        return ComparisonResult(
-            status="WARN",
-            gap_code=GAP_DUPLICATE_TRACKING,
-            gap_details=gap_details,
-            observed_contract=observed_contract,
-            matched=True,
         )
 
     return ComparisonResult(

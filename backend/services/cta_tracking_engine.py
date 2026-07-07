@@ -2299,50 +2299,6 @@ def _drop_positively_rejected_aep_hits(
     return kept
 
 
-def _detect_duplicates_within_window(
-    hits: List[Dict],
-    window_secs: float = 1.0,
-    expected_event_type: str = "web.webinteraction.linkClicks",
-) -> Tuple[bool, int]:
-    """
-    Detect true CTA duplicates conservatively.
-    Same CTA identity (event_type + link_name/link_url + linkClicks.value=1) must appear
-    at least 2 times within window_secs for the same click interaction.
-    """
-    if len(hits) <= 1:
-        return False, 0
-
-    expected_low = (expected_event_type or "").strip().lower()
-    grouped: Dict[Tuple[str, str, str], List[float]] = {}
-
-    for h in hits:
-        et = str(h.get("event_type") or "").strip().lower()
-        if not et or et != expected_low:
-            continue
-        if h.get("link_clicks_value") != 1:
-            continue
-
-        name = str(h.get("link_name") or "").strip().lower()
-        link_url = str(h.get("link_url") or "").strip().lower()
-
-        # Without CTA identity, treat it as inconclusive instead of duplicate.
-        if not name and not link_url:
-            continue
-
-        key = (et, name, link_url)
-        grouped.setdefault(key, []).append(h["ts"])
-
-    dup_count = 0
-    for _, timestamps in grouped.items():
-        if len(timestamps) < 2:
-            continue
-        timestamps.sort()
-        if timestamps[-1] - timestamps[0] <= window_secs:
-            dup_count += len(timestamps)
-
-    return dup_count > 0, dup_count
-
-
 def _should_skip_repeat_failure(
     label_key: str,
     last_failed_label: str,
@@ -2375,7 +2331,6 @@ async def run_cta_tracking_analysis_with_page(
     CTAs are ordered first, so the cap keeps the important ones."""
     from services.interaction_probes.prescriptive_probe import enrich_aep_cta_scenario_prescriptive
     from services.tracking_contract_comparator import (
-        GAP_DUPLICATE_TRACKING,
         GAP_MISSING_FIELD,
         GAP_MISSING_TRACKING,
         GAP_WRONG_EVENT,
@@ -2390,7 +2345,6 @@ async def run_cta_tracking_analysis_with_page(
     SAME_PAGE_MODE = True
     PAGE_LOAD_WAIT_SECS = 5.0
     BUTTON_CLICK_WINDOW_SECS = 3.0
-    DUPLICATE_WINDOW_SECS = 1.0
     CTA_CLICK_TIMEOUT_MS = 8000
     MAX_CTA_PROBES = 40
 
@@ -2870,7 +2824,6 @@ async def run_cta_tracking_analysis_with_page(
                 # (web.webPageDetails.pageView — common when a CTA navigates and alloy flushes a
                 # destination page-view into the click window, e.g. Luma demo) must not count.
                 from services.aep_xdm_utils import (
-                    aep_has_duplicate_link_click_tracking,
                     aep_hits_have_page_view_evidence,
                     aep_post_data_is_link_click_evidence,
                     dedupe_aep_hits_by_payload,
@@ -2889,15 +2842,6 @@ async def run_cta_tracking_analysis_with_page(
                 has_call = len(hits) > 0
                 has_wi = any(h.get("has_web_interaction") for h in hits)
                 page_view_in_window = aep_hits_have_page_view_evidence(raw_window_hits)
-                is_duplicate, dup_count = _detect_duplicates_within_window(
-                    hits,
-                    DUPLICATE_WINDOW_SECS,
-                    EXPECTED_EVENT_TYPE,
-                )
-                if not is_duplicate:
-                    is_duplicate = aep_has_duplicate_link_click_tracking(hits, min_count=2)
-                    if is_duplicate:
-                        dup_count = max(dup_count, 2)
                 matched_event_type = any(
                     isinstance(h.get("event_type"), str)
                     and (h["event_type"] or "").strip().lower() == EXPECTED_EVENT_TYPE.lower()
@@ -2939,14 +2883,6 @@ async def run_cta_tracking_analysis_with_page(
                     section_heading=cta_ctx.get("section_heading", ""),
                     placement_label=cta_ctx.get("placement_label", ""),
                 )
-                if is_duplicate:
-                    evidence.append(
-                        f"DUPLICATE: {dup_count} link-click call(s) same identity within {DUPLICATE_WINDOW_SECS}s (2+ = mistracked)"
-                    )
-                    if audit_logger:
-                        audit_logger.info(
-                            f"AEP CTA button {i+1}: duplicate detected, {dup_count} calls same identity within {DUPLICATE_WINDOW_SECS}s"
-                        )
                 # Status aligned to aepaudit.py signals:
                 # - Must have /interact|/ee call in click window
                 # - eventType must match web.webinteraction.linkClicks
@@ -2967,10 +2903,6 @@ async def run_cta_tracking_analysis_with_page(
                         status = "FAIL"
                         details = describe_aep_cta_miss_reason(raw_window_hits)
                         recommendation = "Implement AEP sendEvent with eventType=web.webinteraction.linkClicks and web.webInteraction.linkClicks.value=1 on CTA clicks."
-                elif is_duplicate:
-                    status = "WARN"
-                    details = "Duplicate link-click XDM events in click window"
-                    recommendation = "CTA click tracking present, but duplicates detected; ensure only one sendEvent fires per click."
                 elif matched_link_clicks_value_1 and matched_event_type:
                     status = "PASS"
                     details = "Captured link-click XDM in /interact|/ee payload (web.webinteraction.linkClicks, linkClicks.value=1)"
@@ -3002,8 +2934,6 @@ async def run_cta_tracking_analysis_with_page(
                         if not has_call and not click_navigated and page_view_in_window
                         else GAP_MISSING_TRACKING
                         if not has_call
-                        else GAP_DUPLICATE_TRACKING
-                        if is_duplicate
                         else GAP_WRONG_EVENT
                         if has_wi and not matched_event_type
                         else GAP_MISSING_FIELD
@@ -3099,7 +3029,7 @@ async def run_cta_tracking_analysis_with_page(
                             f"{len(hits)} AEP call(s), eventType={ev.get('event_type') or 'N/A'}, "
                             f"linkName={ev.get('link_name') or 'N/A'}, "
                             f"linkClicks.value={ev.get('link_clicks_value') if ev.get('link_clicks_value') is not None else 'N/A'}"
-                            f"{', DUPLICATE' if is_duplicate else ''} -> verdict {status}"
+                            f" -> verdict {status}"
                             if hits
                             else f"NONE -> verdict {status}"
                         ),
