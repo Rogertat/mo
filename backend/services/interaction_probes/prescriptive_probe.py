@@ -257,6 +257,7 @@ def enrich_gtm_cta_scenario_prescriptive(
     scenario: Dict[str, Any],
     *,
     label: str,
+    section_heading: str = "",
     ga4_events: Optional[List[Dict[str, Any]]] = None,
     datalayer_pushes: Optional[List[Dict[str, Any]]] = None,
     href: str = "",
@@ -264,14 +265,19 @@ def enrich_gtm_cta_scenario_prescriptive(
     session=None,
 ) -> Dict[str, Any]:
     """Apply GTM blueprint comparator results to a GA4 CTA scenario row."""
-    section = ""
+    section = str(section_heading or "").strip()
     placement = ""
+    if not section:
+        for line in scenario.get("evidence") or []:
+            text = str(line)
+            if 'Section: "' in text:
+                section = text.split('Section: "', 1)[-1].rstrip('"')
+                break
     for line in scenario.get("evidence") or []:
         text = str(line)
-        if 'Section: "' in text:
-            section = text.split('Section: "', 1)[-1].rstrip('"')
         if 'Placement: "' in text:
             placement = text.split('Placement: "', 1)[-1].rstrip('"')
+            break
 
     filter_key = _resolve_cta_filter_key(label, section, placement)
     element = {
@@ -328,6 +334,7 @@ def enrich_gtm_cta_scenario_prescriptive(
     scenario["interaction_filter_key"] = filter_key
     scenario["element_metadata"] = {
         "control_label": label,
+        "action_label": label,
         "placement_id": placement,
         "section_heading": section,
         "href": href,

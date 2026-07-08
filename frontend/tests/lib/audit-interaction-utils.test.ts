@@ -9,6 +9,7 @@ import {
   buildClickMetadataSummary,
   buildAepMetadataSummary,
   buildScopedInteractionMetadataSummary,
+  resolveExpectedEventNameForRow,
   buildStructuredElementMetadata,
   buildInfrastructureMetadata,
   buildTechnicalFixSnippet,
@@ -117,7 +118,7 @@ describe("audit-interaction-utils", () => {
     expect(enriched.technicalFixAvailable).toBe(false)
   })
 
-  it("enriches scroll scenario row with scenario title as interaction column", () => {
+  it("enriches scroll scenario row with expected event in Error column for GTM", () => {
     const scrollMetric: GoalMetricSpec = {
       goalName: "Goal",
       kpiCategoryName: "Engagement",
@@ -145,7 +146,7 @@ describe("audit-interaction-utils", () => {
       "Mistracked"
     )
     expect(enriched.interactionType).toBe("Unclassified")
-    expect(enriched.interaction).toBe("Scroll Depth Tracking")
+    expect(enriched.interaction).toBe("scroll")
     expect(enriched.metadata).toBe("Not Applicable")
     expect(enriched.technicalFixAvailable).toBe(false)
     expect(enriched.technicalFix).toBe("")
@@ -437,7 +438,21 @@ describe("audit-interaction-utils", () => {
         },
         "Button click"
       )
-    ).toBe('"Sign In" in "Header"')
+    ).toBe("cta is Sign In section is Header")
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "aep_cta_1",
+          element_metadata: {
+            action_label: "View Profile",
+            control_label: "View Profile",
+            section_heading: "Arun Mehta",
+          },
+        },
+        "Button click"
+      )
+    ).toBe("cta is View Profile section is Arun Mehta")
 
     expect(
       buildScopedInteractionMetadataSummary(
@@ -447,7 +462,7 @@ describe("audit-interaction-utils", () => {
         },
         "Form input"
       )
-    ).toBe('"Form 1" in "Contact Us"')
+    ).toBe("form is Form 1 section is Contact Us")
 
     expect(
       buildScopedInteractionMetadataSummary(
@@ -461,7 +476,7 @@ describe("audit-interaction-utils", () => {
         },
         "Click to phone"
       )
-    ).toBe('"+91 1800 123 4567" in "Contact"')
+    ).toBe("cta is +91 1800 123 4567 section is Contact")
 
     expect(
       buildScopedInteractionMetadataSummary(
@@ -475,7 +490,7 @@ describe("audit-interaction-utils", () => {
         },
         "Click to WhatsApp"
       )
-    ).toBe('"Chat on WhatsApp" in "Support"')
+    ).toBe("cta is Chat on WhatsApp section is Support")
 
     expect(
       buildScopedInteractionMetadataSummary(
@@ -489,7 +504,7 @@ describe("audit-interaction-utils", () => {
         },
         "Dropdown menus"
       )
-    ).toBe('"Products" in "Navigation"')
+    ).toBe("cta is Products section is Navigation")
 
     expect(
       buildScopedInteractionMetadataSummary(
@@ -513,14 +528,52 @@ describe("audit-interaction-utils", () => {
           control_label: "Shop Women's",
           section_heading: "WHAT'S NEW",
         },
+        expected_contract: {
+          interaction_filter_key: "button_click",
+          datalayer_event_name: "web.webinteraction.linkClicks",
+        },
       },
       "https://example.com/about.html",
       [],
       "aep_websdk",
       "Dark Data"
     )
-    expect(enriched.metadata).toBe(`"Shop Women's" in "WHAT'S NEW"`)
+    expect(enriched.metadata).toBe(`cta is Shop Women's section is WHAT'S NEW`)
+    expect(enriched.interaction).toBe("web.webinteraction.linkClicks")
     expect(["Button click", "button_click"]).toContain(enriched.interactionType)
+  })
+
+  it("resolveExpectedEventNameForRow maps GTM form and AEP click rows", () => {
+    expect(
+      resolveExpectedEventNameForRow(
+        {
+          scenario_id: "gtm_form_start",
+          interaction_filter_key: "form",
+        },
+        "gtm"
+      )
+    ).toBe("form_start")
+
+    expect(
+      resolveExpectedEventNameForRow(
+        {
+          scenario_id: "aep_cta_1",
+          interaction_filter_key: "button_click",
+        },
+        "aep_websdk"
+      )
+    ).toBe("web.webinteraction.linkClicks")
+
+    expect(
+      resolveExpectedEventNameForRow(
+        {
+          scenario_id: "scroll_depth_tracking",
+          details:
+            "Expected GA4/data layer event 'scroll'; observed: Scroll Depth, internalcampaignClick",
+        },
+        "gtm"
+      )
+    ).toBe("scroll")
   })
 
   it("enrichAuditRow uses scoped metadata rules for GTM audits", () => {
@@ -540,7 +593,8 @@ describe("audit-interaction-utils", () => {
       "gtm",
       "Dark Data"
     )
-    expect(enriched.metadata).toBe('"Apply Now" in "Personal Loans"')
+    expect(enriched.metadata).toBe('cta is Apply Now section is Personal Loans')
+    expect(enriched.interaction).toBe("cta_click")
   })
 
   it("enrichAuditRow shows not applicable for non-scoped GTM interactions", () => {
@@ -717,9 +771,9 @@ describe("audit-interaction-utils", () => {
       "Dark Data"
     )
     expect(enriched.interactionType).toBe("CTA Click")
-    expect(enriched.interaction).toBe("Get Started")
+    expect(enriched.interaction).toBe("cta_click")
     expect(enriched.issueType).toBe("Dark Data")
-    expect(enriched.metadata).toBe('"Get Started" in "Grow with Confidence"')
+    expect(enriched.metadata).toBe('cta is Get Started section is Grow with Confidence')
     expect(enriched.technicalFixAvailable).toBe(true)
     expect(enriched.technicalFix).toContain("Step 1:")
     expect(enriched.technicalFix).toContain("dataLayer.push")

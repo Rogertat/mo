@@ -293,14 +293,19 @@ function parseFormLabelFromScenarioTitle(scenarioTitle?: string): string | undef
   return undefined
 }
 
-function formatLabelWithSection(label: string, section: string): string {
+function formatLabelWithSection(
+  label: string,
+  section: string,
+  kind: "control" | "form" = "control"
+): string {
   const cleanLabel = String(label || "").trim()
   const cleanSection = String(section || "").trim()
   if (!cleanLabel && !cleanSection) return ""
+  const prefix = kind === "form" ? "form is" : "cta is"
   if (cleanSection) {
-    return `"${cleanLabel || "Unknown"}" in "${cleanSection}"`
+    return `${prefix} ${cleanLabel || "Unknown"} section is ${cleanSection}`
   }
-  return `"${cleanLabel}"`
+  return `${prefix} ${cleanLabel}`
 }
 
 type ScopedMetadataRule = {
@@ -359,13 +364,33 @@ function resolveScopedMetadataRule(
   return null
 }
 
+function parseCtaLabelFromEvidence(evidence?: string[]): string | undefined {
+  for (const line of evidence || []) {
+    const match = String(line).match(/^CTA:\s*"([^"]+)"/i)
+    if (match?.[1]?.trim()) return match[1].trim().slice(0, 120)
+  }
+  return undefined
+}
+
 function resolveControlMetadataLabel(row: AuditRowContext): string {
   const meta =
     row.element_metadata && typeof row.element_metadata === "object"
-      ? row.element_metadata
+      ? (row.element_metadata as Record<string, unknown>)
       : {}
+  const fromAction = String(meta.action_label || "").trim()
+  if (fromAction) return fromAction.slice(0, 120)
+
+  let label = String(meta.control_label || meta.text || "").trim()
+  if (label.includes("|")) {
+    const parts = label.split("|").map((part) => part.trim()).filter(Boolean)
+    if (parts.length >= 2) {
+      label = parts[0]
+    }
+  }
+  if (label) return label.slice(0, 120)
+
   return (
-    String(meta.control_label || meta.text || "").trim() ||
+    parseCtaLabelFromEvidence(row.evidence) ||
     parseCtaLabelFromScenarioTitle(row.scenario_title) ||
     parseCtaLabelFromRow(row) ||
     parseInteractionLabel(row.details, row.evidence, row.scenario_title, row.element_metadata) ||
@@ -419,7 +444,11 @@ export function buildScopedInteractionMetadataSummary(
       : resolveControlMetadataLabel(row)
   if (!label || label === "—" || label === "Issue") return "Not Applicable"
 
-  const formatted = formatLabelWithSection(label, section)
+  const formatted = formatLabelWithSection(
+    label,
+    section,
+    rule.labelKind === "form" ? "form" : "control"
+  )
   return formatted || "Not Applicable"
 }
 
@@ -436,6 +465,136 @@ function usesScopedInteractionMetadata(auditType: string): boolean {
     .trim()
     .toLowerCase()
   return normalized === "aep_websdk" || normalized === "aep" || normalized === "gtm"
+}
+
+const AEP_CLICK_FILTER_KEYS = new Set([
+  "button_click",
+  "cta",
+  "text_link",
+  "logo_home",
+  "click_phone",
+  "click_whatsapp",
+  "click_to_top",
+  "hero_banner",
+  "popup",
+  "dropdown",
+  "location",
+  "card_click",
+])
+
+function parseExpectedEventFromDetailText(...sources: string[]): string {
+  for (const src of sources) {
+    const match = String(src).match(
+      /Expected (?:GA4\/data layer )?event ['"]([^'"]+)['"]/i
+    )
+    if (match?.[1]?.trim()) return match[1].trim()
+  }
+  return ""
+}
+
+function resolveAepEventFromFilterKey(
+  filterKey: string,
+  scenarioId?: string
+): string | null {
+  const key = filterKey.toLowerCase()
+  if (key === "form") {
+    const id = String(scenarioId || "").toLowerCase()
+    return id.includes("submit")
+      ? "web.webinteraction.formSubmit"
+      : "web.webinteraction.formStart"
+  }
+  if (key === "scroll") return "web.webinteraction.scroll"
+  if (key === "search") return "search"
+  if (key === "hover") return "hover"
+  if (key === "page_load") return "web.webpagedetails.pageViews"
+  if (AEP_CLICK_FILTER_KEYS.has(key)) return "web.webinteraction.linkClicks"
+  return null
+}
+
+/** Error column for AEP/GTM: expected event name (e.g. cta_click, form_start, scroll). */
+export function resolveExpectedEventNameForRow(
+  row: AuditRowContext,
+  auditType: string
+): string {
+  const contract = readExpectedContract(row)
+  if (contract?.datalayer_event_name) {
+    return String(contract.datalayer_event_name).trim()
+  }
+
+  const raw = row.expected_contract
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const rec = raw as Record<string, unknown>
+    const direct = String(rec.datalayer_event_name || "").trim()
+    if (direct) return direct
+    const push = rec.expected_datalayer_push
+    if (push && typeof push === "object" && !Array.isArray(push)) {
+      const fromPush = String((push as Record<string, unknown>).event || "").trim()
+      if (fromPush) return fromPush
+    }
+  }
+
+  const gapDetailLines = (row.gap_details || []).map((item) =>
+    typeof item === "string" ? item : JSON.stringify(item)
+  )
+  const fromDetail = parseExpectedEventFromDetailText(
+    row.ui_details || "",
+    row.details || "",
+    ...gapDetailLines
+  )
+  if (fromDetail) return fromDetail
+
+  const normalizedType = String(auditType || "").trim().toLowerCase()
+  const isGtm = normalizedType === "gtm"
+  const isAep = normalizedType === "aep_websdk" || normalizedType === "aep"
+
+  const filterKey =
+    String(row.interaction_filter_key || "").trim().toLowerCase() ||
+    resolveInteractionFilterKeySync(row.scenario_id, row.element_metadata) ||
+    ""
+
+  if (isAep && filterKey) {
+    const aepEvent = resolveAepEventFromFilterKey(filterKey, row.scenario_id)
+    if (aepEvent) return aepEvent
+  }
+
+  if (isGtm && filterKey) {
+    const label = parseInteractionLabel(
+      row.details,
+      row.evidence,
+      row.scenario_title,
+      row.element_metadata
+    )
+    const href =
+      parseHrefFromText(row.details || "", ...(row.evidence || [])) ||
+      "<Click URL>"
+    const fallback = buildFallbackDataLayerFromFilterKey(filterKey, true, {
+      label,
+      href,
+      scenarioId: row.scenario_id,
+      pageUrl: row.source_url,
+    })
+    const event = fallback?.event
+    if (typeof event === "string" && event.trim()) return event.trim()
+  }
+
+  const scenarioId = String(row.scenario_id || "").toLowerCase()
+  if (scenarioId.includes("scroll")) {
+    return isAep ? "web.webinteraction.scroll" : "scroll"
+  }
+  if (scenarioId.includes("form")) {
+    if (isAep) {
+      return scenarioId.includes("submit")
+        ? "web.webinteraction.formSubmit"
+        : "web.webinteraction.formStart"
+    }
+    return scenarioId.includes("submit") ? "form_submit" : "form_start"
+  }
+  if (/(cta|button_click|click_to_phone|click_to_whatsapp|dropdown)/.test(scenarioId)) {
+    if (isAep) return "web.webinteraction.linkClicks"
+    return "cta_click"
+  }
+
+  return "—"
 }
 
 /** Plain-language detail for prescriptive CTA rows saved before ui_details existed. */
@@ -1436,18 +1595,23 @@ export function enrichAuditRow(
   issueTypeLabel: string
 ): EnrichedAuditRow {
   const interactionType = resolveInteractionTypeForRow(row)
-  let interaction = parseInteractionLabel(
-    row.details,
-    row.evidence,
-    row.scenario_title,
-    row.element_metadata
-  )
-  if (interaction === "—" || !interaction.trim()) {
-    interaction =
-      String(row.scenario_title || "").trim() ||
-      String(row.scenario_id || "").trim() ||
-      String(row.category || "").trim() ||
-      "Issue"
+  let interaction: string
+  if (usesScopedInteractionMetadata(auditType)) {
+    interaction = resolveExpectedEventNameForRow(row, auditType)
+  } else {
+    interaction = parseInteractionLabel(
+      row.details,
+      row.evidence,
+      row.scenario_title,
+      row.element_metadata
+    )
+    if (interaction === "—" || !interaction.trim()) {
+      interaction =
+        String(row.scenario_title || "").trim() ||
+        String(row.scenario_id || "").trim() ||
+        String(row.category || "").trim() ||
+        "Issue"
+    }
   }
   const metadata = usesScopedInteractionMetadata(auditType)
     ? buildScopedInteractionMetadataSummary(row, interactionType)
