@@ -49,6 +49,7 @@ __all__ = [
     "interaction_rule_requires_send_beacon",
     "canonicalize_trigger_type",
     "is_pageload_trigger",
+    "resolve_global_page_beacon_exists",
     "rule_requires_send_beacon",
     "summarize_heal_send_beacon_plan",
     "validate_analytics_mapping_completeness",
@@ -59,21 +60,37 @@ __all__ = [
 ]
 
 
-def rule_requires_send_beacon(rule: Dict[str, Any], *, skip_global_rule: bool = False) -> bool:
+def resolve_global_page_beacon_exists(
+    *,
+    skip_global_rule_creation: bool,
+) -> bool:
+    """
+    True when a page-view beacon will fire from the global rule (existing or created
+    in the same deploy batch). Pageload metric rules must not Send Beacon when True.
+    """
+    # Global already on the property, or this batch will create it.
+    return True
+
+
+def rule_requires_send_beacon(
+    rule: Dict[str, Any],
+    *,
+    global_page_beacon_exists: bool = True,
+) -> bool:
     """
     Return True when the rule chain must include Send Beacon.
 
     Interaction rules always send their own beacon. Pageload metric rules send a
-    beacon when heal deploy skips the Global Page Rule (no baseline page hit).
+    beacon only when no global page-view rule will fire (append-to-list otherwise).
     """
     if not is_pageload_trigger(rule.get("trigger_type")):
         return True
-    return skip_global_rule
+    return not global_page_beacon_exists
 
 
 def interaction_rule_requires_send_beacon(rule: Dict[str, Any]) -> bool:
     """Non-pageload interaction rules must include a Send Beacon action."""
-    return rule_requires_send_beacon(rule, skip_global_rule=False)
+    return rule_requires_send_beacon(rule, global_page_beacon_exists=True)
 
 
 def resolve_global_page_event_name(rules: List[Dict[str, Any]]) -> str:
@@ -216,15 +233,15 @@ def build_rule_component_payloads(
     data_elements_map: Dict[str, str],
     *,
     client_data_layer_key: str = EXTENSION_CLIENT_DATA_LAYER,
-    skip_global_rule: bool = False,
+    global_page_beacon_exists: bool = True,
 ) -> List[Dict[str, Any]]:
     """
     Return ordered Reactor rule_component POST payloads for a scoped rule.
 
-    Rules that require Send Beacon (interaction, or pageload when skip_global_rule):
+    Rules that require Send Beacon (interaction, or pageload when no global page hit):
       Event → Set Variables (0) → Send Beacon (1) → Clear Variables (2)
 
-    Pageload metric rule on full deploy (Global Page Rule present):
+    Pageload metric rule when global page beacon exists:
       Event → Set Variables (0) → append-to-list (1)
     """
     client_data_id = extension_ids.get(client_data_layer_key)
@@ -289,7 +306,10 @@ def build_rule_component_payloads(
         }
     )
 
-    if rule_requires_send_beacon(rule, skip_global_rule=skip_global_rule):
+    if rule_requires_send_beacon(
+        rule,
+        global_page_beacon_exists=global_page_beacon_exists,
+    ):
         payloads.append(
             {
                 "delegate_descriptor_id": DELEGATE_SEND_BEACON,
@@ -421,7 +441,7 @@ def validate_analytics_mapping_completeness(
     rules: List[Dict[str, Any]],
     data_elements_map: Dict[str, str],
     *,
-    skip_global_rule: bool = False,
+    global_page_beacon_exists: bool = True,
 ) -> Optional[str]:
     """
     Module 8 — validate eVars and events appear in Set Variables before publish.
@@ -430,7 +450,10 @@ def validate_analytics_mapping_completeness(
         if not isinstance(rule, dict):
             continue
         rule_name = str(rule.get("name") or "unnamed rule")
-        if not rule_requires_send_beacon(rule, skip_global_rule=skip_global_rule):
+        if not rule_requires_send_beacon(
+            rule,
+            global_page_beacon_exists=global_page_beacon_exists,
+        ):
             continue
 
         tracker = build_set_variables_tracker_properties(rule, data_elements_map)
@@ -490,14 +513,17 @@ def validate_analytics_mapping_completeness(
 def validate_rules_send_beacon_readiness(
     rules: List[Dict[str, Any]],
     *,
-    skip_global_rule: bool = False,
+    global_page_beacon_exists: bool = True,
 ) -> Optional[str]:
     """Return an error when rules requiring Send Beacon cannot produce a valid action."""
     for rule in rules:
         if not isinstance(rule, dict):
             continue
         rule_name = str(rule.get("name") or "unnamed rule")
-        if not rule_requires_send_beacon(rule, skip_global_rule=skip_global_rule):
+        if not rule_requires_send_beacon(
+            rule,
+            global_page_beacon_exists=global_page_beacon_exists,
+        ):
             continue
         if not str(rule.get("beacon_type") or "").strip():
             return (
@@ -541,7 +567,7 @@ def validate_rule_components_from_payloads(
     component_payloads: List[Dict[str, Any]],
     rule: Dict[str, Any],
     *,
-    skip_global_rule: bool = False,
+    global_page_beacon_exists: bool = True,
 ) -> Optional[str]:
     """Validate in-memory rule component payloads before replacing an existing rule."""
     components: List[Dict[str, Any]] = []
@@ -551,7 +577,7 @@ def validate_rule_components_from_payloads(
     return validate_rule_components_have_send_beacon(
         components,
         rule,
-        skip_global_rule=skip_global_rule,
+        global_page_beacon_exists=global_page_beacon_exists,
     )
 
 
@@ -559,7 +585,7 @@ def validate_rule_components_have_send_beacon(
     components: List[Dict[str, Any]],
     rule: Dict[str, Any],
     *,
-    skip_global_rule: bool = False,
+    global_page_beacon_exists: bool = True,
 ) -> Optional[str]:
     """
     Module 7 — verify Reactor rule components include Send Beacon when required.
@@ -567,7 +593,10 @@ def validate_rule_components_have_send_beacon(
     Returns an error message when validation fails, else None.
     """
     rule_name = str(rule.get("name") or "unnamed rule")
-    if not rule_requires_send_beacon(rule, skip_global_rule=skip_global_rule):
+    if not rule_requires_send_beacon(
+        rule,
+        global_page_beacon_exists=global_page_beacon_exists,
+    ):
         return None
 
     delegate_ids = {_component_delegate_id(component) for component in components}
@@ -647,7 +676,7 @@ def build_desired_rule_component_manifest(
     data_elements_map: Dict[str, str],
     *,
     client_data_layer_key: str = "client-data-layer",
-    skip_global_rule: bool = False,
+    global_page_beacon_exists: bool = True,
 ) -> List[Dict[str, Any]]:
     """Build the component manifest rows a heal deploy would create for a rule."""
     payloads = build_rule_component_payloads(
@@ -656,7 +685,7 @@ def build_desired_rule_component_manifest(
         extension_ids,
         data_elements_map,
         client_data_layer_key=client_data_layer_key,
-        skip_global_rule=skip_global_rule,
+        global_page_beacon_exists=global_page_beacon_exists,
     )
     return components_from_rule_payloads(payloads)
 
@@ -747,7 +776,11 @@ def inspect_rule_send_beacon_structure(
     }
 
 
-def summarize_heal_send_beacon_plan(rules: List[Dict[str, Any]]) -> Dict[str, Any]:
+def summarize_heal_send_beacon_plan(
+    rules: List[Dict[str, Any]],
+    *,
+    global_page_beacon_exists: bool = True,
+) -> Dict[str, Any]:
     """Summarize how many rules will receive Send Beacon actions in a heal deploy."""
     interaction_rules = 0
     pageload_rules = 0
@@ -759,7 +792,10 @@ def summarize_heal_send_beacon_plan(rules: List[Dict[str, Any]]) -> Dict[str, An
             pageload_rules += 1
         else:
             interaction_rules += 1
-        if rule_requires_send_beacon(rule, skip_global_rule=True):
+        if rule_requires_send_beacon(
+            rule,
+            global_page_beacon_exists=global_page_beacon_exists,
+        ):
             send_beacon_actions_planned += 1
     return {
         "total_rules": len([rule for rule in rules if isinstance(rule, dict)]),

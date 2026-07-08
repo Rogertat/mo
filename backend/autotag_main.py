@@ -1065,7 +1065,11 @@ class AutotagService:
         
         logger.info(f"Config data keys for rules: {list(config_data.keys()) if config_data else 'None'}")
         goals = config_data.get('goals', [])
-        logger.info(f"Found {len(goals)} goals for rules extraction")
+        from services.launch_auto_heal.core.metrics_matcher import collapse_goals_for_heal_deploy
+
+        deploy_all_goals = bool(xdr_config.get("deploy_all_goals"))
+        goals = collapse_goals_for_heal_deploy(goals, deploy_all_goals=deploy_all_goals)
+        logger.info(f"Found {len(goals)} goals for rules extraction (after metric collapse)")
         
         for goal_idx, goal in enumerate(goals):
             logger.info(f"Processing goal {goal_idx + 1} for rules: {goal.get('goal_name', 'Unnamed')}")
@@ -4017,7 +4021,7 @@ class AutotagService:
         domain: str,
         client_data_layer_key: str = "client-data-layer",
         *,
-        skip_global_rule: bool = False,
+        global_page_beacon_exists: bool = True,
     ) -> None:
         """Module 9 — replace rule components safely."""
         from services.launch_auto_heal.deploy.rules import refresh_rule_components as heal_refresh_rule_components
@@ -4033,7 +4037,7 @@ class AutotagService:
             data_elements_map,
             domain,
             client_data_layer_key,
-            skip_global_rule=skip_global_rule,
+            global_page_beacon_exists=global_page_beacon_exists,
         )
 
     async def _heal_update_existing_rule(
@@ -4048,7 +4052,7 @@ class AutotagService:
         domain: str,
         *,
         client_data_layer_key: str = "client-data-layer",
-        skip_global_rule: bool = False,
+        global_page_beacon_exists: bool = True,
         deploy_manifest: Optional[Dict[str, Any]] = None,
         record_rule: Optional[Any] = None,
         record_manifest_components: Optional[Any] = None,
@@ -4066,7 +4070,7 @@ class AutotagService:
             data_elements_map,
             domain,
             client_data_layer_key=client_data_layer_key,
-            skip_global_rule=skip_global_rule,
+            global_page_beacon_exists=global_page_beacon_exists,
             deploy_manifest=deploy_manifest,
             record_rule=record_rule,
             record_manifest_components=record_manifest_components,
@@ -4081,8 +4085,9 @@ class AutotagService:
         rules: List[Dict[str, Any]],
         domain: str,
         data_elements_map: Dict[str, str],
-        skip_global_rule: bool = False,
+        skip_global_rule_creation: bool = False,
         *,
+        global_page_beacon_exists: bool = True,
         reuse_existing: bool = False,
         deploy_manifest: Optional[Dict[str, Any]] = None,
         fail_on_rule_error: bool = False,
@@ -4099,7 +4104,8 @@ class AutotagService:
             rules,
             domain,
             data_elements_map,
-            skip_global_rule=skip_global_rule,
+            skip_global_rule_creation=skip_global_rule_creation,
+            global_page_beacon_exists=global_page_beacon_exists,
             reuse_existing=reuse_existing,
             deploy_manifest=deploy_manifest,
             fail_on_rule_error=fail_on_rule_error,
@@ -4109,7 +4115,7 @@ class AutotagService:
                                    rule: Dict[str, Any], rule_id: str,
                                    extension_ids: Dict[str, str], data_elements_map: Dict[str, str],
                                    domain: str = "demo.xerago.com", client_data_layer_key: str = "client-data-layer",
-                                   *, skip_global_rule: bool = False):
+                                   *, global_page_beacon_exists: bool = True):
         """Create rule components (events, conditions, actions) with proper order."""
         logger.info(
             "Building rule components for '%s' (trigger_type=%s, beacon_type=%s)",
@@ -4124,7 +4130,7 @@ class AutotagService:
             extension_ids,
             data_elements_map,
             client_data_layer_key=client_data_layer_key,
-            skip_global_rule=skip_global_rule,
+            global_page_beacon_exists=global_page_beacon_exists,
         )
 
         for payload in component_payloads:
@@ -4146,7 +4152,7 @@ class AutotagService:
         rule_intents: List[Dict[str, Any]],
         rule_results: List[Dict[str, Any]],
         *,
-        skip_global_rule: bool = True,
+        global_page_beacon_exists: bool = True,
     ) -> Dict[str, Any]:
         """Module 7 — confirm heal rules include Send Beacon in Reactor when required."""
         from services.launch_auto_heal.deploy.rules import verify_heal_rules_send_beacon_components
@@ -4157,7 +4163,7 @@ class AutotagService:
             credentials,
             rule_intents,
             rule_results,
-            skip_global_rule=skip_global_rule,
+            global_page_beacon_exists=global_page_beacon_exists,
         )
 
     async def list_property_environments(
@@ -8367,15 +8373,16 @@ async def execute_implementation(
             raise HTTPException(status_code=500, detail="Client data layer extension not found for data element creation.")
 
         reuse_launch_entities = heal_deploy_ctx.reuse_launch_entities if heal_deploy_ctx else False
-        heal_skip_global_rule = False
-        if is_heal_deploy and existing_property_id:
-            heal_skip_global_rule = await autotag_service.property_has_global_pageload_rule(
+        skip_global_rule_creation = False
+        if existing_property_id:
+            skip_global_rule_creation = await autotag_service.property_has_global_pageload_rule(
                 access_token,
                 request.credentials,
                 property_id,
             )
             if heal_deploy_ctx is not None:
-                heal_deploy_ctx.heal_skip_global_rule = heal_skip_global_rule
+                heal_deploy_ctx.heal_skip_global_rule = skip_global_rule_creation
+        global_page_beacon_exists = True
         data_element_results = await autotag_service.create_data_elements(
             access_token,
             request.credentials,
@@ -8413,7 +8420,7 @@ async def execute_implementation(
                 )
             send_beacon_readiness_error = validate_rules_send_beacon_readiness(
                 rules_to_create,
-                skip_global_rule=heal_skip_global_rule,
+                global_page_beacon_exists=global_page_beacon_exists,
             )
             if send_beacon_readiness_error:
                 raise HTTPException(status_code=400, detail=send_beacon_readiness_error)
@@ -8432,11 +8439,14 @@ async def execute_implementation(
             mapping_error = validate_analytics_mapping_completeness(
                 rules_to_create,
                 data_elements_map,
-                skip_global_rule=heal_skip_global_rule,
+                global_page_beacon_exists=global_page_beacon_exists,
             )
             if mapping_error:
                 raise HTTPException(status_code=400, detail=mapping_error)
-        send_beacon_plan_summary = summarize_heal_send_beacon_plan(rules_to_create)
+        send_beacon_plan_summary = summarize_heal_send_beacon_plan(
+            rules_to_create,
+            global_page_beacon_exists=global_page_beacon_exists,
+        )
         if skip_adobe_analytics:
             logger.info(
                 f"No report suite IDs; skipping Launch rule creation for implementation {implementation_id} (Web SDK path)."
@@ -8455,24 +8465,12 @@ async def execute_implementation(
                 rules_to_create,
                 domain,
                 data_elements_map,
-                skip_global_rule=heal_skip_global_rule,
+                skip_global_rule_creation=skip_global_rule_creation,
+                global_page_beacon_exists=global_page_beacon_exists,
                 reuse_existing=reuse_launch_entities,
                 deploy_manifest=deploy_manifest,
                 fail_on_rule_error=bool(is_heal_deploy and existing_property_id),
             )
-            if heal_skip_global_rule and rules_to_create:
-                global_event_name = resolve_global_page_event_name(rules_to_create)
-                synced = await autotag_service.sync_global_page_view_rule_event(
-                    access_token,
-                    request.credentials,
-                    property_id,
-                    global_event_name,
-                )
-                if synced:
-                    logger.info(
-                        "Aligned existing global page-view rule to eventKey '%s'.",
-                        global_event_name,
-                    )
         logger.info(f"Finished Rule Creation for implementation {implementation_id}. Created {len(rules_results)} rules.")
         send_beacon_verification: Dict[str, Any] = {}
         if is_heal_deploy and not skip_adobe_analytics and rules_to_create and rules_results:
@@ -8481,7 +8479,7 @@ async def execute_implementation(
                 request.credentials,
                 rules_to_create,
                 rules_results,
-                skip_global_rule=heal_skip_global_rule,
+                global_page_beacon_exists=global_page_beacon_exists,
             )
         await update_step_status(
             config_id,
