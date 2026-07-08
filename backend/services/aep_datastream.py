@@ -46,6 +46,76 @@ def build_edge_metadata_list_headers(
     }
 
 
+def build_aep_event_dataset_entry(
+    dataset_id: str,
+    *,
+    schema_id: str = "",
+    primary: bool = True,
+    use_xdm_schema_field: bool = False,
+) -> Dict[str, Any]:
+    """Single event-dataset row for the Data Collection UI / edge metadata API."""
+    entry: Dict[str, Any] = {"datasetId": str(dataset_id or "")}
+    if schema_id:
+        schema_key = "xdmSchema" if use_xdm_schema_field else "schemaId"
+        entry[schema_key] = schema_id
+    if primary:
+        entry["primary"] = True
+    if use_xdm_schema_field:
+        entry.pop("schemaId", None)
+    else:
+        entry.pop("xdmSchema", None)
+    return entry
+
+
+def merge_aep_service_event_binding(
+    existing_aep: Any,
+    dataset_id: str,
+    *,
+    schema_id: str = "",
+    use_xdm_schema_field: bool = False,
+) -> Dict[str, Any]:
+    """Update the primary event dataset on a datastream without dropping other AEP flags."""
+    aep = dict(existing_aep) if isinstance(existing_aep, dict) else {}
+    aep["enabled"] = True
+    entry = build_aep_event_dataset_entry(
+        dataset_id,
+        schema_id=schema_id,
+        primary=True,
+        use_xdm_schema_field=use_xdm_schema_field,
+    )
+
+    datasets = dict(aep.get("datasets") or {}) if isinstance(aep.get("datasets"), dict) else {}
+    event = datasets.get("event")
+
+    if isinstance(event, list):
+        new_event: List[Any] = []
+        primary_set = False
+        for item in event:
+            if not isinstance(item, dict):
+                new_event.append(item)
+                continue
+            row = dict(item)
+            if row.get("primary"):
+                row = dict(entry)
+                primary_set = True
+            else:
+                row["primary"] = False
+                if use_xdm_schema_field:
+                    row.pop("schemaId", None)
+                else:
+                    row.pop("xdmSchema", None)
+            new_event.append(row)
+        if not primary_set:
+            new_event.insert(0, entry)
+        datasets["event"] = new_event
+    else:
+        # Legacy object shape or empty — always write the UI's array + primary format.
+        datasets["event"] = [entry]
+
+    aep["datasets"] = datasets
+    return aep
+
+
 def build_aep_service_settings(
     dataset_id: str,
     *,
@@ -61,12 +131,21 @@ def build_aep_service_settings(
     Edge metadata (``edge.adobe.io``) requires ``xdmSchema`` on event dataset entries;
     the legacy platform Edge Config API uses ``schemaId``.
     """
-    event_entry: Dict[str, Any] = {"datasetId": str(dataset_id or "")}
-    if schema_id:
-        schema_key = "xdmSchema" if use_xdm_schema_field else "schemaId"
-        event_entry[schema_key] = schema_id
+    if use_xdm_schema_field:
+        return merge_aep_service_event_binding(
+            {},
+            dataset_id,
+            schema_id=schema_id,
+            use_xdm_schema_field=True,
+        )
+
+    event_entry = build_aep_event_dataset_entry(
+        dataset_id,
+        schema_id=schema_id,
+        primary=use_event_array,
+        use_xdm_schema_field=False,
+    )
     if use_event_array:
-        event_entry["primary"] = True
         event_value: Any = [event_entry]
     else:
         event_value = event_entry
@@ -354,12 +433,14 @@ def merge_edge_record_for_put(
     use_event_array: bool = False,
 ) -> Dict[str, Any]:
     """Full edge metadata record body with the AEP event dataset binding updated."""
+    del use_event_array  # Edge metadata always uses array + primary (Data Collection UI).
     record_data = dict(extract_edge_record_data(body))
     settings = dict(extract_datastream_settings(body))
-    settings[AEP_SERVICE_KEY] = build_aep_service_settings(
+    existing_aep = settings.get(AEP_SERVICE_KEY) if isinstance(settings.get(AEP_SERVICE_KEY), dict) else {}
+    settings[AEP_SERVICE_KEY] = merge_aep_service_event_binding(
+        existing_aep,
         dataset_id,
         schema_id=schema_id,
-        use_event_array=use_event_array,
         use_xdm_schema_field=True,
     )
     record_data["settings"] = settings

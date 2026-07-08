@@ -23,6 +23,7 @@ from services.aep_datastream import (
     datastream_uses_event_array_format,
     extract_datastream_id,
     find_datastream_id_by_name,
+    merge_aep_service_event_binding,
     merge_datastream_settings_for_put,
     merge_edge_record_for_put,
     next_datastreams_page_start,
@@ -327,6 +328,52 @@ def test_create_datastream_server_error_raises(adobe_http_mock, aep_credentials)
     assert exc.value.status_code == 500
 
 
+def test_merge_aep_service_event_binding_converts_legacy_object_to_primary_array():
+    merged = merge_aep_service_event_binding(
+        {
+            "enabled": True,
+            "datasets": {
+                "event": {
+                    "datasetId": "old-ds",
+                    "schemaId": "old-schema",
+                }
+            },
+        },
+        "ds-new",
+        schema_id="https://ns.adobe.com/x/schemas/1",
+        use_xdm_schema_field=True,
+    )
+    event = merged["datasets"]["event"]
+    assert isinstance(event, list)
+    assert event[0]["datasetId"] == "ds-new"
+    assert event[0]["xdmSchema"] == "https://ns.adobe.com/x/schemas/1"
+    assert event[0]["primary"] is True
+
+
+def test_merge_aep_service_event_binding_updates_primary_row_in_array():
+    merged = merge_aep_service_event_binding(
+        {
+            "enabled": True,
+            "datasets": {
+                "event": [
+                    {"datasetId": "secondary-ds", "primary": False},
+                    {"datasetId": "old-primary", "xdmSchema": "old-schema", "primary": True},
+                ]
+            },
+        },
+        "ds-new",
+        schema_id="https://ns.adobe.com/x/schemas/1",
+        use_xdm_schema_field=True,
+    )
+    event = merged["datasets"]["event"]
+    assert len(event) == 2
+    assert event[0]["datasetId"] == "secondary-ds"
+    assert event[0]["primary"] is False
+    assert event[1]["datasetId"] == "ds-new"
+    assert event[1]["xdmSchema"] == "https://ns.adobe.com/x/schemas/1"
+    assert event[1]["primary"] is True
+
+
 def test_merge_edge_record_for_put_uses_xdm_schema():
     merged = merge_edge_record_for_put(
         {
@@ -353,6 +400,13 @@ def test_merge_edge_record_for_put_uses_xdm_schema():
 def test_bind_datastream_success(adobe_http_mock, aep_credentials):
     ds_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
     captured: dict = {}
+    bound_event = [
+        {
+            "datasetId": "dataset-new",
+            "xdmSchema": "schema-new",
+            "primary": True,
+        }
+    ]
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -367,11 +421,8 @@ def test_bind_datastream_success(adobe_http_mock, aep_credentials):
                             AEP_SERVICE_KEY: {
                                 "enabled": True,
                                 "datasets": {
-                                    "event": [
-                                        {
-                                            "datasetId": "old-ds",
-                                            "primary": True,
-                                        }
+                                    "event": bound_event if captured.get("bound") else [
+                                        {"datasetId": "old-ds", "primary": True}
                                     ]
                                 },
                             }
@@ -381,6 +432,7 @@ def test_bind_datastream_success(adobe_http_mock, aep_credentials):
             )
         if "edge.adobe.io" in url and ds_id in url and request.method in ("PATCH", "PUT"):
             captured["body"] = request.content.decode("utf-8")
+            captured["bound"] = True
             return httpx.Response(200, json={"data": {"id": ds_id}})
         return httpx.Response(404, json={"error": "not found"})
 
@@ -401,6 +453,7 @@ def test_bind_datastream_success(adobe_http_mock, aep_credentials):
     assert res["via"] == "edge_metadata"
     assert "xdmSchema" in (captured.get("body") or "")
     assert "schemaId" not in (captured.get("body") or "")
+    assert '"primary":true' in (captured.get("body") or "").lower().replace(" ", "")
 
 
 def test_bind_datastream_idempotent_when_already_bound(adobe_http_mock, aep_credentials):

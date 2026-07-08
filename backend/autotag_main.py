@@ -1702,20 +1702,34 @@ class AutotagService:
                     edge_write = await client.request(
                         method, edge_url, headers=edge_headers, json=edge_patch
                     )
-                    if edge_write.status_code in (200, 201, 204):
-                        logger.info(
-                            "Bound datastream %s to dataset %s via edge metadata %s.",
-                            ds_id,
-                            dset_id,
-                            method,
-                        )
-                        return datastream_bind_result(
-                            ds_id,
-                            dset_id,
-                            schema_id=schema,
-                            via="edge_metadata",
-                        )
-            edge_error = edge_write.text or edge_get.text or ""
+                    if edge_write.status_code not in (200, 201, 204):
+                        continue
+                    verify_get = await client.get(edge_url, headers=edge_headers)
+                    if verify_get.status_code in (200, 201):
+                        verify_body = verify_get.json() if verify_get.text else {}
+                        if aep_binding_already_matches(verify_body, dset_id, schema):
+                            logger.info(
+                                "Bound datastream %s to dataset %s via edge metadata %s.",
+                                ds_id,
+                                dset_id,
+                                method,
+                            )
+                            return datastream_bind_result(
+                                ds_id,
+                                dset_id,
+                                schema_id=schema,
+                                via="edge_metadata",
+                            )
+                    logger.warning(
+                        "Edge metadata %s returned %s but verify read did not match "
+                        "dataset %s / schema %s on datastream %s.",
+                        method,
+                        edge_write.status_code,
+                        dset_id,
+                        schema,
+                        ds_id,
+                    )
+            edge_error = edge_write.text if "edge_write" in locals() else edge_get.text or ""
             logger.warning(
                 "Edge metadata bind failed for datastream %s; falling back to platform API. %s",
                 ds_id,
