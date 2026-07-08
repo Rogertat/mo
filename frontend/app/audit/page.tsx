@@ -625,7 +625,7 @@ export default function AuditPage() {
           setReAuditAllowedTypes(resolvedAllowedTypes)
         }
 
-        // Same Configure diagnosis wizard as the diagnostic flow (platform → interactions → depth).
+        // Same Configure diagnosis wizard as the diagnostic flow (tools → depth → interactions → review).
         setShowDepthDialog(true)
         return
       }
@@ -1093,7 +1093,6 @@ export default function AuditPage() {
         projectAnalyticsTool={selectedProject?.project_analytics_tool}
         initialInteractionScope={diagnosisInteractionScope}
         startStep={1}
-        skipReviewStep
         baseUrl={selectedProject?.project_domain_url || selectedProject?.project_url || ""}
         allowAnyDomain={canAuditAnySiteUser}
         maxManualUrls={100}
