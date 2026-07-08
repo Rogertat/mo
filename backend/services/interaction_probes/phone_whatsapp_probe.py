@@ -62,6 +62,15 @@ async def _probe_link(
     scenario_id, scenario_title = _SCENARIO_BY_LINK_KIND[link_kind]
     filter_key = _FILTER_KEY_BY_LINK_KIND[link_kind]
 
+    section_heading = ""
+    try:
+        from services.cta_tracking_engine import read_cta_context_fields
+
+        cta_ctx = await read_cta_context_fields(link)
+        section_heading = str(cta_ctx.get("section_heading") or "").strip()
+    except Exception:
+        section_heading = ""
+
     async def _click() -> None:
         await link.click(timeout=3000)
 
@@ -71,7 +80,13 @@ async def _probe_link(
         scenario_id=scenario_id,
         scenario_title=scenario_title,
         interaction_filter_key=filter_key,
-        element={"text": label, "href": href, "control_label": label},
+        element={
+            "text": label,
+            "href": href,
+            "control_label": label,
+            "section_heading": section_heading,
+            "nearest_heading": section_heading,
+        },
         prescriptive_mode=prescriptive_mode,
         platform=platform,
         session=session,

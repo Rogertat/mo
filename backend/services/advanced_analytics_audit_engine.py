@@ -4208,6 +4208,18 @@ class AdvancedAnalyticsAuditEngine:
                 from services.interaction_probes.prescriptive_probe import enrich_form_scenario_prescriptive
 
                 form_ga4_hits = list(self.ga4_hits[ga4_hits_before_forms:])
+                first_form_label = "Form 1"
+                first_form_heading = ""
+                if forms_identity:
+                    first = forms_identity[0] or {}
+                    first_form_heading = str(first.get("form_heading") or "").strip()
+                    ga4_label = str(first.get("ga4_label") or "").strip()
+                    form_id = str(first.get("form_id") or first.get("form_name") or "").strip()
+                    form_aria = str(first.get("form_aria") or "").strip()
+                    display_index = int(first.get("display_index") or 1)
+                    first_form_label = (
+                        ga4_label or form_id or form_aria or f"Form {display_index}"
+                    )
                 scenarios[-1] = enrich_form_scenario_prescriptive(
                     scenarios[-1],
                     form_index=1,
@@ -4215,6 +4227,8 @@ class AdvancedAnalyticsAuditEngine:
                     hits=[],
                     ga4_events=form_ga4_hits,
                     platform=platform,
+                    form_label=first_form_label,
+                    section_heading=first_form_heading,
                 )
 
         return scenarios

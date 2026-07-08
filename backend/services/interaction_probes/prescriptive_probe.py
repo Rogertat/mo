@@ -49,6 +49,16 @@ def _attach_element_metadata(
     text = str(element.get("text") or "").strip()
     if text and not meta.get("text"):
         meta["text"] = text
+    section = str(element.get("section_heading") or element.get("nearest_heading") or "").strip()
+    if section:
+        meta["section_heading"] = section[:120]
+        meta["nearest_heading"] = section[:120]
+    form_heading = str(element.get("form_heading") or "").strip()
+    if form_heading:
+        meta["form_heading"] = form_heading[:120]
+        if not meta.get("section_heading"):
+            meta["section_heading"] = form_heading[:120]
+            meta["nearest_heading"] = form_heading[:120]
     scenario["element_metadata"] = {k: v for k, v in meta.items() if v not in (None, "")}
     return scenario
 
@@ -334,15 +344,22 @@ def enrich_form_scenario_prescriptive(
     ga4_events: Optional[List[Dict[str, Any]]] = None,
     platform: str = "adobe_launch",
     session=None,
+    form_label: Optional[str] = None,
+    section_heading: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Apply blueprint comparator results to a form tracking scenario row."""
     filter_key = "form"
-    form_label = f"Form {form_index}"
+    form_label = str(form_label or "").strip() or f"Form {form_index}"
+    section = str(section_heading or "").strip()
     element = {
         "text": form_label,
         "control_label": form_label,
         "form_name": form_label,
     }
+    if section:
+        element["section_heading"] = section
+        element["nearest_heading"] = section
+        element["form_heading"] = section
     expected = generate_contract(filter_key, platform, element, session=session)
     if expected is None:
         scenario["prescriptive_mode"] = True
@@ -389,11 +406,17 @@ def enrich_form_scenario_prescriptive(
         prescriptive_mode=True,
     )
     scenario["interaction_filter_key"] = filter_key
-    scenario["element_metadata"] = {
+    element_metadata = {
         "form_index": form_index,
         "phase": phase,
         "control_label": form_label,
+        "form_name": form_label,
     }
+    if section:
+        element_metadata["section_heading"] = section
+        element_metadata["nearest_heading"] = section
+        element_metadata["form_heading"] = section
+    scenario["element_metadata"] = element_metadata
     return scenario
 
 

@@ -285,6 +285,159 @@ function parseCtaLabelFromScenarioTitle(scenarioTitle?: string): string | undefi
   return undefined
 }
 
+function parseFormLabelFromScenarioTitle(scenarioTitle?: string): string | undefined {
+  const match = String(scenarioTitle || "").match(
+    /^AEP\s+Form\s+(?:Start|Submit|View|Abandon|Field Error)\s*-\s*"([^"]+)"/i
+  )
+  if (match?.[1]?.trim()) return match[1].trim().slice(0, 120)
+  return undefined
+}
+
+function formatLabelWithSection(label: string, section: string): string {
+  const cleanLabel = String(label || "").trim()
+  const cleanSection = String(section || "").trim()
+  if (!cleanLabel && !cleanSection) return ""
+  if (cleanSection) {
+    return `"${cleanLabel || "Unknown"}" in "${cleanSection}"`
+  }
+  return `"${cleanLabel}"`
+}
+
+type ScopedMetadataRule = {
+  keys: string[]
+  labels: string[]
+  scenarioPatterns: RegExp[]
+  labelKind: "control" | "form"
+}
+
+const SCOPED_METADATA_RULES: ScopedMetadataRule[] = [
+  {
+    keys: ["button_click", "cta"],
+    labels: ["Button click", "button_click", "CTA click", "cta"],
+    scenarioPatterns: [/^(aep|gtm)_cta_/, /^cta_interaction_/, /^button_click/, /^gtm_cta_/],
+    labelKind: "control",
+  },
+  {
+    keys: ["form"],
+    labels: ["Form input", "form"],
+    scenarioPatterns: [/^aep_form_(start|submit|view|abandon|field_error)_/, /^gtm_form_/],
+    labelKind: "form",
+  },
+  {
+    keys: ["click_phone"],
+    labels: ["Click to phone", "click_phone"],
+    scenarioPatterns: [/^click_to_phone_tracking/],
+    labelKind: "control",
+  },
+  {
+    keys: ["click_whatsapp"],
+    labels: ["Click to WhatsApp", "click_whatsapp"],
+    scenarioPatterns: [/^click_to_whatsapp_tracking/],
+    labelKind: "control",
+  },
+  {
+    keys: ["dropdown"],
+    labels: ["Dropdown menus", "dropdown"],
+    scenarioPatterns: [/^dropdown_menu_tracking/],
+    labelKind: "control",
+  },
+]
+
+function resolveScopedMetadataRule(
+  row: AuditRowContext,
+  interactionType: string
+): ScopedMetadataRule | null {
+  const typeLabel = String(interactionType || "").trim()
+  const filterKey = String(row.interaction_filter_key || "").trim().toLowerCase()
+  const scenarioId = String(row.scenario_id || "").toLowerCase()
+
+  for (const rule of SCOPED_METADATA_RULES) {
+    if (filterKey && rule.keys.includes(filterKey)) return rule
+    if (typeLabel && rule.labels.includes(typeLabel)) return rule
+    if (rule.scenarioPatterns.some((pattern) => pattern.test(scenarioId))) return rule
+  }
+  return null
+}
+
+function resolveControlMetadataLabel(row: AuditRowContext): string {
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? row.element_metadata
+      : {}
+  return (
+    String(meta.control_label || meta.text || "").trim() ||
+    parseCtaLabelFromScenarioTitle(row.scenario_title) ||
+    parseCtaLabelFromRow(row) ||
+    parseInteractionLabel(row.details, row.evidence, row.scenario_title, row.element_metadata) ||
+    ""
+  )
+}
+
+function resolveFormMetadataLabel(row: AuditRowContext): string {
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? row.element_metadata
+      : {}
+  return (
+    String(meta.control_label || meta.form_name || "").trim() ||
+    parseFormLabelFromScenarioTitle(row.scenario_title) ||
+    ""
+  )
+}
+
+function resolveMetadataSection(row: AuditRowContext, meta: Record<string, unknown>): string {
+  const fromMeta = String(
+    meta.section_heading || meta.nearest_heading || meta.form_heading || ""
+  ).trim()
+  if (fromMeta) return fromMeta
+  return (
+    parseSectionHeading(
+      row.details || "",
+      row.recommendation || "",
+      ...(row.evidence || [])
+    ) || ""
+  )
+}
+
+/** AEP/GTM metadata: label + section heading for button, form, phone, WhatsApp, and dropdown rows. */
+export function buildScopedInteractionMetadataSummary(
+  row: AuditRowContext,
+  interactionType: string
+): string {
+  const rule = resolveScopedMetadataRule(row, interactionType)
+  if (!rule) return "Not Applicable"
+
+  const meta =
+    row.element_metadata && typeof row.element_metadata === "object"
+      ? (row.element_metadata as Record<string, unknown>)
+      : {}
+  const section = resolveMetadataSection(row, meta)
+
+  const label =
+    rule.labelKind === "form"
+      ? resolveFormMetadataLabel(row)
+      : resolveControlMetadataLabel(row)
+  if (!label || label === "—" || label === "Issue") return "Not Applicable"
+
+  const formatted = formatLabelWithSection(label, section)
+  return formatted || "Not Applicable"
+}
+
+/** @deprecated Use buildScopedInteractionMetadataSummary */
+export function buildAepMetadataSummary(
+  row: AuditRowContext,
+  interactionType: string
+): string {
+  return buildScopedInteractionMetadataSummary(row, interactionType)
+}
+
+function usesScopedInteractionMetadata(auditType: string): boolean {
+  const normalized = String(auditType || "")
+    .trim()
+    .toLowerCase()
+  return normalized === "aep_websdk" || normalized === "aep" || normalized === "gtm"
+}
+
 /** Plain-language detail for prescriptive CTA rows saved before ui_details existed. */
 function simplifyPrescriptiveCtaDetail(
   scenarioId?: string,
@@ -1296,7 +1449,9 @@ export function enrichAuditRow(
       String(row.category || "").trim() ||
       "Issue"
   }
-  const metadata = buildMetadataSummary(row, pageUrl)
+  const metadata = usesScopedInteractionMetadata(auditType)
+    ? buildScopedInteractionMetadataSummary(row, interactionType)
+    : buildMetadataSummary(row, pageUrl)
   let technicalFix = ""
   let technicalFixAvailable = false
   if (shouldShowTechnicalFix(row.status)) {

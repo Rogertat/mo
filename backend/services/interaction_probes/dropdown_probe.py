@@ -45,6 +45,15 @@ async def run_dropdown_probe(
             aria = (await control.get_attribute("aria-label") or "").strip()
             control_label = label or aria or f"{tag} control"
 
+            section_heading = ""
+            try:
+                from services.cta_tracking_engine import read_cta_context_fields
+
+                cta_ctx = await read_cta_context_fields(control)
+                section_heading = str(cta_ctx.get("section_heading") or "").strip()
+            except Exception:
+                section_heading = ""
+
             async def _interact(target=control, target_tag=tag) -> None:
                 if target_tag == "select":
                     options = target.locator("option")
@@ -67,7 +76,13 @@ async def run_dropdown_probe(
                     scenario_id="dropdown_menu_tracking",
                     scenario_title="Dropdown Menu Tracking",
                     interaction_filter_key="dropdown",
-                    element={"text": control_label, "control_label": control_label, "aria_label": aria},
+                    element={
+                        "text": control_label,
+                        "control_label": control_label,
+                        "aria_label": aria,
+                        "section_heading": section_heading,
+                        "nearest_heading": section_heading,
+                    },
                     prescriptive_mode=prescriptive_mode,
                     platform=platform,
                     session=session,

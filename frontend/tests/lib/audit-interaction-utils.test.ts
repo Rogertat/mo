@@ -7,6 +7,8 @@ import {
   getMistrackedDetailDisplay,
   parseInteractionLabel,
   buildClickMetadataSummary,
+  buildAepMetadataSummary,
+  buildScopedInteractionMetadataSummary,
   buildStructuredElementMetadata,
   buildInfrastructureMetadata,
   buildTechnicalFixSnippet,
@@ -144,8 +146,7 @@ describe("audit-interaction-utils", () => {
     )
     expect(enriched.interactionType).toBe("Unclassified")
     expect(enriched.interaction).toBe("Scroll Depth Tracking")
-    expect(enriched.metadata).toContain("Scroll Depth Tracking")
-    expect(enriched.metadata).toContain("Page: /page")
+    expect(enriched.metadata).toBe("Not Applicable")
     expect(enriched.technicalFixAvailable).toBe(false)
     expect(enriched.technicalFix).toBe("")
   })
@@ -424,6 +425,158 @@ describe("audit-interaction-utils", () => {
     expect(md).toContain("Placement: Hero")
   })
 
+  it("buildScopedInteractionMetadataSummary shows CTA and section for Button click only", () => {
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "aep_cta_1",
+          element_metadata: {
+            control_label: "Sign In",
+            section_heading: "Header",
+          },
+        },
+        "Button click"
+      )
+    ).toBe('"Sign In" in "Header"')
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "aep_form_start_1",
+          element_metadata: { control_label: "Form 1", section_heading: "Contact Us" },
+        },
+        "Form input"
+      )
+    ).toBe('"Form 1" in "Contact Us"')
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "click_to_phone_tracking",
+          interaction_filter_key: "click_phone",
+          element_metadata: {
+            control_label: "+91 1800 123 4567",
+            section_heading: "Contact",
+          },
+        },
+        "Click to phone"
+      )
+    ).toBe('"+91 1800 123 4567" in "Contact"')
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "click_to_whatsapp_tracking",
+          interaction_filter_key: "click_whatsapp",
+          element_metadata: {
+            control_label: "Chat on WhatsApp",
+            section_heading: "Support",
+          },
+        },
+        "Click to WhatsApp"
+      )
+    ).toBe('"Chat on WhatsApp" in "Support"')
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "dropdown_menu_tracking",
+          interaction_filter_key: "dropdown",
+          element_metadata: {
+            control_label: "Products",
+            section_heading: "Navigation",
+          },
+        },
+        "Dropdown menus"
+      )
+    ).toBe('"Products" in "Navigation"')
+
+    expect(
+      buildScopedInteractionMetadataSummary(
+        {
+          scenario_id: "scroll_depth_tracking",
+          element_metadata: { control_label: "Scroll depth" },
+        },
+        "Vertical scroll"
+      )
+    ).toBe("Not Applicable")
+  })
+
+  it("enrichAuditRow uses scoped metadata rules for aep_websdk audits", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "aep_cta_2",
+        category: "Interaction Tracking Audit",
+        status: "FAIL",
+        interaction_filter_key: "button_click",
+        element_metadata: {
+          control_label: "Shop Women's",
+          section_heading: "WHAT'S NEW",
+        },
+      },
+      "https://example.com/about.html",
+      [],
+      "aep_websdk",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe(`"Shop Women's" in "WHAT'S NEW"`)
+    expect(["Button click", "button_click"]).toContain(enriched.interactionType)
+  })
+
+  it("enrichAuditRow uses scoped metadata rules for GTM audits", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "gtm_cta_2",
+        category: "Interaction Tracking Audit",
+        status: "FAIL",
+        interaction_filter_key: "button_click",
+        element_metadata: {
+          control_label: "Apply Now",
+          section_heading: "Personal Loans",
+        },
+      },
+      "https://example.com/loans.html",
+      [],
+      "gtm",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe('"Apply Now" in "Personal Loans"')
+  })
+
+  it("enrichAuditRow shows not applicable for non-scoped GTM interactions", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "scroll_depth_tracking",
+        category: "Scroll Depth Audit",
+        status: "FAIL",
+        interaction_filter_key: "scroll",
+        element_metadata: { control_label: "Scroll depth" },
+      },
+      "https://example.com/",
+      [],
+      "gtm",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe("Not Applicable")
+  })
+
+  it("enrichAuditRow shows not applicable for non-button/form AEP interactions", () => {
+    const enriched = enrichAuditRow(
+      {
+        scenario_id: "scroll_depth_tracking",
+        category: "Scroll Depth Audit",
+        status: "FAIL",
+        interaction_filter_key: "scroll",
+        element_metadata: { control_label: "Scroll depth" },
+      },
+      "https://example.com/",
+      [],
+      "aep_websdk",
+      "Dark Data"
+    )
+    expect(enriched.metadata).toBe("Not Applicable")
+  })
+
   it("builds aggregate button_click_tracking metadata from per-CTA evidence", () => {
     const md = buildClickMetadataSummary({
       scenario_id: "button_click_tracking",
@@ -566,8 +719,7 @@ describe("audit-interaction-utils", () => {
     expect(enriched.interactionType).toBe("CTA Click")
     expect(enriched.interaction).toBe("Get Started")
     expect(enriched.issueType).toBe("Dark Data")
-    expect(enriched.metadata).toContain("Get Started")
-    expect(enriched.metadata).toContain('Section: "Grow with Confidence"')
+    expect(enriched.metadata).toBe('"Get Started" in "Grow with Confidence"')
     expect(enriched.technicalFixAvailable).toBe(true)
     expect(enriched.technicalFix).toContain("Step 1:")
     expect(enriched.technicalFix).toContain("dataLayer.push")
