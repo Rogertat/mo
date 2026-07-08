@@ -51,7 +51,7 @@ export function groupIncludesInfrastructureInteraction(
   )
 }
 
-/** Infrastructure rows in results only when an infrastructure interaction is scoped and toggle is on. */
+/** Infrastructure rows in results when scoped; always shown for page-load-only audits. */
 export function resolveShowInfrastructureIssues(
   interactionScope: readonly string[] | undefined,
   showPageLoadInfrastructure: boolean,
@@ -59,6 +59,9 @@ export function resolveShowInfrastructureIssues(
 ): boolean {
   if (!scopeIncludesInfrastructureInteraction(interactionScope, filterOptions)) {
     return false
+  }
+  if (scopeIsExclusivelyInfrastructure(interactionScope, filterOptions)) {
+    return true
   }
   return showPageLoadInfrastructure
 }

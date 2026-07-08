@@ -32,15 +32,19 @@ describe("audit-validation-scope", () => {
     )
   })
 
-  it("recognizes page_load as infrastructure before filter config is loaded", () => {
-    expect(scopeIncludesInfrastructureInteraction(["page_load"], [])).toBe(true)
+  it("always shows infrastructure when scope is exclusively page load", () => {
     expect(scopeIsExclusivelyInfrastructure(["page_load"], [])).toBe(true)
-    expect(resolveShowInfrastructureIssues(["page_load"], false, [])).toBe(false)
+    expect(resolveShowInfrastructureIssues(["page_load"], false, [])).toBe(true)
+    expect(resolveShowInfrastructureIssues(["page_load"], false, [...filterOptions])).toBe(true)
   })
 
-  it("shows infrastructure in results only when user opts in", () => {
-    expect(resolveShowInfrastructureIssues(["page_load"], true, [...filterOptions])).toBe(true)
-    expect(resolveShowInfrastructureIssues(["page_load"], false, [...filterOptions])).toBe(false)
+  it("shows infrastructure in mixed-scope audits only when user opts in", () => {
+    expect(resolveShowInfrastructureIssues(["page_load", "cta"], true, [...filterOptions])).toBe(
+      true
+    )
+    expect(resolveShowInfrastructureIssues(["page_load", "cta"], false, [...filterOptions])).toBe(
+      false
+    )
   })
 
   it("builds validation summary with platform, interactions, and depth", () => {
