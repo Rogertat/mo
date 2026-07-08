@@ -56,14 +56,117 @@ _MODULE_ORDER = ("form", "search", "webInteraction")
 
 
 def extract_dataset_id(dataset: Any) -> str:
-    """Pull the dataset id from a catalog response (id / @id / data[0])."""
-    if isinstance(dataset, dict):
-        dataset_id = str(dataset.get("id") or dataset.get("@id") or "").strip()
-        if not dataset_id and isinstance(dataset.get("data"), list) and dataset["data"]:
-            first = dataset["data"][0]
-            if isinstance(first, dict):
-                dataset_id = str(first.get("id") or first.get("@id") or "").strip()
-        return dataset_id
+    """Pull the dataset id from a catalog create/list response."""
+    if isinstance(dataset, list):
+        if not dataset:
+            return ""
+        first = dataset[0]
+        if isinstance(first, str):
+            return first.strip()
+        return extract_dataset_id(first)
+
+    if not isinstance(dataset, dict):
+        return ""
+
+    direct = str(dataset.get("id") or dataset.get("@id") or "").strip()
+    if direct:
+        return direct
+
+    nested = dataset.get("data")
+    if nested is not None:
+        parsed = extract_dataset_id(nested)
+        if parsed:
+            return parsed
+
+    # Catalog list/create often returns {"<datasetId>": {"name": "...", ...}}.
+    reserved = {
+        "data",
+        "results",
+        "_embedded",
+        "_links",
+        "type",
+        "title",
+        "status",
+        "count",
+        "timeRange",
+        "filters",
+    }
+    keyed_candidates: List[str] = []
+    for key, row in dataset.items():
+        key_text = str(key or "").strip()
+        if not key_text or key_text in reserved or key_text.startswith("_"):
+            continue
+        if isinstance(row, dict):
+            row_id = str(row.get("id") or row.get("@id") or key_text).strip()
+            if row_id:
+                keyed_candidates.append(row_id)
+        elif isinstance(row, str):
+            keyed_candidates.append(key_text)
+    if len(keyed_candidates) == 1:
+        return keyed_candidates[0]
+    return ""
+
+
+def _dataset_schema_ref_id(row: Dict[str, Any]) -> str:
+    schema_ref = row.get("schemaRef")
+    if isinstance(schema_ref, dict):
+        return str(schema_ref.get("id") or "").strip()
+    if isinstance(schema_ref, str):
+        return schema_ref.strip()
+    return str(row.get("schemaId") or "").strip()
+
+
+def find_dataset_id_in_catalog_body(
+    body: Any,
+    name: str,
+    *,
+    schema_id: str = "",
+) -> str:
+    """Find a catalog dataset id by exact name (preferring schemaRef match)."""
+    target_name = str(name or "").strip()
+    if not target_name:
+        return ""
+
+    rows: List[tuple[str, Dict[str, Any]]] = []
+    if isinstance(body, list):
+        for row in body:
+            if isinstance(row, dict):
+                rows.append((str(row.get("id") or row.get("@id") or "").strip(), row))
+    elif isinstance(body, dict):
+        if isinstance(body.get("data"), list):
+            for row in body["data"]:
+                if isinstance(row, dict):
+                    rows.append((str(row.get("id") or row.get("@id") or "").strip(), row))
+        else:
+            reserved = {"data", "results", "_embedded", "_links", "type", "title", "status", "count"}
+            for key, row in body.items():
+                key_text = str(key or "").strip()
+                if key_text in reserved or key_text.startswith("_"):
+                    continue
+                if isinstance(row, dict):
+                    rows.append(
+                        (key_text or str(row.get("id") or row.get("@id") or "").strip(), row)
+                    )
+
+    want_schema = str(schema_id or "").strip()
+    name_matches: List[str] = []
+    schema_matches: List[str] = []
+    for ds_id, row in rows:
+        row_name = str(row.get("name") or row.get("title") or "").strip()
+        if row_name != target_name:
+            continue
+        rid = ds_id or str(row.get("id") or row.get("@id") or "").strip()
+        if not rid:
+            continue
+        name_matches.append(rid)
+        ref_id = _dataset_schema_ref_id(row)
+        if want_schema and ref_id and ref_id == want_schema:
+            schema_matches.append(rid)
+
+    if schema_matches:
+        return schema_matches[-1]
+    if name_matches:
+        return name_matches[-1]
     return ""
 
 
@@ -150,10 +253,21 @@ async def ensure_aep_web_event_schema_for_connect(
     if not dataset_id:
         dataset = await aep_client.create_web_event_dataset(dataset_name, schema_id)
         dataset_id = extract_dataset_id(dataset)
+        if not dataset_id:
+            lookup_fn = getattr(aep_client, "find_web_event_dataset_id", None)
+            if lookup_fn is not None:
+                dataset_id = str(
+                    await lookup_fn(dataset_name, schema_id=schema_id) or ""
+                ).strip()
         created_dataset = bool(dataset_id)
 
     if not schema_id:
         raise ValueError("AEP schema id could not be resolved for connect/heal")
+    if not dataset_id:
+        raise ValueError(
+            "AEP Web Event dataset id could not be resolved. "
+            f"Expected dataset '{dataset_name}' for schema '{schema_id}'."
+        )
 
     return {
         "schema_id": schema_id,
@@ -175,6 +289,7 @@ async def ensure_property_datastream_aep_binding(
     datastream_id: str,
     dataset_id: str,
     schema_id: str = "",
+    strict_live: bool = False,
 ) -> Dict[str, Any]:
     """Ensure the property's Edge datastream ingests events into our saved dataset/schema.
 
@@ -195,7 +310,7 @@ async def ensure_property_datastream_aep_binding(
     if bind_fn is None:
         return {"skipped": True, "reason": "client_does_not_bind"}
     result = await bind_fn(ds_id, dset_id, schema)
-    if bool(getattr(aep_client, "is_mock", False)):
+    if strict_live and bool(getattr(aep_client, "is_mock", False)):
         result = dict(result or {})
         result.setdefault("mock", True)
         if not is_placeholder_datastream_id(ds_id):

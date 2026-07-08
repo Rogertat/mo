@@ -121,6 +121,31 @@ def resolve_aep_dataset_id(
     return ""
 
 
+AEP_CONNECT_PERSISTED_KEYS = (
+    "aep_schema_id",
+    "aep_schema_version",
+    "aep_schema_title",
+    "aep_dataset_id",
+    "aep_dataset_name",
+    "aep_tenant",
+)
+
+
+def merge_aep_connect_persisted_fields(
+    existing_schema: Dict[str, Any],
+    incoming_schema: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Keep saved AEP cloud ids when the configure form omits them on re-save."""
+    merged = dict(incoming_schema or {})
+    for key in AEP_CONNECT_PERSISTED_KEYS:
+        if str(merged.get(key) or "").strip():
+            continue
+        preserved = str((existing_schema or {}).get(key) or "").strip()
+        if preserved:
+            merged[key] = preserved
+    return merged
+
+
 def resolve_aep_cloud_binding(
     schema_details: Dict[str, Any],
     completion_details: Any = None,

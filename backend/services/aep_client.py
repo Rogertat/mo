@@ -143,6 +143,11 @@ class MockAEPClient(AEPClient):
             "mock": True,
         }
 
+    async def find_web_event_dataset_id(
+        self, name: str, *, schema_id: str = ""
+    ) -> str:
+        return _stable_hex(f"dataset:{name}")
+
     async def create_datastream(
         self, name: str, dataset_id: str, schema_id: str
     ) -> Dict[str, Any]:
@@ -203,6 +208,17 @@ class RealAEPClient(AEPClient):
     async def create_web_event_dataset(self, name: str, schema_id: str) -> Dict[str, Any]:
         return await self._service.create_aep_web_event_dataset(
             self._token, self._credentials, self._sandbox, name, schema_id
+        )
+
+    async def find_web_event_dataset_id(
+        self, name: str, *, schema_id: str = ""
+    ) -> str:
+        return await self._service.find_aep_web_event_dataset_id(
+            self._token,
+            self._credentials,
+            self._sandbox,
+            name,
+            schema_id=schema_id,
         )
 
     async def create_datastream(

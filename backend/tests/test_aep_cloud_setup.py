@@ -186,12 +186,36 @@ def test_no_modules_still_builds_schema_and_dataset():
     ({"@id": "ds2"}, "ds2"),
     ({"data": [{"id": "ds3"}]}, "ds3"),
     ({"data": [{"@id": "ds4"}]}, "ds4"),
+    ({"data": ["639abc123456789012345678"]}, "639abc123456789012345678"),
+    (["639abc123456789012345678"], "639abc123456789012345678"),
+    ({"ds7": {"name": "Localhost Web Event Dataset"}}, "ds7"),
     ({"data": []}, ""),
     ({}, ""),
     ("not-a-dict", ""),
 ])
 def test_extract_dataset_id(payload, expected):
     assert extract_dataset_id(payload) == expected
+
+
+def test_find_dataset_id_in_catalog_body_prefers_schema_match_then_name():
+    from services.aep_cloud_setup import find_dataset_id_in_catalog_body
+
+    body = {
+        "ds-old": {
+            "name": "Localhost Web Event Dataset",
+            "schemaRef": {"id": "schema-other"},
+        },
+        "ds-new": {
+            "name": "Localhost Web Event Dataset",
+            "schemaRef": {"id": "schema-1"},
+        },
+    }
+    assert find_dataset_id_in_catalog_body(
+        body, "Localhost Web Event Dataset", schema_id="schema-1"
+    ) == "ds-new"
+    assert find_dataset_id_in_catalog_body(
+        body, "Localhost Web Event Dataset", schema_id="schema-missing"
+    ) == "ds-new"
 
 
 # --------------------------------------------------------------------------- #

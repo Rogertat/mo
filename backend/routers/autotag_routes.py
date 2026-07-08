@@ -2791,6 +2791,23 @@ async def save_autotag_configuration(
 
         aep_provisioning: Optional[Dict[str, Any]] = None
 
+        existing_config = db.exec(
+            select(AutotagConfigureDB)
+            .where(AutotagConfigureDB.project_id == project_id)
+            .order_by(desc(AutotagConfigureDB.created_at))
+        ).first()
+        if existing_config:
+            try:
+                existing_schema_details = json.loads(existing_config.auto_tag_schema_details or "{}")
+            except json.JSONDecodeError:
+                existing_schema_details = {}
+            from services.aep_config import merge_aep_connect_persisted_fields
+
+            auto_tag_schema_details = merge_aep_connect_persisted_fields(
+                existing_schema_details,
+                auto_tag_schema_details,
+            )
+
         property_mode = str(auto_tag_schema_details.get("property_mode") or "").strip().lower()
         if property_mode == "existing":
             property_id = resolve_configured_launch_property_id(auto_tag_schema_details)
@@ -2860,8 +2877,15 @@ async def save_autotag_configuration(
                 auto_tag_schema_details["aep_schema_id"] = schema_result["schema_id"]
                 auto_tag_schema_details["aep_schema_version"] = schema_result.get("schema_version") or "1.0"
                 auto_tag_schema_details["aep_schema_title"] = schema_result.get("schema_title") or ""
-                if schema_result.get("dataset_id"):
-                    auto_tag_schema_details["aep_dataset_id"] = schema_result["dataset_id"]
+                if not schema_result.get("dataset_id"):
+                    raise HTTPException(
+                        status_code=502,
+                        detail=(
+                            "Save Configuration created or reused the schema but could not resolve "
+                            "the Web Event dataset id. Check AEP Catalog access and retry save."
+                        ),
+                    )
+                auto_tag_schema_details["aep_dataset_id"] = schema_result["dataset_id"]
                 if schema_result.get("dataset_name"):
                     auto_tag_schema_details["aep_dataset_name"] = schema_result["dataset_name"]
                 if schema_result.get("tenant_id"):
@@ -2881,6 +2905,7 @@ async def save_autotag_configuration(
                             datastream_id=datastream_id,
                             dataset_id=str(schema_result["dataset_id"]),
                             schema_id=str(schema_result["schema_id"]),
+                            strict_live=True,
                         )
                     except HTTPException:
                         raise
@@ -2909,12 +2934,6 @@ async def save_autotag_configuration(
         elif property_mode == "new":
             auto_tag_schema_details["property_id"] = ""
             auto_tag_schema_details["selected_existing_property"] = ""
-
-        existing_config = db.exec(
-            select(AutotagConfigureDB)
-            .where(AutotagConfigureDB.project_id == project_id)
-            .order_by(desc(AutotagConfigureDB.created_at))
-        ).first()
 
         if existing_config:
             try:

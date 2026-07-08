@@ -24,6 +24,7 @@ from services.aep_datastream import (
     extract_datastream_id,
     find_datastream_id_by_name,
     merge_datastream_settings_for_put,
+    merge_edge_record_for_put,
     next_datastreams_page_start,
     parse_datastream_aep_event_binding,
     parse_platform_datastreams,
@@ -179,6 +180,44 @@ def test_build_aep_service_settings_supports_event_array():
     ]
 
 
+def test_build_aep_service_settings_uses_xdm_schema_for_edge_metadata():
+    settings = build_aep_service_settings(
+        "ds-1",
+        schema_id="https://ns.adobe.com/x/schemas/1",
+        use_event_array=True,
+        use_xdm_schema_field=True,
+    )
+    event = settings["datasets"]["event"][0]
+    assert event["xdmSchema"] == "https://ns.adobe.com/x/schemas/1"
+    assert "schemaId" not in event
+
+
+def test_parse_datastream_aep_event_binding_reads_xdm_schema():
+    body = {
+        "data": {
+            "settings": {
+                AEP_SERVICE_KEY: {
+                    "enabled": True,
+                    "datasets": {
+                        "event": [
+                            {
+                                "datasetId": "ds-abc",
+                                "xdmSchema": "https://ns.adobe.com/x/schemas/1",
+                                "primary": True,
+                            }
+                        ]
+                    },
+                }
+            }
+        }
+    }
+    assert parse_datastream_aep_event_binding(body) == {
+        "enabled": True,
+        "dataset_id": "ds-abc",
+        "schema_id": "https://ns.adobe.com/x/schemas/1",
+    }
+
+
 def test_parse_datastream_aep_event_binding_reads_event_dataset():
     body = {
         "settings": {
@@ -211,6 +250,20 @@ def test_aep_binding_already_matches():
     }
     assert aep_binding_already_matches(body, "ds-1", "schema-1") is True
     assert aep_binding_already_matches(body, "ds-2", "schema-1") is False
+    xdm_body = {
+        "settings": {
+            AEP_SERVICE_KEY: {
+                "enabled": True,
+                "datasets": {
+                    "event": {
+                        "datasetId": "ds-1",
+                        "xdmSchema": "schema-1",
+                    }
+                },
+            }
+        }
+    }
+    assert aep_binding_already_matches(xdm_body, "ds-1", "schema-1") is True
 
 
 def test_build_datastream_aep_binding_patch_payload():
@@ -274,8 +327,32 @@ def test_create_datastream_server_error_raises(adobe_http_mock, aep_credentials)
     assert exc.value.status_code == 500
 
 
+def test_merge_edge_record_for_put_uses_xdm_schema():
+    merged = merge_edge_record_for_put(
+        {
+            "data": {
+                "id": "c015ad57-f769-4bbc-9583-073cc37a05a4",
+                "settings": {
+                    AEP_SERVICE_KEY: {
+                        "enabled": True,
+                        "datasets": {"event": [{"datasetId": "old-ds", "primary": True}]},
+                    }
+                },
+            }
+        },
+        "ds-new",
+        schema_id="https://ns.adobe.com/x/schemas/1",
+        use_event_array=True,
+    )
+    event = merged["data"]["settings"][AEP_SERVICE_KEY]["datasets"]["event"][0]
+    assert event["datasetId"] == "ds-new"
+    assert event["xdmSchema"] == "https://ns.adobe.com/x/schemas/1"
+    assert "schemaId" not in event
+
+
 def test_bind_datastream_success(adobe_http_mock, aep_credentials):
     ds_id = "c015ad57-f769-4bbc-9583-073cc37a05a4"
+    captured: dict = {}
 
     def handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
@@ -303,6 +380,7 @@ def test_bind_datastream_success(adobe_http_mock, aep_credentials):
                 },
             )
         if "edge.adobe.io" in url and ds_id in url and request.method in ("PATCH", "PUT"):
+            captured["body"] = request.content.decode("utf-8")
             return httpx.Response(200, json={"data": {"id": ds_id}})
         return httpx.Response(404, json={"error": "not found"})
 
@@ -321,6 +399,8 @@ def test_bind_datastream_success(adobe_http_mock, aep_credentials):
     assert res["datasetId"] == "dataset-new"
     assert res["bound"] is True
     assert res["via"] == "edge_metadata"
+    assert "xdmSchema" in (captured.get("body") or "")
+    assert "schemaId" not in (captured.get("body") or "")
 
 
 def test_bind_datastream_idempotent_when_already_bound(adobe_http_mock, aep_credentials):

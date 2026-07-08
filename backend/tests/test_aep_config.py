@@ -6,6 +6,7 @@ from services.aep_config import (
     PLACEHOLDER_DATASTREAM_ID,
     has_real_datastream_id,
     is_placeholder_datastream_id,
+    merge_aep_connect_persisted_fields,
     resolve_aep_schema_id,
     resolve_datastream_id,
     resolve_sandbox_name,
@@ -136,3 +137,20 @@ def test_resolve_aep_cloud_binding_pairs_schema_and_dataset():
     assert binding["version"] == "1.2"
     assert binding["dataset_id"] == "ds-1"
     assert binding["tenant"] == "_acme"
+
+
+def test_merge_aep_connect_persisted_fields_keeps_saved_ids_when_form_omits_them():
+    merged = merge_aep_connect_persisted_fields(
+        {
+            "aep_schema_id": "schema-saved",
+            "aep_dataset_id": "dataset-saved",
+            "aep_tenant": "_tenant",
+        },
+        {
+            "datastream_id": "ds-stream",
+            "aep_schema_id": "schema-incoming",
+        },
+    )
+    assert merged["aep_schema_id"] == "schema-incoming"
+    assert merged["aep_dataset_id"] == "dataset-saved"
+    assert merged["aep_tenant"] == "_tenant"

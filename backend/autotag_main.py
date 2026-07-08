@@ -1471,6 +1471,8 @@ class AutotagService:
         name: str,
         schema_id: str,
     ) -> Dict[str, Any]:
+        from services.aep_cloud_setup import extract_dataset_id
+
         url = "https://platform.adobe.io/data/foundation/catalog/dataSet"
         headers = self._platform_headers(access_token, credentials, sandbox_name)
         payload = {
@@ -1504,10 +1506,84 @@ class AutotagService:
             )
 
         data = response.json()
-        # Adobe Catalog sometimes returns an array; normalize to an object
         if isinstance(data, list):
-            return {"data": data}
-        return data
+            if len(data) == 1 and isinstance(data[0], str):
+                dataset_id = data[0].strip()
+                logger.info("Dataset created; catalog returned id array: %s", dataset_id)
+                return {"id": dataset_id, "name": name}
+            data = {"data": data}
+        dataset_id = extract_dataset_id(data)
+        if dataset_id:
+            if isinstance(data, dict) and not data.get("id"):
+                data = {**data, "id": dataset_id}
+            return data
+
+        existing_id = await self.find_aep_web_event_dataset_id(
+            access_token, credentials, sandbox_name, name, schema_id=schema_id
+        )
+        if existing_id:
+            logger.info("Dataset already exists in catalog; reusing id: %s", existing_id)
+            return {"id": existing_id, "reused": True, "name": name}
+
+        logger.warning(
+            "Dataset create succeeded but id was not parsed; response keys=%s",
+            list(data.keys())[:10] if isinstance(data, dict) else type(data).__name__,
+        )
+        return data if isinstance(data, dict) else {"data": data}
+
+    async def find_aep_web_event_dataset_id(
+        self,
+        access_token: str,
+        credentials: AdobeCredentials,
+        sandbox_name: str,
+        name: str,
+        *,
+        schema_id: str = "",
+    ) -> str:
+        """Look up a Web Event dataset id by exact catalog name (idempotent reuse)."""
+        from services.aep_cloud_setup import find_dataset_id_in_catalog_body
+
+        url = "https://platform.adobe.io/data/foundation/catalog/dataSets"
+        headers = self._platform_headers(access_token, credentials, sandbox_name)
+        query_variants = [
+            {"property": f"name=={name}", "limit": 20, "orderBy": "-created"},
+            {"limit": 100, "page": 0, "orderBy": "-created", "properties": "name,schemaRef"},
+            {"limit": 100, "page": 0, "orderBy": "-created"},
+        ]
+
+        async with httpx.AsyncClient(timeout=60.0) as client:
+            for params in query_variants:
+                for page in range(0, 10):
+                    page_params = dict(params)
+                    if "page" in page_params:
+                        page_params["page"] = page
+                    response = await client.get(url, headers=headers, params=page_params)
+                    if response.status_code not in (200, 201):
+                        logger.warning(
+                            "Dataset catalog lookup failed (%s) params=%s: %s",
+                            response.status_code,
+                            page_params,
+                            response.text or "",
+                        )
+                        break
+                    body = response.json() if response.text else {}
+                    found = find_dataset_id_in_catalog_body(body, name, schema_id=schema_id)
+                    if found:
+                        return found
+                    row_count = 0
+                    if isinstance(body, dict):
+                        row_count = len(
+                            [
+                                k
+                                for k, v in body.items()
+                                if isinstance(v, dict) and k not in {"_links", "type"}
+                            ]
+                        )
+                    elif isinstance(body, list):
+                        row_count = len(body)
+                    if row_count < int(page_params.get("limit") or 100):
+                        break
+        return ""
 
     async def create_aep_datastream(
         self,
@@ -7875,6 +7951,82 @@ async def execute_implementation(
                     )
 
                 from services.aep_client import resolve_aep_client
+
+                if not dataset_id:
+                    if not sandbox_name:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                "AEP sandbox name is required to resolve the Web Event dataset "
+                                "during auto-heal. Save configuration with sandbox selected, then retry."
+                            ),
+                        )
+                    from autotag_main import _detect_aep_modules_from_goals
+                    from services.aep_cloud_setup import ensure_aep_web_event_schema_for_connect
+                    from services.aep_config import resolve_aep_cloud_binding
+
+                    heal_aep_client_for_stack = await resolve_aep_client(
+                        request.credentials,
+                        sandbox_name,
+                        service=autotag_service,
+                        access_token=access_token,
+                        mock_datastream_id=datastream_id or None,
+                    )
+                    project_title = str(
+                        (heal_config_data or {}).get("project_title")
+                        or (heal_config_data or {}).get("project_name")
+                        or "Project"
+                    ).strip()
+                    stack_result = await ensure_aep_web_event_schema_for_connect(
+                        aep_client=heal_aep_client_for_stack,
+                        autotag_service=autotag_service,
+                        access_token=access_token,
+                        launch_credentials=request.credentials,
+                        property_id=str(request.existing_property_id or "").strip(),
+                        project_title=project_title,
+                        selected_modules=_detect_aep_modules_from_goals(heal_config_data or {}),
+                        existing_binding={
+                            **resolve_aep_cloud_binding(
+                                {
+                                    "aep_schema_id": schema_id,
+                                    "aep_schema_version": schema_version,
+                                    "aep_dataset_id": "",
+                                    "aep_tenant": str(heal_context.get("aep_tenant") or "").strip(),
+                                }
+                            ),
+                            "dataset_id": "",
+                        },
+                    )
+                    dataset_id = str(stack_result.get("dataset_id") or "").strip()
+                    if stack_result.get("schema_version"):
+                        schema_version = str(stack_result.get("schema_version") or schema_version).strip() or schema_version
+                    if not dataset_id:
+                        raise HTTPException(
+                            status_code=400,
+                            detail=(
+                                "AEP dataset id is required to bind the property datastream during auto-heal. "
+                                "Save configuration first (creates schema + dataset), then retry."
+                            ),
+                        )
+                    heal_context["aep_dataset_id"] = dataset_id
+                    heal_context["aep_schema_id"] = schema_id
+                    heal_context["aep_schema_version"] = schema_version
+                    with DatabaseSessionManager() as db:
+                        cfg = db.get(AutotagConfigureDB, config_id)
+                        if cfg:
+                            try:
+                                stored_schema = json.loads(cfg.auto_tag_schema_details or "{}")
+                            except json.JSONDecodeError:
+                                stored_schema = {}
+                            stored_schema["aep_schema_id"] = schema_id
+                            stored_schema["aep_schema_version"] = schema_version
+                            stored_schema["aep_dataset_id"] = dataset_id
+                            if stack_result.get("dataset_name"):
+                                stored_schema["aep_dataset_name"] = stack_result["dataset_name"]
+                            cfg.auto_tag_schema_details = json.dumps(stored_schema)
+                            cfg.updated_at = datetime.now(timezone.utc)
+                            db.add(cfg)
+                            db.commit()
 
                 heal_aep_client = await resolve_aep_client(
                     request.credentials,

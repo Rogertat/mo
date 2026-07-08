@@ -51,15 +51,20 @@ def build_aep_service_settings(
     *,
     schema_id: str = "",
     use_event_array: bool = False,
+    use_xdm_schema_field: bool = False,
 ) -> Dict[str, Any]:
     """Enable the AEP service on a datastream and bind the Web Event dataset.
 
     The Data Collection UI stores the primary event dataset either as a single object
     (legacy EdgeConfig) or as an array entry with ``primary: true`` (current UI).
+
+    Edge metadata (``edge.adobe.io``) requires ``xdmSchema`` on event dataset entries;
+    the legacy platform Edge Config API uses ``schemaId``.
     """
     event_entry: Dict[str, Any] = {"datasetId": str(dataset_id or "")}
     if schema_id:
-        event_entry["schemaId"] = schema_id
+        schema_key = "xdmSchema" if use_xdm_schema_field else "schemaId"
+        event_entry[schema_key] = schema_id
     if use_event_array:
         event_entry["primary"] = True
         event_value: Any = [event_entry]
@@ -232,10 +237,13 @@ def edge_datastream_record_url(datastream_id: str) -> str:
 
 
 def _event_binding_from_raw(event: Any) -> Dict[str, str]:
+    def _schema_from_event(item: Dict[str, Any]) -> str:
+        return str(item.get("xdmSchema") or item.get("schemaId") or "").strip()
+
     if isinstance(event, dict):
         return {
             "dataset_id": str(event.get("datasetId") or "").strip(),
-            "schema_id": str(event.get("schemaId") or "").strip(),
+            "schema_id": _schema_from_event(event),
         }
     if isinstance(event, list):
         chosen: Dict[str, Any] = {}
@@ -251,7 +259,7 @@ def _event_binding_from_raw(event: Any) -> Dict[str, str]:
         if isinstance(chosen, dict):
             return {
                 "dataset_id": str(chosen.get("datasetId") or "").strip(),
-                "schema_id": str(chosen.get("schemaId") or "").strip(),
+                "schema_id": _schema_from_event(chosen),
             }
     return {"dataset_id": "", "schema_id": ""}
 
@@ -352,6 +360,7 @@ def merge_edge_record_for_put(
         dataset_id,
         schema_id=schema_id,
         use_event_array=use_event_array,
+        use_xdm_schema_field=True,
     )
     record_data["settings"] = settings
     return {"data": record_data}

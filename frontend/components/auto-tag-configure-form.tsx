@@ -371,6 +371,7 @@ export function AutoTagConfigureForm({
 
   // AEP connect options — publish environment + datastream; schema is created on Save.
   const [storedAepSchemaId, setStoredAepSchemaId] = useState("");
+  const [storedAepDatasetId, setStoredAepDatasetId] = useState("");
   const [storedAepSchemaVersion, setStoredAepSchemaVersion] = useState("");
   const [aepTenantId, setAepTenantId] = useState("");
   const [aepEnvironments, setAepEnvironments] = useState<AepEnvironmentOption[]>([]);
@@ -472,6 +473,7 @@ export function AutoTagConfigureForm({
       }
       // AEP connect options (saved by the AEP Web SDK path)
       if (schemaDetails.aep_schema_id) setStoredAepSchemaId(String(schemaDetails.aep_schema_id));
+      if (schemaDetails.aep_dataset_id) setStoredAepDatasetId(String(schemaDetails.aep_dataset_id));
       if (schemaDetails.aep_schema_version)
         setStoredAepSchemaVersion(String(schemaDetails.aep_schema_version));
       if (schemaDetails.aep_tenant) setAepTenantId(String(schemaDetails.aep_tenant));
@@ -1554,6 +1556,7 @@ export function AutoTagConfigureForm({
         aep_schema_id: isWebSdk(selectedAnalyticsTool) ? storedAepSchemaId.trim() : "",
         aep_schema_version: isWebSdk(selectedAnalyticsTool) ? storedAepSchemaVersion.trim() : "",
         aep_schema_title: "",
+        aep_dataset_id: isWebSdk(selectedAnalyticsTool) ? storedAepDatasetId.trim() : "",
         aep_tenant: isWebSdk(selectedAnalyticsTool) ? aepTenantId.trim() : "",
         publish_environment_id: isWebSdk(selectedAnalyticsTool)
           ? selectedAepEnvironmentId.trim()
@@ -1661,6 +1664,9 @@ export function AutoTagConfigureForm({
       if (result?.aep_provisioning?.schema_id) {
         setStoredAepSchemaId(String(result.aep_provisioning.schema_id));
         setStoredAepSchemaVersion(String(result.aep_provisioning.schema_version || "1.0"));
+      }
+      if (result?.aep_provisioning?.dataset_id) {
+        setStoredAepDatasetId(String(result.aep_provisioning.dataset_id));
       }
       
       const gtmConnectivityMessage = isGtm(selectedAnalyticsTool) && result?.connectivity
