@@ -1737,7 +1737,7 @@ export function AutoTagConfigureForm({
         result,
         savedSchemaDetails,
         selectedDatastreamId: selectedAepDatastreamId,
-        projectName: String(project?.name || project?.title || "Project"),
+        projectName: String(project?.name || "Project"),
       });
       if (linkPrompt) {
         window.setTimeout(() => {
@@ -2753,7 +2753,6 @@ export function AutoTagConfigureForm({
 
       <AlertDialog
         open={Boolean(aepDatastreamLinkPrompt)}
-        modal={false}
         onOpenChange={(open) => {
           if (!open) setAepDatastreamLinkPrompt(null);
         }}
